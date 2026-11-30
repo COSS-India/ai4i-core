@@ -10,7 +10,6 @@ import {
 } from "../../utils/usageSpendHelpers";
 import type { TenantUsageItem } from "../../types/usageSpend";
 import DataTable, { type DataTableColumn } from "../common/table";
-import { sortHeaderTrailingWidthPx } from "../common/TableControls";
 import { BudgetCell, TenantAvatar, TierBadge } from "./UsageSpendCells";
 import { UsageSpendExpandRows } from "./UsageSpendExpandRows";
 
@@ -34,15 +33,13 @@ const COLUMN_WIDTHS = {
 } as const;
 
 /**
- * Money cells: right-aligned (set per column) with equal-width digits. The
- * inset makes values end under the header text, not its info + sort icons.
+ * Money cells. The columns are right-aligned; DataTable insets them under the
+ * header label and keeps digits equal-width.
  */
 const MONEY_TEXT_PROPS = {
   fontWeight: "semibold",
   fontSize: "13px",
-  pr: `${sortHeaderTrailingWidthPx(true)}px`,
   whiteSpace: "nowrap",
-  sx: { fontVariantNumeric: "tabular-nums" },
 } as const;
 
 const UsageSpendTenantTable: React.FC<UsageSpendTenantTableProps> = ({

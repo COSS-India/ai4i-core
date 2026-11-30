@@ -3,7 +3,6 @@ import React from "react";
 import { FiCheckCircle, FiXCircle } from "react-icons/fi";
 import { getTaskColorScheme } from "../../config/constants";
 import type { Service } from "../../services/servicesManagementService";
-import { sortHeaderTrailingWidthPx } from "../common/TableControls";
 import { TruncatingBadge } from "../common/dataTableUtils";
 import { resolveTaskType } from "../../utils/platformService";
 import {
@@ -182,17 +181,15 @@ export function renderServiceIdCell(service: Service): React.ReactNode {
 }
 
 /**
- * Price cells: right-aligned (set per column) with equal-width digits. The
- * inset makes values end under the header text, not its info + sort icons.
+ * Price cells. The columns are right-aligned; DataTable insets them under the
+ * header label and keeps digits equal-width.
  */
 function renderServicePriceCell(value: number | null | undefined): React.ReactNode {
   return (
     <Text
       fontSize="sm"
       color={mutedOrDefault(value == null)}
-      pr={`${sortHeaderTrailingWidthPx(true)}px`}
       whiteSpace="nowrap"
-      sx={{ fontVariantNumeric: "tabular-nums" }}
     >
       {formatServiceListPrice(value)}
     </Text>
