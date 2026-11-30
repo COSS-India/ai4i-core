@@ -17,7 +17,7 @@ from app.utils.telemetry_params import (
     VALID_COLUMN_KEYS,
     parse_columns,
     parse_status_codes,
-    validate_metadata_and_sort_params,
+    validate_sort_params,
 )
 from app.services.telemetry_service import (
     get_trace_spans,
@@ -250,7 +250,7 @@ async def search_traces_opensearch(
     immediately so the caller can narrow the search.
     """
     _validate_telemetry_access(request)
-    validate_metadata_and_sort_params(paging.sort_by, paging.sort_order)
+    validate_sort_params(paging.sort_by, paging.sort_order)
     selected_columns = parse_columns(columns)
     status_code_list = parse_status_codes(base.status_code)
     # `status` (log_status) takes precedence over the legacy `status_filter` alias

@@ -189,19 +189,22 @@ def _metadata_kv_match(key: str, value: Optional[str]) -> dict:
     since that substring appears inside it too. Anchoring the wildcard to
     start with "key=" keeps the key exact while still allowing a substring
     match on the value. `value=None` means "any value for this key".
+
+    The key-only case (`value=None`) sends only the wildcard clause, with no
+    match_phrase fallback: match_phrase runs on the analysed field, which
+    would match the bare token `key` anywhere in an entry (e.g. "env" inside
+    "stage=env" or "dev-env=x"), undoing the key anchoring. The tradeoff is
+    that an entry whose "key=value" composite exceeds the 256-char keyword
+    cap can then only be found via the full key=value form, not key alone.
     """
     field = "attributes.metadata_kv"
     if value is None:
         return {
-            "bool": {
-                "should": [
-                    {"wildcard": {f"{field}.keyword": {
-                        "value": f"{_escape_wildcard(key)}=*",
-                        "case_insensitive": True,
-                    }}},
-                    {"match_phrase": {field: key}},
-                ],
-                "minimum_should_match": 1,
+            "wildcard": {
+                f"{field}.keyword": {
+                    "value": f"{_escape_wildcard(key)}=*",
+                    "case_insensitive": True,
+                }
             }
         }
     composite = f"{key}={value}"
@@ -225,17 +228,30 @@ def _build_metadata_filter_clause(metadata: str) -> dict:
     Accepted syntax (the field stores "key=value" entries):
       - "key=value" — exact key, contains-match on the value.
       - "key="      — exact key, any value.
-      - anything else (no "=", or starting with "=") — there is no key to
-        anchor against, so it falls back to a plain contains-match across
-        the whole entry, same as any other tag filter. A caller who types
-        "=value" gets the same anchoring for free: the literal "=" they
-        typed can only land right after a real key's "=" in a stored entry.
+      - "=value"    — no key to anchor against, but the leading "=" the
+        caller typed still anchors to the value side once compared against
+        the raw `.keyword` string: it can only land right after a real
+        key's "=". The analysed field can't honor that anchor (the analyser
+        drops "="), so a match_phrase there would false-match an unrelated
+        key like "s-77" for a search of "=s-77" — send only the wildcard
+        clause when the value fits the keyword cap.
+      - anything else (no "=") — no anchor at all, falls back to a plain
+        contains-match across the whole entry, same as any other tag filter.
     """
     field = "attributes.metadata_kv"
     if "=" in metadata:
         key, _, value = metadata.partition("=")
         if key:
             return _metadata_kv_match(key, value or None)
+        if len(metadata) <= _KEYWORD_IGNORE_ABOVE:
+            return {
+                "wildcard": {
+                    f"{field}.keyword": {
+                        "value": f"*{_escape_wildcard(metadata)}*",
+                        "case_insensitive": True,
+                    }
+                }
+            }
     return _contains_field_match(field, metadata)
 
 
