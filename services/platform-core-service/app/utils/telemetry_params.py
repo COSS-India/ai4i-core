@@ -8,7 +8,7 @@ from app.schemas.telemetry import DEFAULT_COLUMN_KEYS, VALID_COLUMN_KEYS
 from app.services.telemetry_service import SORT_FIELD_MAP
 
 
-def validate_metadata_and_sort_params(
+def validate_sort_params(
     sort_by: Optional[str],
     sort_order: Optional[str],
 ) -> None:

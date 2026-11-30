@@ -150,21 +150,17 @@ def _contains(attribute, value):
 
 
 def _metadata_key_only(key):
-    """The clause a key-only metadata search (no value) must send: the key is
-    still anchored exactly (same reason as the paired case), with a wildcard
-    for any value, plus a match_phrase on the bare key token as a fallback
-    for composite strings over the .keyword cap."""
+    """The clause a key-only metadata search (no value) must send: a wildcard
+    anchored to "key=*", with no match_phrase fallback — match_phrase runs on
+    the analysed field and would match the bare key token anywhere in an
+    entry (e.g. "env" inside "stage=env"), undoing the key anchoring. An
+    entry whose composite exceeds the .keyword cap is then only found via
+    the full key=value form, not key alone."""
     return {
-        "bool": {
-            "should": [
-                {"wildcard": {
-                    "attributes.metadata_kv.keyword": {
-                        "value": f"{key}=*", "case_insensitive": True,
-                    }
-                }},
-                {"match_phrase": {"attributes.metadata_kv": key}},
-            ],
-            "minimum_should_match": 1,
+        "wildcard": {
+            "attributes.metadata_kv.keyword": {
+                "value": f"{key}=*", "case_insensitive": True,
+            }
         }
     }
 
@@ -342,13 +338,19 @@ def test_metadata_bare_word_matches_either_key_or_value():
 def test_metadata_leading_equals_anchors_to_the_value_side():
     """A caller who explicitly types "=value" gets anchoring for free: the
     literal "=" they typed can only land right after a real key's "=" in a
-    stored entry, so this won't false-match an unrelated key containing the
-    same substring (unlike the bare-word case above)."""
+    stored entry. Unlike the key=value and bare-word cases, only the wildcard
+    clause is sent here — a match_phrase fallback can't honor the anchor
+    (the analyser drops "="), which would false-match an unrelated key like
+    "s-77" for a search of "=s-77"."""
     client = _client(["t1"])
 
     _search(client, metadata="=s-77")
 
-    assert _contains("metadata_kv", "=s-77") in _clauses(client)
+    assert {
+        "wildcard": {
+            "attributes.metadata_kv.keyword": {"value": "*=s-77*", "case_insensitive": True},
+        }
+    } in _clauses(client)
 
 
 # ── Bad input ────────────────────────────────────────────────────────────────
