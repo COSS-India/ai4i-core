@@ -11,14 +11,12 @@
 #   docker compose --profile logging up -d
 #   docker compose --profile monitoring --profile logging up -d
 #
-# Local boot order (SETUP-GUIDE / setup-local.sh):
-#   docker compose up -d postgres redis          # app-minimal (host apps)
-#   docker compose up -d kafka kafka-init        # optional tracing / logging bus
-#   docker compose up -d opensearch ...          # --profile logging services
-#   # etcd + apisix: profiles: [gateway] — production only, not local setup
+# App-only minimal:
+#   docker compose up -d postgres redis
 #
-# Host apps need Postgres + Redis. Kafka is for optional tracing/logging.
-# Generate per-service .env files: ./scripts/setup-env.sh
+# Generate per-service .env files:
+#   ./scripts/setup-env.sh
+#
 # Full walkthrough: SETUP-GUIDE.md
 
 name: ai4i-infra
@@ -155,9 +153,7 @@ services:
       - ai4i-network
     restart: "no"
 
-  # Production gateway only — not started by local setup (profile: gateway)
   etcd:
-    profiles: ["gateway"]
     image: quay.io/coreos/etcd:v3.5.9
     container_name: ai4i-etcd
     environment:
@@ -194,7 +190,6 @@ services:
           memory: 256M
 
   apisix:
-    profiles: ["gateway"]
     image: apache/apisix:3.7.0-debian
     container_name: ai4i-apisix
     depends_on:
@@ -497,4 +492,4 @@ networks:
     driver: bridge
     ipam:
       config:
-        - subnet: ${COMPOSE_SUBNET:-172.28.0.0/16}
+        - subnet: ${COMPOSE_SUBNET:-172.31.0.0/16}
