@@ -124,6 +124,29 @@ def test_admin_trace_with_no_tenant_attribute_returns_null_tenant_id():
     assert tenant_id is None
 
 
+def test_admin_trace_with_empty_string_tenant_returns_null_tenant_id():
+    """llm_service.py defaults an untenanted ai-inference span's tenantId to
+    "" (not absent), so an empty string must be treated the same as missing
+    and not leak through as the resolved tenant_id."""
+    client = MagicMock()
+    client.get_trace_by_id.return_value = {"hits": {"hits": [{
+        "_source": {
+            "@timestamp": "2026-10-27T16:20:18.000Z",
+            "name": "ai-inference",
+            "kind": "SpanKind.INTERNAL",
+            "context": {"trace_id": TRACE, "span_id": "0x01", "parent_span_id": None},
+            "attributes": {"tenantId": "", "status": "success", "status_code": 200},
+        }
+    }]}}
+    request = MagicMock()
+    request.headers = {"X-Permission-IDS": "1"}
+
+    response = asyncio.run(_telemetry.get_trace_by_id(TRACE, request, opensearch_client=client))
+
+    tenant_id = response["tenant_id"] if isinstance(response, dict) else response.tenant_id
+    assert tenant_id is None
+
+
 def test_non_admin_matching_tenant_gets_their_own_tenant_id_echoed():
     client = MagicMock()
     client.get_trace_by_id.return_value = {"hits": {"hits": [
