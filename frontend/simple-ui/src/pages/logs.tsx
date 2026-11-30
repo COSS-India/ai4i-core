@@ -80,7 +80,6 @@ import TelemetryTraceDetailModal from "@/components/observability/TelemetryTrace
 import { getPlatformName } from "../config/runtimeConfig";
 import { FIELD_HINTS } from "../config/fieldHints";
 import FieldLabel from "../components/common/FieldLabel";
-import { sortHeaderTrailingWidthPx } from "../components/common/TableControls";
 import {
   isPlatformAdminUser,
   isTenantAdminUser,
@@ -335,18 +334,15 @@ function formatTimestamp(timestamp: string): string {
   }
 }
 
-/** Numeric columns: right-aligned, headers included (see traceColumns). */
+/**
+ * Numeric columns: right-aligned, headers included (see traceColumns).
+ * DataTable insets their values under the header label.
+ */
 const RIGHT_ALIGNED_TRACE_COLUMNS = new Set(["status_code", "latency"]);
-
-/** Numeric cells end under the header text, not its sort icon; digits stay equal-width. */
-const NUMERIC_TRACE_CELL_PROPS = {
-  pr: `${sortHeaderTrailingWidthPx(false)}px`,
-  sx: { fontVariantNumeric: "tabular-nums" },
-} as const;
 
 function plainTraceCell(
   value: React.ReactNode,
-  opts?: { mono?: boolean; weight?: string; color?: string; numeric?: boolean },
+  opts?: { mono?: boolean; weight?: string; color?: string },
 ): React.ReactNode {
   const fontFamily = opts?.mono ? "mono" : undefined;
   return (
@@ -355,7 +351,6 @@ function plainTraceCell(
       color={opts?.color ?? "ink.700"}
       fontWeight={opts?.weight}
       fontFamily={fontFamily}
-      {...(opts?.numeric ? NUMERIC_TRACE_CELL_PROPS : {})}
     >
       {value || "—"}
     </Text>
@@ -430,10 +425,10 @@ const TRACE_CELL_BY_KEY: Record<
       {options.resolveTenantName(row.tenant_id)}
     </Text>
   ),
-  status_code: (row) => plainTraceCell(row.status_code ?? "—", { numeric: true }),
+  status_code: (row) => plainTraceCell(row.status_code ?? "—"),
   error: (row) => renderErrorCell(row),
   model: (row) => plainTraceCell(row.model),
-  latency: (row) => plainTraceCell(row.latency ?? "—", { numeric: true }),
+  latency: (row) => plainTraceCell(row.latency ?? "—"),
   application: (row) => plainTraceCell(row.application_name ?? row.application),
   api_key: (row) => plainTraceCell(row.api_key, { mono: true }),
   end_user: (row) => plainTraceCell(row.end_user),
