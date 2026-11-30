@@ -215,10 +215,18 @@ describe("logs column filters", () => {
     ).toMatchObject({
       user: "u-1",
       statusCode: "500,503",
-      metadataKey: "env",
-      metadataValue: "prod",
+      metadata: "env=prod",
       url: "/v1/asr",
     });
+  });
+
+  it("passes the metadata search through as one param", () => {
+    const metadataOf = (metadata: string) =>
+      columnFiltersToTraceParams({ metadata }).metadata;
+    expect(metadataOf("session_id")).toBe("session_id");
+    expect(metadataOf(" env = ")).toBe("env=");
+    expect(metadataOf("= prod")).toBe("=prod");
+    expect(metadataOf("   ")).toBeUndefined();
   });
 
   it("validates status codes", () => {
