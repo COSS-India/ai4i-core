@@ -82,7 +82,7 @@ def test_names_by_id_skips_non_numeric_ids_and_empty_input():
 
 def test_application_ids_filter_is_exact_terms_on_app_id():
     clauses, _ = _svc._build_search_filter_clauses(
-        [], None, None, None, None, None, None, [], False, None,
+        [], None, None, None, None, None, [], False, None,
         _svc._SpanFilterParams(application_ids=["6", "8"]),
     )
 
@@ -93,7 +93,7 @@ def test_empty_application_ids_filter_matches_nothing():
     """[] means no application matched, not "no filter": an empty terms clause
     matches no documents, for every caller of the clause builder."""
     clauses, _ = _svc._build_search_filter_clauses(
-        [], None, None, None, None, None, None, [], False, None,
+        [], None, None, None, None, None, [], False, None,
         _svc._SpanFilterParams(application_ids=[]),
     )
 
@@ -102,7 +102,7 @@ def test_empty_application_ids_filter_matches_nothing():
 
 def test_no_application_filter_adds_no_app_id_clause():
     clauses, _ = _svc._build_search_filter_clauses(
-        [], None, None, None, None, None, None, [], False, None, _svc._SpanFilterParams(),
+        [], None, None, None, None, None, [], False, None, _svc._SpanFilterParams(),
     )
 
     assert not any("attributes.app_id.keyword" in str(c) for c in clauses)
@@ -127,7 +127,7 @@ def _call_route(
     request = MagicMock()
     request.headers = {"X-Permission-IDS": "5", "X-Tenant-Id": "7"}
     span = _route._TraceSpanFilters(
-        user=None, metadata_key=None, metadata_value=None, method=None, model=None,
+        user=None, metadata=None, method=None, model=None,
         error=None, service=None, url=None, application=application,
     )
     base = _route._TraceBaseFilters(
