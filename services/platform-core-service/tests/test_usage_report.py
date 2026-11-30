@@ -543,16 +543,28 @@ class TestCollector:
         assert ps.since == repo.data_from and ps.amount == Decimal(30)
 
     @pytest.mark.asyncio
-    async def test_burn_rate_reads_the_24_hours_before_the_period_end_from_usage_events(
+    async def test_burn_rate_of_a_whole_day_report_reads_its_last_day_from_daily_usage(
             self, retention_90d, repo):
         # AI4IDS-3683: the daily burn rate is trailing-24-hour spend, for every
         # period length (it used to be period spend / days, and "—" under a day).
+        # A whole-day report's window is its last IST day: from daily_usage, since
+        # usage_events is pruned a few days on and a re-run would find nothing.
         collector, _, _ = self._collector()
         d = await collector.collect(SEP, now=AFTER_SEP)
         trailing = repo.periods[-1]
         assert (trailing.start, trailing.end) == (SEP_END - timedelta(hours=24), SEP_END)
-        assert not trailing.uses_daily_usage  # usage_events: the window needn't start at IST midnight
+        assert (trailing.from_date, trailing.to_date) == (date(2026, 9, 30), date(2026, 9, 30))
+        assert trailing.uses_daily_usage
         assert d.trailing_spend.amount == Decimal(30)
+
+    @pytest.mark.asyncio
+    async def test_burn_rate_of_a_sub_day_report_reads_usage_events(self, retention_90d, repo):
+        block = ReportPeriod.containing("30m", datetime(2026, 10, 13, 6, 0, tzinfo=UTC))  # 11:30–12:00 IST
+        collector, _, _ = self._collector()
+        await collector.collect(block, now=AFTER_SEP)
+        trailing = repo.periods[-1]
+        assert (trailing.start, trailing.end) == (block.end - timedelta(hours=24), block.end)
+        assert not trailing.uses_daily_usage  # the window doesn't start at IST midnight
 
     @pytest.mark.asyncio
     async def test_burn_rate_failing_leaves_the_period_spend(self, retention_90d, repo):
