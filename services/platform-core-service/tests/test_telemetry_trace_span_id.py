@@ -10,7 +10,8 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from fastapi import FastAPI
+import pytest
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 _TELEMETRY_ROUTE_PATH = Path(__file__).resolve().parents[1] / "app" / "routes" / "telemetry.py"
@@ -83,3 +84,71 @@ def test_trace_with_no_service_name_returns_200_with_null_service():
 
     assert response.status_code == 200, response.text
     assert response.json()["service"] is None
+
+
+def test_admin_without_tenant_header_gets_trace_actual_tenant_id():
+    """An admin/moderator caller has no tenant scope of their own, so the
+    response must surface the trace's real tenantId from its spans instead of
+    always returning null (previously hardcoded to the caller's scope, which
+    is None for admins regardless of the X-Tenant-Id header)."""
+    client = MagicMock()
+    client.get_trace_by_id.return_value = {"hits": {"hits": [
+        _hit("request", "0x01", "fallback-e2e/llm-fallback"),
+    ]}}
+    request = MagicMock()
+    request.headers = {"X-Permission-IDS": "1"}  # admin, no X-Tenant-Id header
+
+    response = asyncio.run(_telemetry.get_trace_by_id(TRACE, request, opensearch_client=client))
+
+    tenant_id = response["tenant_id"] if isinstance(response, dict) else response.tenant_id
+    assert tenant_id == "1"  # from _hit()'s attributes.tenantId
+
+
+def test_admin_trace_with_no_tenant_attribute_returns_null_tenant_id():
+    client = MagicMock()
+    client.get_trace_by_id.return_value = {"hits": {"hits": [{
+        "_source": {
+            "@timestamp": "2026-10-27T16:20:18.000Z",
+            "name": "request",
+            "kind": "SpanKind.INTERNAL",
+            "context": {"trace_id": TRACE, "span_id": "0x01", "parent_span_id": None},
+            "attributes": {"status": "success", "status_code": 200},
+        }
+    }]}}
+    request = MagicMock()
+    request.headers = {"X-Permission-IDS": "1"}
+
+    response = asyncio.run(_telemetry.get_trace_by_id(TRACE, request, opensearch_client=client))
+
+    tenant_id = response["tenant_id"] if isinstance(response, dict) else response.tenant_id
+    assert tenant_id is None
+
+
+def test_non_admin_matching_tenant_gets_their_own_tenant_id_echoed():
+    client = MagicMock()
+    client.get_trace_by_id.return_value = {"hits": {"hits": [
+        _hit("request", "0x01", "fallback-e2e/llm-fallback"),
+    ]}}
+    request = MagicMock()
+    request.headers = {"X-Permission-IDS": "5", "X-Tenant-Id": "1"}  # tenant admin, own tenant
+
+    response = asyncio.run(_telemetry.get_trace_by_id(TRACE, request, opensearch_client=client))
+
+    tenant_id = response["tenant_id"] if isinstance(response, dict) else response.tenant_id
+    assert tenant_id == "1"
+
+
+def test_non_admin_other_tenant_denied_with_404():
+    """A tenant-scoped caller must not learn whether a trace exists in another
+    tenant, so a mismatch returns 404, not the actual tenant_id."""
+    client = MagicMock()
+    client.get_trace_by_id.return_value = {"hits": {"hits": [
+        _hit("request", "0x01", "fallback-e2e/llm-fallback"),  # tenantId "1"
+    ]}}
+    request = MagicMock()
+    request.headers = {"X-Permission-IDS": "5", "X-Tenant-Id": "2"}  # different tenant
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(_telemetry.get_trace_by_id(TRACE, request, opensearch_client=client))
+
+    assert exc_info.value.status_code == 404
