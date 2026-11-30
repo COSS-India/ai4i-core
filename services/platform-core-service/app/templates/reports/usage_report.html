@@ -73,7 +73,7 @@
   .rank .bar { flex: 0 0 30%; }
   .rank .who b { font-weight: 700; }
   .sub { color: var(--muted); font-size: 7pt; }
-  .rank .amt { flex: 0 0 22mm; text-align: right; font-weight: 700; }
+  .rank .amt { flex: 0 0 22mm; text-align: right; font-weight: 700; white-space: nowrap; }
   .rank .pct { flex: 0 0 11mm; text-align: right; font-weight: 700; }
   .track { flex: 1 1 0; background: #ebe9e4; border-radius: 3px; height: 5px; }
   .fill { background: var(--navy); border-radius: 3px; height: 5px; }
@@ -127,7 +127,6 @@
   .burn-value { float: right; font-weight: 700; font-size: 12pt; line-height: 1.1; color: var(--navy); white-space: nowrap; }
   .burn-value.na { color: var(--muted); font-size: 10pt; }
   .burn-value .unit { font-size: 8.5pt; }
-  .rank .amt { white-space: nowrap; }
 </style>
 </head>
 <body>
