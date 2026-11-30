@@ -16,7 +16,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ai4i_core.kafka import NotificationName, Severity, ThresholdUnit  # noqa: E402
 from ai4i_core.kafka.cache import CacheRead  # noqa: E402
+from ai4i_core.kafka.keys import validate_subject  # noqa: E402
 from ai4i_core.kafka.models import Band  # noqa: E402
+from ai4i_core.kafka.specs import get_spec  # noqa: E402
 
 from bootstrap import notifications as notif  # noqa: E402
 from jobs import key_expiry_alerts as step  # noqa: E402
@@ -125,6 +127,18 @@ def test_extending_the_grace_period_makes_a_new_subject():
     assert before["rotated_at"] == after["rotated_at"]
     assert before["days_before"] == after["days_before"] == "1"
     assert before != after
+
+
+@pytest.mark.parametrize("name,rotated_at", [
+    (GRACE, datetime(2026, 11, 17, 10, 30, 15, tzinfo=timezone.utc)),
+    (EXPIRING, None),
+])
+def test_subject_passes_the_alert_spec(name, rotated_at):
+    # emit_state_bulk drops an item whose subject keys differ from the spec's,
+    # so the job's subject must match it exactly.
+    _, severity = step.day_levels(DAY_BANDS)
+    item = step._state_item({**_row(906, 5, 4), "rotated_at": rotated_at}, severity)
+    assert validate_subject(get_spec(name), item.subject) == item.subject
 
 
 def test_grace_details_add_the_masked_new_key():
