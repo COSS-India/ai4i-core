@@ -69,7 +69,6 @@ import {
 } from "../config/constants";
 import { useInferenceTypes } from "../hooks/useInferenceTypes";
 import { useTenantsList } from "../hooks/useTenantsList";
-import { useOwnInstitutionDetails } from "../components/institutions/hooks/useOwnInstitutionDetails";
 import DataTable, {
   useAdminTableSurface,
   type DataTableColumn,
@@ -1216,23 +1215,13 @@ const LogsPage: React.FC = () => {
     [tenantsData],
   );
 
-  // Without the directory, logs are limited to the user's own institution,
-  // so its name is the only one the column needs.
-  const { institution: ownInstitution } = useOwnInstitutionDetails({
-    tenantId: authTenantId,
-    enabled: isAuthenticated && !canPickTenant,
-  });
-
   const resolveTenantName = useCallback(
     (tenantId: string | null | undefined) => {
       if (!tenantId) return "-";
-      const id = String(tenantId);
-      const tenant =
-        tenantById.get(id) ??
-        (ownInstitution && String(ownInstitution.tenant_id) === id ? ownInstitution : undefined);
+      const tenant = tenantById.get(String(tenantId));
       return tenant?.organisation || tenantId;
     },
-    [tenantById, ownInstitution],
+    [tenantById],
   );
 
   // Error column is admin-only on the screen (AC-6).
