@@ -3,7 +3,7 @@ recipients, email/attachment, PDF and the send script."""
 from __future__ import annotations
 
 import email
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, create_autospec
@@ -339,7 +339,7 @@ def _stub_repo(monkeypatch, name, side_effect):
 @pytest.fixture
 def repo_state():
     """What the stubbed UsageRepository reads return; no patching."""
-    return SimpleNamespace(
+    state = SimpleNamespace(
         budgets={"1": _budget_ns(100, 40)},
         data_from=SEP_START - (SEP_END - SEP_START),  # recording began long before September
         period_rows=[SimpleNamespace(tenant_id=1, cost=Decimal("12.5")),
@@ -351,7 +351,10 @@ def repo_state():
         # start -> (requests, fallbacks, total response time ms, requests with one)
         totals={SEP_START: (1000, 21, 639_600, 1000)},
         server_errors=(1000, 4),          # (requests, server errors) in the period
+        periods=[],                       # every UsagePeriod get_period_usage was asked for
     )
+    state.period_usage = lambda p: state.periods.append(p) or state.period_rows
+    return state
 
 
 @pytest.fixture
@@ -360,7 +363,7 @@ def repo(monkeypatch, repo_state):
     state = repo_state
     _stub_repo(monkeypatch, "get_tenant_budgets", lambda self, tenant_ids, auth_db=None: state.budgets)
     _stub_repo(monkeypatch, "get_usage_data_from", lambda self, p: state.data_from)
-    _stub_repo(monkeypatch, "get_period_usage", lambda self, p, *a, **k: state.period_rows)
+    _stub_repo(monkeypatch, "get_period_usage", lambda self, p, *a, **k: state.period_usage(p))
     _stub_usage(monkeypatch, "request_rows_from", lambda self, start, end: state.request_rows_from)
     _stub_usage(monkeypatch, "response_times_from", lambda self, end: state.response_times_from)
     _stub_usage(monkeypatch, "aggregate", lambda self, start, end, group_by=(), **k: _agg(state.totals[start]))
@@ -422,9 +425,9 @@ class TestCollector:
         assert d.top_institutions[0] == RankedInstitution("Ministry A", 75.0, ["NMT", "ASR"])
         assert d.avg_daily_requests == pytest.approx(1000 / 30)
         assert d.budget.used_pct == pytest.approx(40.0)
-        assert d.period_spend == PeriodSpend(Decimal("30.0"), None, 30, {"1": Decimal("30.0")})
-        assert d.top_by_spend == [InstitutionSpend("Ministry A", Decimal("30.0"), pytest.approx(40.0))]
-        assert d.period_spend.burn_rate == Decimal("1")
+        assert d.period_spend == PeriodSpend(Decimal("30.0"), None, {"1": Decimal("30.0")})
+        assert d.top_by_spend == [InstitutionSpend("Ministry A", Decimal("30.0"), pytest.approx(100.0))]
+        assert d.trailing_spend == PeriodSpend(Decimal("30.0"), None, {"1": Decimal("30.0")})
 
     @pytest.mark.asyncio
     async def test_refuses_a_month_that_has_not_ended(self, retention_90d, repo):
@@ -537,8 +540,31 @@ class TestCollector:
         repo.data_from = datetime(2026, 9, 20, 18, 30, tzinfo=UTC)  # 21 Sep 00:00 IST
         collector, _, _ = self._collector()
         ps = (await collector.collect(SEP, now=AFTER_SEP)).period_spend
-        assert ps.since == repo.data_from and ps.covered_days == 10
-        assert ps.burn_rate == Decimal("3")  # 30 over 10 days, not over 30
+        assert ps.since == repo.data_from and ps.amount == Decimal(30)
+
+    @pytest.mark.asyncio
+    async def test_burn_rate_reads_the_24_hours_before_the_period_end_from_usage_events(
+            self, retention_90d, repo):
+        # AI4IDS-3683: the daily burn rate is trailing-24-hour spend, for every
+        # period length (it used to be period spend / days, and "—" under a day).
+        collector, _, _ = self._collector()
+        d = await collector.collect(SEP, now=AFTER_SEP)
+        trailing = repo.periods[-1]
+        assert (trailing.start, trailing.end) == (SEP_END - timedelta(hours=24), SEP_END)
+        assert not trailing.uses_daily_usage  # usage_events: the window needn't start at IST midnight
+        assert d.trailing_spend.amount == Decimal(30)
+
+    @pytest.mark.asyncio
+    async def test_burn_rate_failing_leaves_the_period_spend(self, retention_90d, repo):
+        def usage(p):
+            if p.end - p.start == timedelta(hours=24):
+                raise RuntimeError("usage_events down")
+            return repo.period_rows
+        repo.period_usage = usage
+        collector, _, _ = self._collector()
+        d = await collector.collect(SEP, now=AFTER_SEP)
+        assert d.failed == ["burn_rate"] and d.trailing_spend is None
+        assert d.period_spend.amount == Decimal(30)
 
 
 class TestRegistryCountsAreOneQuery:
@@ -584,10 +610,10 @@ class TestBudgetSummary:
         assert (b.exhausted, b.nearing_limit) == (2, 1)
         assert b.allocated == Decimal(500) and b.spent == Decimal("389.9")
         assert b.remaining == b.allocated - b.spent
-        assert b.used_pct_by_tenant["2"] == pytest.approx(130.0)
 
     @pytest.mark.asyncio
-    async def test_top_by_spend_ranks_on_spend_in_the_period_not_to_date(self, retention_90d, repo):
+    async def test_top_by_spend_ranks_on_spend_in_the_period_with_its_share_of_period_spend(
+            self, retention_90d, repo):
         # Inst 1 has spent most to date, but Inst 3 and 7 (no allocation) spent more this period.
         repo.budgets = {"1": _budget_ns(100, 90), "3": _budget_ns(100, 20)}
         repo.period_rows = [SimpleNamespace(tenant_id=1, cost=Decimal(5)), SimpleNamespace(tenant_id=3, cost=Decimal(15)),
@@ -598,7 +624,9 @@ class TestBudgetSummary:
         d = await UsageReportCollector(_fake_metering(), auth, AsyncMock()).collect(SEP, now=AFTER_SEP)
         assert [(s.name, s.spent) for s in d.top_by_spend] == [
             ("Inst 3", Decimal(15)), ("Inst 7", Decimal(10)), ("Inst 1", Decimal(5))]
-        assert [s.used_pct for s in d.top_by_spend] == [pytest.approx(20.0), None, pytest.approx(90.0)]
+        # AI4IDS-3683: each one's share of all spend in the period (30), not of its allocation.
+        assert [s.share_pct for s in d.top_by_spend] == [pytest.approx(50.0), pytest.approx(100 / 3),
+                                                         pytest.approx(50 / 3)]
 
     def test_used_pct_none_without_allocation(self):
         assert BudgetSummary(Decimal(0), Decimal(5), Decimal(-5), 0, 0).used_pct is None
@@ -662,7 +690,6 @@ class TestBudgetAgainstTheRealRepository:
         b = d.budget
         assert (b.allocated, b.spent, b.remaining) == (Decimal(150), Decimal(135), Decimal(15))
         assert (b.exhausted, b.nearing_limit) == (1, 1)
-        assert b.used_pct_by_tenant == {"1": pytest.approx(85.0), "2": pytest.approx(100.0)}
 
 
 # ── recipients ───────────────────────────────────────────────────────────────
@@ -702,8 +729,9 @@ def _full_data() -> ReportData:
     d.total_applications, d.active_applications = 84, 61
     d.requests_by_task = [("NMT", 6_100_000), ("ASR", 4_400_000)]
     d.top_institutions = [RankedInstitution("Ministry A", 24.0, ["ASR", "TTS"])]
-    d.budget = BudgetSummary(Decimal(500), Decimal(215), Decimal(285), 2, 3, {"1": 100.0})
-    d.period_spend = PeriodSpend(Decimal(63_000_000), None, 30, {"1": Decimal(62)})
+    d.budget = BudgetSummary(Decimal(500), Decimal(215), Decimal(285), 2, 3)
+    d.period_spend = PeriodSpend(Decimal(63_000_000), None, {"1": Decimal(62)})
+    d.trailing_spend = PeriodSpend(Decimal(2_100_000), None)
     d.top_by_spend = [InstitutionSpend("Ministry A", Decimal(62), 100.0)]
     return d
 
@@ -921,11 +949,35 @@ class TestReportHtml:
                      "36 total", "+2 new", "72% active", "84 total", "73% active", "18.40M", "+17.9%</span> vs August",
                      "Avg daily inferences", "613.33K", "Per day in this period", "6.10M", "₹500", "₹285",
                      '₹6.30<span class="unit"> Cr</span>', '₹21.00<span class="unit"> L/day</span>',
-                     "Ministry A", "IndicTrans2", "Models by task type", "Top 5 institutions by spend (this period)",
-                     "Financial year allocation: Not available"):
+                     "Ministry A", "IndicTrans2", "Models by task type", "Top 5 institutions by spend",
+                     "% of period spend", "Current budget status", "Spending activity", "Spent to date",
+                     "Budget exhausted", "Nearing limit (80%–&lt;100%)", "Daily burn rate",
+                     "Trailing 24 hours · as of 00:00 IST", "Report period: 1–30 Sep 2026", "In September"):
             assert real in html, real
-        # Providers are not tracked, so not shown.
-        assert "Providers" not in html
+        # Providers are not tracked, so not shown; nor is the untracked FY allocation.
+        assert "Providers" not in html and "Financial year" not in html
+
+    def test_budget_status_is_kept_apart_from_period_spend(self):
+        # AI4IDS-3683: period spend sat between Allocated and Remaining, so
+        # Allocated − Spent didn't give Remaining. Balances now stand alone
+        # (with spend to date), and period spend sits under Spending activity.
+        html = render_report_html(_full_data())
+        status, activity = html.split("Current budget status")[1].split("Spending activity")
+        for balance in ("Allocated", "Spent to date", "Remaining"):
+            assert balance in status and balance not in activity
+        assert "Spend in period" in activity and "Spend in period" not in status
+        b = report_context(_full_data())["budget"]
+        assert [(c["label"], c["value"]) for c in b["status_cards"]] == [
+            ("Allocated", "₹500"), ("Spent to date", "₹215"), ("Remaining", "₹285")]
+        assert b["status_as_of"] == "As of 14:30 IST"   # balances are read as the report is generated
+        assert (b["exhausted"], b["nearing"]) == ("2", "3")
+
+    def test_top_spend_percentage_is_the_share_of_period_spend_and_bars_follow_the_top_spender(self):
+        d = _full_data()
+        d.top_by_spend = [InstitutionSpend("A", Decimal(3850), 20.9), InstitutionSpend("B", Decimal(1925), 10.45)]
+        top = report_context(d)["budget"]["top_spend"]
+        assert [(s["spent"], s["share"], s["width"]) for s in top] == [("₹3,850", "21%", 100.0),
+                                                                     ("₹1,925", "10%", 50.0)]
 
     def test_sections_are_unnumbered_and_platform_health_comes_first(self):
         import re
@@ -971,7 +1023,10 @@ class TestReportHtml:
         ctx = report_context(d)
         assert ctx["models"]["top_empty"] == ctx["adoption"]["top_empty"] == "Not available"
         assert ctx["budget"]["top_spend_empty"] == "Not available"
-        assert [c["value"] for c in ctx["budget"]["cards"]] == ["Not available"] * 4
+        b = ctx["budget"]
+        assert [c["value"] for c in b["status_cards"]] == ["Not available"] * 3
+        assert (b["exhausted"], b["nearing"], b["burn"]["value"], b["period_spend"]["value"]) == (
+            "Not available",) * 4
 
     @staticmethod
     def _quiet_period() -> ReportData:
@@ -984,7 +1039,8 @@ class TestReportHtml:
         d.dormant_institutions, d.new_institutions = 112, 0
         d.total_applications, d.active_applications = 2_170, 0
         d.budget = BudgetSummary(Decimal("712000000"), Decimal(3_000_000), Decimal("709000000"), 8, 2)
-        d.period_spend = PeriodSpend(Decimal(0), None, 7)
+        d.period_spend = PeriodSpend(Decimal(0), None)
+        d.trailing_spend = PeriodSpend(Decimal(0), None)
         return d
 
     def test_quiet_period_shows_zeros_and_no_activity_messages(self):
@@ -999,8 +1055,9 @@ class TestReportHtml:
         assert (a["requests"], a["avg_daily"], a["requests_change"]) == ("0", "0", None)
         assert (a["institutions_active_pct"], a["applications_active_pct"]) == ("0% active", "0% active")
         # Lakh/Crore and /day are set as a smaller unit beside the amount.
-        assert [(c["value"], c["unit"]) for c in b["cards"]] == [
-            ("₹71.20", " Cr"), ("₹0", ""), ("₹70.90", " Cr"), ("₹0", "/day")]
+        assert [(c["value"], c["unit"]) for c in b["status_cards"]] == [
+            ("₹71.20", " Cr"), ("₹30.00", " L"), ("₹70.90", " Cr")]
+        assert [(c["value"], c["unit"]) for c in (b["period_spend"], b["burn"])] == [("₹0", ""), ("₹0", "/day")]
         assert (b["used_pct"], b["remaining_pct"], b["exhausted"], b["nearing"]) == ("<1%", ">99%", "8", "2")
         # Bars: the 0 active segments are not drawn; the rest fill the bar by count.
         assert [(s["css"], s["count"], s["width"]) for s in a["institution_segments"]] == [
@@ -1018,22 +1075,30 @@ class TestReportHtml:
         b = ctx["budget"]
         assert (b["used_pct"], b["remaining_pct"], b["used_width"]) == ("—", "—", None)
 
-    def test_sub_day_period_has_no_per_day_figures_and_says_why(self):
-        # Dividing a 30-minute block by one day would just repeat its totals.
+    def test_sub_day_period_has_no_avg_daily_inferences_but_has_a_burn_rate(self):
+        # Dividing a 30-minute block's requests by one day would just repeat its
+        # total; the burn rate is trailing-24-hour spend, so it is shown (AI4IDS-3683).
         from app.services.usage_report import pdf as pdf_module
 
         d = self._quiet_period()
         d.period = ReportPeriod.containing("30m", datetime(2026, 10, 27, 17, 30, tzinfo=UTC))
         d.total_requests = 10
-        d.period_spend = PeriodSpend(Decimal(696), None, None)
+        d.period_spend = PeriodSpend(Decimal(696), None)
+        d.trailing_spend = PeriodSpend(Decimal(824_000), None)
         # The sections directly: a sub-day date_span uses %-d, which Windows' strftime rejects.
         adoption = pdf_module._adoption(d)
         assert (adoption["avg_daily"], adoption["avg_daily_note"], adoption["avg_daily_muted"]) == (
             "—", "Not calculated for periods under a day", True)
-        spent, burn = pdf_module._budget(d)["cards"][1:4:2]
-        assert spent["value"] == "₹696"
+        b = pdf_module._budget(d)
+        assert (b["period_spend"]["value"], b["period_spend"]["note"]) == ("₹696", "In this period")
+        burn = b["burn"]
         assert (burn["value"], burn["unit"], burn["note"], burn["muted"]) == (
-            "—", "", "Not calculated for periods under a day", True)
+            "₹8.24", " L/day", "Trailing 24 hours · as of 23:30 IST", False)
+
+    def test_burn_rate_without_usage_in_the_last_24_hours_is_not_available(self):
+        d = self._quiet_period()
+        d.trailing_spend = None
+        assert report_context(d)["budget"]["burn"]["value"] == "Not available"
 
     def test_models_by_task_type_is_a_four_column_table(self):
         d = _full_data()
@@ -1071,17 +1136,15 @@ class TestReportHtml:
     def test_bar_widths_are_clamped(self):
         d = _full_data()
         d.budget = BudgetSummary(Decimal(1), Decimal(5), Decimal(-4), 1, 0)
-        d.top_by_spend = [InstitutionSpend("X", Decimal(5), 500.0)]
         ctx = report_context(d)
         assert ctx["budget"]["used_width"] == 100.0
-        assert ctx["budget"]["top_spend"][0]["width"] == 100.0
 
 
 class TestThresholdsHaveOneSource:
     @pytest.mark.asyncio
     async def test_changing_the_nearing_limit_changes_counts_and_pdf_together(self, retention_90d, repo, monkeypatch):
         # Before: collector used NEARING_LIMIT_PCT, the PDF hard-coded 80 — at 70 a
-        # 75%-used institution was counted "nearing" but drawn navy under "80%+".
+        # 75%-used institution was counted "nearing" under "80%+".
         from app.services.usage_report import collector as collector_module
 
         monkeypatch.setattr(collector_module, "NEARING_LIMIT_PCT", 70.0)
@@ -1090,9 +1153,8 @@ class TestThresholdsHaveOneSource:
         d = await UsageReportCollector(_fake_metering(), auth, AsyncMock()).collect(SEP, now=AFTER_SEP)
         assert d.budget.nearing_limit == 1
         budget = report_context(d)["budget"]
-        assert budget["nearing_pct"] == "70%"
-        assert budget["top_spend"][0]["css"] == "amber"
-        assert "nearing limit (70% or more used)" in render_report_html(d)
+        assert budget["nearing_range"] == "70%–<100%"
+        assert "Nearing limit (70%–&lt;100%)" in render_report_html(d)
 
 
 class TestReportPdf:
