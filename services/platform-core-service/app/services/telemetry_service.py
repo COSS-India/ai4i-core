@@ -1038,10 +1038,9 @@ def get_trace_spans(
         )
 
     span_tenants = {
-        hit.get("_source", {}).get("attributes", {}).get("tenantId")
-        for hit in hits
+        t for hit in hits
+        if (t := hit.get("_source", {}).get("attributes", {}).get("tenantId"))
     }
-    span_tenants.discard(None)
 
     # Tenant scoping: a non-admin may only read traces in their own tenant.
     # Return 404 (not 403) so trace existence isn't revealed across tenants.
