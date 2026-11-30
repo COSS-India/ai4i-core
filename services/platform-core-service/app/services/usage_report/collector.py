@@ -26,7 +26,8 @@ usage_events / daily_usage (the dashboard's period source), which only
 starts when usage recording began; allocation, lifetime spend and remaining
 budget are current balances (tenants.allocated_budget, budget_usage).
 The daily burn rate is the spend in the 24 hours before the period's end,
-from usage_events, whatever the period's length.
+whatever the period's length: the last IST day from daily_usage for a
+whole-day report, usage_events for a sub-day one.
 """
 from __future__ import annotations
 
@@ -50,7 +51,7 @@ from app.utils.metering_promql_builder import (
     AbsoluteRange,
     retention_edge,
 )
-from app.utils.usage_period import IST, UsagePeriod
+from app.utils.usage_period import IST, UsagePeriod, ist_midnight
 
 logger = logging.getLogger(__name__)
 
@@ -226,9 +227,13 @@ def _range(period: UsagePeriod) -> AbsoluteRange:
 
 
 def _trailing_day(period: UsagePeriod) -> UsagePeriod:
-    """The BURN_RATE_WINDOW before the period's end, read from usage_events
-    (the "today" source): it rarely starts at an IST midnight, so
-    daily_usage's whole days can't serve it."""
+    """The BURN_RATE_WINDOW before the period's end. A whole-day report ends
+    at IST midnight, so the window is its last IST day, read from daily_usage
+    (usage_events keeps only its last few days, so a re-run of an older
+    period would find nothing there). A sub-day report's window rarely starts
+    at an IST midnight, so it reads usage_events (the "today" source)."""
+    if period.uses_daily_usage:
+        return UsagePeriod("custom", period.to_date, period.to_date, ist_midnight(period.to_date), period.end)
     start = period.end - BURN_RATE_WINDOW
     last = period.end - timedelta(microseconds=1)
     return UsagePeriod("today", start.astimezone(IST).date(), last.astimezone(IST).date(), start, period.end)
