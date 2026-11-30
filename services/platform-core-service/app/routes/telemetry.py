@@ -361,7 +361,7 @@ async def get_trace_by_id(
 
         logger.info(f"Getting trace {trace_id} from OpenSearch")
 
-        spans, service = get_trace_spans(
+        spans, service, resolved_tenant_id = get_trace_spans(
             opensearch_client,
             trace_id,
             is_admin=is_admin_user,
@@ -371,7 +371,7 @@ async def get_trace_by_id(
         trace_response = TraceResponse(
             trace_id=trace_id,
             service=service,
-            tenant_id=tenant_scope,
+            tenant_id=resolved_tenant_id,
             environment=settings.environment,
             hostname="unknown",
             spans=spans,
