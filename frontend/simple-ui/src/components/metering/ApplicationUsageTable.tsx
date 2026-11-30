@@ -1,9 +1,10 @@
-import { Badge, HStack, Text } from "@chakra-ui/react";
+import { Badge, Box, HStack, Text } from "@chakra-ui/react";
 import React, { useMemo } from "react";
 import { METERING } from "../../config/meteringConstants";
 import type { ApplicationUsageListItem } from "../../types/applicationUsage";
 import { formatSpendMoney } from "../../utils/usageSpendHelpers";
 import DataTable, { type DataTableColumn } from "../common/table";
+import { sortHeaderTrailingWidthPx } from "../common/TableControls";
 import {
   AllocatedPctPill,
   ApplicationRemainingCell,
@@ -23,6 +24,22 @@ interface ApplicationUsageTableProps {
 
 const tips = METERING.APPLICATION_USAGE.TOOLTIPS;
 const cols = METERING.APPLICATION_USAGE.TABLE;
+
+/**
+ * Money columns are right-aligned (set per column). This inset makes values
+ * end under the header text, not its info + sort icons, and keeps digits
+ * equal-width. Kept here, not in the cells, because the drawer reuses them.
+ */
+function MoneyColumnCell({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <Box
+      pr={`${sortHeaderTrailingWidthPx(true)}px`}
+      sx={{ fontVariantNumeric: "tabular-nums" }}
+    >
+      {children}
+    </Box>
+  );
+}
 
 const ApplicationUsageTable: React.FC<ApplicationUsageTableProps> = ({
   applications,
@@ -68,20 +85,25 @@ const ApplicationUsageTable: React.FC<ApplicationUsageTableProps> = ({
         sortable: true,
         sortAccessor: (row) => row.allocatedBudget.amount,
         width: "16%",
+        align: "right",
         cell: (row) => {
           const limit = row.allocatedBudget.amount;
           if (limit <= 0) {
             return (
-              <Text fontSize="12.5px" color="gray.500" fontStyle="italic">
-                {cols.NO_BUDGET}
-              </Text>
+              <MoneyColumnCell>
+                <Text fontSize="12.5px" color="gray.500" fontStyle="italic">
+                  {cols.NO_BUDGET}
+                </Text>
+              </MoneyColumnCell>
             );
           }
           return (
-            <Text fontSize="14px" fontWeight="bold" color="gray.800">
-              {formatSpendMoney(limit, currency)}
-              <AllocatedPctPill pct={row.allocatedBudget.percentage} />
-            </Text>
+            <MoneyColumnCell>
+              <Text fontSize="14px" fontWeight="bold" color="gray.800">
+                {formatSpendMoney(limit, currency)}
+                <AllocatedPctPill pct={row.allocatedBudget.percentage} />
+              </Text>
+            </MoneyColumnCell>
           );
         },
       },
@@ -92,14 +114,17 @@ const ApplicationUsageTable: React.FC<ApplicationUsageTableProps> = ({
         sortable: true,
         sortAccessor: (row) => row.periodSpend.amount,
         width: "14%",
+        align: "right",
         cell: (row) => (
-          <PeriodSpendCell
-            amount={row.periodSpend.amount}
-            percentage={row.periodSpend.percentage}
-            currency={currency}
-            hasBudget={row.allocatedBudget.amount > 0}
-            ofAllocationLabel={cols.PERIOD_OF_ALLOCATION}
-          />
+          <MoneyColumnCell>
+            <PeriodSpendCell
+              amount={row.periodSpend.amount}
+              percentage={row.periodSpend.percentage}
+              currency={currency}
+              hasBudget={row.allocatedBudget.amount > 0}
+              ofAllocationLabel={cols.PERIOD_OF_ALLOCATION}
+            />
+          </MoneyColumnCell>
         ),
       },
       {

@@ -10,6 +10,7 @@ import {
 } from "../../utils/usageSpendHelpers";
 import type { TenantUsageItem } from "../../types/usageSpend";
 import DataTable, { type DataTableColumn } from "../common/table";
+import { sortHeaderTrailingWidthPx } from "../common/TableControls";
 import { BudgetCell, TenantAvatar, TierBadge } from "./UsageSpendCells";
 import { UsageSpendExpandRows } from "./UsageSpendExpandRows";
 
@@ -30,6 +31,18 @@ const COLUMN_WIDTHS = {
   allocatedBudget: "16%",
   budget: "20%",
   taskTypes: "16%",
+} as const;
+
+/**
+ * Money cells: right-aligned (set per column) with equal-width digits. The
+ * inset makes values end under the header text, not its info + sort icons.
+ */
+const MONEY_TEXT_PROPS = {
+  fontWeight: "semibold",
+  fontSize: "13px",
+  pr: `${sortHeaderTrailingWidthPx(true)}px`,
+  whiteSpace: "nowrap",
+  sx: { fontVariantNumeric: "tabular-nums" },
 } as const;
 
 const UsageSpendTenantTable: React.FC<UsageSpendTenantTableProps> = ({
@@ -103,8 +116,9 @@ const UsageSpendTenantTable: React.FC<UsageSpendTenantTableProps> = ({
         sortAccessor: (row) => row.periodSpend,
         hint: tips.PERIOD_SPEND,
         width: COLUMN_WIDTHS.periodSpend,
+        align: "right",
         cell: (row) => (
-          <Text fontWeight="semibold" fontSize="13px">
+          <Text {...MONEY_TEXT_PROPS}>
             {formatSpendMoneyExact(row.periodSpend, row.currency)}
           </Text>
         ),
@@ -116,8 +130,9 @@ const UsageSpendTenantTable: React.FC<UsageSpendTenantTableProps> = ({
         sortAccessor: (row) => row.budget?.limit ?? 0,
         hint: tips.ALLOCATED_BUDGET,
         width: COLUMN_WIDTHS.allocatedBudget,
+        align: "right",
         cell: (row) => (
-          <Text fontWeight="semibold" fontSize="13px">
+          <Text {...MONEY_TEXT_PROPS}>
             {formatSpendMoney(row.budget?.limit ?? 0, row.currency)}
           </Text>
         ),

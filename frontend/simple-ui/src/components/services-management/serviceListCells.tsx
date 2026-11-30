@@ -3,6 +3,7 @@ import React from "react";
 import { FiCheckCircle, FiXCircle } from "react-icons/fi";
 import { getTaskColorScheme } from "../../config/constants";
 import type { Service } from "../../services/servicesManagementService";
+import { sortHeaderTrailingWidthPx } from "../common/TableControls";
 import { TruncatingBadge } from "../common/dataTableUtils";
 import { resolveTaskType } from "../../utils/platformService";
 import {
@@ -180,36 +181,36 @@ export function renderServiceIdCell(service: Service): React.ReactNode {
   );
 }
 
-export function renderServiceInputPriceCell(service: Service): React.ReactNode {
+/**
+ * Price cells: right-aligned (set per column) with equal-width digits. The
+ * inset makes values end under the header text, not its info + sort icons.
+ */
+function renderServicePriceCell(value: number | null | undefined): React.ReactNode {
   return (
-    <Text fontSize="sm" color={mutedOrDefault(service.costPerUnit == null)}>
-      {formatServiceListPrice(service.costPerUnit)}
+    <Text
+      fontSize="sm"
+      color={mutedOrDefault(value == null)}
+      pr={`${sortHeaderTrailingWidthPx(true)}px`}
+      whiteSpace="nowrap"
+      sx={{ fontVariantNumeric: "tabular-nums" }}
+    >
+      {formatServiceListPrice(value)}
     </Text>
   );
 }
 
+export function renderServiceInputPriceCell(service: Service): React.ReactNode {
+  return renderServicePriceCell(service.costPerUnit);
+}
+
 export function renderServiceOutputPriceCell(service: Service): React.ReactNode {
-  return (
-    <Text
-      fontSize="sm"
-      color={mutedOrDefault(service.outputCostPerUnit == null)}
-    >
-      {formatServiceListPrice(service.outputCostPerUnit)}
-    </Text>
-  );
+  return renderServicePriceCell(service.outputCostPerUnit);
 }
 
 export function renderServiceCachedInputPriceCell(
   service: Service,
 ): React.ReactNode {
-  return (
-    <Text
-      fontSize="sm"
-      color={mutedOrDefault(service.cachedInputCostPerUnit == null)}
-    >
-      {formatServiceListPrice(service.cachedInputCostPerUnit)}
-    </Text>
-  );
+  return renderServicePriceCell(service.cachedInputCostPerUnit);
 }
 
 export function renderServicePublishedOnCell(service: Service): React.ReactNode {
