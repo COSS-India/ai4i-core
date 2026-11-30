@@ -938,6 +938,7 @@ type LogsDashboardMainProps = Readonly<{
   selectedTraceId: string | null;
   isTraceModalOpen: boolean;
   onCloseTrace: () => void;
+  resolveTenantName: (tenantId?: string | null) => string;
 }>;
 
 function LogsDashboardMain(props: LogsDashboardMainProps) {
@@ -1095,6 +1096,7 @@ function LogsDashboardMain(props: LogsDashboardMainProps) {
         traceId={props.selectedTraceId}
         isOpen={props.isTraceModalOpen}
         onClose={props.onCloseTrace}
+        resolveTenantName={props.resolveTenantName}
       />
     </>
   );
@@ -1658,6 +1660,7 @@ const LogsPage: React.FC = () => {
         selectedTraceId={selectedTraceId}
         isTraceModalOpen={isTraceModalOpen}
         onCloseTrace={closeTraceDetail}
+        resolveTenantName={resolveTenantName}
       />
     </LogsPageShell>
   );
