@@ -2,7 +2,7 @@
 .env
 .env.local
 *.env.bak
-# Legacy local secrets file (old single-command setup); never commit if present
+# Local developer secrets sourced by scripts/dev/up (NEVER commit; example is dev.secrets.example)
 dev.secrets
 env-local-setup/
 .env.development.local
@@ -25,6 +25,7 @@ eggs/
 .eggs/
 lib/
 lib64/
+!scripts/dev/lib
 parts/
 sdist/
 var/
@@ -60,7 +61,7 @@ Thumbs.db
 *.log
 logs/
 
-# Local run PID dirs / files (e.g. docker-compose/.local-run-logs/*.pid)
+# Dev runner PID files (scripts/dev/* writes .run/<service>.pid)
 .run/
 *.pid
 
