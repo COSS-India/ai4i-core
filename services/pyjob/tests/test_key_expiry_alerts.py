@@ -5,7 +5,7 @@ The candidate SQL itself runs against Postgres; here the page reader and
 emit_state_bulk are stubbed to check what the step builds and sends."""
 import sys
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -103,12 +103,28 @@ def test_state_item():
     assert item.details == ["Billing App", "ab12******gh78", "27 Nov 2026, 04:00 PM IST", 4]
 
 
-def test_grace_subject_is_keyed_on_the_rotation():
+def test_grace_subject_is_keyed_on_the_rotation_and_its_end():
     _, severity = step.day_levels(DAY_BANDS)
     row = {**_row(904, 10, 9), "rotated_at": datetime(2026, 11, 17, 10, 30, 15, 999, tzinfo=timezone.utc)}
     item = step._state_item(row, severity)
-    # No expires_at: extending the grace period must not make a new subject.
-    assert item.subject == {"api_key_id": "904", "rotated_at": "2026-11-17T10:30:15Z", "days_before": "10"}
+    assert item.subject == {
+        "api_key_id": "904",
+        "expires_at": "2026-11-27T10:30:15Z",
+        "rotated_at": "2026-11-17T10:30:15Z",
+        "days_before": "10",
+    }
+
+
+def test_extending_the_grace_period_makes_a_new_subject():
+    _, severity = step.day_levels(DAY_BANDS)
+    row = {**_row(905, 1, 1), "rotated_at": datetime(2026, 11, 17, 10, 30, 15, tzinfo=timezone.utc)}
+    extended = {**row, "expires_at": row["expires_at"] + timedelta(days=2)}
+    before = step._state_item(row, severity).subject
+    after = step._state_item(extended, severity).subject
+    # Same rotation and level, later grace end: the level is sent again.
+    assert before["rotated_at"] == after["rotated_at"]
+    assert before["days_before"] == after["days_before"] == "1"
+    assert before != after
 
 
 def test_grace_details_add_the_masked_new_key():
