@@ -952,7 +952,7 @@ class TestReportHtml:
                      "Ministry A", "IndicTrans2", "Models by task type", "Top 5 institutions by spend",
                      "% of period spend", "Current budget status", "Spending activity", "Spent to date",
                      "Budget exhausted", "Nearing limit (80%–&lt;100%)", "Daily burn rate",
-                     "Trailing 24 hours · as of 00:00 IST", "Report period: 1–30 Sep 2026", "In September"):
+                     "Trailing 24 hours · as of 1 Oct 00:00 IST", "Report period: 1–30 Sep 2026", "In September"):
             assert real in html, real
         # Providers are not tracked, so not shown; nor is the untracked FY allocation.
         assert "Providers" not in html and "Financial year" not in html
@@ -969,8 +969,16 @@ class TestReportHtml:
         b = report_context(_full_data())["budget"]
         assert [(c["label"], c["value"]) for c in b["status_cards"]] == [
             ("Allocated", "₹500"), ("Spent to date", "₹215"), ("Remaining", "₹285")]
-        assert b["status_as_of"] == "As of 14:30 IST"   # balances are read as the report is generated
-        assert (b["exhausted"], b["nearing"]) == ("2", "3")
+        assert b["status_as_of"] == "As of 13 Oct 14:30 IST"   # balances are read as the report is generated
+        assert (b["exhausted"], b["nearing"]) == ({"count": "2", "unit": "institutions"},
+                                                  {"count": "3", "unit": "institutions"})
+
+    def test_one_institution_is_singular(self):
+        d = _full_data()
+        d.budget = BudgetSummary(Decimal(500), Decimal(215), Decimal(285), 1, 0)
+        b = report_context(d)["budget"]
+        assert (b["exhausted"], b["nearing"]) == ({"count": "1", "unit": "institution"},
+                                                  {"count": "0", "unit": "institutions"})
 
     def test_top_spend_percentage_is_the_share_of_period_spend_and_bars_follow_the_top_spender(self):
         d = _full_data()
@@ -1025,8 +1033,10 @@ class TestReportHtml:
         assert ctx["budget"]["top_spend_empty"] == "Not available"
         b = ctx["budget"]
         assert [c["value"] for c in b["status_cards"]] == ["Not available"] * 3
-        assert (b["exhausted"], b["nearing"], b["burn"]["value"], b["period_spend"]["value"]) == (
+        assert (b["exhausted"]["count"], b["nearing"]["count"], b["burn"]["value"], b["period_spend"]["value"]) == (
             "Not available",) * 4
+        # Not "Not available institutions".
+        assert "Not available</span> institution" not in html
 
     @staticmethod
     def _quiet_period() -> ReportData:
@@ -1058,7 +1068,8 @@ class TestReportHtml:
         assert [(c["value"], c["unit"]) for c in b["status_cards"]] == [
             ("₹71.20", " Cr"), ("₹30.00", " L"), ("₹70.90", " Cr")]
         assert [(c["value"], c["unit"]) for c in (b["period_spend"], b["burn"])] == [("₹0", ""), ("₹0", "/day")]
-        assert (b["used_pct"], b["remaining_pct"], b["exhausted"], b["nearing"]) == ("<1%", ">99%", "8", "2")
+        assert (b["used_pct"], b["remaining_pct"], b["exhausted"]["count"], b["nearing"]["count"]) == (
+            "<1%", ">99%", "8", "2")
         # Bars: the 0 active segments are not drawn; the rest fill the bar by count.
         assert [(s["css"], s["count"], s["width"]) for s in a["institution_segments"]] == [
             ("seg-other", "28", 20.0), ("seg-dormant", "112", 80.0)]
@@ -1093,7 +1104,7 @@ class TestReportHtml:
         assert (b["period_spend"]["value"], b["period_spend"]["note"]) == ("₹696", "In this period")
         burn = b["burn"]
         assert (burn["value"], burn["unit"], burn["note"], burn["muted"]) == (
-            "₹8.24", " L/day", "Trailing 24 hours · as of 23:30 IST", False)
+            "₹8.24", " L/day", "Trailing 24 hours · as of 27 Oct 23:30 IST", False)
 
     def test_burn_rate_without_usage_in_the_last_24_hours_is_not_available(self):
         d = self._quiet_period()

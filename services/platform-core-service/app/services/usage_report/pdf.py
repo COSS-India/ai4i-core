@@ -226,11 +226,24 @@ def _period_spend_card(d: ReportData) -> dict:
     return _card("Spend in period", fmt.inr(ps.amount), f"{phrase[0].upper()}{phrase[1:]}{_since(ps)}")
 
 
+def _as_of(when) -> str:
+    """With the date: a monthly report's period ends at 00:00, which alone
+    doesn't say which day."""
+    return f"{when.astimezone(IST):%-d %b %H:%M} IST"
+
+
+def _institutions(n: Optional[int]) -> dict:
+    """A risk card's count and the word after it; no word after "Not available"."""
+    if n is None:
+        return {"count": fmt.NA, "unit": ""}
+    return {"count": fmt.count(n), "unit": "institution" if n == 1 else "institutions"}
+
+
 def _burn_rate_card(d: ReportData) -> dict:
     """The daily burn rate: spend in the 24 hours before the period's end,
     whatever the period's length."""
     ps = d.trailing_spend
-    as_of = f"as of {d.period.end.astimezone(IST):%H:%M} IST"
+    as_of = f"as of {_as_of(d.period.end)}"
     if ps is None:
         note = "" if "burn_rate" in d.failed else "Usage not recorded in the last 24 hours"
         return _card("Daily burn rate", fmt.NA, note)
@@ -253,21 +266,20 @@ def _budget(d: ReportData) -> dict:
     (spend in the report period)."""
     b = d.budget
     if b is None:
-        allocated = spent = remaining = exhausted = nearing = fmt.NA
+        allocated = spent = remaining = fmt.NA
     else:
         allocated, spent, remaining = fmt.inr(b.allocated), fmt.inr(b.spent), fmt.inr(b.remaining)
-        exhausted, nearing = fmt.count(b.exhausted), fmt.count(b.nearing_limit)
     peak = d.top_by_spend[0].spent if d.top_by_spend else None
     return {
-        "status_as_of": f"As of {d.generated_at.astimezone(IST):%H:%M} IST",
+        "status_as_of": f"As of {_as_of(d.generated_at)}",
         "status_cards": [
             _card("Allocated", allocated, "Across all institutions"),
             _card("Spent to date", spent, "Against current allocations"),
             _card("Remaining", remaining, "Available budget balance"),
         ],
         **_meter(b),
-        "exhausted": exhausted,
-        "nearing": nearing,
+        "exhausted": _institutions(b.exhausted if b else None),
+        "nearing": _institutions(b.nearing_limit if b else None),
         "nearing_range": f"{fmt.share(collector.NEARING_LIMIT_PCT)}–<{fmt.share(collector.EXHAUSTED_PCT)}",
         "burn": _burn_rate_card(d),
         "period_span": d.period.date_span,
