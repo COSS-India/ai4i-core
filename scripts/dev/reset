@@ -23,9 +23,8 @@ then
 fi
 
 docker compose \
-    --project-directory "$ROOT_DIR/docker-compose" \
-    -f "$ROOT_DIR/docker-compose/docker-compose.yml" \
-    --profile monitoring --profile logging \
+    -f "$ROOT_DIR/docker-compose-local.yml" \
+    --profile frontend --profile observability --profile logging \
     down -v
 
 rm -rf "$ROOT_DIR/.run"
