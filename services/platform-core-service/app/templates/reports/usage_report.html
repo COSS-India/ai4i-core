@@ -121,8 +121,9 @@
   .cols.risk { margin-top: 0.8mm; }
   .risk .card, .risk .panel { padding: 0.8mm 3.5mm; line-height: 1.25; }
   .budget .card { padding-top: 1.4mm; padding-bottom: 1.4mm; }
-  .risk .title { white-space: nowrap; }
+  .risk .title { white-space: nowrap; font-size: 9pt; }
   .count { font-weight: 700; font-size: 12pt; line-height: 1.05; } .count.red { color: var(--red); } .count.amber { color: var(--amber); }
+  .count.na { color: var(--muted); font-size: 10pt; }
   .burn-value { float: right; font-weight: 700; font-size: 12pt; line-height: 1.1; color: var(--navy); white-space: nowrap; }
   .burn-value.na { color: var(--muted); font-size: 10pt; }
   .burn-value .unit { font-size: 8.5pt; }
@@ -251,13 +252,13 @@
   <div class="meter">{% if budget.used_width is not none %}<div class="spent" style="width: {{ budget.used_width }}%"></div>{% endif %}</div>
   <div class="meter-labels"><span>Spent to date {{ budget.used_pct }}</span><span>Remaining {{ budget.remaining_pct }}</span></div>
   <div class="cols risk"><div class="tr">
-    <div class="td panel" style="width: 42mm">
+    <div class="td panel" style="width: 38mm">
       <div class="title">Budget exhausted</div>
-      <div><span class="count red">{{ budget.exhausted }}</span> institutions</div>
+      <div><span class="count red{{ ' na' if not budget.exhausted.unit }}">{{ budget.exhausted.count }}</span> {{ budget.exhausted.unit }}</div>
     </div>
-    <div class="td panel" style="width: 58mm">
+    <div class="td panel" style="width: 53mm">
       <div class="title">Nearing limit ({{ budget.nearing_range }})</div>
-      <div><span class="count amber">{{ budget.nearing }}</span> institutions</div>
+      <div><span class="count amber{{ ' na' if not budget.nearing.unit }}">{{ budget.nearing.count }}</span> {{ budget.nearing.unit }}</div>
     </div>
     {% set c = budget.burn %}
     <div class="td card">
