@@ -180,17 +180,33 @@ def _contains_attribute_match(attribute: str, value: str) -> dict:
     return _contains_field_match(f"attributes.{attribute}", value)
 
 
-def _metadata_kv_match(key: str, value: str) -> dict:
-    """Match a `metadata_kv` entry by exact key and contains-match on the value.
+def _metadata_kv_match(key: str, value: Optional[str]) -> dict:
+    """Match `metadata_kv` entries by an exact key, with an optional value.
 
     metadata_kv stores "key=value" strings for arbitrary caller-supplied
     metadata, so a plain contains-match on the composite string (e.g.
     "*env=prod*") would also match an unrelated key like "dev_env=prod-2",
     since that substring appears inside it too. Anchoring the wildcard to
-    start with "key=" keeps the key exact while still allowing a
-    substring match on the value, per the documented filter contract.
+    start with "key=" keeps the key exact while still allowing a substring
+    match on the value. `value=None` means "any value for this key".
+
+    The key-only case (`value=None`) sends only the wildcard clause, with no
+    match_phrase fallback: match_phrase runs on the analysed field, which
+    would match the bare token `key` anywhere in an entry (e.g. "env" inside
+    "stage=env" or "dev-env=x"), undoing the key anchoring. The tradeoff is
+    that an entry whose "key=value" composite exceeds the 256-char keyword
+    cap can then only be found via the full key=value form, not key alone.
     """
     field = "attributes.metadata_kv"
+    if value is None:
+        return {
+            "wildcard": {
+                f"{field}.keyword": {
+                    "value": f"{_escape_wildcard(key)}=*",
+                    "case_insensitive": True,
+                }
+            }
+        }
     composite = f"{key}={value}"
     return {
         "bool": {
@@ -204,6 +220,39 @@ def _metadata_kv_match(key: str, value: str) -> dict:
             "minimum_should_match": 1,
         }
     }
+
+
+def _build_metadata_filter_clause(metadata: str) -> dict:
+    """Parse the single `metadata` filter param into an OpenSearch clause.
+
+    Accepted syntax (the field stores "key=value" entries):
+      - "key=value" — exact key, contains-match on the value.
+      - "key="      — exact key, any value.
+      - "=value"    — no key to anchor against, but the leading "=" the
+        caller typed still anchors to the value side once compared against
+        the raw `.keyword` string: it can only land right after a real
+        key's "=". The analysed field can't honor that anchor (the analyser
+        drops "="), so a match_phrase there would false-match an unrelated
+        key like "s-77" for a search of "=s-77" — send only the wildcard
+        clause when the value fits the keyword cap.
+      - anything else (no "=") — no anchor at all, falls back to a plain
+        contains-match across the whole entry, same as any other tag filter.
+    """
+    field = "attributes.metadata_kv"
+    if "=" in metadata:
+        key, _, value = metadata.partition("=")
+        if key:
+            return _metadata_kv_match(key, value or None)
+        if len(metadata) <= _KEYWORD_IGNORE_ABOVE:
+            return {
+                "wildcard": {
+                    f"{field}.keyword": {
+                        "value": f"*{_escape_wildcard(metadata)}*",
+                        "case_insensitive": True,
+                    }
+                }
+            }
+    return _contains_field_match(field, metadata)
 
 
 # Maps span name → {entry_key: attribute_key}.
@@ -606,8 +655,7 @@ def _build_search_filter_clauses(
     task_types: Optional[str],
     effective_status: Optional[str],
     user: Optional[str],
-    metadata_key: Optional[str],
-    metadata_value: Optional[str],
+    metadata: Optional[str],
     service_id: Optional[str],
     status_code_list: list,
     needs_request_anchor: bool,
@@ -631,8 +679,8 @@ def _build_search_filter_clauses(
         filter_clauses.append({"match_phrase": {"attributes.status": effective_status}})
     if user is not None:
         filter_clauses.append(_contains_attribute_match("enduser.id", user))
-    if metadata_key is not None:
-        filter_clauses.append(_metadata_kv_match(metadata_key, metadata_value))
+    if metadata is not None:
+        filter_clauses.append(_build_metadata_filter_clause(metadata))
     if service_id:
         filter_clauses.append(_exact_attribute_match("service_id", service_id))
     if status_code_list:
@@ -802,8 +850,7 @@ class TraceFilterParams:
     effective_status: Optional[str] = None
     task_types: Optional[str] = None
     user: Optional[str] = None
-    metadata_key: Optional[str] = None
-    metadata_value: Optional[str] = None
+    metadata: Optional[str] = None
     service_id: Optional[str] = None
     status_code_list: list = field(default_factory=list)
     start_date: Optional[str] = None
@@ -847,8 +894,7 @@ async def search_traces(
     effective_status = filters.effective_status
     task_types = filters.task_types
     user = filters.user
-    metadata_key = filters.metadata_key
-    metadata_value = filters.metadata_value
+    metadata = filters.metadata
     service_id = filters.service_id
     status_code_list = filters.status_code_list
     start_date = filters.start_date
@@ -879,7 +925,7 @@ async def search_traces(
 
     filter_clauses, span_groups = _build_search_filter_clauses(
         base_filter_clauses, task_types, effective_status, user,
-        metadata_key, metadata_value, service_id, status_code_list,
+        metadata, service_id, status_code_list,
         needs_request_anchor, keyword_trace_ids,
         _SpanFilterParams(method=method, model=model, error=error, service=service, url=url, application_ids=application_ids),
     )
@@ -896,7 +942,7 @@ async def search_traces(
         needs_request_anchor = bool(status_code_list or sort_by in set(SORT_FIELD_MAP) - {"timestamp"} or error)
         filter_clauses, _ = _build_search_filter_clauses(
             base_filter_clauses, task_types, effective_status, user,
-            metadata_key, metadata_value, service_id, status_code_list,
+            metadata, service_id, status_code_list,
             needs_request_anchor, gating_trace_ids,
             _SpanFilterParams(error=error, service=service, application_ids=application_ids),
         )
@@ -964,7 +1010,9 @@ def get_trace_spans(
 ) -> tuple:
     """Fetch and transform spans for a single trace.
 
-    Returns (spans, service_name).
+    Returns (spans, service_name, tenant_id) where tenant_id is the trace's
+    actual tenant (from span attributes), for display when the caller has no
+    single tenant scope of their own (admin/moderator).
     Raises HTTPException(404) if the trace is not found or the caller's tenant
     does not match.
     """
@@ -989,21 +1037,20 @@ def get_trace_spans(
             detail=f"Trace {trace_id} not found",
         )
 
+    span_tenants = {
+        t for hit in hits
+        if (t := hit.get("_source", {}).get("attributes", {}).get("tenantId"))
+    }
+
     # Tenant scoping: a non-admin may only read traces in their own tenant.
     # Return 404 (not 403) so trace existence isn't revealed across tenants.
     # Untenanted traces are treated as not-found for tenant-scoped callers.
-    if not is_admin:
-        span_tenants = {
-            hit.get("_source", {}).get("attributes", {}).get("tenantId")
-            for hit in hits
-        }
-        span_tenants.discard(None)
-        if tenant_scope not in span_tenants:
-            logger.warning(f"Tenant {tenant_scope} denied access to trace {trace_id}")
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Trace {trace_id} not found",
-            )
+    if not is_admin and tenant_scope not in span_tenants:
+        logger.warning(f"Tenant {tenant_scope} denied access to trace {trace_id}")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Trace {trace_id} not found",
+        )
 
     spans = []
     service = None
@@ -1026,4 +1073,5 @@ def get_trace_spans(
     # sequence, so rank by name instead of by (unreliable) time.
     spans.sort(key=lambda s: _SPAN_ORDER.get(s.get("name"), len(_SPAN_ORDER)))
 
-    return spans, service or None
+    actual_tenant = next(iter(span_tenants), None)
+    return spans, service or None, tenant_scope or actual_tenant

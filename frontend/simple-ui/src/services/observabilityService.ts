@@ -265,9 +265,8 @@ type TelemetryTraceSearchParams = {
   tenant_id?: string;
   /** Exact end-user ID the caller sent as OpenAI `user`. */
   user?: string;
-  /** Caller metadata pair; sent only when both are set. */
-  metadataKey?: string;
-  metadataValue?: string;
+  /** Caller metadata: "key=value", "key=", "=value", or a bare word. */
+  metadata?: string;
   /** Keyword across all spans of a log (1–256 chars). */
   q?: string;
   /** Phrase match on the service name shown in the Service column. */
@@ -311,10 +310,7 @@ function buildTraceSearchQueryParams(
   appendIfPresent(queryParams, 'end_date', params.endDate);
   appendIfPresent(queryParams, 'tenant_id', params.tenant_id);
   appendIfPresent(queryParams, 'user', params.user);
-  if (params.metadataKey && params.metadataValue) {
-    queryParams.append('metadata_key', params.metadataKey);
-    queryParams.append('metadata_value', params.metadataValue);
-  }
+  appendIfPresent(queryParams, 'metadata', params.metadata);
   appendIfPresent(queryParams, 'q', params.q);
   appendIfPresent(queryParams, 'service', params.service);
   appendIfPresent(queryParams, 'status_code', params.statusCode);

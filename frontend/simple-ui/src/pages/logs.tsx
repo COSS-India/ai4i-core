@@ -335,6 +335,12 @@ function formatTimestamp(timestamp: string): string {
   }
 }
 
+/**
+ * Numeric columns: right-aligned, headers included (see traceColumns).
+ * DataTable insets their values under the header label.
+ */
+const RIGHT_ALIGNED_TRACE_COLUMNS = new Set(["status_code", "latency"]);
+
 function plainTraceCell(
   value: React.ReactNode,
   opts?: { mono?: boolean; weight?: string; color?: string },
@@ -1557,6 +1563,7 @@ const LogsPage: React.FC = () => {
       filter: logsColumnFilterConfig(def, { canPickTenant }),
       // Status is an icon only; narrower than the shared status-badge default.
       ...(def.key === "status" ? { width: "6.5rem" } : {}),
+      ...(RIGHT_ALIGNED_TRACE_COLUMNS.has(def.key) ? { align: "right" as const } : {}),
       cell: (row) => cellForColumn(def.key, row),
     }));
   }, [columnDefs, selectedColumns, cellForColumn, canPickTenant]);

@@ -17,7 +17,7 @@ from app.utils.telemetry_params import (
     VALID_COLUMN_KEYS,
     parse_columns,
     parse_status_codes,
-    validate_metadata_and_sort_params,
+    validate_sort_params,
 )
 from app.services.telemetry_service import (
     get_trace_spans,
@@ -137,8 +137,14 @@ class _TraceSpanFilters:
         # None, not a truthy FieldInfo.
         self,
         user: Annotated[Optional[str], Query(max_length=256, description="Contains match on the end-user ID the caller sent as OpenAI `user`")] = None,
-        metadata_key: Annotated[Optional[str], Query(min_length=1, max_length=64, pattern=r"^[^=]+$", description="Caller metadata key (no '='); requires metadata_value")] = None,
-        metadata_value: Annotated[Optional[str], Query(max_length=512, description="Contains match on the value for metadata_key")] = None,
+        metadata: Annotated[Optional[str], Query(
+            min_length=1, max_length=577,
+            description=(
+                "Caller metadata, as \"key=value\", \"key=\" (any value for that key), "
+                "\"=value\" (that value under any key), or a bare word (contains match "
+                "anywhere in the stored \"key=value\" entry)"
+            ),
+        )] = None,
         method: Annotated[Optional[str], Query(max_length=16, description="Contains match on HTTP method (e.g. GET, POST)")] = None,
         model: Annotated[Optional[str], Query(max_length=256, description="Contains match on model name")] = None,
         error: Annotated[Optional[str], Query(max_length=512, description="Phrase match on error/status description")] = None,
@@ -147,8 +153,7 @@ class _TraceSpanFilters:
         application: Annotated[Optional[str], Query(max_length=256, description="Contains match on application name, or exact application ID")] = None,
     ):
         self.user = user
-        self.metadata_key = metadata_key
-        self.metadata_value = metadata_value
+        self.metadata = metadata
         self.method = method
         self.model = model
         self.error = error
@@ -245,7 +250,7 @@ async def search_traces_opensearch(
     immediately so the caller can narrow the search.
     """
     _validate_telemetry_access(request)
-    validate_metadata_and_sort_params(span.metadata_key, span.metadata_value, paging.sort_by, paging.sort_order)
+    validate_sort_params(paging.sort_by, paging.sort_order)
     selected_columns = parse_columns(columns)
     status_code_list = parse_status_codes(base.status_code)
     # `status` (log_status) takes precedence over the legacy `status_filter` alias
@@ -261,7 +266,8 @@ async def search_traces_opensearch(
             f"method={span.method}, model={span.model}, url={span.url}, application={span.application}, "
             f"error={'set' if span.error else None}, service={span.service}, "
             f"q={'set' if base.q else None}, sort_by={paging.sort_by}, sort_order={paging.sort_order}, "
-            f"user_filter={span.user is not None}, metadata_filter={span.metadata_key is not None}"
+            f"user_filter={span.user is not None}, "
+            f"metadata_filter={span.metadata is not None}"
         )
 
         application_ids = await _resolve_application_filter(auth_db, span.application, tenant_filter)
@@ -275,8 +281,7 @@ async def search_traces_opensearch(
                 effective_status=effective_status,
                 task_types=base.task_types,
                 user=span.user,
-                metadata_key=span.metadata_key,
-                metadata_value=span.metadata_value,
+                metadata=span.metadata,
                 service_id=base.service_id,
                 status_code_list=status_code_list,
                 start_date=base.start_date,
@@ -356,7 +361,7 @@ async def get_trace_by_id(
 
         logger.info(f"Getting trace {trace_id} from OpenSearch")
 
-        spans, service = get_trace_spans(
+        spans, service, resolved_tenant_id = get_trace_spans(
             opensearch_client,
             trace_id,
             is_admin=is_admin_user,
@@ -366,7 +371,7 @@ async def get_trace_by_id(
         trace_response = TraceResponse(
             trace_id=trace_id,
             service=service,
-            tenant_id=tenant_scope,
+            tenant_id=resolved_tenant_id,
             environment=settings.environment,
             hostname="unknown",
             spans=spans,

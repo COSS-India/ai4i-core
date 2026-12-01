@@ -8,17 +8,10 @@ from app.schemas.telemetry import DEFAULT_COLUMN_KEYS, VALID_COLUMN_KEYS
 from app.services.telemetry_service import SORT_FIELD_MAP
 
 
-def validate_metadata_and_sort_params(
-    metadata_key: Optional[str],
-    metadata_value: Optional[str],
+def validate_sort_params(
     sort_by: Optional[str],
     sort_order: Optional[str],
 ) -> None:
-    if (metadata_key is None) != (metadata_value is None):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="metadata_key and metadata_value must be given together",
-        )
     if sort_by is not None and sort_by not in SORT_FIELD_MAP:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

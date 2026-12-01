@@ -6,8 +6,9 @@ on its own: ``python main.py --job key_expiry_alerts``.
 For each alert this reads its day thresholds from the cached catalog row,
 pages through the keys in the auth DB whose expiry is due a reminder today
 (the Grace Period Key Query / Expiring API Key Query), and hands them to
-emit_state_bulk. The ledger claim there sends each level once per rotation
-(grace) or per expiry (normal key), however often the job runs.
+emit_state_bulk. The ledger claim there sends each level once per end date
+(the grace end of a rotation, or a normal key's expiry), however often the
+job runs; moving the end date starts the reminders again.
 
 Due level = the smallest active threshold t with t >= days_left and
 t < span_days, all in calendar days of NOTIFICATION_TIMEZONE:
@@ -204,15 +205,15 @@ def _details(row) -> list:
 
 
 def _subject(row, days_before: int) -> Dict[str, str]:
-    """Ledger subject. A grace reminder is keyed on the rotation (rotated_at),
-    which an extension of the grace period doesn't change, so a level
-    already sent for that rotation is never sent again. A key's own expiry
-    is keyed on expires_at: a moved expiry starts its reminders again."""
+    """Ledger subject, keyed on the end date (expires_at: the grace end for a
+    grace reminder, the key's own expiry otherwise), so extending the grace
+    period or moving the expiry starts its reminders again. A grace reminder
+    also carries rotated_at, which keeps two rotations of a key apart."""
+    subject = {"api_key_id": str(row["api_key_id"]), "expires_at": utc_seconds(row["expires_at"])}
     if row["rotated_at"] is not None:
-        moment = {"rotated_at": utc_seconds(row["rotated_at"])}
-    else:
-        moment = {"expires_at": utc_seconds(row["expires_at"])}
-    return {"api_key_id": str(row["api_key_id"]), **moment, "days_before": str(days_before)}
+        subject["rotated_at"] = utc_seconds(row["rotated_at"])
+    subject["days_before"] = str(days_before)
+    return subject
 
 
 def _state_item(row, severity: Dict[int, Severity]) -> StateItem:

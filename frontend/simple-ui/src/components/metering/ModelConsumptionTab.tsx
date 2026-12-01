@@ -26,7 +26,6 @@ import {
 } from "../../utils/meteringFormatters";
 import { normalizeModelTaskType } from "../../utils/meteringTaskType";
 import DataTable, { type DataTableColumn } from "../common/table";
-import { sortHeaderTrailingWidthPx } from "../common/TableControls";
 import MeteringAsyncState from "./MeteringAsyncState";
 import { MeteringEmptyState } from "./MeteringChartPanel";
 import {
@@ -49,7 +48,7 @@ const breakdownRowKey = (row: ModelConsumptionRow) =>
  * The numeric widths fit the whole header on one line (text + info and sort
  * icons + cell padding; a wrapped header next to one-line ones looks broken)
  * and its widest value ("1,23,45,678 tokens", "100.0%") plus the icon inset
- * its cells use (see NUMERIC_TEXT_PROPS). Re-check these if a header is renamed.
+ * DataTable gives its cells. Re-check these if a header is renamed.
  *
  * Total Requests, Successful and Failed share one width so their values sit at
  * even intervals. 190px is the floor: "TOTAL REQUESTS" + icons + padding
@@ -83,16 +82,13 @@ const TABLE_MIN_WIDTH = `${
 }px`;
 
 /**
- * Numeric cells: right-aligned (set per column) with equal-width digits, so
- * units, tenths and decimal points line up down the column.
+ * Numeric cells. The columns are right-aligned; DataTable insets values under
+ * the header label and keeps digits equal-width, so units, tenths and decimal
+ * points line up down the column.
  */
 const NUMERIC_TEXT_PROPS = {
   fontSize: "sm",
-  // Values end under the header text, not under its info + sort icons.
-  pr: `${sortHeaderTrailingWidthPx(true)}px`,
   whiteSpace: "nowrap",
-  // Not a Chakra style prop, so it goes through sx.
-  sx: { fontVariantNumeric: "tabular-nums" },
 } as const;
 
 /** LLM rows carry a token breakdown and can be expanded to show it. */
