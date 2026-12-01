@@ -6,6 +6,54 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
 
+## [2.12.0] - 2026-12-01
+
+> API key expiry reminders, Services list availability, Platform Health availability and Logs Dashboard application names release, 30 PRs merged
+
+### Added
+- API key expiry reminder emails. pyjob's daily job sends API Key Expiring and Grace Period Expiring emails to the Institution's Tenant Admins 10, 5 and 1 days before a key, or a rotated key's grace period, expires. Each level is sent once per key and expiry. The email shows only the first and last four characters of the key (AI4IDS-3658, AI4IDS-3428)
+- Availability column on the Services list: Online or Offline from Prometheus `up` for the service endpoint's host and port, and unknown when that cannot be determined. It is optional and hidden by default (AI4IDS-3724, AI4IDS-3725, AI4IDS-3811)
+- Availability and average latency in the Platform Health section of the Adoption report. Availability is the share of the period in which the inference service had at least one Ready pod, from kube-state-metrics (AI4IDS-3657)
+- Logs Dashboard shows the application name and filters by it: a case-insensitive match on the name, or an exact application id (AI4IDS-3791)
+- `is_fallback` on the `model` and `ai-inference` spans, and the trace view highlights the fallback model span (AI4IDS-3769, AI4IDS-3804)
+- `contact_user_id` on `GET /api/v1/auth/tenants/{tenant_id}` (AI4IDS-3708)
+
+### Changed
+- Login reuses the user's refresh token while it is still valid, so signing in on a second device no longer signs out the first. A password change still issues a new one (AI4IDS-3768, AI4IDS-3793)
+- Changing an Institution's contact also sets the contact name to the new contact's name, replacing any name sent with the request (AI4IDS-3708)
+- Moderators can list tenants and read any tenant again
+- Services list: Service Name, Task Type, Model Name, Tier and Actions are always shown, columns come from the `service-column` config, and column choices are kept in the browser instead of on the server (AI4IDS-3732, AI4IDS-3767)
+- Services list sorting by name, service id, model name and tier ignores case (AI4IDS-3767)
+- Models list: Model Name, Version, Task Type, Provider Name and Actions are always shown, and the name column is labelled Model Name (AI4IDS-3778, AI4IDS-3780)
+- Left navigation regrouped for Adopter Admins and Institution Admins into Monitor, Govern, Catalog and Manage, with Playground at the bottom, plus table layout fixes on the admin pages (AI4IDS-3730, AI4IDS-3731)
+- Usage Dashboard: a Platform Overview heading, renamed cards, standard empty states, and a cleaned-up Model tab with percentages to one decimal place (AI4IDS-3713, AI4IDS-3781)
+- Institution Management shows Institution ID and Status under Institution details (AI4IDS-3716)
+- The trace view shows the institution name to Institution Admins (AI4IDS-3814)
+- pyjob's rollup and retention settings are renamed, and retention follows the rollup window unless set on its own. See Upgrade notes (AI4IDS-3744)
+- API docs for the Config and Policy endpoints (AI4IDS-3770)
+- simple-ui runs on Next 16.4, React 19.3, TypeScript 5.9, zod 4.6 and axios 1.21.1 (AI4IDS-3684, AI4IDS-3788)
+- Services moved to `ai4i-core` 1.0.58
+
+### Fixed
+- `PATCH /api/v1/services` and bulk service updates could fail with a 500 (`MissingGreenlet`) (AI4IDS-3796)
+- `GET /api/v1/telemetry/traces/{trace_id}` returned no tenant for Admin and Moderator callers. It now returns the trace's tenant
+
+### Removed
+- `GET /api/v1/services/columns` and `GET|PUT|DELETE /api/v1/preferences/columns/{view_key}`, including `service-list`, with the `user_table_preferences` table behind them (AI4IDS-3767)
+
+### Upgrade notes
+- Shared library `ai4i-core` 1.0.57 to 1.0.58. auth-service, platform-core, inference-service, kafka-consumers and pyjob all pin 1.0.58 (inference-service moves from 1.0.55 and pyjob from 1.0.52)
+- 8 migrations: two on the auth database and six on the core database. Data-changing ones: `b4d6f8a0c2e4` overwrites the `service-column` config row, so any edit made to it through `PUT /api/v1/config/{id}` since 2.11 is lost, and a downgrade restores the 2.11 seed, not the edit. `ba861b49230d` drops `user_table_preferences` and every saved Service List column choice with it; a downgrade recreates the table empty. `a6b7c8d9e0f1` grants `tenant.read` to MODERATOR. `fb79c598fb1b` seeds the two key expiry catalog rows and their thresholds. `602fce4c3c41` relabels the model column Name to Model Name only where it still reads Name, and `c7ddfad3eb71` appends the availability column to the `service-column` config, keeping other edits
+- Roll out every service first, then run the migrations, and finish before pyjob's next nightly run. A service still on `ai4i-core` 1.0.57 fails to load every notification setting once `fb79c598fb1b` adds its rows, so key rotated, quota and budget emails stop until it is upgraded. The 2.12 services need nothing the migrations add. Until `a6b7c8d9e0f1` runs, Moderators still get 403 on tenants
+- pyjob renames `USAGE_ROLLUP_LOOKBACK_DAYS` to `EVENT_USAGE_ROLLUP` and `USAGE_EVENTS_RETENTION_DAYS` to `USAGE_EVENTS_RETENTION`, with no fallback to the old names. An environment still setting the old names silently gets the defaults: a two-day rollup window and three closed days of `usage_events`. If retention had been raised, the next nightly run deletes the extra days. `USAGE_EVENTS_RETENTION` is optional; when unset, retention is `EVENT_USAGE_ROLLUP` plus one
+- pyjob needs `KAFKA_SERVER`, `NOTIFICATION_TIMEZONE` and `PII_ENCRYPTION_KEY` for the reminders, and `TOPIC_NOTIFICATION` defaults to `notification.events`. Without one of the first three, the usage rollup still runs but the daily job exits as failed every night. `PII_ENCRYPTION_KEY` must equal auth-service's: with a different key every recipient is skipped with only a warning, the job reports success, and no reminder is sent
+- The first nightly run sends one reminder, at the most urgent level due, for every active key or grace period expiring within 10 days
+- platform-core needs `USAGE_REPORT_AVAILABILITY_NAMESPACE` wherever the Adoption report is sent, and Prometheus must scrape kube-state-metrics for that namespace. If it is unset, or there are no readiness samples for `USAGE_REPORT_AVAILABILITY_DEPLOYMENTS` (default `inference-service`), the report is not sent at all. `PROMETHEUS_VLLM_JOB_NAME` is optional: unset, the Availability column shows unknown on every row
+- Breaking API changes: the seven column and preferences routes are gone, a caller relying on login to replace the refresh token now gets the existing one back, and a contact change overwrites `contact_name`
+- Gateway routes: seven removed (column catalogue and column preferences). Their permissions are in `services/auth-service/api_permissions.json`
+
+---
+
 ## [2.11.0] - 2026-11-13
 
 > Config management, institution status reasons and audit log, fallback metering and usage retention release, 34 PRs merged
@@ -696,7 +744,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.11...HEAD
+[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.12...HEAD
+[2.12.0]: https://github.com/COSS-India/ai4i-core/compare/v2.11...v2.12
 [2.11.0]: https://github.com/COSS-India/ai4i-core/compare/v2.10...v2.11
 [2.10.0]: https://github.com/COSS-India/ai4i-core/compare/v2.9...v2.10
 [2.9.0]: https://github.com/COSS-India/ai4i-core/compare/v2.8...v2.9
