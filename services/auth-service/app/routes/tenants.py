@@ -105,10 +105,13 @@ async def list_tenants(
 ):
     """List tenants with optional status filter.
 
-    Restricted to ADMIN and USAGE_VIEWER. Contact PII is masked.
+    Restricted to ADMIN, MODERATOR, and USAGE_VIEWER. Contact PII is masked.
     """
     is_admin = has_permission_id(request, RoleId.ADMIN)
-    tenants = await svc.list_tenants(current_user, offset, limit, status_filter, is_admin=is_admin)
+    is_moderator = has_permission_id(request, RoleId.MODERATOR)
+    tenants = await svc.list_tenants(
+        current_user, offset, limit, status_filter, is_admin=is_admin, is_moderator=is_moderator
+    )
     return ListTenantsResponse(
         data=[mask_pii_in_dict(to_response(t, TenantResponse)) for t in tenants]
     )
@@ -161,8 +164,10 @@ async def get_tenant(
     type) for the read-only "Tier and usage limits" section, and the
     current contact's ``contact_user_id`` (null when it can't be resolved).
 
-    Tenant admins are limited to their own tenant. Pass `unmask=true` only
-    for the edit form (ADMIN / TENANT_ADMIN).
+    Tenant admins are limited to their own tenant; ADMIN and MODERATOR can
+    view any tenant (TenantService.is_system_admin treats both as
+    platform-wide). Pass `unmask=true` only for the edit form (ADMIN /
+    TENANT_ADMIN).
     """
     is_admin = has_permission_id(request, RoleId.ADMIN)
     tenant = await svc.get_tenant(current_user, tenant_id, unmask=unmask, is_admin=is_admin)
