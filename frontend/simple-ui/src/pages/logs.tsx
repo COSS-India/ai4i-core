@@ -939,6 +939,7 @@ type LogsDashboardMainProps = Readonly<{
   selectedTraceId: string | null;
   isTraceModalOpen: boolean;
   onCloseTrace: () => void;
+  resolveTenantName: (tenantId: string | null | undefined) => string;
 }>;
 
 function LogsDashboardMain(props: LogsDashboardMainProps) {
@@ -1096,6 +1097,7 @@ function LogsDashboardMain(props: LogsDashboardMainProps) {
         traceId={props.selectedTraceId}
         isOpen={props.isTraceModalOpen}
         onClose={props.onCloseTrace}
+        resolveTenantName={props.resolveTenantName}
       />
     </>
   );
@@ -1160,6 +1162,10 @@ const LogsPage: React.FC = () => {
   const isGuest = userHasRole(user?.roles, "GUEST");
   const isTenantAdmin = isTenantAdminUser(user?.roles);
   const canPickTenant = canPickLogsTenant(isAdmin, isTenantAdmin);
+  // Logs span every institution for ADMIN and MODERATOR (platform-core
+  // `_is_admin`), so names come from the tenant directory. MODERATOR gets the
+  // names only — the Institution filter stays with canPickTenant.
+  const readsTenantDirectory = isAdmin || userHasRole(user?.roles, "MODERATOR");
   const { cardBg, borderColor } = useAdminTableSurface();
 
   const authTenantId = useMemo(
@@ -1202,7 +1208,7 @@ const LogsPage: React.FC = () => {
     isLoading: tenantsLoading,
     error: tenantsError,
   } = useTenantsList({
-    enabled: isAuthenticated && canPickTenant,
+    enabled: isAuthenticated && readsTenantDirectory,
   });
 
   const activeTenants = useMemo(
@@ -1222,11 +1228,11 @@ const LogsPage: React.FC = () => {
     [tenantsData],
   );
 
-  // Without the directory, logs are limited to the user's own institution,
-  // so its name is the only one the column needs.
+  // A Tenant Admin's logs are limited to their own institution, so its name
+  // is the only one the column needs — no full directory fetch.
   const { institution: ownInstitution } = useOwnInstitutionDetails({
     tenantId: authTenantId,
-    enabled: isAuthenticated && !canPickTenant,
+    enabled: isAuthenticated && isTenantAdmin && !readsTenantDirectory,
   });
 
   const resolveTenantName = useCallback(
@@ -1669,6 +1675,7 @@ const LogsPage: React.FC = () => {
         selectedTraceId={selectedTraceId}
         isTraceModalOpen={isTraceModalOpen}
         onCloseTrace={closeTraceDetail}
+        resolveTenantName={resolveTenantName}
       />
     </LogsPageShell>
   );

@@ -14,6 +14,7 @@ import React, { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import StandardModal from "../common/StandardModal";
 import DataTable, { type DataTableColumn } from "../common/table";
+import { sortHeaderTrailingWidthPx } from "../common/TableControls";
 import { getTelemetryTraceById } from "../../services/observabilityService";
 import { INSTITUTION } from "../../config/constants";
 import { isFallbackSpan, toDisplayAttributes } from "../../utils/spanAttributes";
@@ -23,6 +24,12 @@ export type TelemetryTraceDetailModalProps = {
   traceId: string | null;
   isOpen: boolean;
   onClose: () => void;
+  /**
+   * Maps a tenant ID to its institution name. The trace API returns only the
+   * ID; the Logs page owns the tenants list, so it passes its lookup in.
+   * Without one, the ID is shown as is.
+   */
+  resolveTenantName?: (tenantId: string | null | undefined) => string;
 };
 
 function formatTimestamp(value: string): string {
@@ -41,6 +48,21 @@ function spanStatusColor(span: TelemetrySpan): string {
 }
 
 const FALLBACK_ROW_BG = "orange.50";
+
+/*
+ * The span table is fixed-layout and fills the modal. Shares that add up to
+ * 100% keep the same proportions at every modal width (pixel widths would be
+ * stretched to fill anyway). Below SPAN_TABLE_MIN_WIDTH the table scrolls
+ * rather than squeezing the duration header and timestamps; long span names
+ * truncate with an ellipsis.
+ */
+const SPAN_COLUMN_WIDTHS = {
+  span: "44%",
+  timestamp: "20%",
+  duration: "16%",
+  status: "20%",
+} as const;
+const SPAN_TABLE_MIN_WIDTH = "960px";
 
 function FallbackBadge() {
   return (
@@ -67,6 +89,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
   traceId,
   isOpen,
   onClose,
+  resolveTenantName,
 }) => {
   const { data, isLoading, error } = useQuery({
     queryKey: ["telemetry-trace-detail", traceId],
@@ -80,6 +103,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
       {
         id: "span",
         header: "Span",
+        width: SPAN_COLUMN_WIDTHS.span,
         sortable: true,
         sortAccessor: (span) => span.name ?? "",
         cell: (span) => (
@@ -101,6 +125,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
       {
         id: "timestamp",
         header: "Timestamp",
+        width: SPAN_COLUMN_WIDTHS.timestamp,
         sortable: true,
         sortAccessor: (span) =>
           span.timestamp ? new Date(span.timestamp).getTime() : 0,
@@ -113,13 +138,19 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
       {
         id: "duration",
         header: "Duration (ms)",
+        width: SPAN_COLUMN_WIDTHS.duration,
         sortable: true,
-        isNumeric: true,
+        align: "right",
         sortAccessor: (span) => spanDurationMs(span),
         cell: (span) => {
           const ms = span.attributes?.total_time_ms;
           return (
-            <Text fontSize="sm">
+            // Values end under the header text, not under its sort icon.
+            <Text
+              fontSize="sm"
+              pr={`${sortHeaderTrailingWidthPx(false)}px`}
+              sx={{ fontVariantNumeric: "tabular-nums" }}
+            >
               {ms != null
                 ? Number(ms).toLocaleString(undefined, {
                     maximumFractionDigits: 2,
@@ -132,6 +163,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
       {
         id: "status",
         header: "Status",
+        width: SPAN_COLUMN_WIDTHS.status,
         sortable: true,
         sortAccessor: (span) => String(span.attributes?.status ?? ""),
         cell: (span) =>
@@ -186,7 +218,14 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
 
               <SimpleGrid columns={{ base: 1, md: 2, lg: 3 }} spacing={4}>
                 <MetaField label="Service" value={data.service || "—"} />
-                <MetaField label={INSTITUTION} value={data.tenant_id || "—"} />
+                <MetaField
+                  label={INSTITUTION}
+                  value={
+                    data.tenant_id
+                      ? (resolveTenantName?.(data.tenant_id) ?? data.tenant_id)
+                      : "—"
+                  }
+                />
                 <MetaField label="Environment" value={data.environment || "—"} />
                 <MetaField label="Version" value={data.service_version || "—"} />
                 <MetaField label="Hostname" value={data.hostname || "—"} />
@@ -212,6 +251,8 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
             theadBg="gray.50"
             cellPy={2}
             containerMt={0}
+            tableMinWidth={SPAN_TABLE_MIN_WIDTH}
+            scrollX
           />
 
           {!isLoading && data ? (
