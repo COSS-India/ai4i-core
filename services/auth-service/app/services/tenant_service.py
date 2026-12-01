@@ -949,13 +949,14 @@ class TenantService:
         status_filter: Optional[TenantStatus],
         *,
         is_admin: bool = False,
+        is_moderator: bool = False,
     ) -> list[Tenant]:
-        if not is_admin:
+        if not (is_admin or is_moderator):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={
                     "code": "INSUFFICIENT_PERMISSIONS",
-                    "message": "Only administrators can list all tenants.",
+                    "message": "Only administrators and moderators can list all tenants.",
                 },
             )
         return await self._tenants.list_all(offset=offset, limit=limit, status=status_filter)
