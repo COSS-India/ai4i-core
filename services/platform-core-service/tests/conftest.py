@@ -191,7 +191,15 @@ _db_stub.get_engine = MagicMock()
 # app/routes/application_usage.py — needed so those route modules can be
 # loaded directly by file path (see test_application_usage_routes.py).
 _db_stub.get_auth_db = MagicMock()
-_db_stub.get_auth_db_optional = MagicMock()
+
+
+async def _auth_db_not_configured():
+    """A real dependency (FastAPI can't introspect a MagicMock's signature):
+    behaves as auth_db not configured."""
+    yield None
+
+
+_db_stub.get_auth_db_optional = _auth_db_not_configured
 
 # Stub app.dependencies.services so route modules (app/routes/model.py,
 # app/routes/service.py, ...) can be loaded directly by file path without
@@ -204,6 +212,10 @@ _deps_stub.get_model_service = MagicMock()
 _deps_stub.ServiceService = MagicMock
 _deps_stub.get_service_service = MagicMock()
 _deps_stub.get_metering_service = MagicMock()
+# app/routes/service.py's availability column (GET /services?columns=...,availability)
+# looks this up directly (not via Depends) — tests that exercise it monkeypatch
+# this name on the loaded route module with their own mock PrometheusClient.
+_deps_stub.get_prometheus_client = MagicMock()
 
 # Stub app.core.redis (routes/metering.py's get_redis dependency) — the real
 # module pulls in ai4i_core.bootstrap.redis, which isn't stubbed here.

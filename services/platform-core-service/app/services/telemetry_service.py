@@ -598,7 +598,7 @@ class _SpanFilterParams:
     error: Optional[str] = None
     service: Optional[str] = None
     url: Optional[str] = None
-    application: Optional[str] = None
+    application_ids: Optional[list[str]] = None
 
 
 def _build_search_filter_clauses(
@@ -643,8 +643,9 @@ def _build_search_filter_clauses(
         _categorize_filter("model_name", sf.model, filter_clauses, span_groups)
     if sf.url:
         _categorize_filter("url", sf.url, filter_clauses, span_groups)
-    if sf.application:
-        filter_clauses.append(_contains_attribute_match("app_id", sf.application))
+    if sf.application_ids is not None:
+        # An empty terms list matches no documents.
+        filter_clauses.append({"terms": {"attributes.app_id.keyword": sf.application_ids}})
     if sf.error:
         filter_clauses.append(_contains_field_match("status.description", sf.error))
     if sf.service:
@@ -813,7 +814,8 @@ class TraceFilterParams:
     error: Optional[str] = None
     service: Optional[str] = None
     url: Optional[str] = None
-    application: Optional[str] = None
+    # Exact app_id values; an empty list matches nothing, None means no filter.
+    application_ids: Optional[list[str]] = None
 
 
 @dataclass
@@ -822,6 +824,11 @@ class PaginationParams:
     page_size: int = 20
     sort_by: Optional[str] = None
     sort_order: Optional[str] = None
+
+
+def empty_search_result() -> dict:
+    """The search_traces result for a search that cannot match any trace."""
+    return {"data": [], "total": 0, "agg_total": 0, "by_level": {}, "by_task": {}, "is_partial": False}
 
 
 async def search_traces(
@@ -854,7 +861,7 @@ async def search_traces(
     model = filters.model
     service = filters.service
     url = filters.url
-    application = filters.application
+    application_ids = filters.application_ids
     sort_by = pagination.sort_by
     sort_order = pagination.sort_order
     page = pagination.page
@@ -864,7 +871,7 @@ async def search_traces(
 
     keyword_trace_ids = _run_keyword_prequery(opensearch_client, q, base_filter_clauses)
     if keyword_trace_ids is not None and not keyword_trace_ids:
-        return {"data": [], "total": 0, "agg_total": 0, "by_level": {}, "by_task": {}, "is_partial": False}
+        return empty_search_result()
 
     needs_request_anchor = bool(
         (status_code_list or sort_by in set(SORT_FIELD_MAP) - {"timestamp"} or error) and not model
@@ -874,7 +881,7 @@ async def search_traces(
         base_filter_clauses, task_types, effective_status, user,
         metadata_key, metadata_value, service_id, status_code_list,
         needs_request_anchor, keyword_trace_ids,
-        _SpanFilterParams(method=method, model=model, error=error, service=service, url=url, application=application),
+        _SpanFilterParams(method=method, model=model, error=error, service=service, url=url, application_ids=application_ids),
     )
 
     if len(span_groups) <= 1:
@@ -884,14 +891,14 @@ async def search_traces(
         # Cross-span conflict: resolve each span group via pre-query and intersect.
         cross_span_trace_ids = _resolve_cross_span_filters(opensearch_client, base_filter_clauses, span_groups)
         if cross_span_trace_ids is not None and not cross_span_trace_ids:
-            return {"data": [], "total": 0, "agg_total": 0, "by_level": {}, "by_task": {}, "is_partial": False}
+            return empty_search_result()
         gating_trace_ids = _intersect_trace_id_gates(keyword_trace_ids, cross_span_trace_ids)
         needs_request_anchor = bool(status_code_list or sort_by in set(SORT_FIELD_MAP) - {"timestamp"} or error)
         filter_clauses, _ = _build_search_filter_clauses(
             base_filter_clauses, task_types, effective_status, user,
             metadata_key, metadata_value, service_id, status_code_list,
             needs_request_anchor, gating_trace_ids,
-            _SpanFilterParams(error=error, service=service, application=application),
+            _SpanFilterParams(error=error, service=service, application_ids=application_ids),
         )
 
     filter_query = _bool_filter(filter_clauses)
@@ -957,7 +964,9 @@ def get_trace_spans(
 ) -> tuple:
     """Fetch and transform spans for a single trace.
 
-    Returns (spans, service_name).
+    Returns (spans, service_name, tenant_id) where tenant_id is the trace's
+    actual tenant (from span attributes), for display when the caller has no
+    single tenant scope of their own (admin/moderator).
     Raises HTTPException(404) if the trace is not found or the caller's tenant
     does not match.
     """
@@ -982,21 +991,20 @@ def get_trace_spans(
             detail=f"Trace {trace_id} not found",
         )
 
+    span_tenants = {
+        t for hit in hits
+        if (t := hit.get("_source", {}).get("attributes", {}).get("tenantId"))
+    }
+
     # Tenant scoping: a non-admin may only read traces in their own tenant.
     # Return 404 (not 403) so trace existence isn't revealed across tenants.
     # Untenanted traces are treated as not-found for tenant-scoped callers.
-    if not is_admin:
-        span_tenants = {
-            hit.get("_source", {}).get("attributes", {}).get("tenantId")
-            for hit in hits
-        }
-        span_tenants.discard(None)
-        if tenant_scope not in span_tenants:
-            logger.warning(f"Tenant {tenant_scope} denied access to trace {trace_id}")
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Trace {trace_id} not found",
-            )
+    if not is_admin and tenant_scope not in span_tenants:
+        logger.warning(f"Tenant {tenant_scope} denied access to trace {trace_id}")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Trace {trace_id} not found",
+        )
 
     spans = []
     service = None
@@ -1019,4 +1027,5 @@ def get_trace_spans(
     # sequence, so rank by name instead of by (unreliable) time.
     spans.sort(key=lambda s: _SPAN_ORDER.get(s.get("name"), len(_SPAN_ORDER)))
 
-    return spans, service or None
+    actual_tenant = next(iter(span_tenants), None)
+    return spans, service or None, tenant_scope or actual_tenant
