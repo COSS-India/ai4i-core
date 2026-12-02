@@ -1,0 +1,18 @@
+# ── Core framework ──
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+pydantic>=2.5.0
+pydantic-settings>=2.1.0
+
+# ── Agent runtime ──
+langgraph>=0.2.0
+langchain-core>=0.3.0
+# OpenAI-compatible client, pointed at AI Switch's /v1/chat/completions
+langchain-openai>=0.2.0
+
+# ── HTTP client (admin API tools) ──
+httpx>=0.25.0
+
+# ── Testing ──
+pytest>=7.4.0
+pytest-asyncio>=0.21.0
