@@ -120,6 +120,7 @@ redis==8.2.0  # via ai4i-core
 requests==2.34.2  # via requests-file, spacy, tldextract, weasel
 requests-file==3.0.1  # via tldextract
 rich==15.0.0  # via typer
+setuptools==84.2.1  # via spacy, thinc
 shellingham==1.5.4  # via typer
 six==1.17.0  # via langdetect
 slowapi==0.1.10  # via ai4i-core
