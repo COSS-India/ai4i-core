@@ -3,9 +3,12 @@ InferenceServerResolver — looks up Triton endpoints and adapter config from th
 model management service, with a TTL'd in-memory cache.
 """
 
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
+import json
 import logging
 import time
+
+import redis.asyncio as aioredis
 
 from config import settings
 
@@ -13,6 +16,34 @@ from utils import HTTPServiceClient
 
 
 logger = logging.getLogger(__name__)
+
+# Written by platform-core (app/services/service_access_redis.py) after every
+# service commit: {"is_published": bool, "tier_ids": [str]}.
+_ACCESS_KEY_PREFIX = "core:service_access:"
+
+_access_redis: Optional[aioredis.Redis] = None
+
+# After a Redis error, skip the lookup for this long and use the cached state,
+# so an outage doesn't add the connect timeout (and a warning) to every request.
+_ACCESS_BACKOFF_SECONDS = 30.0
+_access_down_until = 0.0
+
+
+def _get_access_redis() -> aioredis.Redis:
+    global _access_redis
+    if _access_redis is None:
+        _access_redis = aioredis.Redis(
+            host=settings.REDIS_HOST,
+            port=settings.REDIS_PORT,
+            password=settings.REDIS_PASSWORD,
+            db=settings.REDIS_DB,
+            # Read on every request: a slow or unreachable Redis must cost
+            # little before falling back to the cached copy.
+            socket_timeout=1,
+            socket_connect_timeout=1,
+            decode_responses=True,
+        )
+    return _access_redis
 
 
 class InferenceServerResolver:
@@ -41,11 +72,45 @@ class InferenceServerResolver:
         cached = self._memory_cache.get(service_id)
         if cached and time.time() - cached[1] < settings.CACHE_TTL_SECONDS:
             logger.debug(f"Cache hit for service {service_id}")
-            return cached[0]
+            service_info = cached[0]
+        else:
+            service_info = await self._query_model_management_service(service_id)
+            self._memory_cache[service_id] = (service_info, time.time())
+        return await self._with_current_access(service_id, service_info)
 
-        service_info = await self._query_model_management_service(service_id)
-        self._memory_cache[service_id] = (service_info, time.time())
-        return service_info
+    async def _with_current_access(
+        self, service_id: str, service_info: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Overlay the live is_published and tier_ids from Redis on the cached
+        service info, so an unpublish or Tier change takes effect on the next
+        request instead of when this pod's cache expires (AI4IDS-3603).
+
+        A missing key or a Redis failure keeps the cached values. Returns a new
+        dict when it overlays: the cached one is shared by every caller."""
+        global _access_down_until
+        if time.monotonic() < _access_down_until:
+            return service_info
+        try:
+            raw = await _get_access_redis().get(f"{_ACCESS_KEY_PREFIX}{service_id}")
+        except Exception as exc:
+            _access_down_until = time.monotonic() + _ACCESS_BACKOFF_SECONDS
+            logger.warning(
+                "Service access lookup failed, using cached state for %ss: %s",
+                int(_ACCESS_BACKOFF_SECONDS), type(exc).__name__,
+            )
+            return service_info
+        try:
+            access = json.loads(raw) if raw else None
+        except ValueError:
+            logger.warning("Service access value for %s is not JSON, using cached state", service_id)
+            return service_info
+        if not isinstance(access, dict):
+            return service_info
+        return {
+            **service_info,
+            "is_published": bool(access.get("is_published", False)),
+            "tier_ids": [str(t) for t in (access.get("tier_ids") or [])],
+        }
 
     async def resolve_smr_service(self, payload: Dict[str, Any]) -> str:
         """
