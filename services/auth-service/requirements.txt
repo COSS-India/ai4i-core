@@ -26,8 +26,8 @@ kafka-python==2.3.3
 
 # ── JWT & Security ──
 PyJWT[cryptography]==2.15.1
-cryptography==50.0.2
-passlib[argon2]==1.7.4
+cryptography==51.0.0
+passlib[argon2]==1.9.5
 
 # ── OAuth ──
 httpx==0.29.0

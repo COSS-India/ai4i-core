@@ -32,12 +32,12 @@ alembic==1.20.1
 
 # Password hashing (used in seeders like auth default admin)
 bcrypt==5.1.0
-passlib[argon2]==1.7.4
+passlib[argon2]==1.9.5
 argon2-cffi==25.1.0
 
 # PII field encryption (AES-SIV) — used by the auth-service models loaded during
 # migrations and by the encrypt-PII data migration to encrypt existing rows.
-cryptography==50.0.2
+cryptography==51.0.0
 
 # Security: pin transitive dependencies to patched versions
 mako==1.4.3

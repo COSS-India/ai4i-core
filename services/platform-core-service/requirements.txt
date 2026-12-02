@@ -57,7 +57,7 @@ pytest-asyncio==1.5.0
 mako==1.4.3
 idna==3.20
 starlette==1.10.0
-cryptography==50.0.2
+cryptography==51.0.0
 
 # --- Transitive dependencies (required by the packages above) ---
 aiohappyeyeballs==2.7.1  # via aiohttp
