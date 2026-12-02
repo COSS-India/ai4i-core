@@ -18,8 +18,8 @@ sqlalchemy[asyncio]==2.1.9
 asyncpg==0.32.0
 httpx==0.29.0
 pydantic-settings==2.16.3
-# jinja2 / aiosmtplib come in transitively via ai4i-core (its email module —
-# see emailer.py); not re-pinned here, same as auth-service/platform-core-service.
+# jinja2 / aiosmtplib come in through ai4i-core (its email module, see
+# emailer.py) and are pinned below with the transitive dependencies.
 cryptography==50.0.2
 
 # ── Testing ──

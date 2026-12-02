@@ -3,11 +3,6 @@
 # To change a version: edit the pin, install this file in python:3.11-slim
 # (linux/amd64), and add every package `pip freeze` lists that is missing here.
 
-# Direct dependencies pinned to build-verified versions (12-Factor V:
-# deterministic builds — the same Dockerfile must produce the same image).
-# Versions captured via `pip freeze` from the Dockerfile builder stage.
-# To upgrade: bump the pin, rebuild, run the test suite.
-
 # ── Shared platform library (consolidated) ──
 ai4i-core==1.0.59
 
