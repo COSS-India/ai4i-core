@@ -54,6 +54,7 @@ from app.schemas.model_management.service import (
     schema_matches_task_type,
     validate_inference_schema_entries,
 )
+from app.services import service_access_redis
 from app.services.cache_service import CacheService
 from .serializers import (
     service_detail_dict,
@@ -381,6 +382,10 @@ class ServiceService:
             logger.exception("DB error creating service")
             raise
 
+        # inference-service reads published status and Tiers from here on
+        # every request (see service_access_redis).
+        await service_access_redis.write_service(instance)
+
         # 7. Warm cache
         tier_name_map = await self._services.get_tier_names_by_ids(instance.tier_ids or [])
         tier_names = [tier_name_map.get(tid) for tid in instance.tier_ids] if instance.tier_ids else None
@@ -617,6 +622,12 @@ class ServiceService:
         # Refresh cache (eager rebuild)
         self._cache.invalidate_service(instance.service_id)
 
+        # An unpublish or Tier change must reach inference-service now, not
+        # when its in-memory service cache expires (AI4IDS-3603). Placed right
+        # after the commit for the same reason as the pricing bust below.
+        if {"is_published", "tier_ids"} & update_data.keys():
+            await service_access_redis.write_service(instance)
+
         # A pricing field changed: bust payperuse_consumer's cached rate so
         # billing picks up the new price on the next event instead of
         # waiting out its 1-hour TTL (see CacheService.invalidate_pricing).
@@ -758,6 +769,7 @@ class ServiceService:
             raise
 
         self._cache.invalidate_service(instance.service_id)
+        await service_access_redis.mark_deleted(instance.service_id)
         logger.info("Deleted service %s", instance.service_id)
 
     # ── Internals ──

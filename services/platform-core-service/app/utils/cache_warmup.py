@@ -1,6 +1,7 @@
 import logging
 
 from app.core.database import get_primary_session_factory
+from app.services import service_access_redis
 from app.services.pay_per_use import inference_type_cache, tier_redis
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,17 @@ async def warmup_tiers() -> None:
         logger.error("Tier Redis rebuild failed; tier status and rate limits are not enforced: %s", exc)
 
 
+async def warmup_service_access() -> None:
+    try:
+        async with get_primary_session_factory()() as session:
+            count = await service_access_redis.rebuild_all(session)
+        logger.info("Service access Redis keys rebuilt: %s services.", count)
+    except Exception as exc:
+        # inference-service falls back to its cached copy on a missing key.
+        logger.error("Service access Redis rebuild failed; unpublish/Tier changes reach inference only after its cache expires: %s", exc)
+
+
 async def warmup_cache() -> None:
     await warmup_inference_types()
     await warmup_tiers()
+    await warmup_service_access()
