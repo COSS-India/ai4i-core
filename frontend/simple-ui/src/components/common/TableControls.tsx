@@ -95,8 +95,10 @@ function SortCaretButton({
 /**
  * Width of what follows the label in a {@link TableSortHeader}: 6px gap +
  * 14px InfoTip (when there is a hint) + 6px gap + 18px caret box (14px button
- * + 2px padding each side). Right-aligned cells pad by this so their values end
- * under the label text, not under the sort icon. Keep in sync with the layout below.
+ * + 2px padding each side). DataTable pads right-aligned sortable cells by this
+ * so their values end under the label text, not under the sort icon; rows a
+ * caller renders itself (e.g. expand rows) must apply it by hand. Keep in sync
+ * with the layout below.
  */
 export function sortHeaderTrailingWidthPx(hasHint: boolean): number {
   const GAP = 6;

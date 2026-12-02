@@ -64,6 +64,7 @@ import {
   TableFilterToolbar,
   TablePaginationBar,
   TableSortHeader,
+  sortHeaderTrailingWidthPx,
   useAdminTableSurface,
 } from "./TableControls";
 import type {
@@ -180,6 +181,31 @@ export interface DataTableColumn<T> {
 function columnHint<T>(col: DataTableColumn<T>): string | undefined {
   return col.hint ?? col.tip;
 }
+
+/**
+ * End padding (px) for a right-aligned column's cells, so values end under the
+ * header label rather than under the hint and sort caret that follow it.
+ * `sortControlsShown` must match whether the header renders a TableSortHeader;
+ * the hint comes from the same column, so header and cells cannot drift apart.
+ */
+function rightAlignedCellInsetPx<T>(
+  col: DataTableColumn<T>,
+  sortControlsShown: boolean,
+): number {
+  if (col.align !== "right" || !col.sortable || !sortControlsShown) return 0;
+  return sortHeaderTrailingWidthPx(Boolean(columnHint(col)));
+}
+
+/** Equal-width digits for numeric, right- and centre-aligned columns, so they line up down the column. */
+function numericCellSx<T>(col: DataTableColumn<T>) {
+  const numeric = Boolean(
+    col.isNumeric || col.align === "center" || col.align === "right",
+  );
+  return numeric ? { fontVariantNumeric: "tabular-nums" } : undefined;
+}
+
+/** Column id → right-aligned cell inset (px); columns without one are absent. */
+type CellInsets = ReadonlyMap<string, number>;
 
 function columnSortKey<T>(col: DataTableColumn<T>): string {
   return col.sortKey ?? col.id;
@@ -1260,11 +1286,14 @@ function CardLayoutDataRow<T>({
   showRowChevron,
   renderAfterRow,
   rowBg,
+  sortControlsShown,
 }: Readonly<{
   row: T;
   index: number;
   columns: DataTableColumn<T>[];
   cellPy: number | string;
+  /** Whether sortable columns' headers render sort carets (sets right-aligned insets). */
+  sortControlsShown: boolean;
   clickable: boolean;
   onRowClick?: (row: T) => void;
   rowAriaLabel?: (row: T) => string;
@@ -1308,8 +1337,12 @@ function CardLayoutDataRow<T>({
             maxW={col.maxW}
             overflow="hidden"
             whiteSpace={shouldAutoTruncateColumn(col) ? undefined : "nowrap"}
+            sx={numericCellSx(col)}
           >
-            <TruncatingCellContent ellipsis={shouldAutoTruncateColumn(col)}>
+            <TruncatingCellContent
+              ellipsis={shouldAutoTruncateColumn(col)}
+              insetEndPx={rightAlignedCellInsetPx(col, sortControlsShown)}
+            >
               {col.cell(row, index)}
             </TruncatingCellContent>
           </Td>
@@ -1470,6 +1503,7 @@ function CardLayoutDataTable<T>({
               showRowChevron={showRowChevron}
               renderAfterRow={renderAfterRow}
               rowBg={rowBg}
+              sortControlsShown={sortingEnabled}
             />
           ))}
           {hasFooter ? (
@@ -1709,6 +1743,7 @@ type AdminTableDataBodyProps<T> = Readonly<{
   displayItems: T[];
   columns: DataTableColumn<T>[];
   columnLayouts: ReturnType<typeof resolveAdminColumnLayouts>;
+  cellInsets: CellInsets;
   getRowKey: (row: T) => string;
   getSubRows?: (row: T) => readonly T[];
   onRowClick?: (row: T) => void;
@@ -1721,12 +1756,10 @@ function renderAdminDataCell<T>(
   row: T,
   parentIndex: number,
   layout: AdminColumnLayout,
+  insetEndPx: number,
 ): React.ReactElement {
   const truncate = shouldAutoTruncateColumn(col);
   const content = col.cell(row, parentIndex);
-  const numeric = Boolean(
-    col.isNumeric || col.align === "center" || col.align === "right",
-  );
   return (
     <Td
       key={col.id}
@@ -1737,11 +1770,13 @@ function renderAdminDataCell<T>(
       minW={layout.minW}
       maxW={layout.maxW}
       whiteSpace={layout.whiteSpace}
-      sx={numeric ? { fontVariantNumeric: "tabular-nums" } : undefined}
+      sx={numericCellSx(col)}
       {...(col.tdProps ?? {})}
       overflow="hidden"
     >
-      <TruncatingCellContent ellipsis={truncate}>{content}</TruncatingCellContent>
+      <TruncatingCellContent ellipsis={truncate} insetEndPx={insetEndPx}>
+        {content}
+      </TruncatingCellContent>
     </Td>
   );
 }
@@ -1787,6 +1822,7 @@ function AdminTableDataRow<T>({
   isSubRow,
   columns,
   columnLayouts,
+  cellInsets,
   getRowKey,
   onRowClick,
   rowAriaLabel,
@@ -1797,6 +1833,7 @@ function AdminTableDataRow<T>({
   isSubRow: boolean;
   columns: DataTableColumn<T>[];
   columnLayouts: ReturnType<typeof resolveAdminColumnLayouts>;
+  cellInsets: CellInsets;
   getRowKey: (row: T) => string;
   onRowClick?: (row: T) => void;
   rowAriaLabel?: (row: T) => string;
@@ -1824,6 +1861,7 @@ function AdminTableDataRow<T>({
           row,
           parentIndex,
           columnLayouts.get(col.id) ?? { minW: 0 },
+          cellInsets.get(col.id) ?? 0,
         ),
       )}
       {rowChevron ? <AdminRowChevronCell /> : null}
@@ -1835,6 +1873,7 @@ function AdminTableDataBody<T>({
   displayItems,
   columns,
   columnLayouts,
+  cellInsets,
   getRowKey,
   getSubRows,
   onRowClick,
@@ -1852,6 +1891,7 @@ function AdminTableDataBody<T>({
             isSubRow={subIndex > 0}
             columns={columns}
             columnLayouts={columnLayouts}
+            cellInsets={cellInsets}
             getRowKey={getRowKey}
             onRowClick={onRowClick}
             rowAriaLabel={rowAriaLabel}
@@ -1872,6 +1912,7 @@ function renderAdminTableBody<T>(options: {
   columns: DataTableColumn<T>[];
   columnCount: number;
   columnLayouts: ReturnType<typeof resolveAdminColumnLayouts>;
+  cellInsets: CellInsets;
   displayItems: T[];
   getRowKey: (row: T) => string;
   getSubRows?: (row: T) => readonly T[];
@@ -1903,6 +1944,7 @@ function renderAdminTableBody<T>(options: {
       displayItems={options.displayItems}
       columns={options.columns}
       columnLayouts={options.columnLayouts}
+      cellInsets={options.cellInsets}
       getRowKey={options.getRowKey}
       getSubRows={options.getSubRows}
       onRowClick={options.onRowClick}
@@ -2354,6 +2396,16 @@ function AdminLayoutDataTable<T>(props: Readonly<DataTableAdminProps<T>>) {
     onColumnFiltersChange,
     hasToolbarFilters,
   });
+  // From the header's columns (autoColumnSort marks them sortable there), so
+  // cells inset exactly when their header shows the hint + sort caret.
+  const cellInsets = useMemo(() => {
+    const insets = new Map<string, number>();
+    for (const col of searchColumns) {
+      const inset = rightAlignedCellInsetPx(col, Boolean(onSortChange));
+      if (inset > 0) insets.set(col.id, inset);
+    }
+    return insets;
+  }, [searchColumns, onSortChange]);
 
   const clientTable = useAdminDataTable(paginate === "client" ? visibleItems : [], {
     initialPageSize,
@@ -2505,6 +2557,7 @@ function AdminLayoutDataTable<T>(props: Readonly<DataTableAdminProps<T>>) {
             columns,
             columnCount,
             columnLayouts,
+            cellInsets,
             displayItems,
             getRowKey,
             getSubRows,

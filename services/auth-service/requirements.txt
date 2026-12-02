@@ -1,14 +1,14 @@
 # Exact version of every installed package: our direct dependencies, then the
-# transitive ones they need. The Docker image and scripts/dev install this file.
+# transitive ones they need. The Docker image installs this file.
 # To change a version: edit the pin, install this file in python:3.11-slim
 # (linux/amd64), and add every package `pip freeze` lists that is missing here.
 
 # ── Shared platform library (consolidated) ──
-ai4i-core==1.0.58
+ai4i-core==1.0.59
 
 # ── Core ──
 fastapi==0.165.0
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.55.0
 pydantic==2.14.4
 pydantic-settings==2.16.3
 pydantic[email]==2.14.4
@@ -30,19 +30,19 @@ cryptography==50.0.2
 passlib[argon2]==1.7.4
 
 # ── OAuth ──
-httpx==0.28.1
+httpx==0.29.0
 
 # ── Observability (optional) ──
-opentelemetry-api==1.45.2
-opentelemetry-sdk==1.45.2
-opentelemetry-instrumentation-fastapi==0.66b2
-opentelemetry-instrumentation-sqlalchemy==0.66b2
-opentelemetry-instrumentation-redis==0.66b2
+opentelemetry-api==1.45.3
+opentelemetry-sdk==1.45.3
+opentelemetry-instrumentation-fastapi==0.66b3
+opentelemetry-instrumentation-sqlalchemy==0.66b3
+opentelemetry-instrumentation-redis==0.66b3
 
 # ── Testing ──
 pytest==9.2.0
 pytest-asyncio==1.5.0
-httpx==0.28.1
+httpx==0.29.0
 
 # ── Security: pin transitive dependencies to patched versions ──
 mako==1.4.3
@@ -63,7 +63,7 @@ argon2-cffi-bindings==26.2.0  # via argon2-cffi
 asgiref==3.13.0  # via opentelemetry-instrumentation-asgi
 attrs==26.1.0  # via aiohttp
 brotli==1.2.1  # via geventhttpclient
-cachetools==8.0.2  # via ai4i-core
+cachetools==8.0.5  # via ai4i-core
 certifi==2026.11.20  # via geventhttpclient, httpcore, httpx
 cffi==2.1.1  # via argon2-cffi-bindings, cryptography
 click==8.5.1  # via uvicorn
@@ -84,10 +84,10 @@ markupsafe==3.0.4  # via jinja2, mako
 ml-dtypes==0.5.4  # via tritonclient
 multidict==7.2.1  # via aiohttp, yarl
 numpy==2.4.6  # via ai4i-core, ml-dtypes, tritonclient
-opentelemetry-instrumentation==0.66b2  # via opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi, opentelemetry-instrumentation-redis, opentelemetry-instrumentation-sqlalchemy
-opentelemetry-instrumentation-asgi==0.66b2  # via opentelemetry-instrumentation-fastapi
-opentelemetry-semantic-conventions==0.66b2  # via opentelemetry-instrumentation, opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi, opentelemetry-instrumentation-redis, opentelemetry-instrumentation-sqlalchemy, opentelemetry-sdk
-opentelemetry-util-http==0.66b2  # via opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi
+opentelemetry-instrumentation==0.66b3  # via opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi, opentelemetry-instrumentation-redis, opentelemetry-instrumentation-sqlalchemy
+opentelemetry-instrumentation-asgi==0.66b3  # via opentelemetry-instrumentation-fastapi
+opentelemetry-semantic-conventions==0.66b3  # via opentelemetry-instrumentation, opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi, opentelemetry-instrumentation-redis, opentelemetry-instrumentation-sqlalchemy, opentelemetry-sdk
+opentelemetry-util-http==0.66b3  # via opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi
 packaging==26.4  # via ai4i-core, limits, opentelemetry-instrumentation, opentelemetry-instrumentation-sqlalchemy, pytest
 pluggy==1.7.0  # via pytest
 prometheus-client==0.26.0  # via ai4i-core

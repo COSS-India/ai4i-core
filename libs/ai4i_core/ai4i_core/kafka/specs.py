@@ -39,10 +39,12 @@ _QUOTA_SUBJECT = (SubjectKey.BILLING_MONTH, SubjectKey.MODEL_TASK_TYPE)
 # renewal within the same window can never re-arm an already-triggered band.
 _BUDGET_SUBJECT = (SubjectKey.BUDGET_CEILING, SubjectKey.BUDGET_WINDOW)
 _MONITORING_SUBJECT = (SubjectKey.SERVICE_ID,)
-# One ledger row per (key, rotation, level) for the grace reminders: rotated_at
-# changes on each new rotation but not when its grace period is extended, so
-# an extension never re-sends a level already sent for that rotation.
-_GRACE_PERIOD_SUBJECT = (SubjectKey.API_KEY_ID, SubjectKey.ROTATED_AT, SubjectKey.DAYS_BEFORE)
+# One ledger row per (key, rotation, grace end, level) for the grace reminders:
+# extending the grace period moves its end (expires_at), so its reminders
+# start again; rotated_at keeps two rotations of a key apart.
+_GRACE_PERIOD_SUBJECT = (
+    SubjectKey.API_KEY_ID, SubjectKey.ROTATED_AT, SubjectKey.EXPIRES_AT, SubjectKey.DAYS_BEFORE,
+)
 # One ledger row per (key, expiry, level) for a key's own expiry: a moved
 # expiry is a new subject, so its reminders start again.
 _KEY_EXPIRY_SUBJECT = (SubjectKey.API_KEY_ID, SubjectKey.EXPIRES_AT, SubjectKey.DAYS_BEFORE)

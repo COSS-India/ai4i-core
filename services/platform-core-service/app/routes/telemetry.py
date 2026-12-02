@@ -4,6 +4,7 @@ import logging
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.telemetry import (
     SearchTracesResponse,
@@ -16,7 +17,7 @@ from app.utils.telemetry_params import (
     VALID_COLUMN_KEYS,
     parse_columns,
     parse_status_codes,
-    validate_metadata_and_sort_params,
+    validate_sort_params,
 )
 from app.services.telemetry_service import (
     get_trace_spans,
@@ -24,7 +25,12 @@ from app.services.telemetry_service import (
     TraceFilterParams,
     PaginationParams,
 )
+from app.core.database import get_auth_db_optional
 from app.core.exceptions import InsufficientPermissionsError
+from app.repositories.application_lookup import (
+    application_names_by_id,
+    find_application_ids_by_name,
+)
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -131,18 +137,23 @@ class _TraceSpanFilters:
         # None, not a truthy FieldInfo.
         self,
         user: Annotated[Optional[str], Query(max_length=256, description="Contains match on the end-user ID the caller sent as OpenAI `user`")] = None,
-        metadata_key: Annotated[Optional[str], Query(min_length=1, max_length=64, pattern=r"^[^=]+$", description="Caller metadata key (no '='); requires metadata_value")] = None,
-        metadata_value: Annotated[Optional[str], Query(max_length=512, description="Contains match on the value for metadata_key")] = None,
+        metadata: Annotated[Optional[str], Query(
+            min_length=1, max_length=577,
+            description=(
+                "Caller metadata, as \"key=value\", \"key=\" (any value for that key), "
+                "\"=value\" (that value under any key), or a bare word (contains match "
+                "anywhere in the stored \"key=value\" entry)"
+            ),
+        )] = None,
         method: Annotated[Optional[str], Query(max_length=16, description="Contains match on HTTP method (e.g. GET, POST)")] = None,
         model: Annotated[Optional[str], Query(max_length=256, description="Contains match on model name")] = None,
         error: Annotated[Optional[str], Query(max_length=512, description="Phrase match on error/status description")] = None,
         service: Annotated[Optional[str], Query(max_length=256, description="Phrase match on service name")] = None,
         url: Annotated[Optional[str], Query(max_length=512, description="Contains match on request URL")] = None,
-        application: Annotated[Optional[str], Query(max_length=256, description="Contains match on application ID")] = None,
+        application: Annotated[Optional[str], Query(max_length=256, description="Contains match on application name, or exact application ID")] = None,
     ):
         self.user = user
-        self.metadata_key = metadata_key
-        self.metadata_value = metadata_value
+        self.metadata = metadata
         self.method = method
         self.model = model
         self.error = error
@@ -165,6 +176,50 @@ class _TracePaginationQuery:
         self.sort_order = sort_order
 
 
+_APPLICATION_LOOKUP_UNAVAILABLE = "Application lookup unavailable"
+# Lookups below catch Exception: query errors arrive as SQLAlchemyError, but
+# connect-time failures surface unwrapped from the driver (ConnectionRefusedError,
+# socket.gaierror, asyncpg.InvalidPasswordError, ...).
+
+
+async def _resolve_application_filter(
+    auth_db: Optional[AsyncSession], name: Optional[str], tenant_filter: Optional[str]
+) -> Optional[list[str]]:
+    """app_id values matching the application filter: ids of applications whose
+    name contains it, plus the value itself when it is a numeric id. None when no
+    filter is set. Names can't be matched without auth_db, so its absence or
+    failure is a 503."""
+    if not name:
+        return None
+    if auth_db is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_APPLICATION_LOOKUP_UNAVAILABLE)
+    try:
+        ids = await find_application_ids_by_name(auth_db, name, tenant_filter)
+    except Exception as exc:
+        logger.error("Application filter lookup failed", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_APPLICATION_LOOKUP_UNAVAILABLE
+        ) from exc
+    if name.isdecimal() and str(int(name)) not in ids:
+        ids.append(str(int(name)))
+    return ids
+
+
+async def _apply_application_names(auth_db: Optional[AsyncSession], rows: list[dict]) -> None:
+    """Set each row's application_name from its application id; None when the
+    name is unknown or auth_db is unavailable (names are display-only)."""
+    names: dict[str, str] = {}
+    if auth_db is not None:
+        try:
+            names = await application_names_by_id(
+                auth_db, {row["application"] for row in rows if row.get("application")}
+            )
+        except Exception:
+            logger.warning("Application name lookup failed, returning application ids only", exc_info=True)
+    for row in rows:
+        row["application_name"] = names.get(row.get("application"))
+
+
 @router.get("/traces/search", response_model=SearchTracesResponse)
 async def search_traces_opensearch(
     request: Request,
@@ -179,6 +234,7 @@ async def search_traces_opensearch(
             f"Valid keys: {','.join(sorted(VALID_COLUMN_KEYS))}"
         ),
     )] = None,
+    auth_db: Annotated[Optional[AsyncSession], Depends(get_auth_db_optional)] = None,
 ):
     """
     Search traces from OpenSearch for the Logs Dashboard.
@@ -194,7 +250,7 @@ async def search_traces_opensearch(
     immediately so the caller can narrow the search.
     """
     _validate_telemetry_access(request)
-    validate_metadata_and_sort_params(span.metadata_key, span.metadata_value, paging.sort_by, paging.sort_order)
+    validate_sort_params(paging.sort_by, paging.sort_order)
     selected_columns = parse_columns(columns)
     status_code_list = parse_status_codes(base.status_code)
     # `status` (log_status) takes precedence over the legacy `status_filter` alias
@@ -210,8 +266,11 @@ async def search_traces_opensearch(
             f"method={span.method}, model={span.model}, url={span.url}, application={span.application}, "
             f"error={'set' if span.error else None}, service={span.service}, "
             f"q={'set' if base.q else None}, sort_by={paging.sort_by}, sort_order={paging.sort_order}, "
-            f"user_filter={span.user is not None}, metadata_filter={span.metadata_key is not None}"
+            f"user_filter={span.user is not None}, "
+            f"metadata_filter={span.metadata is not None}"
         )
+
+        application_ids = await _resolve_application_filter(auth_db, span.application, tenant_filter)
 
         result = await search_traces(
             opensearch_client,
@@ -222,8 +281,7 @@ async def search_traces_opensearch(
                 effective_status=effective_status,
                 task_types=base.task_types,
                 user=span.user,
-                metadata_key=span.metadata_key,
-                metadata_value=span.metadata_value,
+                metadata=span.metadata,
                 service_id=base.service_id,
                 status_code_list=status_code_list,
                 start_date=base.start_date,
@@ -234,7 +292,7 @@ async def search_traces_opensearch(
                 error=span.error,
                 service=span.service,
                 url=span.url,
-                application=span.application,
+                application_ids=application_ids,
             ),
             pagination=PaginationParams(
                 page=paging.page,
@@ -243,6 +301,9 @@ async def search_traces_opensearch(
                 sort_order=paging.sort_order,
             ),
         )
+
+        if "application" in selected_columns:
+            await _apply_application_names(auth_db, result["data"])
 
         summary = SearchTraceSummary(
             success=result["by_level"].get("success", 0),
@@ -300,7 +361,7 @@ async def get_trace_by_id(
 
         logger.info(f"Getting trace {trace_id} from OpenSearch")
 
-        spans, service = get_trace_spans(
+        spans, service, resolved_tenant_id = get_trace_spans(
             opensearch_client,
             trace_id,
             is_admin=is_admin_user,
@@ -310,7 +371,7 @@ async def get_trace_by_id(
         trace_response = TraceResponse(
             trace_id=trace_id,
             service=service,
-            tenant_id=tenant_scope,
+            tenant_id=resolved_tenant_id,
             environment=settings.environment,
             hostname="unknown",
             spans=spans,

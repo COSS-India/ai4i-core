@@ -25,13 +25,15 @@ Dashboard counts, from Prometheus. Spend in the period comes from
 usage_events / daily_usage (the dashboard's period source), which only
 starts when usage recording began; allocation, lifetime spend and remaining
 budget are current balances (tenants.allocated_budget, budget_usage).
+The daily burn rate is the spend in the 24 hours before the period's end,
+whatever the period's length: the last IST day from daily_usage for a
+whole-day report, usage_events for a sub-day one.
 """
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Awaitable, Optional, TypeVar
 
@@ -49,13 +51,14 @@ from app.utils.metering_promql_builder import (
     AbsoluteRange,
     retention_edge,
 )
-from app.utils.usage_period import UsagePeriod
+from app.utils.usage_period import IST, UsagePeriod, ist_midnight
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
 TOP_N = 5
+BURN_RATE_WINDOW = timedelta(hours=24)  # daily burn rate: spend over this much time before the period's end
 NEARING_LIMIT_PCT = 80.0   # "institutions nearing limit": this much of their allocation used
 EXHAUSTED_PCT = 100.0
 
@@ -89,23 +92,21 @@ class RankedInstitution:
 
 @dataclass
 class InstitutionSpend:
-    """An institution's spend in the period, and how much of its own
-    allocation it has used to date (None without an allocation on file)."""
+    """An institution's spend in the period, and its share (%) of all spend
+    in the period."""
     name: str
     spent: Decimal
-    used_pct: Optional[float]
+    share_pct: float
 
 
 @dataclass
 class BudgetSummary:
-    """Current balances, across institutions with a budget on file.
-    used_pct_by_tenant: each one's % of its own allocation used to date."""
+    """Current balances, across institutions with a budget on file."""
     allocated: Decimal
     spent: Decimal
     remaining: Decimal
     exhausted: int
     nearing_limit: int
-    used_pct_by_tenant: dict[str, float] = field(default_factory=dict)
 
     @property
     def used_pct(self) -> Optional[float]:
@@ -114,18 +115,13 @@ class BudgetSummary:
 
 @dataclass
 class PeriodSpend:
-    """Spend recorded in the period. ``since`` is set when usage recording
-    began inside the period, so the amount covers only part of it.
-    covered_days is None for a sub-day period (no per-day burn rate).
+    """Spend recorded in a span of time (the report period, or the burn
+    rate's trailing 24 hours). ``since`` is set when usage recording began
+    inside the span, so the amount covers only part of it.
     by_tenant: the amount per tenant id."""
     amount: Decimal
     since: Optional[datetime]
-    covered_days: Optional[int]
     by_tenant: dict[str, Decimal] = field(default_factory=dict)
-
-    @property
-    def burn_rate(self) -> Optional[Decimal]:
-        return None if self.covered_days is None else self.amount / self.covered_days
 
 
 @dataclass
@@ -182,6 +178,7 @@ class ReportData:
     # Budget
     budget: Optional[BudgetSummary] = None
     period_spend: Optional[PeriodSpend] = None
+    trailing_spend: Optional[PeriodSpend] = None  # the 24 hours before the period's end: the daily burn rate
     top_by_spend: list[InstitutionSpend] = field(default_factory=list)  # ranked by spend in the period
     # Names of figures that failed to load (logged; shown as unavailable)
     failed: list[str] = field(default_factory=list)
@@ -229,6 +226,19 @@ def _range(period: UsagePeriod) -> AbsoluteRange:
     return AbsoluteRange(start=period.start, end=period.end)
 
 
+def _trailing_day(period: UsagePeriod) -> UsagePeriod:
+    """The BURN_RATE_WINDOW before the period's end. A whole-day report ends
+    at IST midnight, so the window is its last IST day, read from daily_usage
+    (usage_events keeps only its last few days, so a re-run of an older
+    period would find nothing there). A sub-day report's window rarely starts
+    at an IST midnight, so it reads usage_events (the "today" source)."""
+    if period.uses_daily_usage:
+        return UsagePeriod("custom", period.to_date, period.to_date, ist_midnight(period.to_date), period.end)
+    start = period.end - BURN_RATE_WINDOW
+    last = period.end - timedelta(microseconds=1)
+    return UsagePeriod("today", start.astimezone(IST).date(), last.astimezone(IST).date(), start, period.end)
+
+
 class UsageReportCollector:
     """Each auth/core session is a single AsyncSession, which is not safe for
     concurrent use, so every figure is fetched sequentially."""
@@ -271,13 +281,10 @@ class UsageReportCollector:
         await self._collect_models(data, rng)
         await self._collect_adoption(data, period, prev, prev_retained)
         data.budget = await self._try(data, "budget", self._budget_summary())
-        data.period_spend = await self._try(
-            data, "period_spend", self._period_spend(period, subdaily=not report_period.whole_days)
-        )
+        data.period_spend = await self._try(data, "period_spend", self._period_spend(period))
         if data.period_spend is not None:
-            data.top_by_spend = await self._try(
-                data, "top_by_spend", self._top_by_spend(data.period_spend, data.budget)
-            ) or []
+            data.top_by_spend = await self._try(data, "top_by_spend", self._top_by_spend(data.period_spend)) or []
+        data.trailing_spend = await self._try(data, "burn_rate", self._period_spend(_trailing_day(period)))
         return data
 
     # ── sections ────────────────────────────────────────────────────────────
@@ -402,7 +409,6 @@ class UsageReportCollector:
         budgets = await UsageRepository(self._core_db).get_tenant_budgets(list(names), self._auth_db)
         allocated = spent = remaining = Decimal("0")
         exhausted = nearing = 0
-        used_by_tenant: dict[str, float] = {}
         for tenant_id, b in budgets.items():
             allocated += b.budget_limit
             spent += b.spent
@@ -415,13 +421,11 @@ class UsageReportCollector:
                 exhausted += 1
             elif used_pct >= NEARING_LIMIT_PCT:
                 nearing += 1
-            used_by_tenant[tenant_id] = used_pct
-        return BudgetSummary(allocated, spent, remaining, exhausted, nearing, used_by_tenant)
+        return BudgetSummary(allocated, spent, remaining, exhausted, nearing)
 
-    async def _top_by_spend(self, spend: PeriodSpend, budget: Optional[BudgetSummary]) -> list[InstitutionSpend]:
-        """The TOP_N institutions by spend in the period, with the share of
-        their own allocation used to date (None when it has none on file, or
-        the budget figure failed to load)."""
+    async def _top_by_spend(self, spend: PeriodSpend) -> list[InstitutionSpend]:
+        """The TOP_N institutions by spend in the period, with each one's
+        share of all spend in the period."""
         ranked = sorted(
             ((tid, amount) for tid, amount in spend.by_tenant.items() if amount > 0),
             key=lambda x: x[1], reverse=True,
@@ -433,8 +437,10 @@ class UsageReportCollector:
                 text("SELECT id, organisation FROM tenants WHERE id = ANY(:ids)"), {"ids": ids}
             )
             names = {str(r.id): r.organisation for r in rows.all()}
-        used = budget.used_pct_by_tenant if budget else {}
-        return [InstitutionSpend(names.get(tid) or tid, amount, used.get(tid)) for tid, amount in ranked]
+        return [
+            InstitutionSpend(names.get(tid) or tid, amount, float(amount / spend.amount * 100))
+            for tid, amount in ranked
+        ]
 
     async def _platform_health(self, period: UsagePeriod) -> Optional[PlatformHealth]:
         """None when request rows had not started by the end of the period."""
@@ -472,7 +478,7 @@ class UsageReportCollector:
             )
         return pct
 
-    async def _period_spend(self, period: UsagePeriod, subdaily: bool = False) -> Optional[PeriodSpend]:
+    async def _period_spend(self, period: UsagePeriod) -> Optional[PeriodSpend]:
         """None when usage recording had not started by the end of the period."""
         repo = UsageRepository(self._core_db)
         data_from = await repo.get_usage_data_from(period)
@@ -483,9 +489,7 @@ class UsageReportCollector:
             tid = str(r.tenant_id)
             by_tenant[tid] = by_tenant.get(tid, Decimal("0")) + _decimal(r.cost)
         amount = sum(by_tenant.values(), Decimal("0"))
-        covered_from = max(period.start, data_from)
-        covered_days = None if subdaily else max(1, math.ceil((period.end - covered_from).total_seconds() / 86_400))
-        return PeriodSpend(amount, data_from if data_from > period.start else None, covered_days, by_tenant)
+        return PeriodSpend(amount, data_from if data_from > period.start else None, by_tenant)
 
     # ── helpers ─────────────────────────────────────────────────────────────
 

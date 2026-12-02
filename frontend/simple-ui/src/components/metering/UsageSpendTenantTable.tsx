@@ -32,6 +32,16 @@ const COLUMN_WIDTHS = {
   taskTypes: "16%",
 } as const;
 
+/**
+ * Money cells. The columns are right-aligned; DataTable insets them under the
+ * header label and keeps digits equal-width.
+ */
+const MONEY_TEXT_PROPS = {
+  fontWeight: "semibold",
+  fontSize: "13px",
+  whiteSpace: "nowrap",
+} as const;
+
 const UsageSpendTenantTable: React.FC<UsageSpendTenantTableProps> = ({
   tenants,
   isLoading,
@@ -103,8 +113,9 @@ const UsageSpendTenantTable: React.FC<UsageSpendTenantTableProps> = ({
         sortAccessor: (row) => row.periodSpend,
         hint: tips.PERIOD_SPEND,
         width: COLUMN_WIDTHS.periodSpend,
+        align: "right",
         cell: (row) => (
-          <Text fontWeight="semibold" fontSize="13px">
+          <Text {...MONEY_TEXT_PROPS}>
             {formatSpendMoneyExact(row.periodSpend, row.currency)}
           </Text>
         ),
@@ -116,8 +127,9 @@ const UsageSpendTenantTable: React.FC<UsageSpendTenantTableProps> = ({
         sortAccessor: (row) => row.budget?.limit ?? 0,
         hint: tips.ALLOCATED_BUDGET,
         width: COLUMN_WIDTHS.allocatedBudget,
+        align: "right",
         cell: (row) => (
-          <Text fontWeight="semibold" fontSize="13px">
+          <Text {...MONEY_TEXT_PROPS}>
             {formatSpendMoney(row.budget?.limit ?? 0, row.currency)}
           </Text>
         ),

@@ -69,6 +69,7 @@ import {
 } from "../config/constants";
 import { useInferenceTypes } from "../hooks/useInferenceTypes";
 import { useTenantsList } from "../hooks/useTenantsList";
+import { useOwnInstitutionDetails } from "../components/institutions/hooks/useOwnInstitutionDetails";
 import DataTable, {
   useAdminTableSurface,
   type DataTableColumn,
@@ -334,6 +335,12 @@ function formatTimestamp(timestamp: string): string {
   }
 }
 
+/**
+ * Numeric columns: right-aligned, headers included (see traceColumns).
+ * DataTable insets their values under the header label.
+ */
+const RIGHT_ALIGNED_TRACE_COLUMNS = new Set(["status_code", "latency"]);
+
 function plainTraceCell(
   value: React.ReactNode,
   opts?: { mono?: boolean; weight?: string; color?: string },
@@ -423,7 +430,7 @@ const TRACE_CELL_BY_KEY: Record<
   error: (row) => renderErrorCell(row),
   model: (row) => plainTraceCell(row.model),
   latency: (row) => plainTraceCell(row.latency ?? "—"),
-  application: (row) => plainTraceCell(row.application, { mono: true }),
+  application: (row) => plainTraceCell(row.application_name ?? row.application),
   api_key: (row) => plainTraceCell(row.api_key, { mono: true }),
   end_user: (row) => plainTraceCell(row.end_user),
   metadata: (row) => renderMetadataCell(row),
@@ -932,6 +939,7 @@ type LogsDashboardMainProps = Readonly<{
   selectedTraceId: string | null;
   isTraceModalOpen: boolean;
   onCloseTrace: () => void;
+  resolveTenantName: (tenantId: string | null | undefined) => string;
 }>;
 
 function LogsDashboardMain(props: LogsDashboardMainProps) {
@@ -1089,6 +1097,7 @@ function LogsDashboardMain(props: LogsDashboardMainProps) {
         traceId={props.selectedTraceId}
         isOpen={props.isTraceModalOpen}
         onClose={props.onCloseTrace}
+        resolveTenantName={props.resolveTenantName}
       />
     </>
   );
@@ -1153,6 +1162,10 @@ const LogsPage: React.FC = () => {
   const isGuest = userHasRole(user?.roles, "GUEST");
   const isTenantAdmin = isTenantAdminUser(user?.roles);
   const canPickTenant = canPickLogsTenant(isAdmin, isTenantAdmin);
+  // Logs span every institution for ADMIN and MODERATOR (platform-core
+  // `_is_admin`), so names come from the tenant directory. MODERATOR gets the
+  // names only — the Institution filter stays with canPickTenant.
+  const readsTenantDirectory = isAdmin || userHasRole(user?.roles, "MODERATOR");
   const { cardBg, borderColor } = useAdminTableSurface();
 
   const authTenantId = useMemo(
@@ -1195,7 +1208,7 @@ const LogsPage: React.FC = () => {
     isLoading: tenantsLoading,
     error: tenantsError,
   } = useTenantsList({
-    enabled: isAuthenticated && canPickTenant,
+    enabled: isAuthenticated && readsTenantDirectory,
   });
 
   const activeTenants = useMemo(
@@ -1215,13 +1228,23 @@ const LogsPage: React.FC = () => {
     [tenantsData],
   );
 
+  // A Tenant Admin's logs are limited to their own institution, so its name
+  // is the only one the column needs — no full directory fetch.
+  const { institution: ownInstitution } = useOwnInstitutionDetails({
+    tenantId: authTenantId,
+    enabled: isAuthenticated && isTenantAdmin && !readsTenantDirectory,
+  });
+
   const resolveTenantName = useCallback(
     (tenantId: string | null | undefined) => {
       if (!tenantId) return "-";
-      const tenant = tenantById.get(String(tenantId));
+      const id = String(tenantId);
+      const tenant =
+        tenantById.get(id) ??
+        (ownInstitution && String(ownInstitution.tenant_id) === id ? ownInstitution : undefined);
       return tenant?.organisation || tenantId;
     },
-    [tenantById],
+    [tenantById, ownInstitution],
   );
 
   // Error column is admin-only on the screen (AC-6).
@@ -1546,6 +1569,7 @@ const LogsPage: React.FC = () => {
       filter: logsColumnFilterConfig(def, { canPickTenant }),
       // Status is an icon only; narrower than the shared status-badge default.
       ...(def.key === "status" ? { width: "6.5rem" } : {}),
+      ...(RIGHT_ALIGNED_TRACE_COLUMNS.has(def.key) ? { align: "right" as const } : {}),
       cell: (row) => cellForColumn(def.key, row),
     }));
   }, [columnDefs, selectedColumns, cellForColumn, canPickTenant]);
@@ -1651,6 +1675,7 @@ const LogsPage: React.FC = () => {
         selectedTraceId={selectedTraceId}
         isTraceModalOpen={isTraceModalOpen}
         onCloseTrace={closeTraceDetail}
+        resolveTenantName={resolveTenantName}
       />
     </LogsPageShell>
   );

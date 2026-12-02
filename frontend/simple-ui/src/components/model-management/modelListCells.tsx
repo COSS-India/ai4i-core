@@ -6,7 +6,6 @@ import {
   isModelVersionStatusActive,
 } from "../../config/constants";
 import { resolveTaskType } from "../../utils/platformService";
-import { sortHeaderTrailingWidthPx } from "../common/TableControls";
 import type { ModelDetails } from "../../types/platform";
 
 /** Minimal row shape for list cells (matches Model Management table rows). */
@@ -152,13 +151,7 @@ export function renderModelServiceCountCell(
 ): React.ReactNode {
   const count = model.noOfServices ?? 0;
   return (
-    <Text
-      fontSize="sm"
-      color="ink.600"
-      // Right-aligned column: end under the header text, not its info + sort icons.
-      pr={`${sortHeaderTrailingWidthPx(true)}px`}
-      sx={{ fontVariantNumeric: "tabular-nums" }}
-    >
+    <Text fontSize="sm" color="ink.600">
       {count > 0 ? count : "-"}
     </Text>
   );

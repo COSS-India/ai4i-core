@@ -318,7 +318,9 @@ class TenantUserStatusUpdate(BaseSchema):
 
     # is_tenant_active is intentionally NOT accepted here: it is managed by the
     # tenant status API (PATCH /tenants/{id}/status → SUSPENDED/DEACTIVATED/ACTIVE).
-    is_active: Optional[StrictBool] = None
+    # Required (no default): is_active=None would reach the DB's NOT NULL
+    # column, surfacing as a 500 instead of a 422 for a missing/empty body.
+    is_active: StrictBool
 
 
 _TENANT_USER_UPDATE_EXAMPLE = {

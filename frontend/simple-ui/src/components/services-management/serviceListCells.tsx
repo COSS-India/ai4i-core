@@ -180,36 +180,34 @@ export function renderServiceIdCell(service: Service): React.ReactNode {
   );
 }
 
-export function renderServiceInputPriceCell(service: Service): React.ReactNode {
+/**
+ * Price cells. The columns are right-aligned; DataTable insets them under the
+ * header label and keeps digits equal-width.
+ */
+function renderServicePriceCell(value: number | null | undefined): React.ReactNode {
   return (
-    <Text fontSize="sm" color={mutedOrDefault(service.costPerUnit == null)}>
-      {formatServiceListPrice(service.costPerUnit)}
+    <Text
+      fontSize="sm"
+      color={mutedOrDefault(value == null)}
+      whiteSpace="nowrap"
+    >
+      {formatServiceListPrice(value)}
     </Text>
   );
 }
 
+export function renderServiceInputPriceCell(service: Service): React.ReactNode {
+  return renderServicePriceCell(service.costPerUnit);
+}
+
 export function renderServiceOutputPriceCell(service: Service): React.ReactNode {
-  return (
-    <Text
-      fontSize="sm"
-      color={mutedOrDefault(service.outputCostPerUnit == null)}
-    >
-      {formatServiceListPrice(service.outputCostPerUnit)}
-    </Text>
-  );
+  return renderServicePriceCell(service.outputCostPerUnit);
 }
 
 export function renderServiceCachedInputPriceCell(
   service: Service,
 ): React.ReactNode {
-  return (
-    <Text
-      fontSize="sm"
-      color={mutedOrDefault(service.cachedInputCostPerUnit == null)}
-    >
-      {formatServiceListPrice(service.cachedInputCostPerUnit)}
-    </Text>
-  );
+  return renderServicePriceCell(service.cachedInputCostPerUnit);
 }
 
 export function renderServicePublishedOnCell(service: Service): React.ReactNode {

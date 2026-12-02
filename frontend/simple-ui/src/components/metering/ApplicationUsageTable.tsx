@@ -68,6 +68,7 @@ const ApplicationUsageTable: React.FC<ApplicationUsageTableProps> = ({
         sortable: true,
         sortAccessor: (row) => row.allocatedBudget.amount,
         width: "16%",
+        align: "right",
         cell: (row) => {
           const limit = row.allocatedBudget.amount;
           if (limit <= 0) {
@@ -92,6 +93,7 @@ const ApplicationUsageTable: React.FC<ApplicationUsageTableProps> = ({
         sortable: true,
         sortAccessor: (row) => row.periodSpend.amount,
         width: "14%",
+        align: "right",
         cell: (row) => (
           <PeriodSpendCell
             amount={row.periodSpend.amount}

@@ -1,5 +1,5 @@
 # Exact version of every installed package: our direct dependencies, then the
-# transitive ones they need. The Docker image and scripts/dev install this file.
+# transitive ones they need. The deployed migration job installs this file.
 # To change a version: edit the pin, install this file in python:3.11-slim
 # (linux/amd64), and add every package `pip freeze` lists that is missing here.
 
@@ -31,7 +31,7 @@ pydantic-settings==2.16.3
 alembic==1.20.1
 
 # Password hashing (used in seeders like auth default admin)
-bcrypt==5.0.0
+bcrypt==5.1.0
 passlib[argon2]==1.7.4
 argon2-cffi==25.1.0
 

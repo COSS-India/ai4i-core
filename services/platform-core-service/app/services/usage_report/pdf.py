@@ -42,7 +42,7 @@ NO_MODEL_TRAFFIC = "No model traffic in this period"
 NO_INSTITUTION_TRAFFIC = "No institution traffic in this period"
 NO_SPEND = "No spend in this period"
 NOT_PER_DAY = "Not calculated for periods under a day"
-BURN_RATE = "Burn rate"
+NO_USAGE_RECORDED = "Usage not recorded for this period"
 # A stacked-bar segment narrower than this (% of the bar) has no room for its
 # count; the legend still gives it.
 MIN_LABELLED_SEGMENT = 8.0
@@ -213,18 +213,41 @@ def _avg_daily(total: Optional[int], avg: Optional[float]) -> dict:
     return {"avg_daily": value, "avg_daily_note": note, "avg_daily_muted": value in (fmt.NA, fmt.NO_RATE)}
 
 
-def _spend_cards(d: ReportData) -> tuple[dict, dict]:
-    """The Spent and Burn rate cards: spend in the period."""
+def _since(ps: collector.PeriodSpend) -> str:
+    return f" (recorded since {ps.since.astimezone(IST):%d %b %H:%M})" if ps.since else ""
+
+
+def _period_spend_card(d: ReportData) -> dict:
+    """Spend in the report period, under Spending Activity."""
     ps = d.period_spend
     if ps is None:
-        note = "" if "period_spend" in d.failed else "Usage not recorded for this period"
-        return _card("Spent", fmt.NA, note), _card(BURN_RATE, fmt.NA, note)
-    since = f" (recorded since {ps.since.astimezone(IST):%d %b})" if ps.since else ""
-    spent_card = _card("Spent", fmt.inr(ps.amount), f"In this period{since}")
-    if ps.burn_rate is None:  # a period under a day
-        return spent_card, _card(BURN_RATE, fmt.NO_RATE, NOT_PER_DAY)
-    return spent_card, _card(BURN_RATE, fmt.inr(ps.burn_rate), f"Average spend per day in this period{since}",
-                             unit="/day")
+        return _card("Spend in period", fmt.NA, "" if "period_spend" in d.failed else NO_USAGE_RECORDED)
+    phrase = d.period.in_phrase
+    return _card("Spend in period", fmt.inr(ps.amount), f"{phrase[0].upper()}{phrase[1:]}{_since(ps)}")
+
+
+def _as_of(when) -> str:
+    """With the date: a monthly report's period ends at 00:00, which alone
+    doesn't say which day."""
+    return f"{when.astimezone(IST):%-d %b %H:%M} IST"
+
+
+def _institutions(n: Optional[int]) -> dict:
+    """A risk card's count and the word after it; no word after "Not available"."""
+    if n is None:
+        return {"count": fmt.NA, "unit": ""}
+    return {"count": fmt.count(n), "unit": "institution" if n == 1 else "institutions"}
+
+
+def _burn_rate_card(d: ReportData) -> dict:
+    """The daily burn rate: spend in the 24 hours before the period's end,
+    whatever the period's length."""
+    ps = d.trailing_spend
+    as_of = f"as of {_as_of(d.period.end)}"
+    if ps is None:
+        note = "" if "burn_rate" in d.failed else "Usage not recorded in the last 24 hours"
+        return _card("Daily burn rate", fmt.NA, note)
+    return _card("Daily burn rate", fmt.inr(ps.amount), f"Trailing 24 hours · {as_of}{_since(ps)}", unit="/day")
 
 
 def _meter(b: Optional[collector.BudgetSummary]) -> dict:
@@ -237,40 +260,34 @@ def _meter(b: Optional[collector.BudgetSummary]) -> dict:
     return {"used_width": _width(used), "used_pct": fmt.share(used), "remaining_pct": fmt.share(max(0.0, 100 - used))}
 
 
-def _spend_css(used_pct: Optional[float]) -> str:
-    """Bar colour for an institution's share of its allocation used."""
-    if used_pct is None:
-        return ""
-    if used_pct >= collector.EXHAUSTED_PCT:
-        return "red"
-    if used_pct >= collector.NEARING_LIMIT_PCT:
-        return "amber"
-    return ""
-
-
 def _budget(d: ReportData) -> dict:
+    """Current budget status (balances as the report is generated, whatever
+    the period), the risk counts and burn rate, then Spending Activity
+    (spend in the report period)."""
     b = d.budget
-    spent_card, burn_card = _spend_cards(d)
     if b is None:
-        allocated = remaining = exhausted = nearing = fmt.NA
+        allocated = spent = remaining = fmt.NA
     else:
-        allocated, remaining = fmt.inr(b.allocated), fmt.inr(b.remaining)
-        exhausted, nearing = fmt.count(b.exhausted), fmt.count(b.nearing_limit)
+        allocated, spent, remaining = fmt.inr(b.allocated), fmt.inr(b.spent), fmt.inr(b.remaining)
+    peak = d.top_by_spend[0].spent if d.top_by_spend else None
     return {
-        "cards": [
-            _card("Allocated", allocated, "Total across all Institutions"),
-            spent_card,
-            _card("Remaining", remaining, "Allocated minus spend to date"),
-            burn_card,
+        "status_as_of": f"As of {_as_of(d.generated_at)}",
+        "status_cards": [
+            _card("Allocated", allocated, "Across all institutions"),
+            _card("Spent to date", spent, "Against current allocations"),
+            _card("Remaining", remaining, "Available budget balance"),
         ],
-        "fy_allocation": fmt.NA,
         **_meter(b),
-        "exhausted": exhausted,
-        "nearing": nearing,
-        "nearing_pct": fmt.share(collector.NEARING_LIMIT_PCT),
+        "exhausted": _institutions(b.exhausted if b else None),
+        "nearing": _institutions(b.nearing_limit if b else None),
+        "nearing_range": f"{fmt.share(collector.NEARING_LIMIT_PCT)}–<{fmt.share(collector.EXHAUSTED_PCT)}",
+        "burn": _burn_rate_card(d),
+        "period_span": d.period.date_span,
+        "period_spend": _period_spend_card(d),
+        # Bar length is relative to the top spender; the % is the share of all spend in the period.
         "top_spend": [
-            {"name": s.name, "spent": fmt.inr(s.spent), "used": fmt.share(s.used_pct),
-             "width": _width(s.used_pct), "css": _spend_css(s.used_pct)}
+            {"name": s.name, "spent": fmt.inr(s.spent), "share": fmt.share(s.share_pct),
+             "width": _width(float(s.spent), float(peak))}
             for s in d.top_by_spend
         ],
         "top_spend_empty": _empty(d.period_spend is not None and "top_by_spend" not in d.failed, NO_SPEND),

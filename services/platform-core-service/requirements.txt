@@ -1,14 +1,14 @@
 # Exact version of every installed package: our direct dependencies, then the
-# transitive ones they need. The Docker image and scripts/dev install this file.
+# transitive ones they need. The Docker image installs this file.
 # To change a version: edit the pin, install this file in python:3.11-slim
 # (linux/amd64), and add every package `pip freeze` lists that is missing here.
 
 # ── Shared platform library (consolidated) ──
-ai4i-core==1.0.58
+ai4i-core==1.0.59
 
 # ── Core framework ──
 fastapi==0.165.0
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.55.0
 pydantic==2.14.4
 pydantic-settings==2.16.3
 
@@ -24,7 +24,7 @@ redis==8.2.0
 kafka-python==2.3.3
 
 # ── HTTP client (endpoint validation probing + alert-sync reloads) ──
-httpx==0.28.1
+httpx==0.29.0
 
 # ── Metrics (policy evaluation) ──
 prometheus-client==0.26.0
@@ -36,11 +36,11 @@ pyyaml==6.0.4
 aiofiles==25.1.0
 
 # ── Observability (optional) ──
-opentelemetry-api==1.45.2
-opentelemetry-sdk==1.45.2
-opentelemetry-instrumentation-fastapi==0.66b2
-opentelemetry-instrumentation-sqlalchemy==0.66b2
-opentelemetry-instrumentation-redis==0.66b2
+opentelemetry-api==1.45.3
+opentelemetry-sdk==1.45.3
+opentelemetry-instrumentation-fastapi==0.66b3
+opentelemetry-instrumentation-sqlalchemy==0.66b3
+opentelemetry-instrumentation-redis==0.66b3
 
 # ── OpenSearch client ──
 opensearch-py==3.2.0
@@ -71,7 +71,7 @@ anyio==4.16.0  # via fastapi, httpx, starlette, watchfiles
 asgiref==3.13.0  # via opentelemetry-instrumentation-asgi
 attrs==26.1.0  # via aiohttp
 brotli==1.2.1  # via geventhttpclient
-cachetools==8.0.2  # via ai4i-core
+cachetools==8.0.5  # via ai4i-core
 certifi==2026.11.20  # via geventhttpclient, httpcore, httpx, opensearch-py, requests
 cffi==2.1.1  # via cryptography, weasyprint
 charset-normalizer==3.5.3  # via requests
@@ -79,12 +79,12 @@ click==8.5.1  # via uvicorn
 cssselect2==0.10.1  # via weasyprint
 deprecated==1.3.1  # via limits
 events==0.5  # via opensearch-py
-fonttools==4.68.0  # via weasyprint
+fonttools==4.69.1  # via weasyprint
 frozenlist==1.8.0  # via aiohttp, aiosignal
 gevent==26.9.0  # via geventhttpclient
 geventhttpclient==2.6.2  # via tritonclient
 greenlet==3.3.2  # via gevent, sqlalchemy
-grpcio==1.85.4  # via opensearch-protobufs
+grpcio==1.86.0  # via opensearch-protobufs
 h11==0.16.0  # via httpcore, uvicorn
 httpcore==1.0.9  # via httpx
 httptools==0.9.0  # via uvicorn
@@ -96,10 +96,10 @@ ml-dtypes==0.5.4  # via tritonclient
 multidict==7.2.1  # via aiohttp, yarl
 numpy==2.4.6  # via ai4i-core, ml-dtypes, tritonclient
 opensearch-protobufs==1.2.0  # via opensearch-py
-opentelemetry-instrumentation==0.66b2  # via opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi, opentelemetry-instrumentation-redis, opentelemetry-instrumentation-sqlalchemy
-opentelemetry-instrumentation-asgi==0.66b2  # via opentelemetry-instrumentation-fastapi
-opentelemetry-semantic-conventions==0.66b2  # via opentelemetry-instrumentation, opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi, opentelemetry-instrumentation-redis, opentelemetry-instrumentation-sqlalchemy, opentelemetry-sdk
-opentelemetry-util-http==0.66b2  # via opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi
+opentelemetry-instrumentation==0.66b3  # via opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi, opentelemetry-instrumentation-redis, opentelemetry-instrumentation-sqlalchemy
+opentelemetry-instrumentation-asgi==0.66b3  # via opentelemetry-instrumentation-fastapi
+opentelemetry-semantic-conventions==0.66b3  # via opentelemetry-instrumentation, opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi, opentelemetry-instrumentation-redis, opentelemetry-instrumentation-sqlalchemy, opentelemetry-sdk
+opentelemetry-util-http==0.66b3  # via opentelemetry-instrumentation-asgi, opentelemetry-instrumentation-fastapi
 packaging==26.4  # via ai4i-core, limits, opentelemetry-instrumentation, opentelemetry-instrumentation-sqlalchemy, pytest
 pillow==13.0.0  # via weasyprint
 pluggy==1.7.0  # via pytest
@@ -111,7 +111,7 @@ pydantic-core==2.50.5  # via pydantic
 pydyf==0.13.0  # via weasyprint
 pygments==2.21.0  # via pytest
 pyjwt==2.15.1  # via ai4i-core
-pyphen==0.18.1  # via weasyprint
+pyphen==0.19.0  # via weasyprint
 python-dateutil==4.0.0  # via opensearch-py
 python-dotenv==1.2.4  # via ai4i-core, pydantic-settings, uvicorn
 python-json-logger==4.2.0  # via ai4i-core
