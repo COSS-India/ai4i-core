@@ -18,9 +18,10 @@ def main() -> None:
     args = p.parse_args()
 
     headers = {"Authorization": args.token} if args.token else {}
-    r = httpx.post(f"{args.url}/api/v1/agent/tools", headers=headers, json={
-        "id": args.tool_id, "source": pathlib.Path(args.script).read_text(),
-    })
+    script = pathlib.Path(args.script)
+    r = httpx.post(f"{args.url}/api/v1/agent/tools", headers=headers,
+                   data={"id": args.tool_id},
+                   files={"file": (script.name, script.read_bytes(), "text/x-python")})
     print(r.status_code, json.dumps(r.json(), indent=2))
 
 

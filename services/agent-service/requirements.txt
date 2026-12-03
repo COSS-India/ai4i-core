@@ -3,6 +3,8 @@ fastapi>=0.104.0
 uvicorn[standard]>=0.24.0
 pydantic>=2.5.0
 pydantic-settings>=2.1.0
+# multipart/form-data parsing for the tool upload endpoint
+python-multipart>=0.0.9
 
 # ── Agent runtime ──
 langgraph>=0.2.0

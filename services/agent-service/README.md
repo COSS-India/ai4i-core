@@ -100,7 +100,7 @@ class Tools:
 
 | Step | What happens |
 |---|---|
-| `POST /api/v1/agent/tools {id, source}` | The script is **parsed as an AST, not run**. Names, types, defaults and docstrings become a JSON schema. A bad script gets a 422 and is not saved. |
+| `POST /api/v1/agent/tools` (form-data: `id`, `file`) | The script is **parsed as an AST, not run**. Names, types, defaults and docstrings become a JSON schema. A bad script gets a 422 and is not saved. |
 | Register | The script is saved (`DYNAMIC_TOOLS_DIR`). Each method is registered as `<id>_<method>`. `registry.version` goes up. |
 | Next chat | `graph/cache.py` sees the new version and rebuilds the graph, so the LLM is offered the new tools. No restart. |
 | Call | `harness.py` loads the script in a **fresh isolated process**, calls the method with JSON arguments from stdin, and returns the JSON result. The uploaded code never runs inside the service. |
@@ -114,6 +114,8 @@ yet.
 
 ```bash
 python demo/upload_tool.py budget_forecast demo/tools/budget_forecast.py
+# or with curl:
+curl -X POST localhost:8099/api/v1/agent/tools -F "id=budget_forecast" -F "file=@demo/tools/budget_forecast.py"
 python demo/run_demo.py --token "Bearer <admin JWT>" --only dynamic-tool
 ```
 
