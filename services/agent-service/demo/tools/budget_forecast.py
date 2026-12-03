@@ -1,6 +1,6 @@
 """Example uploadable tool script (Open WebUI-style `class Tools`).
 
-Upload:  python demo/upload_tool.py budget_forecast demo/tools/budget_forecast.py
+Upload:  curl -X POST localhost:8099/api/v1/agent/tools -F "id=budget_forecast" -F "file=@demo/tools/budget_forecast.py"
 Becomes: budget_forecast_days_until_exhausted, budget_forecast_format_inr
 """
 from datetime import date, timedelta

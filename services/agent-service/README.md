@@ -32,9 +32,7 @@ app/
   graph/cache.py         rebuilds the graph when the tool set changes
   routes/agent.py        POST /api/v1/agent/chat
   routes/tools.py        GET / POST /api/v1/agent/tools, DELETE /api/v1/agent/tools/{id}
-demo/prompts.json        one prompt per behaviour to show
-demo/run_demo.py         runs the prompts and prints the traces
-demo/tools/              example uploadable script; demo/upload_tool.py uploads it
+demo/tools/              example uploadable script: the format a tool upload must follow
 tests/                   includes a scripted-LLM test of call ordering
 ```
 
@@ -113,10 +111,8 @@ Valves (per-tool settings) and `requirements:` frontmatter are not supported
 yet.
 
 ```bash
-python demo/upload_tool.py budget_forecast demo/tools/budget_forecast.py
-# or with curl:
 curl -X POST localhost:8099/api/v1/agent/tools -F "id=budget_forecast" -F "file=@demo/tools/budget_forecast.py"
-python demo/run_demo.py --token "Bearer <admin JWT>" --only dynamic-tool
+curl -X DELETE localhost:8099/api/v1/agent/tools/budget_forecast
 ```
 
 ## Run
@@ -127,8 +123,8 @@ pip install -r requirements.txt
 python main.py              # :8099
 
 curl localhost:8099/api/v1/agent/tools
-python demo/run_demo.py --token "Bearer <admin JWT>"        # all demo prompts (via gateway)
-python demo/run_demo.py --token "Bearer <admin JWT>" --only parallel
+curl -X POST localhost:8099/api/v1/agent/chat -H "Authorization: Bearer <admin JWT>" \
+  -H "Content-Type: application/json" -d '{"message": "Which models were used the most today?"}'
 ```
 
 Auth works as in the rest of the platform. The client sends `Authorization` to
