@@ -9,8 +9,8 @@ Same contract as Open WebUI tools:
 
 Every public method of `class Tools` (sync or async) becomes one tool. The
 schema comes from the type hints and defaults, the description from the
-docstring. We walk the AST instead of importing the module, so a malicious
-upload cannot run anything at upload time.
+docstring. The schema is read from the AST, so this step runs no code;
+manager.py then loads the script in the service process to call it.
 """
 import ast
 from dataclasses import dataclass, field

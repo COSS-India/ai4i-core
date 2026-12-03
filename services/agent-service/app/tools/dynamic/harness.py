@@ -1,5 +1,8 @@
 """Runs INSIDE the isolated child process, never imported by the service.
 
+NOT USED while uploaded tools run in-process (see manager.py). Kept for the
+isolated call path that is commented out there.
+
     python -I harness.py <script_path> <method>   (JSON kwargs on stdin)
 
 Loads the uploaded script, calls Tools().<method>(**kwargs) and prints the

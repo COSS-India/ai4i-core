@@ -51,7 +51,7 @@ def test_bad_scripts_rejected(src, err):
 
 
 @pytest.mark.asyncio
-async def test_upload_then_call_runs_in_child_process():
+async def test_upload_then_call_runs_in_process():
     v = registry.version
     names = manager.install("budget_forecast", EXAMPLE)
     assert set(names) == {"budget_forecast_days_until_exhausted", "budget_forecast_format_inr"}
@@ -83,6 +83,20 @@ async def test_runtime_error_goes_back_to_llm_as_text(monkeypatch):
     assert tracer.executions()[0]["status"] == "error"                   # callback recorded it
 
 
+def test_script_that_fails_to_load_is_rejected_and_not_saved(tmp_path):
+    with pytest.raises(ScriptError, match="failed to load"):
+        manager.install("bad", "import not_a_real_module\nclass Tools:\n    def f(self) -> str:\n        'doc'\n")
+    assert not (tmp_path / "bad.py").exists()
+    assert not any(n.startswith("bad_") for n in registry.names())
+
+
+@pytest.mark.asyncio
+async def test_sync_method_runs_off_the_event_loop():
+    manager.install("bad", "import threading\nclass Tools:\n    def where(self) -> str:\n"
+                           "        'doc'\n        return threading.current_thread().name\n")
+    assert await tool("bad_where").ainvoke({}) != "MainThread"
+
+
 def test_delete_unregisters():
     manager.install("budget_forecast", EXAMPLE)
     manager.uninstall("budget_forecast")
@@ -104,7 +118,7 @@ async def test_uploaded_tool_usable_by_graph_without_restart(monkeypatch):
         AIMessage("₹500.00"),
     ]))
     result = await builder.build_graph().ainvoke({"messages": [HumanMessage("format 500")]})
-    assert result["messages"][2].content == "₹500.00"  # ToolMessage from the child process
+    assert result["messages"][2].content == "₹500.00"  # ToolMessage from the uploaded method
 
 
 class _Scripted:

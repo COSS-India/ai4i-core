@@ -23,9 +23,9 @@ app/
   core/config.py         env settings
   core/context.py        per-request auth header + tool trace (contextvars)
   tools/registry.py      the one list of tools (built-in @tool + uploaded)
-  tools/sandbox.py       isolated process shared by execute_python and uploaded tools
+  tools/sandbox.py       isolated process for execute_python
   tools/python_exec.py   execute_python tool                     (question 1)
-  tools/dynamic/         upload: parser, store, manager, harness (question 3)
+  tools/dynamic/         upload: parser, store, manager          (question 3)
   tools/admin_apis.py    platform-core + auth-service admin tools
   graph/builder.py       LangGraph ReAct loop                    (question 2)
   graph/trace.py         decisions (what the LLM asked) + callback handler timing what ran
@@ -98,17 +98,22 @@ class Tools:
 
 | Step | What happens |
 |---|---|
-| `POST /api/v1/agent/tools` (form-data: `id`, `file`) | The script is **parsed as an AST, not run**. Names, types, defaults and docstrings become a JSON schema. A bad script gets a 422 and is not saved. |
-| Register | The script is saved (`DYNAMIC_TOOLS_DIR`). Each method is registered as `<id>_<method>`. `registry.version` goes up. |
+| `POST /api/v1/agent/tools` (form-data: `id`, `file`) | The schema is read from the AST: names, types, defaults and docstrings become a JSON schema. |
+| Load | Like Open WebUI, the script is **executed in the service process** and one `Tools()` instance is kept. A script that fails to parse or load gets a 422 and is not saved. |
+| Register | The script is saved (`DYNAMIC_TOOLS_DIR`). Each method is registered as `<id>_<method>` and calls the bound method directly. `registry.version` goes up. |
 | Next chat | `graph/cache.py` sees the new version and rebuilds the graph, so the LLM is offered the new tools. No restart. |
-| Call | `harness.py` loads the script in a **fresh isolated process**, calls the method with JSON arguments from stdin, and returns the JSON result. The uploaded code never runs inside the service. |
-| Startup | Stored scripts are re-registered. A broken script is skipped and logged. |
+| Call | Async methods are awaited; sync methods run in a worker thread so they don't block the event loop. Exceptions go back to the LLM through `ToolNode`. |
+| Startup | Stored scripts are loaded and registered again. A broken script is skipped and logged. |
 
-**How this differs from Open WebUI:** Open WebUI `exec`s uploaded code inside
-its own server process. Here the code runs only in the child process. Open
-WebUI's `__user__`-style injected arguments are left out of the schema.
-Valves (per-tool settings) and `requirements:` frontmatter are not supported
-yet.
+**Uploaded code runs inside the service.** It can read the service's env vars
+(including `LLM_API_KEY`), use its memory, and hang or crash it. Only trusted
+admins should be able to upload. The isolated-process path (`harness.py` +
+`sandbox.py`) is still in `manager.py`, commented out, if this needs to change.
+
+**How this differs from Open WebUI:** the loading and calling follow Open
+WebUI. `__user__`-style injected arguments are left out of the schema but not
+passed in yet. Valves (per-tool settings) and `requirements:` frontmatter are
+not supported.
 
 ```bash
 curl -X POST localhost:8099/api/v1/agent/tools -F "id=budget_forecast" -F "file=@demo/tools/budget_forecast.py"
