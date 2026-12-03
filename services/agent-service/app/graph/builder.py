@@ -36,12 +36,44 @@ def build_llm():
     return llm.bind_tools(registry.all(), parallel_tool_calls=settings.llm_parallel_tool_calls)
 
 
+def print_state(label: str, state: MessagesState) -> None:
+    print(f"--- state {label} ({len(state['messages'])} messages) ---")
+    for i, m in enumerate(state["messages"]):
+        name = f":{m.name}" if m.type == "tool" else ""
+        print(f"  {i}. [{m.type}{name}] {m.content}")
+        for c in getattr(m, "tool_calls", None) or []:
+            print(f"       tool call: {c['name']}({c['args']})")
+
+
 def build_graph():
     llm = build_llm()
 
     async def agent(state: MessagesState) -> dict:
-        response = await llm.ainvoke([SystemMessage(SYSTEM_PROMPT), *state["messages"]])
+        print("\n===== NODE: agent =====")
+        print_state("received", state)
+        prompt = [SystemMessage(SYSTEM_PROMPT), *state["messages"]]
+        print(f"--- prompt sent to LLM ({len(prompt)} messages) ---")
+        for i, m in enumerate(prompt):
+            name = f":{m.name}" if m.type == "tool" else ""
+            print(f"  {i}. [{m.type}{name}] {m.content}")
+            for c in getattr(m, "tool_calls", None) or []:
+                print(f"       tool call: {c['name']}({c['args']})")
+        tools = getattr(llm, "kwargs", {}).get("tools", [])  # attached by bind_tools
+        print(f"--- tools sent to LLM ({len(tools)}) ---", [t["function"]["name"] for t in tools])
+        response = await llm.ainvoke(prompt)
+        print("--- LLM reply ---")
+        if response.tool_calls:
+            for c in response.tool_calls:
+                print(f"    tool call: {c['name']}({c['args']})")
+        else:
+            print(f"[final answer] {response.content}")
         return {"messages": [response]}
+
+    def route(state: MessagesState) -> str:
+        next_node = tools_condition(state)
+        print_state("after agent", state)
+        print(f"===== NEXT NODE: {next_node} =====")
+        return next_node
 
     graph = StateGraph(MessagesState)
     graph.add_node("agent", agent)
@@ -49,6 +81,6 @@ def build_graph():
     # the LLM sees what failed and can retry or say so, instead of the run dying.
     graph.add_node("tools", ToolNode(registry.all(), handle_tool_errors=True))
     graph.add_edge(START, "agent")
-    graph.add_conditional_edges("agent", tools_condition)  # -> "tools" or END
+    graph.add_conditional_edges("agent", route)  # -> "tools" or END
     graph.add_edge("tools", "agent")
     return graph.compile()
