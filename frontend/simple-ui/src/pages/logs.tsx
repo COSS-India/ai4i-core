@@ -82,8 +82,8 @@ import { getPlatformName } from "../config/runtimeConfig";
 import { FIELD_HINTS } from "../config/fieldHints";
 import FieldLabel from "../components/common/FieldLabel";
 import {
-  isPlatformAdminUser,
   isTenantAdminUser,
+  seesAllInstitutionLogs,
   userHasRole,
 } from "../utils/rbac";
 import {
@@ -1157,15 +1157,17 @@ const LogsPage: React.FC = () => {
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   const [isTraceModalOpen, setIsTraceModalOpen] = useState(false);
 
-  const isAdmin = isPlatformAdminUser(user?.roles);
+  // Platform ADMIN and Adopter Admin (MODERATOR) share the adopter view: logs
+  // across every institution, the Institution filter and the Error field
+  // (platform-core `_is_admin`).
+  const isAdmin = seesAllInstitutionLogs(user?.roles);
   const isUser = userHasRole(user?.roles, "USER");
   const isGuest = userHasRole(user?.roles, "GUEST");
   const isTenantAdmin = isTenantAdminUser(user?.roles);
   const canPickTenant = canPickLogsTenant(isAdmin, isTenantAdmin);
-  // Logs span every institution for ADMIN and MODERATOR (platform-core
-  // `_is_admin`), so names come from the tenant directory. MODERATOR gets the
-  // names only — the Institution filter stays with canPickTenant.
-  const readsTenantDirectory = isAdmin || userHasRole(user?.roles, "MODERATOR");
+  // Logs span every institution for the adopter view, so names come from the
+  // tenant directory.
+  const readsTenantDirectory = isAdmin;
   const { cardBg, borderColor } = useAdminTableSurface();
 
   const authTenantId = useMemo(
