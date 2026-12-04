@@ -423,7 +423,6 @@ export const FIELD_HINTS = {
     col: {
       budget: "% of Institution budget assigned to this app.",
       keys: "Active API keys under this application.",
-      status: "Whether this app can use the platform.",
       domain: "Domain used to find this application.",
     },
     tooltips: {
