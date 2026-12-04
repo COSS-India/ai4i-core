@@ -343,7 +343,7 @@ export interface DataTableAdminProps<T> extends DataTableSharedProps<T> {
   tableContainerProps?: Omit<TableContainerProps, "children">;
   size?: "sm" | "md";
   paginationPosition?: "top" | "bottom";
-  /** Match card-layout drill-down affordance when rows are clickable. Default: true when `onRowClick` is set. */
+  /** Drill-down arrow on clickable rows. Off by default; rows stay clickable without it. */
   showRowChevron?: boolean;
   /**
    * Rows rendered directly under `row`, with the same columns and a tinted
@@ -2371,7 +2371,7 @@ function AdminLayoutDataTable<T>(props: Readonly<DataTableAdminProps<T>>) {
   } = props;
 
   const { cardBg } = useAdminTableSurface();
-  const rowChevron = showRowChevron ?? Boolean(onRowClick);
+  const rowChevron = showRowChevron ?? false;
   const fallbackColumnLayouts = useMemo(
     () => resolveAdminColumnLayouts(columns),
     [columns],
@@ -2626,7 +2626,6 @@ function AdminLayoutDataTable<T>(props: Readonly<DataTableAdminProps<T>>) {
  *   rows={items}
  *   rowKey={(r) => r.id}
  *   onRowClick={openDetail}
- *   showRowChevron
  * />
  * ```
  *

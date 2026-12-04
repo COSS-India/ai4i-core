@@ -166,7 +166,6 @@ const ApplicationUsageTable: React.FC<ApplicationUsageTableProps> = ({
       emptyMessage={emptyMessage}
       onRowClick={onApplicationClick}
       rowAriaLabel={(row) => `View spend details for ${row.name}`}
-      showRowChevron
     />
   );
 };
