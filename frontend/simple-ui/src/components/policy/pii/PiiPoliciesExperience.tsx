@@ -193,7 +193,6 @@ function SubcategoryPolicies({ policies }: { policies: Policy[] }) {
       asyncStateHeight="48px"
       onRowClick={(row) => openDrawer({ kind: "view-policy", id: row.id })}
       rowAriaLabel={(row) => `View ${row.name}`}
-      showRowChevron
     />
   );
 }
