@@ -1,5 +1,6 @@
 import { Box, Flex, HStack, Text } from "@chakra-ui/react";
 import React from "react";
+import { useNearingExhaustionPct } from "../../hooks/useNearingExhaustionPct";
 import {
   formatSpendMoney,
   formatSpendMoneyExact,
@@ -76,6 +77,7 @@ export function ApplicationSpendCell({
   noBudgetLabel: string;
   minWidth?: string;
 }) {
+  const nearingPct = useNearingExhaustionPct();
   if (!hasBudget) {
     return (
       <Text fontSize="12.5px" color="gray.500" fontStyle="italic">
@@ -93,7 +95,7 @@ export function ApplicationSpendCell({
         {formatSpendMoney(spent, currency)}
       </Flex>
       <Box h="6px" borderRadius="6px" bg="#E4E9F3" overflow="hidden">
-        <Box h="100%" w={`${visualFillPct}%`} bg={spendBarColor(pctUsed)} borderRadius="6px" />
+        <Box h="100%" w={`${visualFillPct}%`} bg={spendBarColor(pctUsed, nearingPct)} borderRadius="6px" />
       </Box>
       <Flex justify="space-between" fontSize="11.5px" color="gray.500" mt="6px">
         <Text>{formatApplicationPct(pctUsed)} used</Text>

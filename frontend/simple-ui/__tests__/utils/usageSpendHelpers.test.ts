@@ -1,6 +1,10 @@
 import {
   formatBillingMonth,
   formatSpendMoneyExact,
+  spendBarColor,
+  USAGE_SPEND_ACCENT,
+  USAGE_SPEND_DANGER,
+  USAGE_SPEND_WARNING,
 } from '../../src/utils/usageSpendHelpers';
 import { formatPeriodTitle } from '../../src/utils/meteringFormatters';
 
@@ -20,5 +24,15 @@ describe('Budget tab formatters', () => {
     expect(
       formatPeriodTitle({ key: 'custom', range: { from: '2026-10-01', to: '2026-10-08' } }),
     ).toBe('01 Oct – 08 Oct 2026');
+  });
+});
+
+describe('spendBarColor', () => {
+  it('turns amber from the given threshold and red from 100% used', () => {
+    expect(spendBarColor(69, 70)).toBe(USAGE_SPEND_ACCENT);
+    expect(spendBarColor(70, 70)).toBe(USAGE_SPEND_WARNING);
+    expect(spendBarColor(99.9, 70)).toBe(USAGE_SPEND_WARNING);
+    expect(spendBarColor(100, 70)).toBe(USAGE_SPEND_DANGER);
+    expect(spendBarColor(101, 70)).toBe(USAGE_SPEND_DANGER);
   });
 });
