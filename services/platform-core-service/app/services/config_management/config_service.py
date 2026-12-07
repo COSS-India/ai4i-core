@@ -1,16 +1,35 @@
 from typing import List
 
+from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import AppError, DuplicateEntityError, EntityNotFoundError
+from app.core.exceptions import AppError, DuplicateEntityError, EntityNotFoundError, ValidationError
 from app.models.config_management.config import Config
 from app.schemas.config_management.config_schema import (
     ConfigCreate,
     ConfigItem,
     ConfigUpdate,
 )
+from app.services.pay_per_use.budget_status import BUDGET_STATUS_CONFIG_TYPE, BudgetStatusConfigData
+
+# Config types whose `data` the backend reads, so its shape is enforced on write.
+_TYPED_DATA = {BUDGET_STATUS_CONFIG_TYPE: BudgetStatusConfigData}
+
+
+def _validate_data(config_type: str, data: object) -> None:
+    model = _TYPED_DATA.get(config_type)
+    if model is None:
+        return
+    try:
+        model.model_validate(data)
+    except PydanticValidationError as exc:
+        raise ValidationError(
+            message=f"Invalid data for config type '{config_type}'.",
+            code="INVALID_CONFIG_DATA",
+            errors=[f"{'.'.join(map(str, e['loc'])) or 'data'}: {e['msg']}" for e in exc.errors()],
+        ) from exc
 
 
 def _sorted_by_label(data: object, *, reverse: bool) -> object:
@@ -61,6 +80,7 @@ async def create_config(
     *,
     created_by: str | None = None,
 ) -> ConfigItem:
+    _validate_data(body.type, body.data)
     row = Config(
         type=body.type,
         data=body.data,
@@ -91,6 +111,13 @@ async def update_config(
         raise EntityNotFoundError(f"Config {config_id}")
 
     fields = body.model_dump(exclude_unset=True)
+    if row.is_default and fields.get("type", row.type) != row.type:
+        raise AppError(
+            message="The type of a config marked as default cannot be changed.",
+            code="DEFAULT_CONFIG_PROTECTED",
+            status_code=409,
+        )
+    _validate_data(fields.get("type", row.type), fields.get("data", row.data))
     for field, value in fields.items():
         setattr(row, field, value)
     row.updated_by = updated_by

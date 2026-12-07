@@ -44,6 +44,7 @@ from app.core.config import settings
 from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository, UsageAgg
 from app.repositories.pay_per_use.usage_repository import UsageRepository
 from app.services.metering_service import MeteringService
+from app.services.pay_per_use.budget_status import BudgetStatus, classify_budget, get_nearing_exhaustion_pct
 from app.services.usage_report import formatting as fmt
 from app.services.usage_report.period import ReportPeriod
 from app.utils.metering_promql_builder import (
@@ -59,8 +60,6 @@ T = TypeVar("T")
 
 TOP_N = 5
 BURN_RATE_WINDOW = timedelta(hours=24)  # daily burn rate: spend over this much time before the period's end
-NEARING_LIMIT_PCT = 80.0   # "institutions nearing limit": this much of their allocation used
-EXHAUSTED_PCT = 100.0
 
 
 def task_display_name(task: Optional[str]) -> str:
@@ -107,6 +106,7 @@ class BudgetSummary:
     remaining: Decimal
     exhausted: int
     nearing_limit: int
+    nearing_pct: int   # the Nearing Exhaustion threshold the counts were taken at
 
     @property
     def used_pct(self) -> Optional[float]:
@@ -407,21 +407,19 @@ class UsageReportCollector:
         ).all()
         names = {str(r.id): r.organisation for r in rows}
         budgets = await UsageRepository(self._core_db).get_tenant_budgets(list(names), self._auth_db)
+        nearing_pct = await get_nearing_exhaustion_pct(self._core_db)
         allocated = spent = remaining = Decimal("0")
         exhausted = nearing = 0
-        for tenant_id, b in budgets.items():
+        for b in budgets.values():
             allocated += b.budget_limit
             spent += b.spent
             remaining += b.available_balance
-            used_pct = (
-                float(b.spent / b.budget_limit * 100) if b.budget_limit > 0
-                else (100.0 if b.spent > 0 else 0.0)
-            )
-            if used_pct >= EXHAUSTED_PCT:
+            status = classify_budget(b.spent, b.budget_limit, nearing_pct)
+            if status is BudgetStatus.EXHAUSTED:
                 exhausted += 1
-            elif used_pct >= NEARING_LIMIT_PCT:
+            elif status is BudgetStatus.NEARING_EXHAUSTION:
                 nearing += 1
-        return BudgetSummary(allocated, spent, remaining, exhausted, nearing)
+        return BudgetSummary(allocated, spent, remaining, exhausted, nearing, nearing_pct)
 
     async def _top_by_spend(self, spend: PeriodSpend) -> list[InstitutionSpend]:
         """The TOP_N institutions by spend in the period, with each one's
