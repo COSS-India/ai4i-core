@@ -27,6 +27,8 @@ its days it had requests on.
 """
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Any, Optional
@@ -48,6 +50,7 @@ from app.schemas.pay_per_use.application_activity import (
     TotalApiKeys,
 )
 from app.services.metering_service import _range_chart_buckets, _step_seconds
+from app.utils.metering_promql_builder import AbsoluteRange
 from app.utils.usage_period import IST, UsagePeriod, ist_midnight
 
 _DAY_SECONDS = 86_400
@@ -57,9 +60,15 @@ CURRENT_KEY = "k.is_active AND (k.expires_at IS NULL OR k.expires_at > now())"
 
 
 # The table's Show filter: which applications to list.
-SHOW_FILTERS = ("all", "active", "no_requests", "without_api_keys", "with_failures")
+SHOW_FILTERS: dict[str, Callable[[ApplicationActivityItem], bool]] = {
+    "all": lambda row: True,
+    "active": lambda row: row.requests.count > 0,
+    "no_requests": lambda row: row.requests.count == 0,
+    "without_api_keys": lambda row: row.totalApiKeys == 0,
+    "with_failures": lambda row: row.failed.count > 0,
+}
 # The table's sort columns: the row's value to sort by.
-SORT_KEYS = {
+SORT_KEYS: dict[str, Callable[[ApplicationActivityItem], Any]] = {
     "name": lambda item: item.applicationName.lower(),
     "institution": lambda item: (item.institutionName or "").lower(),
     "totalApiKeys": lambda item: item.totalApiKeys,
@@ -90,6 +99,18 @@ class _Inventory:
     @property
     def apps_with_keys(self) -> set[int]:
         return set(self.app_by_key.values())
+
+
+@dataclass(frozen=True)
+class ApplicationListQuery:
+    """The Applications table's search, filters, sorting and page."""
+    search: Optional[str] = None
+    domain: Optional[str] = None
+    show: str = "all"
+    sort_by: str = "requests"
+    sort_order: str = "desc"
+    limit: int = 100
+    offset: int = 0
 
 
 @dataclass
@@ -207,6 +228,30 @@ class ApplicationActivityService:
             ),
         )
 
+    async def _sub_day_buckets(
+        self, window: AbsoluteRange, step_secs: int, n_buckets: int, tenant_pk: Optional[int],
+    ) -> list[set[int]]:
+        """Applications with requests per hourly bar, from usage_events."""
+        buckets: list[set[int]] = [set() for _ in range(n_buckets)]
+        found = await self._usage.application_buckets(window.start, window.end, step_secs, tenant_id=tenant_pk)
+        for index, apps in found.items():
+            if 0 <= index < n_buckets:
+                buckets[index] |= apps
+        return buckets
+
+    async def _day_buckets(
+        self, window: AbsoluteRange, step_secs: int, n_buckets: int, tenant_pk: Optional[int],
+    ) -> list[set[int]]:
+        """Applications with requests per daily or weekly bar, from IST days:
+        each day goes to the bar holding its IST midnight."""
+        buckets: list[set[int]] = [set() for _ in range(n_buckets)]
+        by_day = await self._usage.aggregate(window.start, window.end, ("day", "application_id"), tenant_id=tenant_pk)
+        for (day, app_id), agg in by_day.items():
+            if agg.requests > 0 and app_id is not None:
+                offset = (datetime.combine(day, time(), tzinfo=IST) - window.start).total_seconds()
+                buckets[min(n_buckets - 1, max(0, int(offset // step_secs)))].add(app_id)
+        return buckets
+
     async def get_chart(
         self, tenant_id: Optional[str], period: UsagePeriod, auth_db: Optional[AsyncSession],
     ) -> ApplicationActivityChartResponse:
@@ -217,25 +262,12 @@ class ApplicationActivityService:
         n_buckets = n_full + (1 if tail else 0)
 
         inventory = await self._inventory(tenant_id, auth_db)
-        apps_by_bucket: list[set[int]] = [set() for _ in range(n_buckets)]
-        if inventory.tenant_by_app:
-            if step_secs < _DAY_SECONDS:
-                buckets = await self._usage.application_buckets(
-                    window.start, window.end, step_secs, tenant_id=tenant_pk,
-                )
-                for index, apps in buckets.items():
-                    if 0 <= index < n_buckets:
-                        apps_by_bucket[index] |= apps
-            else:
-                by_day = await self._usage.aggregate(
-                    window.start, window.end, ("day", "application_id"), tenant_id=tenant_pk,
-                )
-                for (day, app_id), agg in by_day.items():
-                    if agg.requests <= 0 or app_id is None:
-                        continue
-                    # The bucket holding the day's IST midnight.
-                    offset = (datetime.combine(day, time(), tzinfo=IST) - window.start).total_seconds()
-                    apps_by_bucket[min(n_buckets - 1, max(0, int(offset // step_secs)))].add(app_id)
+        if not inventory.tenant_by_app:
+            apps_by_bucket: list[set[int]] = [set() for _ in range(n_buckets)]
+        elif step_secs < _DAY_SECONDS:
+            apps_by_bucket = await self._sub_day_buckets(window, step_secs, n_buckets, tenant_pk)
+        else:
+            apps_by_bucket = await self._day_buckets(window, step_secs, n_buckets, tenant_pk)
 
         start_ts = int(window.start.timestamp())
         points = [
@@ -266,66 +298,41 @@ class ApplicationActivityService:
         )
         return {row.id: row for row in rows.all()}
 
-    @staticmethod
-    def _shown(item: ApplicationActivityItem, show: str) -> bool:
-        if show == "active":
-            return item.requests.count > 0
-        if show == "no_requests":
-            return item.requests.count == 0
-        if show == "without_api_keys":
-            return item.totalApiKeys == 0
-        if show == "with_failures":
-            return item.failed.count > 0
-        return True
-
-    async def get_list(
-        self,
-        tenant_id: Optional[str],
-        period: UsagePeriod,
-        auth_db: Optional[AsyncSession],
-        *,
-        search: Optional[str] = None,
-        domain: Optional[str] = None,
-        show: str = "all",
-        sort_by: str = "requests",
-        sort_order: str = "desc",
-        limit: int = 100,
-        offset: int = 0,
-    ) -> ApplicationActivityListResponse:
-        tenant_pk = _tenant_pk(tenant_id)
-        inventory = await self._inventory(tenant_id, auth_db)
-        details = await self._application_details(tenant_pk, auth_db) if inventory.tenant_by_app else {}
-
+    async def _usage_by_application(
+        self, period: UsagePeriod, tenant_pk: Optional[int], inventory: _Inventory,
+    ) -> tuple[dict[int, UsageAgg], set[int]]:
+        """(requests, failures and fallbacks per current application, whichever
+        key sent them; current API keys with requests) in the period."""
         by_app: dict[int, UsageAgg] = {}
         active_keys: set[int] = set()
-        if inventory.tenant_by_app:
-            rows = await self._usage.aggregate(
-                period.start, period.end, ("application_id", "api_key_id"), tenant_id=tenant_pk,
-            )
-            for (app_id, key_id), agg in rows.items():
-                if app_id not in inventory.tenant_by_app:
-                    continue        # deleted applications aren't listed
-                total = by_app.setdefault(app_id, UsageAgg())
-                total.requests += agg.requests
-                total.failed += agg.failed
-                total.fallback += agg.fallback
-                if agg.requests > 0 and key_id in inventory.app_by_key:
-                    active_keys.add(key_id)
+        rows = await self._usage.aggregate(
+            period.start, period.end, ("application_id", "api_key_id"), tenant_id=tenant_pk,
+        )
+        for (app_id, key_id), agg in rows.items():
+            if app_id not in inventory.tenant_by_app:
+                continue        # deleted applications aren't listed
+            total = by_app.setdefault(app_id, UsageAgg())
+            total.requests += agg.requests
+            total.failed += agg.failed
+            total.fallback += agg.fallback
+            if agg.requests > 0 and key_id in inventory.app_by_key:
+                active_keys.add(key_id)
+        return by_app, active_keys
 
-        keys_by_app: dict[int, int] = {}
-        active_by_app: dict[int, int] = {}
-        for key_id, app_id in inventory.app_by_key.items():
-            keys_by_app[app_id] = keys_by_app.get(app_id, 0) + 1
-            if key_id in active_keys:
-                active_by_app[app_id] = active_by_app.get(app_id, 0) + 1
+    @staticmethod
+    def _rows(
+        inventory: _Inventory, details: dict[int, Any], by_app: dict[int, UsageAgg], active_keys: set[int],
+    ) -> list[ApplicationActivityItem]:
+        """One row per current application in scope."""
+        keys_by_app = Counter(inventory.app_by_key.values())
+        active_by_app = Counter(inventory.app_by_key[key] for key in active_keys)
         total_requests = sum(agg.requests for agg in by_app.values())
-
-        items = []
+        rows = []
         for app_id, tenant in inventory.tenant_by_app.items():
             row = details.get(app_id)
             agg = by_app.get(app_id, UsageAgg())
-            keys, active = keys_by_app.get(app_id, 0), active_by_app.get(app_id, 0)
-            items.append(ApplicationActivityItem(
+            keys, active = keys_by_app[app_id], active_by_app[app_id]
+            rows.append(ApplicationActivityItem(
                 applicationId=app_id,
                 applicationName=row.name if row else str(app_id),
                 domain=(row.domain or None) if row else None,
@@ -338,25 +345,56 @@ class ApplicationActivityService:
                 failed=CountPercent(count=agg.failed, percentage=_pct(agg.failed, agg.requests)),
                 fallback=FallbackCount(count=agg.fallback, rate=_pct(agg.fallback, agg.requests)),
             ))
-        domains = sorted({item.domain for item in items if item.domain}, key=str.lower)
+        return rows
 
-        needle = (search or "").strip().lower()
-        wanted_domain = (domain or "").strip().lower()
-        matching = [
-            item for item in items
-            if self._shown(item, show)
-            and (not wanted_domain or (item.domain or "").lower() == wanted_domain)
-            and (not needle or needle in item.applicationName.lower()
-                 or needle in (item.institutionName or "").lower())
-        ]
+    @staticmethod
+    def _domain_options(rows: list[ApplicationActivityItem]) -> list[str]:
+        """The Domain filter's options. It ignores case, so they do too: one
+        per domain, spelt as its first application (by id) has it."""
+        by_lower: dict[str, str] = {}
+        for row in sorted(rows, key=lambda row: row.applicationId):
+            if row.domain:
+                by_lower.setdefault(row.domain.lower(), row.domain)
+        return sorted(by_lower.values(), key=str.lower)
+
+    @staticmethod
+    def _matches(row: ApplicationActivityItem, show: str, search: str, domain: str) -> bool:
+        """Whether a row passes the Show filter, the domain (lower case, or
+        empty for any) and the search (lower case, or empty for any)."""
+        if not SHOW_FILTERS[show](row):
+            return False
+        if domain and (row.domain or "").lower() != domain:
+            return False
+        return not search or search in row.applicationName.lower() or search in (row.institutionName or "").lower()
+
+    async def get_list(
+        self,
+        tenant_id: Optional[str],
+        period: UsagePeriod,
+        auth_db: Optional[AsyncSession],
+        query: ApplicationListQuery,
+    ) -> ApplicationActivityListResponse:
+        tenant_pk = _tenant_pk(tenant_id)
+        inventory = await self._inventory(tenant_id, auth_db)
+        by_app: dict[int, UsageAgg] = {}
+        active_keys: set[int] = set()
+        details: dict[int, Any] = {}
+        if inventory.tenant_by_app:
+            details = await self._application_details(tenant_pk, auth_db)
+            by_app, active_keys = await self._usage_by_application(period, tenant_pk, inventory)
+
+        rows = self._rows(inventory, details, by_app, active_keys)
+        search = (query.search or "").strip().lower()
+        domain = (query.domain or "").strip().lower()
+        matching = [row for row in rows if self._matches(row, query.show, search, domain)]
         # Ties keep a stable order: by name, then id.
-        matching.sort(key=lambda item: (item.applicationName.lower(), item.applicationId))
-        matching.sort(key=SORT_KEYS[sort_by], reverse=sort_order == "desc")
+        matching.sort(key=lambda row: (row.applicationName.lower(), row.applicationId))
+        matching.sort(key=SORT_KEYS[query.sort_by], reverse=query.sort_order == "desc")
 
         return ApplicationActivityListResponse(
             period=period.to_schema(await self._usage.request_rows_from(period.start, period.end)),
             total=len(matching),
-            totalRequests=total_requests,
-            domains=domains,
-            items=matching[offset:offset + limit],
+            totalRequests=sum(agg.requests for agg in by_app.values()),
+            domains=self._domain_options(rows),
+            items=matching[query.offset:query.offset + query.limit],
         )

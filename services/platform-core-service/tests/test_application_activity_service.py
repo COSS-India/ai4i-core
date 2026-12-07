@@ -9,7 +9,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.repositories.pay_per_use.metering_usage import UsageAgg
-from app.services.pay_per_use.application_activity_service import ApplicationActivityService
+from app.services.pay_per_use.application_activity_service import (
+    ApplicationActivityService,
+    ApplicationListQuery,
+)
 from app.utils.usage_period import IST, ist_midnight, resolve_period
 
 _NOW = datetime(2026, 10, 9, 8, 50, tzinfo=timezone.utc)
@@ -329,7 +332,7 @@ USAGE_GROUPS = {
 async def _list(usage=None, tenant_id=None, auth_db=None, **kwargs):
     usage = usage or _list_usage(USAGE_GROUPS)
     auth_db = auth_db if auth_db is not None else _list_auth_db()
-    return await ApplicationActivityService(usage).get_list(tenant_id, _PERIOD, auth_db, **kwargs)
+    return await ApplicationActivityService(usage).get_list(tenant_id, _PERIOD, auth_db, ApplicationListQuery(**kwargs))
 
 
 @pytest.mark.asyncio
@@ -416,3 +419,15 @@ async def test_list_without_applications_skips_usage_and_detail_queries():
     assert result.items == [] and result.total == 0 and result.totalRequests == 0
     usage.aggregate.assert_not_awaited()
     assert auth_db.execute.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_list_domain_options_ignore_case():
+    """The filter ignores case, so "Health" and "health" are one option,
+    spelt as the first application (by id) has it."""
+    details = [dict(row) for row in DETAILS]
+    details[3]["domain"] = "health"
+    result = await _list(auth_db=_list_auth_db(details=details))
+
+    assert result.domains == ["education", "Health"]
+    assert {item.domain for item in result.items if item.applicationId in (1, 4)} == {"Health", "health"}

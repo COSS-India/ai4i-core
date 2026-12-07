@@ -34,6 +34,7 @@ from app.services.pay_per_use.application_activity_service import (
     SHOW_FILTERS,
     SORT_KEYS,
     ApplicationActivityService,
+    ApplicationListQuery,
 )
 from app.services.pay_per_use.application_usage_service import ApplicationUsageService
 from app.utils.usage_period import (
@@ -193,7 +194,9 @@ async def get_application_activity_list(
     period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
     from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
     to: Optional[str] = Query(None, description=TO_DESCRIPTION),
-    search: Optional[str] = Query(None, max_length=255, description="Application or institution name contains (case ignored)."),
+    search: Optional[str] = Query(
+        None, max_length=255, description="Application or institution name contains (case ignored).",
+    ),
     domain: Optional[str] = Query(None, max_length=255, description="Application domain (case ignored)."),
     show: str = Query("all", pattern=f"^({'|'.join(SHOW_FILTERS)})$", description="Which applications to list."),
     sortBy: str = Query("requests", pattern=f"^({'|'.join(SORT_KEYS)})$", description="Column to sort by."),
@@ -207,7 +210,7 @@ async def get_application_activity_list(
     _authorize_scope(request, tenant_id)
     usage_period = period_from_request(request, period, from_, to)
     svc = ApplicationActivityService(MeteringUsageRepository(db))
-    return await svc.get_list(
-        tenant_id, usage_period, auth_db, search=search, domain=domain, show=show,
-        sort_by=sortBy, sort_order=sortOrder, limit=limit, offset=offset,
+    query = ApplicationListQuery(
+        search=search, domain=domain, show=show, sort_by=sortBy, sort_order=sortOrder, limit=limit, offset=offset,
     )
+    return await svc.get_list(tenant_id, usage_period, auth_db, query)
