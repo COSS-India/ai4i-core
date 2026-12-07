@@ -467,4 +467,8 @@ networks:
     driver: bridge
     ipam:
       config:
-        - subnet: 172.30.0.0/16
+        # 172.31.0.0/16 collided with a local VPN route (tun0), which silently
+        # dropped data to containers on this network (TCP handshake completed
+        # but no payload ever arrived). 172.29.0.0/16 is unused by any other
+        # docker network or route on this host.
+        - subnet: 172.29.0.0/16

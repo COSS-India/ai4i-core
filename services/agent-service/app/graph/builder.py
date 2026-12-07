@@ -41,6 +41,11 @@ def build_graph():
 
     async def agent(state: MessagesState) -> dict:
         response = await llm.ainvoke([SystemMessage(SYSTEM_PROMPT), *state["messages"]])
+        if response.tool_calls:
+            wanted = ", ".join(f"{c['name']}({c['args']})" for c in response.tool_calls)
+            print(f"[llm turn  ] wants to call: {wanted}")
+        else:
+            print(f"[llm turn  ] final answer: {response.content}")
         return {"messages": [response]}
 
     graph = StateGraph(MessagesState)

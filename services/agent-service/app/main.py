@@ -6,6 +6,7 @@ from fastapi.openapi.utils import get_openapi
 
 from app.core.config import settings
 from app.routes.agent import router as agent_router
+from app.routes.multi_agent import router as multi_agent_router
 from app.routes.tools import router as tools_router
 from app.tools.dynamic import manager
 
@@ -21,6 +22,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Agent Service (tool-calling POC)", lifespan=lifespan)
 app.include_router(agent_router)
+app.include_router(multi_agent_router)
 app.include_router(tools_router)
 
 

@@ -1,0 +1,15 @@
+# -- HTTP server only (no agent/LLM framework) --
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+pydantic>=2.5.0
+pydantic-settings>=2.1.0
+
+# -- HTTP client: calls the LLM endpoint and auth-service directly --
+httpx>=0.25.0
+
+# -- Agent runtime (SDK POC, alongside the framework-free loop in app/agent.py) --
+openai-agents>=0.26.2
+
+# -- Testing --
+pytest>=7.4.0
+pytest-asyncio>=0.21.0

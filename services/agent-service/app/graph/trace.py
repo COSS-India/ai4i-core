@@ -41,24 +41,31 @@ class ToolTraceHandler(BaseCallbackHandler):
 
     def on_tool_start(self, serialized: dict[str, Any], input_str: str, *, run_id: UUID,
                       inputs: Optional[dict[str, Any]] = None, **kwargs: Any) -> None:
+        name = (serialized or {}).get("name") or kwargs.get("name")
+        args = inputs if inputs is not None else input_str
         self._runs[run_id] = {
-            "tool": (serialized or {}).get("name") or kwargs.get("name"),
-            "args": inputs if inputs is not None else input_str,
+            "tool": name,
+            "args": args,
             "status": "running",
             "error": None,
             "start_ms": self._ms(),
             "end_ms": None,
         }
+        print(f"[tool call ] {name}({args})")
 
     def on_tool_end(self, output: Any, *, run_id: UUID, **kwargs: Any) -> None:
         run = self._runs.get(run_id)
         if run:
             run.update(status="ok", end_ms=self._ms())
+        name = run["tool"] if run else "?"
+        print(f"[tool reply] {name} -> {output}")
 
     def on_tool_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
         run = self._runs.get(run_id)
         if run:
             run.update(status="error", error=str(error), end_ms=self._ms())
+        name = run["tool"] if run else "?"
+        print(f"[tool error] {name} -> {error}")
 
     def executions(self) -> list[dict[str, Any]]:
         return sorted(self._runs.values(), key=lambda r: r["start_ms"])
