@@ -38,6 +38,8 @@ sys.modules["app.routes.application_usage"] = _application_usage_route_mod
 _spec.loader.exec_module(_application_usage_route_mod)
 
 _authorize_tenant = _application_usage_route_mod._authorize_tenant
+_authorize_scope = _application_usage_route_mod._authorize_scope
+_scope_tenant = _application_usage_route_mod._scope_tenant
 
 from app.core.exceptions import InsufficientPermissionsError
 
@@ -91,6 +93,35 @@ class TestAuthorizeTenant:
 
         with pytest.raises(InsufficientPermissionsError):
             _authorize_tenant(request, tenant_id="2")
+
+
+class TestAuthorizeScope:
+    """The /usage-applications-activity* endpoints: one institution follows
+    _authorize_tenant; all institutions (no tenant_id) is Admin only."""
+
+    def test_admin_may_view_all_institutions(self):
+        _authorize_scope(_make_request(permission_ids=str(ROLE_ADMIN)), tenant_id=None)
+
+    def test_tenant_admin_may_not_view_all_institutions(self):
+        request = _make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="2")
+
+        with pytest.raises(InsufficientPermissionsError):
+            _authorize_scope(request, tenant_id=None)
+
+    def test_caller_with_neither_role_may_not_view_all_institutions(self):
+        with pytest.raises(InsufficientPermissionsError):
+            _authorize_scope(_make_request(permission_ids=""), tenant_id=None)
+
+    def test_tenant_admin_may_view_own_institution_only(self):
+        request = _make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="2")
+
+        _authorize_scope(request, tenant_id="2")
+        with pytest.raises(InsufficientPermissionsError):
+            _authorize_scope(request, tenant_id="3")
+
+    @pytest.mark.parametrize("raw, expected", [(None, None), ("", None), ("  ", None), (" 2 ", "2")])
+    def test_blank_tenant_id_means_all_institutions(self, raw, expected):
+        assert _scope_tenant(raw) == expected
 
 
 class TestNoBillingPeriodParam:

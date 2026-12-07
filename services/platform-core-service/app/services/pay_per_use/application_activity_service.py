@@ -1,0 +1,178 @@
+"""Requests by application and API key for the Usage Dashboard's
+Applications tab, for one institution or, with no tenant id, all of them.
+
+Applications and API keys are current figures from auth-service's tables,
+read via the auth_db cross-DB session, whatever the period:
+- an application counts while its row exists (ACTIVE or INACTIVE:
+  deleting one removes the row);
+- an API key counts while it is current: not revoked (is_active) and not
+  expired.
+
+Active applications and API keys are those with at least one request in the
+period, counted by MeteringUsageRepository as the Overview tab counts
+requests (request rows; daily_usage for whole past days, usage_events for the
+rest). Only current applications and keys count, so the percentages stay
+within their totals.
+
+The previous period is the same span shifted back by the period's length, as
+the Overview's request total does: None when request rows don't cover it, and
+both spans cut to whole days when the previous one ends partway through a day
+whose usage_events rows were dropped (see UsageEventsMeteringService.request_total).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Optional
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository
+from app.schemas.pay_per_use.application_activity import (
+    ActiveCount,
+    ApplicationActivitySummaryResponse,
+    ApplicationsWithoutApiKeys,
+    TotalApiKeys,
+)
+from app.utils.usage_period import IST, UsagePeriod, ist_midnight
+
+# An API key is current while it is neither revoked nor expired.
+CURRENT_KEY = "k.is_active AND (k.expires_at IS NULL OR k.expires_at > now())"
+
+
+def _pct(part: int, whole: int) -> float:
+    return part / whole * 100 if whole else 0.0
+
+
+def _tenant_pk(tenant_id: Optional[str]) -> Optional[int]:
+    """applications.tenant_id and usage_events/daily_usage.tenant_id are
+    integers; asyncpg won't coerce a string bind param."""
+    return int(tenant_id) if tenant_id and tenant_id.isdigit() else None
+
+
+@dataclass
+class _Inventory:
+    """Current applications and API keys in scope."""
+    tenant_by_app: dict[int, int]       # application id -> tenant id
+    app_by_key: dict[int, int]          # current API key id -> application id
+
+    @property
+    def apps_with_keys(self) -> set[int]:
+        return set(self.app_by_key.values())
+
+
+@dataclass
+class _Active:
+    """Current applications and API keys with requests in a span."""
+    apps: set[int]
+    keys: set[int]
+
+
+class ApplicationActivityService:
+    def __init__(self, usage: MeteringUsageRepository) -> None:
+        self._usage = usage
+
+    @staticmethod
+    async def _inventory(tenant_id: Optional[str], auth_db: Optional[AsyncSession]) -> _Inventory:
+        """Current applications and API keys, for one institution or all.
+        Empty when auth_db isn't configured or tenant_id isn't an id; a query
+        that fails once auth_db exists propagates (see ApplicationUsageService)."""
+        tenant_pk = _tenant_pk(tenant_id)
+        if auth_db is None or (tenant_id is not None and tenant_pk is None):
+            return _Inventory({}, {})
+        scope = " WHERE a.tenant_id = :tenant_id" if tenant_pk is not None else ""
+        params = {"tenant_id": tenant_pk} if tenant_pk is not None else {}
+        apps = await auth_db.execute(text(f"SELECT a.id, a.tenant_id FROM applications a{scope}"), params)
+        keys = await auth_db.execute(
+            text(
+                "SELECT k.id, k.application_id FROM api_key k"
+                f" JOIN applications a ON a.id = k.application_id{scope}"
+                f"{' AND' if scope else ' WHERE'} {CURRENT_KEY}"
+            ),
+            params,
+        )
+        return _Inventory(
+            tenant_by_app={row.id: row.tenant_id for row in apps.all()},
+            app_by_key={row.id: row.application_id for row in keys.all()},
+        )
+
+    async def _active(
+        self, start: datetime, end: datetime, tenant_pk: Optional[int], inventory: _Inventory,
+    ) -> _Active:
+        if not inventory.tenant_by_app:
+            return _Active(set(), set())    # nothing could count: skip the usage query
+        rows = await self._usage.aggregate(start, end, ("application_id", "api_key_id"), tenant_id=tenant_pk)
+        apps: set[int] = set()
+        keys: set[int] = set()
+        for (app_id, key_id), agg in rows.items():
+            if agg.requests <= 0:
+                continue
+            if app_id in inventory.tenant_by_app:
+                apps.add(app_id)
+            if key_id in inventory.app_by_key:
+                keys.add(key_id)
+        return _Active(apps, keys)
+
+    async def _previous(
+        self, period: UsagePeriod, current: _Active, tenant_pk: Optional[int], inventory: _Inventory,
+    ) -> tuple[Optional[_Active], Optional[_Active]]:
+        """(previous span's actives, what they're compared with): the current
+        actives, or both spans cut to whole days when the previous one ends
+        partway through a dropped day. (None, None) when there's nothing to
+        compare with."""
+        shift = timedelta(seconds=period.absolute_range.previous_shift_seconds)
+        prev_start, prev_end = period.start - shift, period.end - shift
+        compared: Optional[_Active] = current
+        if await self._usage.ends_mid_dropped_day(prev_end):
+            prev_end = ist_midnight(prev_end.astimezone(IST).date())
+            if prev_end <= prev_start:
+                return None, None
+            compared = await self._active(period.start, prev_end + shift, tenant_pk, inventory)
+        if await self._usage.request_rows_from(prev_start, prev_end) != prev_start:
+            return None, None
+        return await self._active(prev_start, prev_end, tenant_pk, inventory), compared
+
+    @staticmethod
+    def _active_count(count: int, total: int, previous: Optional[int], compared: Optional[int]) -> ActiveCount:
+        vs_previous = None
+        if previous and compared is not None:
+            vs_previous = round((compared - previous) / previous * 100, 1)
+        return ActiveCount(
+            count=count, percentage=_pct(count, total), previousCount=previous, vsPreviousPct=vs_previous,
+        )
+
+    async def get_summary(
+        self, tenant_id: Optional[str], period: UsagePeriod, auth_db: Optional[AsyncSession],
+    ) -> ApplicationActivitySummaryResponse:
+        tenant_pk = _tenant_pk(tenant_id)
+        inventory = await self._inventory(tenant_id, auth_db)
+        current = await self._active(period.start, period.end, tenant_pk, inventory)
+        previous, compared = await self._previous(period, current, tenant_pk, inventory)
+
+        total_apps = len(inventory.tenant_by_app)
+        total_keys = len(inventory.app_by_key)
+        with_keys = inventory.apps_with_keys
+        without_keys = [app for app in inventory.tenant_by_app if app not in with_keys]
+
+        return ApplicationActivitySummaryResponse(
+            period=period.to_schema(await self._usage.request_rows_from(period.start, period.end)),
+            totalApplications=total_apps,
+            institutionCount=len(set(inventory.tenant_by_app.values())),
+            activeApplications=self._active_count(
+                len(current.apps), total_apps,
+                len(previous.apps) if previous else None,
+                len(compared.apps) if compared else None,
+            ),
+            applicationsWithoutApiKeys=ApplicationsWithoutApiKeys(
+                count=len(without_keys),
+                percentage=_pct(len(without_keys), total_apps),
+                institutionCount=len({inventory.tenant_by_app[app] for app in without_keys}),
+            ),
+            totalApiKeys=TotalApiKeys(count=total_keys, applicationsWithApiKeys=len(with_keys)),
+            activeApiKeys=self._active_count(
+                len(current.keys), total_keys,
+                len(previous.keys) if previous else None,
+                len(compared.keys) if compared else None,
+            ),
+        )

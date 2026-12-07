@@ -1,4 +1,9 @@
-"""Application-level usage routes for the Metering Dashboard's Applications tab."""
+"""Application-level usage routes for the Metering Dashboard's Applications tab.
+
+/usage-application* report budget and spend for one institution.
+/usage-applications-activity* report requests, active applications and API
+keys, for one institution or, with no tenant_id, all of them (Admin only).
+"""
 from __future__ import annotations
 
 from typing import Optional
@@ -7,15 +12,20 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_auth_db_optional, get_db
+from app.core.exceptions import InsufficientPermissionsError
 from app.core.permissions import authorize_own_tenant_or_admin as _authorize_tenant
+from app.core.permissions import is_admin, require_usage_access
 from app.repositories.pay_per_use.application_usage_repository import (
     ApplicationUsageRepository,
 )
+from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository
+from app.schemas.pay_per_use.application_activity import ApplicationActivitySummaryResponse
 from app.schemas.pay_per_use.application_usage import (
     ApplicationUsageDetailResponse,
     ApplicationUsageListResponse,
     ApplicationUsageSummaryResponse,
 )
+from app.services.pay_per_use.application_activity_service import ApplicationActivityService
 from app.services.pay_per_use.application_usage_service import ApplicationUsageService
 from app.utils.usage_period import (
     FROM_DESCRIPTION,
@@ -25,6 +35,24 @@ from app.utils.usage_period import (
 )
 
 router = APIRouter(prefix="/pay-per-use", tags=["Usage"])
+
+SCOPE_TENANT_DESCRIPTION = "Institution (tenant) ID. Omit for all institutions (Admin only)."
+
+
+def _authorize_scope(request: Request, tenant_id: Optional[str]) -> None:
+    """One institution: the same rule as every /usage-application* endpoint
+    (_authorize_tenant). All institutions (no tenant_id): Admin only."""
+    if tenant_id is not None:
+        _authorize_tenant(request, tenant_id)
+        return
+    require_usage_access(request)
+    if not is_admin(request):
+        raise InsufficientPermissionsError()
+
+
+def _scope_tenant(tenant_id: Optional[str]) -> Optional[str]:
+    """A blank tenant_id means all institutions."""
+    return (tenant_id or "").strip() or None
 
 
 @router.get(
@@ -93,3 +121,26 @@ async def get_application_usage_detail(
     usage_period = period_from_request(request, period, from_, to)
     svc = ApplicationUsageService(ApplicationUsageRepository(db))
     return await svc.get_application_detail(application_id, tenant_id, usage_period, auth_db)
+
+
+@router.get(
+    "/usage-applications-activity-summary",
+    response_model=ApplicationActivitySummaryResponse,
+    description="Applications tab KPIs: total applications, applications without API "
+    "keys and total API keys (current, whatever the period), and applications and API "
+    "keys with at least one request in the period, next to the previous period.",
+)
+async def get_application_activity_summary(
+    request: Request,
+    tenant_id: Optional[str] = Query(None, description=SCOPE_TENANT_DESCRIPTION),
+    period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
+    from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
+    to: Optional[str] = Query(None, description=TO_DESCRIPTION),
+    db: AsyncSession = Depends(get_db),
+    auth_db: Optional[AsyncSession] = Depends(get_auth_db_optional),
+):
+    tenant_id = _scope_tenant(tenant_id)
+    _authorize_scope(request, tenant_id)
+    usage_period = period_from_request(request, period, from_, to)
+    svc = ApplicationActivityService(MeteringUsageRepository(db))
+    return await svc.get_summary(tenant_id, usage_period, auth_db)
