@@ -32,7 +32,7 @@ export function RatioBar({
   captionTone,
   layout = "standard",
   tooltip,
-}: {
+}: Readonly<{
   pct: number;
   /** The bar turns amber from this much used. */
   warnAtPct: number;
@@ -43,7 +43,7 @@ export function RatioBar({
   layout?: RatioBarLayout;
   /** Hover tooltip over the bar itself, e.g. "72% used · 28% remaining". */
   tooltip?: string;
-}) {
+}>) {
   const fillPct = Math.min(Math.max(pct, 0), 100);
   // Keep a visible sliver for tiny-but-nonzero usage that would otherwise round to a 0px fill.
   const visualFillPct = fillPct > 0 && fillPct < 2 ? 2 : fillPct;
@@ -130,13 +130,13 @@ export function BudgetCell({
   remaining,
   currency,
   layout = "standard",
-}: {
+}: Readonly<{
   limit: number;
   spent: number;
   remaining: number;
   currency: string;
   layout?: RatioBarLayout;
-}) {
+}>) {
   const nearingPct = useNearingExhaustionPct();
   // From the exact amounts: the API's percentageUsed is rounded to 0.1, which
   // would move 79.95% into Nearing Exhaustion and 99.95% into Exhausted.
@@ -217,13 +217,16 @@ export function UsageCell({
   const exactTooltip = `${formatSpendUnitExact(used, unit)} of ${formatSpendUnitExact(limit, unit)} · ${ratioTooltip(pct)}`;
 
   if (layout === "topRight") {
+    let tone: RatioBarCaptionTone = "muted";
+    if (pct >= 100) tone = "over";
+    else if (pct >= QUOTA_WARNING_PCT) tone = "warn";
     return (
       <RatioBar
         pct={pct}
         warnAtPct={QUOTA_WARNING_PCT}
         main={fmt(used, unit)}
         caption={`${fmt(Math.max(left, 0), unit)} available`}
-        captionTone={pct >= 100 ? "over" : pct >= QUOTA_WARNING_PCT ? "warn" : "muted"}
+        captionTone={tone}
         layout="topRight"
         tooltip={compact ? exactTooltip : ratioTooltip(pct)}
       />
