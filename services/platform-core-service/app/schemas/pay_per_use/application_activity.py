@@ -40,3 +40,21 @@ class ApplicationActivitySummaryResponse(BaseModel):
     applicationsWithoutApiKeys: ApplicationsWithoutApiKeys
     totalApiKeys: TotalApiKeys
     activeApiKeys: ActiveCount
+
+
+class ActivityChartPoint(BaseModel):
+    """One bar: ts is the bucket's start (epoch seconds). partial marks the
+    last bar when it is shorter than step (the range isn't whole steps, e.g.
+    today's current hour)."""
+    ts: int
+    value: int
+    partial: bool = False
+
+
+class ApplicationActivityChartResponse(BaseModel):
+    """Applications with at least one request per bar: by hour for a range
+    of up to a day, by day up to 31 days, by week beyond. Empty bars are 0,
+    so the timeline is continuous."""
+    period: Period
+    step: str
+    points: list[ActivityChartPoint]

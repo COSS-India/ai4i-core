@@ -19,7 +19,10 @@ from app.repositories.pay_per_use.application_usage_repository import (
     ApplicationUsageRepository,
 )
 from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository
-from app.schemas.pay_per_use.application_activity import ApplicationActivitySummaryResponse
+from app.schemas.pay_per_use.application_activity import (
+    ApplicationActivityChartResponse,
+    ApplicationActivitySummaryResponse,
+)
 from app.schemas.pay_per_use.application_usage import (
     ApplicationUsageDetailResponse,
     ApplicationUsageListResponse,
@@ -144,3 +147,26 @@ async def get_application_activity_summary(
     usage_period = period_from_request(request, period, from_, to)
     svc = ApplicationActivityService(MeteringUsageRepository(db))
     return await svc.get_summary(tenant_id, usage_period, auth_db)
+
+
+@router.get(
+    "/usage-applications-activity-chart",
+    response_model=ApplicationActivityChartResponse,
+    description="Applications with Requests chart: how many applications had at least "
+    "one request in each bar — by hour for Today and Yesterday, by day up to 31 days, by "
+    "week beyond. The last bar is marked partial when it is shorter than the step.",
+)
+async def get_application_activity_chart(
+    request: Request,
+    tenant_id: Optional[str] = Query(None, description=SCOPE_TENANT_DESCRIPTION),
+    period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
+    from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
+    to: Optional[str] = Query(None, description=TO_DESCRIPTION),
+    db: AsyncSession = Depends(get_db),
+    auth_db: Optional[AsyncSession] = Depends(get_auth_db_optional),
+):
+    tenant_id = _scope_tenant(tenant_id)
+    _authorize_scope(request, tenant_id)
+    usage_period = period_from_request(request, period, from_, to)
+    svc = ApplicationActivityService(MeteringUsageRepository(db))
+    return await svc.get_chart(tenant_id, usage_period, auth_db)

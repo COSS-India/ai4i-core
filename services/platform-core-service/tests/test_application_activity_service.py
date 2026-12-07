@@ -186,3 +186,100 @@ async def test_no_auth_db_or_bad_tenant_id_reads_as_empty_without_usage_queries(
         assert result.activeApplications.count == 0
         assert result.activeApplications.percentage == 0.0
         assert result.applicationsWithoutApiKeys.percentage == 0.0
+
+
+# ── Applications with Requests chart ─────────────────────────────────────────
+
+def _chart_usage(*, hourly: dict | None = None, daily: dict | None = None) -> MagicMock:
+    """hourly: {bucket: app ids}; daily: {(IST day, app id): requests}."""
+    usage = MagicMock()
+    usage.application_buckets = AsyncMock(return_value=hourly or {})
+    usage.aggregate = AsyncMock(return_value={k: UsageAgg(requests=n) for k, n in (daily or {}).items()})
+    usage.request_rows_from = AsyncMock(side_effect=lambda start, end: start)
+    return usage
+
+
+async def _chart(usage, period, tenant_id=None, auth_db=None):
+    auth_db = auth_db if auth_db is not None else _auth_db(APPS, KEYS)
+    return await ApplicationActivityService(usage).get_chart(tenant_id, period, auth_db)
+
+
+@pytest.mark.asyncio
+async def test_today_is_hourly_with_a_partial_last_bar():
+    period = resolve_period("today", None, None, now=_NOW, include_today=True)   # 00:00 → 14:20 IST
+    usage = _chart_usage(hourly={0: {1, 2}, 3: {1, 9}, 14: {4}})
+    result = await _chart(usage, period)
+
+    assert result.step == "1h"
+    assert len(result.points) == 15                      # 14 whole hours + the current one
+    assert result.points[0].ts == int(period.start.timestamp())
+    assert result.points[1].ts - result.points[0].ts == 3600
+    assert [p.value for p in result.points][:4] == [2, 0, 0, 1]   # app 9 no longer exists
+    assert result.points[14].value == 1
+    assert [p.partial for p in result.points] == [False] * 14 + [True]
+    usage.aggregate.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_yesterday_is_24_whole_hours():
+    period = resolve_period("yesterday", None, None, now=_NOW, include_today=True)
+    result = await _chart(_chart_usage(), period)
+
+    assert result.step == "1h"
+    assert len(result.points) == 24
+    assert not any(p.partial for p in result.points)
+    assert all(p.value == 0 for p in result.points)      # empty bars are 0
+
+
+@pytest.mark.asyncio
+async def test_last_7_days_is_daily_from_ist_days():
+    usage = _chart_usage(daily={
+        (_PERIOD.from_date, 1): 3,
+        (_PERIOD.from_date, 2): 1,
+        (_PERIOD.from_date + timedelta(days=2), 1): 0,    # no requests: not counted
+        (_PERIOD.to_date, 3): 2,
+    })
+    result = await _chart(usage, _PERIOD)
+
+    assert result.step == "1d"
+    assert usage.aggregate.call_args.args[2] == ("day", "application_id")
+    assert [p.value for p in result.points] == [2, 0, 0, 0, 0, 0, 1]
+    assert result.points[-1].partial is True             # today, up to now
+    usage.application_buckets.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_long_range_is_weekly_and_counts_an_application_once_a_week():
+    period = resolve_period("custom", "2026-08-01", "2026-09-29", now=_NOW, include_today=True)  # 60 days
+    first = period.from_date
+    usage = _chart_usage(daily={
+        (first, 1): 1,
+        (first + timedelta(days=3), 1): 5,               # same week: still one application
+        (first + timedelta(days=3), 2): 1,
+        (first + timedelta(days=58), 4): 1,               # in the 4-day tail
+    })
+    result = await _chart(usage, period)
+
+    assert result.step == "1w"
+    assert len(result.points) == 9                       # 8 whole weeks + 4 days
+    assert result.points[0].value == 2
+    assert result.points[8].value == 1
+    assert [p.partial for p in result.points] == [False] * 8 + [True]
+
+
+@pytest.mark.asyncio
+async def test_chart_scopes_to_one_institution():
+    usage = _chart_usage(hourly={0: {1}})
+    period = resolve_period("today", None, None, now=_NOW, include_today=True)
+    await _chart(usage, period, "10", _auth_db([(1, 10)], []))
+    assert usage.application_buckets.call_args.kwargs["tenant_id"] == 10
+
+
+@pytest.mark.asyncio
+async def test_chart_without_applications_skips_usage_queries():
+    usage = _chart_usage(hourly={0: {1}})
+    period = resolve_period("today", None, None, now=_NOW, include_today=True)
+    result = await _chart(usage, period, "abc")
+
+    usage.application_buckets.assert_not_called()
+    assert all(p.value == 0 for p in result.points)

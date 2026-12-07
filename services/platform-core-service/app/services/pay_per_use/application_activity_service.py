@@ -18,11 +18,17 @@ The previous period is the same span shifted back by the period's length, as
 the Overview's request total does: None when request rows don't cover it, and
 both spans cut to whole days when the previous one ends partway through a day
 whose usage_events rows were dropped (see UsageEventsMeteringService.request_total).
+
+The Applications with Requests chart buckets the period as the Overview's
+request-volume chart does (UsageEventsMeteringService.request_volume_chart):
+hourly bars from usage_events, daily and weekly ones from IST days (daily_usage
+where it has them). A weekly bar counts an application once however many of
+its days it had requests on.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Optional
 
 from sqlalchemy import text
@@ -31,11 +37,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository
 from app.schemas.pay_per_use.application_activity import (
     ActiveCount,
+    ActivityChartPoint,
+    ApplicationActivityChartResponse,
     ApplicationActivitySummaryResponse,
     ApplicationsWithoutApiKeys,
     TotalApiKeys,
 )
+from app.services.metering_service import _range_chart_buckets, _step_seconds
 from app.utils.usage_period import IST, UsagePeriod, ist_midnight
+
+_DAY_SECONDS = 86_400
 
 # An API key is current while it is neither revoked nor expired.
 CURRENT_KEY = "k.is_active AND (k.expires_at IS NULL OR k.expires_at > now())"
@@ -175,4 +186,49 @@ class ApplicationActivityService:
                 len(previous.keys) if previous else None,
                 len(compared.keys) if compared else None,
             ),
+        )
+
+    async def get_chart(
+        self, tenant_id: Optional[str], period: UsagePeriod, auth_db: Optional[AsyncSession],
+    ) -> ApplicationActivityChartResponse:
+        tenant_pk = _tenant_pk(tenant_id)
+        window = period.absolute_range
+        step, n_full, tail = _range_chart_buckets(window)
+        step_secs = _step_seconds(step)
+        n_buckets = n_full + (1 if tail else 0)
+
+        inventory = await self._inventory(tenant_id, auth_db)
+        apps_by_bucket: list[set[int]] = [set() for _ in range(n_buckets)]
+        if inventory.tenant_by_app:
+            if step_secs < _DAY_SECONDS:
+                buckets = await self._usage.application_buckets(
+                    window.start, window.end, step_secs, tenant_id=tenant_pk,
+                )
+                for index, apps in buckets.items():
+                    if 0 <= index < n_buckets:
+                        apps_by_bucket[index] |= apps
+            else:
+                by_day = await self._usage.aggregate(
+                    window.start, window.end, ("day", "application_id"), tenant_id=tenant_pk,
+                )
+                for (day, app_id), agg in by_day.items():
+                    if agg.requests <= 0 or app_id is None:
+                        continue
+                    # The bucket holding the day's IST midnight.
+                    offset = (datetime.combine(day, time(), tzinfo=IST) - window.start).total_seconds()
+                    apps_by_bucket[min(n_buckets - 1, max(0, int(offset // step_secs)))].add(app_id)
+
+        start_ts = int(window.start.timestamp())
+        points = [
+            ActivityChartPoint(
+                ts=start_ts + i * step_secs,
+                value=len(apps & inventory.tenant_by_app.keys()),
+                partial=bool(tail) and i == n_buckets - 1,
+            )
+            for i, apps in enumerate(apps_by_bucket)
+        ]
+        return ApplicationActivityChartResponse(
+            period=period.to_schema(await self._usage.request_rows_from(period.start, period.end)),
+            step=step,
+            points=points,
         )
