@@ -164,6 +164,98 @@ def _extract_validation_params(model_inference_endpoint: Dict[str, Any]) -> Dict
     }
 
 
+# ServiceUpdateRequest key -> mm_services column, copied as sent when present.
+_COPIED_UPDATE_FIELDS = {
+    "description": "service_description",
+    "hardwareDescription": "hardware_description",
+    "endpoint": "endpoint",
+    "api_key": "api_key",
+    "healthStatus": "health_status",
+    "taskType": "task_type",
+    "costPerUnit": "cost_per_unit",
+    "cachedInputCostPerUnit": "cached_input_cost_per_unit",
+    "outputCostPerUnit": "output_cost_per_unit",
+    "unitSize": "unit_size",
+}
+# As above, but JSON-encoded.
+_ENCODED_UPDATE_FIELDS = {
+    "benchmarks": "benchmarks",
+    "expectedResponseSchema": "expected_response_schema",
+}
+# inferenceEndPoint attribute -> (column, transform), applied when not None.
+# Read off the validated object rather than request_dict, so the
+# `schema`-aliased field (attribute `endpoint_schema`) needs no special case.
+_INFERENCE_ENDPOINT_UPDATE_FIELDS = {
+    "inferenceApiKey": ("inference_api_key", jsonable_encoder),
+    "authenticationToken": ("llm_auth_token", lambda v: crypto.encrypt(v or None)),
+    "isMultilingualEnabled": ("is_multilingual_enabled", None),
+    "supportedInputFormats": ("supported_input_formats", jsonable_encoder),
+    "supportedOutputFormats": ("supported_output_formats", jsonable_encoder),
+    "endpoint_schema": ("inference_schema", jsonable_encoder),
+    "isSyncApi": ("is_sync_api", None),
+    "asyncApiDetails": ("async_api_details", jsonable_encoder),
+    "providerName": ("provider_name", None),
+    "inferenceModelId": ("inference_model_id", None),
+}
+# A change to any of these busts payperuse_consumer's cached rate.
+_PRICING_COLUMNS = frozenset({
+    "cost_per_unit", "cached_input_cost_per_unit", "output_cost_per_unit",
+    "unit_size", "unit_rate", "task_type",
+})
+
+
+def _copied_update_fields(request_dict: Dict[str, Any]) -> Dict[str, Any]:
+    out = {col: request_dict[key] for key, col in _COPIED_UPDATE_FIELDS.items() if key in request_dict}
+    out.update(
+        (col, jsonable_encoder(request_dict[key]))
+        for key, col in _ENCODED_UPDATE_FIELDS.items()
+        if key in request_dict
+    )
+    ist = request_dict.get("inferenceServerType")
+    if ist is not None:
+        out["inference_server_type"] = ist.value if hasattr(ist, "value") else ist
+    if request_dict.get("sslVerify") is not None:
+        out["ssl_verify"] = bool(request_dict["sslVerify"])
+    return out
+
+
+def _inference_endpoint_update_fields(ep: Any) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for attr, (col, transform) in _INFERENCE_ENDPOINT_UPDATE_FIELDS.items():
+        value = getattr(ep, attr)
+        if value is not None:
+            out[col] = transform(value) if transform else value
+    return out
+
+
+def _publish_update_fields(request_dict: Dict[str, Any]) -> Dict[str, Any]:
+    if "isPublished" not in request_dict:
+        return {}
+    now = datetime.now(timezone.utc)
+    if bool(request_dict["isPublished"]):
+        return {"is_published": True, "published_at": now, "unpublished_at": None}
+    return {"is_published": False, "unpublished_at": now}
+
+
+def _derived_pricing_fields(update_data: Dict[str, Any], instance: Service) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    # The LLM-only prices don't apply to other task types: clear them when
+    # a service moves off LLM (the schema rejects them for non-LLM).
+    if "task_type" in update_data and update_data["task_type"] != LLM_TASK_TYPE:
+        out["cached_input_cost_per_unit"] = None
+        out["output_cost_per_unit"] = None
+    # Recompute unit_rate whenever either factor changes.
+    if "cost_per_unit" in update_data or "unit_size" in update_data:
+        new_cost = update_data.get("cost_per_unit", instance.cost_per_unit)
+        new_size = update_data.get("unit_size", instance.unit_size)
+        out["unit_rate"] = (
+            float(new_cost) / int(new_size)
+            if new_cost is not None and new_size is not None and int(new_size) > 0
+            else None
+        )
+    return out
+
+
 class ServiceService:
     """Application-level service orchestrating service use-cases."""
 
@@ -408,6 +500,14 @@ class ServiceService:
         if instance is None:
             raise EntityNotFoundError(f"Service '{payload.serviceId}'")
 
+        await self._validate_update(payload, instance)
+        update_data = await self._build_update_data(payload, instance, updated_by)
+        await self._commit_service_update(instance, update_data)
+        await self._after_service_update(instance, update_data)
+
+    async def _validate_update(
+        self, payload: ServiceUpdateRequest, instance: Service
+    ) -> None:
         # Catch a taskType/schema mismatch even when only one side of the
         # pair is being changed in this update (the Pydantic-layer check on
         # ServiceUpdateRequest only catches it when both are touched
@@ -438,34 +538,44 @@ class ServiceService:
         # falls back to the task-type default shape (or skips the shape
         # check entirely for a task type with no known default).
         if payload.endpoint or payload.expectedResponseSchema is not None:
-            model = await self._models.get_by_id_version(
-                instance.model_id, instance.model_version
-            )
-            if model is None:
-                raise EntityNotFoundError(
-                    f"Model '{instance.model_id}' v{instance.model_version}"
-                )
-            api_key = (
-                (payload.inferenceEndPoint.authenticationToken if payload.inferenceEndPoint else None)
-                or crypto.decrypt(instance.llm_auth_token)
-                or payload.api_key
-                or instance.api_key
-            )
-            expected_response_schema = (
-                payload.expectedResponseSchema
-                if payload.expectedResponseSchema is not None
-                else instance.expected_response_schema
-            )
-            await self._validate_endpoint_for_model(
-                endpoint=payload.endpoint or instance.endpoint,
-                api_key=api_key,
-                model_inference_endpoint=model.inference_endpoint or {},
-                task_type=(model.task or {}).get("type"),
-                expected_response_schema=expected_response_schema,
-            )
+            await self._revalidate_endpoint_on_update(payload, instance)
 
+    async def _revalidate_endpoint_on_update(
+        self, payload: ServiceUpdateRequest, instance: Service
+    ) -> None:
+        model = await self._models.get_by_id_version(
+            instance.model_id, instance.model_version
+        )
+        if model is None:
+            raise EntityNotFoundError(
+                f"Model '{instance.model_id}' v{instance.model_version}"
+            )
+        api_key = (
+            (payload.inferenceEndPoint.authenticationToken if payload.inferenceEndPoint else None)
+            or crypto.decrypt(instance.llm_auth_token)
+            or payload.api_key
+            or instance.api_key
+        )
+        expected_response_schema = (
+            payload.expectedResponseSchema
+            if payload.expectedResponseSchema is not None
+            else instance.expected_response_schema
+        )
+        await self._validate_endpoint_for_model(
+            endpoint=payload.endpoint or instance.endpoint,
+            api_key=api_key,
+            model_inference_endpoint=model.inference_endpoint or {},
+            task_type=(model.task or {}).get("type"),
+            expected_response_schema=expected_response_schema,
+        )
+
+    async def _build_update_data(
+        self,
+        payload: ServiceUpdateRequest,
+        instance: Service,
+        updated_by: Optional[str],
+    ) -> Dict[str, Any]:
         request_dict = payload.model_dump(exclude_unset=True)
-        update_data: Dict[str, Any] = {}
 
         # `_reconcile_ulca_fields` on ServiceUpdateRequest has
         # already backfilled `description`/`endpoint`/`hardwareDescription`/
@@ -473,115 +583,13 @@ class ServiceService:
         # fields (and vice versa) whenever either channel was touched, so
         # these checks cover both the deprecated flat input and the new
         # ULCA-shaped input without extra branching.
-        if "description" in request_dict:
-            update_data["service_description"] = request_dict["description"]
-        if "hardwareDescription" in request_dict:
-            update_data["hardware_description"] = request_dict["hardwareDescription"]
-        if "endpoint" in request_dict:
-            update_data["endpoint"] = request_dict["endpoint"]
-        if request_dict.get("inferenceServerType") is not None:
-            ist = request_dict["inferenceServerType"]
-            update_data["inference_server_type"] = (
-                ist.value if hasattr(ist, "value") else ist
-            )
-        if request_dict.get("sslVerify") is not None:
-            update_data["ssl_verify"] = bool(request_dict["sslVerify"])
-        if "api_key" in request_dict:
-            update_data["api_key"] = request_dict["api_key"]
+        update_data = _copied_update_fields(request_dict)
         if payload.inferenceEndPoint is not None:
-            # Read straight off the validated object rather than
-            # request_dict, so the `schema`-aliased field (attribute name
-            # `endpoint_schema`) doesn't need special-casing here.
-            ep = payload.inferenceEndPoint
-            if ep.inferenceApiKey is not None:
-                update_data["inference_api_key"] = jsonable_encoder(ep.inferenceApiKey)
-            if ep.authenticationToken is not None:
-                update_data["llm_auth_token"] = crypto.encrypt(ep.authenticationToken or None)
-            if ep.isMultilingualEnabled is not None:
-                update_data["is_multilingual_enabled"] = ep.isMultilingualEnabled
-            if ep.supportedInputFormats is not None:
-                update_data["supported_input_formats"] = jsonable_encoder(ep.supportedInputFormats)
-            if ep.supportedOutputFormats is not None:
-                update_data["supported_output_formats"] = jsonable_encoder(ep.supportedOutputFormats)
-            if ep.endpoint_schema is not None:
-                update_data["inference_schema"] = jsonable_encoder(ep.endpoint_schema)
-            if ep.isSyncApi is not None:
-                update_data["is_sync_api"] = ep.isSyncApi
-            if ep.asyncApiDetails is not None:
-                update_data["async_api_details"] = jsonable_encoder(ep.asyncApiDetails)
-            if ep.providerName is not None:
-                update_data["provider_name"] = ep.providerName
-            if ep.inferenceModelId is not None:
-                update_data["inference_model_id"] = ep.inferenceModelId
-        if "healthStatus" in request_dict:
-            update_data["health_status"] = request_dict["healthStatus"]
-        if "benchmarks" in request_dict:
-            update_data["benchmarks"] = jsonable_encoder(request_dict["benchmarks"])
-        if "expectedResponseSchema" in request_dict:
-            update_data["expected_response_schema"] = jsonable_encoder(
-                request_dict["expectedResponseSchema"]
-            )
-
-        if "isPublished" in request_dict:
-            now = datetime.now(timezone.utc)
-            is_pub = bool(request_dict["isPublished"])
-            update_data["is_published"] = is_pub
-            if is_pub:
-                update_data["published_at"] = now
-                update_data["unpublished_at"] = None
-            else:
-                update_data["unpublished_at"] = now
-
-        if "isTryItDefault" in request_dict:
-            is_default = bool(request_dict["isTryItDefault"])
-            update_data["is_try_it_default"] = is_default
-            if is_default and instance.task_type:
-                # At most one default per task_type: clear the flag on every
-                # other service of the same type before setting this one.
-                #
-                # task_type is nullable on the model (legacy rows predating
-                # this column), so a None task_type intentionally skips this
-                # invariant check rather than clearing across all null-typed
-                # services. This is safe: Try-It only ever surfaces services
-                # whose task_type is in _TRY_IT_SUPPORTED_TASK_TYPES (nmt/llm)
-                # — see routes/service.py's list_try_it_services — so a
-                # None-task_type service's is_try_it_default value can never
-                # be read by the Try-It flow regardless.
-                await self._services.clear_try_it_default(
-                    task_type=instance.task_type,
-                    exclude_service_id=instance.service_id,
-                )
-
-        if "taskType" in request_dict:
-            update_data["task_type"] = request_dict["taskType"]
-        if "costPerUnit" in request_dict:
-            update_data["cost_per_unit"] = request_dict["costPerUnit"]
-        if "cachedInputCostPerUnit" in request_dict:
-            update_data["cached_input_cost_per_unit"] = request_dict["cachedInputCostPerUnit"]
-        if "outputCostPerUnit" in request_dict:
-            update_data["output_cost_per_unit"] = request_dict["outputCostPerUnit"]
-        # The LLM-only prices don't apply to other task types: clear them when
-        # a service moves off LLM (the schema rejects them for non-LLM).
-        if "task_type" in update_data and update_data["task_type"] != LLM_TASK_TYPE:
-            update_data["cached_input_cost_per_unit"] = None
-            update_data["output_cost_per_unit"] = None
-        if "unitSize" in request_dict:
-            update_data["unit_size"] = request_dict["unitSize"]
-        if "tierIds" in request_dict:
-            new_tier_ids = request_dict["tierIds"]
-            if set(new_tier_ids or []) != set(instance.tier_ids or []):
-                await self._validate_tier_ids_exist(new_tier_ids)
-            update_data["tier_ids"] = new_tier_ids
-
-        # Recompute unit_rate whenever either factor changes.
-        if "cost_per_unit" in update_data or "unit_size" in update_data:
-            new_cost = update_data.get("cost_per_unit", instance.cost_per_unit)
-            new_size = update_data.get("unit_size", instance.unit_size)
-            update_data["unit_rate"] = (
-                float(new_cost) / int(new_size)
-                if new_cost is not None and new_size is not None and int(new_size) > 0
-                else None
-            )
+            update_data.update(_inference_endpoint_update_fields(payload.inferenceEndPoint))
+        update_data.update(_publish_update_fields(request_dict))
+        update_data.update(await self._try_it_default_update_fields(request_dict, instance))
+        update_data.update(await self._tier_update_fields(request_dict, instance))
+        update_data.update(_derived_pricing_fields(update_data, instance))
 
         if updated_by is not None:
             update_data["updated_by"] = updated_by
@@ -602,7 +610,45 @@ class ServiceService:
                 ),
                 code="NO_UPDATABLE_FIELDS",
             )
+        return update_data
 
+    async def _try_it_default_update_fields(
+        self, request_dict: Dict[str, Any], instance: Service
+    ) -> Dict[str, Any]:
+        if "isTryItDefault" not in request_dict:
+            return {}
+        is_default = bool(request_dict["isTryItDefault"])
+        if is_default and instance.task_type:
+            # At most one default per task_type: clear the flag on every
+            # other service of the same type before setting this one.
+            #
+            # task_type is nullable on the model (legacy rows predating
+            # this column), so a None task_type intentionally skips this
+            # invariant check rather than clearing across all null-typed
+            # services. This is safe: Try-It only ever surfaces services
+            # whose task_type is in _TRY_IT_SUPPORTED_TASK_TYPES (nmt/llm)
+            # — see routes/service.py's list_try_it_services — so a
+            # None-task_type service's is_try_it_default value can never
+            # be read by the Try-It flow regardless.
+            await self._services.clear_try_it_default(
+                task_type=instance.task_type,
+                exclude_service_id=instance.service_id,
+            )
+        return {"is_try_it_default": is_default}
+
+    async def _tier_update_fields(
+        self, request_dict: Dict[str, Any], instance: Service
+    ) -> Dict[str, Any]:
+        if "tierIds" not in request_dict:
+            return {}
+        new_tier_ids = request_dict["tierIds"]
+        if set(new_tier_ids or []) != set(instance.tier_ids or []):
+            await self._validate_tier_ids_exist(new_tier_ids)
+        return {"tier_ids": new_tier_ids}
+
+    async def _commit_service_update(
+        self, instance: Service, update_data: Dict[str, Any]
+    ) -> None:
         try:
             await self._services.apply_updates(instance, update_data)
             await self._services.commit()
@@ -619,6 +665,9 @@ class ServiceService:
             logger.exception("DB error updating service")
             raise
 
+    async def _after_service_update(
+        self, instance: Service, update_data: Dict[str, Any]
+    ) -> None:
         # Refresh cache (eager rebuild)
         self._cache.invalidate_service(instance.service_id)
 
@@ -638,10 +687,7 @@ class ServiceService:
         # for the rest of the hour despite the DB already having the new
         # price — the exact bug this block exists to prevent, just via a
         # different failure path.
-        if {
-            "cost_per_unit", "cached_input_cost_per_unit", "output_cost_per_unit",
-            "unit_size", "unit_rate", "task_type",
-        } & update_data.keys():
+        if _PRICING_COLUMNS & update_data.keys():
             await self._cache.invalidate_pricing(instance.service_id)
 
         model = await self._models.get_by_id_version(
