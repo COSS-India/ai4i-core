@@ -72,6 +72,8 @@ _GROUPS = {
     "tenant_id": ("tenant_id", "tenant_id"),
     "service_id": ("service_id", "service_id"),
     "inference_type_id": ("inference_type_id", "inference_type_id"),
+    "application_id": ("application_id", "application_id"),
+    "api_key_id": ("api_key_id", "api_key_id"),
     "day": ("usage_date", "(occurred_at AT TIME ZONE 'Asia/Kolkata')::date"),
 }
 
@@ -294,7 +296,8 @@ class MeteringUsageRepository:
         type_ids: Optional[list[int]] = None,
     ) -> dict[tuple, UsageAgg]:
         """{group key: UsageAgg} over [start, end), grouped by ``group_by``
-        (any of tenant_id, service_id, inference_type_id, day — the IST day).
+        (any of tenant_id, service_id, inference_type_id, application_id,
+        api_key_id, day — the IST day).
         ``type_ids`` keeps those catalogue types only ([] matches nothing)."""
         result: dict[tuple, UsageAgg] = {}
         days, partial, dropped = await self._split_days(start, end)
