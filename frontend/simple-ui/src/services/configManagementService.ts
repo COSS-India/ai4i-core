@@ -1,6 +1,8 @@
 import { apiService } from "./api";
 import { apiEndpoints } from "./apiEndpoints";
+import { DEFAULT_NEARING_EXHAUSTION_PCT } from "../utils/usageSpendHelpers";
 import {
+  budgetStatusConfigDataSchema,
   columnsConfigDataSchema,
   configListResponseSchema,
   domainsConfigDataSchema,
@@ -119,6 +121,15 @@ export async function getServiceColumnConfig(): Promise<ServiceColumnConfigEntry
   const data = await getConfigData("service-column");
   if (data === undefined) return [];
   return parseServiceColumnConfig(data);
+}
+
+/**
+ * Nearing Exhaustion threshold (% of budget used) from the `budget-status`
+ * config; the default when the config is missing or not that shape.
+ */
+export async function getNearingExhaustionPct(): Promise<number> {
+  const parsed = budgetStatusConfigDataSchema.safeParse(await getConfigData("budget-status"));
+  return parsed.success ? parsed.data.nearing_exhaustion_pct : DEFAULT_NEARING_EXHAUSTION_PCT;
 }
 
 export type StatusReasonConfigType = "suspend-reasons" | "deactivate-reasons";
