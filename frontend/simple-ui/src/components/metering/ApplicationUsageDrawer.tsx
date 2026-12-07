@@ -210,7 +210,6 @@ const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
     const spent = detail.spendBudget.amount;
     const remaining = detail.remainingBudget.amount;
     const hasBudget = limit > 0;
-    const pctUsed = hasBudget ? (spent / limit) * 100 : 0;
 
     body = (
       <VStack align="stretch" spacing={5}>
@@ -238,7 +237,6 @@ const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
                 limit={limit}
                 spent={spent}
                 remaining={remaining}
-                percentageUsed={pctUsed}
                 currency={currency}
               />
             ) : (

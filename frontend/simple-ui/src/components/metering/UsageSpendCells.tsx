@@ -128,19 +128,19 @@ export function BudgetCell({
   limit,
   spent,
   remaining,
-  percentageUsed,
   currency,
   layout = "standard",
 }: {
   limit: number;
   spent: number;
   remaining: number;
-  percentageUsed: number;
   currency: string;
   layout?: RatioBarLayout;
 }) {
   const nearingPct = useNearingExhaustionPct();
-  const pct = percentageUsed || (limit > 0 ? (spent / limit) * 100 : 0);
+  // From the exact amounts: the API's percentageUsed is rounded to 0.1, which
+  // would move 79.95% into Nearing Exhaustion and 99.95% into Exhausted.
+  const pct = limit > 0 ? (spent / limit) * 100 : 0;
   const over = spent - limit;
   const exhausted = over > 0 || pct >= 100;
 
