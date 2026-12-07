@@ -280,7 +280,7 @@ def _budget(d: ReportData) -> dict:
         **_meter(b),
         "exhausted": _institutions(b.exhausted if b else None),
         "nearing": _institutions(b.nearing_limit if b else None),
-        "nearing_range": f"{fmt.share(collector.NEARING_LIMIT_PCT)}–<{fmt.share(collector.EXHAUSTED_PCT)}",
+        "nearing_range": f"{b.nearing_pct}%–<100%" if b else None,
         "burn": _burn_rate_card(d),
         "period_span": d.period.date_span,
         "period_spend": _period_spend_card(d),

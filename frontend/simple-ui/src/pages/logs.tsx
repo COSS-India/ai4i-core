@@ -69,6 +69,7 @@ import {
 } from "../config/constants";
 import { useInferenceTypes } from "../hooks/useInferenceTypes";
 import { useTenantsList } from "../hooks/useTenantsList";
+import { useOwnInstitutionDetails } from "../components/institutions/hooks/useOwnInstitutionDetails";
 import DataTable, {
   useAdminTableSurface,
   type DataTableColumn,
@@ -81,8 +82,8 @@ import { getPlatformName } from "../config/runtimeConfig";
 import { FIELD_HINTS } from "../config/fieldHints";
 import FieldLabel from "../components/common/FieldLabel";
 import {
-  isPlatformAdminUser,
   isTenantAdminUser,
+  seesAllInstitutionLogs,
   userHasRole,
 } from "../utils/rbac";
 import {
@@ -938,6 +939,7 @@ type LogsDashboardMainProps = Readonly<{
   selectedTraceId: string | null;
   isTraceModalOpen: boolean;
   onCloseTrace: () => void;
+  resolveTenantName: (tenantId: string | null | undefined) => string;
 }>;
 
 function LogsDashboardMain(props: LogsDashboardMainProps) {
@@ -1095,6 +1097,7 @@ function LogsDashboardMain(props: LogsDashboardMainProps) {
         traceId={props.selectedTraceId}
         isOpen={props.isTraceModalOpen}
         onClose={props.onCloseTrace}
+        resolveTenantName={props.resolveTenantName}
       />
     </>
   );
@@ -1154,11 +1157,17 @@ const LogsPage: React.FC = () => {
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   const [isTraceModalOpen, setIsTraceModalOpen] = useState(false);
 
-  const isAdmin = isPlatformAdminUser(user?.roles);
+  // Platform ADMIN and Adopter Admin (MODERATOR) share the adopter view: logs
+  // across every institution, the Institution filter and the Error field
+  // (platform-core `_is_admin`).
+  const isAdmin = seesAllInstitutionLogs(user?.roles);
   const isUser = userHasRole(user?.roles, "USER");
   const isGuest = userHasRole(user?.roles, "GUEST");
   const isTenantAdmin = isTenantAdminUser(user?.roles);
   const canPickTenant = canPickLogsTenant(isAdmin, isTenantAdmin);
+  // Logs span every institution for the adopter view, so names come from the
+  // tenant directory.
+  const readsTenantDirectory = isAdmin;
   const { cardBg, borderColor } = useAdminTableSurface();
 
   const authTenantId = useMemo(
@@ -1201,7 +1210,7 @@ const LogsPage: React.FC = () => {
     isLoading: tenantsLoading,
     error: tenantsError,
   } = useTenantsList({
-    enabled: isAuthenticated && canPickTenant,
+    enabled: isAuthenticated && readsTenantDirectory,
   });
 
   const activeTenants = useMemo(
@@ -1221,13 +1230,23 @@ const LogsPage: React.FC = () => {
     [tenantsData],
   );
 
+  // A Tenant Admin's logs are limited to their own institution, so its name
+  // is the only one the column needs — no full directory fetch.
+  const { institution: ownInstitution } = useOwnInstitutionDetails({
+    tenantId: authTenantId,
+    enabled: isAuthenticated && isTenantAdmin && !readsTenantDirectory,
+  });
+
   const resolveTenantName = useCallback(
     (tenantId: string | null | undefined) => {
       if (!tenantId) return "-";
-      const tenant = tenantById.get(String(tenantId));
+      const id = String(tenantId);
+      const tenant =
+        tenantById.get(id) ??
+        (ownInstitution && String(ownInstitution.tenant_id) === id ? ownInstitution : undefined);
       return tenant?.organisation || tenantId;
     },
-    [tenantById],
+    [tenantById, ownInstitution],
   );
 
   // Error column is admin-only on the screen (AC-6).
@@ -1658,6 +1677,7 @@ const LogsPage: React.FC = () => {
         selectedTraceId={selectedTraceId}
         isTraceModalOpen={isTraceModalOpen}
         onCloseTrace={closeTraceDetail}
+        resolveTenantName={resolveTenantName}
       />
     </LogsPageShell>
   );

@@ -1,8 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/router";
 import { useEffect, useMemo, useState } from "react";
 import { METERING, type MeteringSubTab } from "../config/meteringConstants";
 import { useInferenceTypes } from "./useInferenceTypes";
+import { NEARING_EXHAUSTION_PCT_QUERY_KEY } from "./useNearingExhaustionPct";
 import { toMeteringKey } from "../utils/meteringTaskKey";
 import { useTenantsList } from "./useTenantsList";
 import type {
@@ -50,6 +51,7 @@ interface UseMeteringDashboardOptions {
 
 export function useMeteringDashboard({ userRoles, tenantId }: UseMeteringDashboardOptions) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const roleViewConfig = useMemo(
     () => getMeteringRoleViewConfig(userRoles),
     [userRoles],
@@ -280,6 +282,7 @@ export function useMeteringDashboard({ userRoles, tenantId }: UseMeteringDashboa
 
   const handleRefresh = () => {
     setRefreshNonce((n) => n + 1);
+    queryClient.invalidateQueries({ queryKey: NEARING_EXHAUSTION_PCT_QUERY_KEY });
     overviewQuery.refetch();
     if (modelQueryEnabled) {
       modelQuery.refetch();

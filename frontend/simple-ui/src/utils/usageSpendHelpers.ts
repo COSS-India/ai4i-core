@@ -167,9 +167,12 @@ export function summarizeSpendTokens(rows: QuotaUsageItem[]): SpendTokenTotals {
   };
 }
 
-export function spendBarColor(pct: number): string {
-  if (pct > 100) return USAGE_SPEND_DANGER;
-  if (pct >= 90) return USAGE_SPEND_WARNING;
+/** Nearing Exhaustion threshold (% of budget used) until the `budget-status` config loads. */
+export const DEFAULT_NEARING_EXHAUSTION_PCT = 80;
+
+export function spendBarColor(pct: number, warnAtPct: number): string {
+  if (pct >= 100) return USAGE_SPEND_DANGER;
+  if (pct >= warnAtPct) return USAGE_SPEND_WARNING;
   return USAGE_SPEND_ACCENT;
 }
 

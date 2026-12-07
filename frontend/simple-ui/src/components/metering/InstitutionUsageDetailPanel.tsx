@@ -62,7 +62,6 @@ export const InstitutionUsageDetailContent: React.FC<InstitutionUsageDetailConte
             limit={budget.limit}
             spent={budget.spent}
             remaining={budget.remaining}
-            percentageUsed={budget.percentageUsed}
             currency={detail.currency}
           />
         ) : (

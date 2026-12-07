@@ -1010,7 +1010,9 @@ def get_trace_spans(
 ) -> tuple:
     """Fetch and transform spans for a single trace.
 
-    Returns (spans, service_name).
+    Returns (spans, service_name, tenant_id) where tenant_id is the trace's
+    actual tenant (from span attributes), for display when the caller has no
+    single tenant scope of their own (admin/moderator).
     Raises HTTPException(404) if the trace is not found or the caller's tenant
     does not match.
     """
@@ -1035,21 +1037,20 @@ def get_trace_spans(
             detail=f"Trace {trace_id} not found",
         )
 
+    span_tenants = {
+        t for hit in hits
+        if (t := hit.get("_source", {}).get("attributes", {}).get("tenantId"))
+    }
+
     # Tenant scoping: a non-admin may only read traces in their own tenant.
     # Return 404 (not 403) so trace existence isn't revealed across tenants.
     # Untenanted traces are treated as not-found for tenant-scoped callers.
-    if not is_admin:
-        span_tenants = {
-            hit.get("_source", {}).get("attributes", {}).get("tenantId")
-            for hit in hits
-        }
-        span_tenants.discard(None)
-        if tenant_scope not in span_tenants:
-            logger.warning(f"Tenant {tenant_scope} denied access to trace {trace_id}")
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Trace {trace_id} not found",
-            )
+    if not is_admin and tenant_scope not in span_tenants:
+        logger.warning(f"Tenant {tenant_scope} denied access to trace {trace_id}")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Trace {trace_id} not found",
+        )
 
     spans = []
     service = None
@@ -1072,4 +1073,5 @@ def get_trace_spans(
     # sequence, so rank by name instead of by (unreliable) time.
     spans.sort(key=lambda s: _SPAN_ORDER.get(s.get("name"), len(_SPAN_ORDER)))
 
-    return spans, service or None
+    actual_tenant = next(iter(span_tenants), None)
+    return spans, service or None, tenant_scope or actual_tenant

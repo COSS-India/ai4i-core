@@ -41,6 +41,11 @@ export const statusReasonsConfigDataSchema = z.array(
     .passthrough(),
 );
 
+/** `data` of the `budget-status` config: the Nearing Exhaustion threshold, % of budget used. */
+export const budgetStatusConfigDataSchema = z.object({
+  nearing_exhaustion_pct: z.number().int().min(1).max(99),
+});
+
 /** `data` of the `model-column` config: Model List columns in display order. */
 export const columnsConfigDataSchema = z.array(
   z
