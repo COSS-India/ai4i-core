@@ -336,6 +336,31 @@ class MeteringUsageRepository:
         )
         return {row.bucket: (int(row.requests), int(row.failed)) for row in rows}
 
+    async def application_buckets(
+        self,
+        start: datetime,
+        end: datetime,
+        step_seconds: int,
+        *,
+        tenant_id: Optional[int] = None,
+    ) -> dict[int, set[int]]:
+        """{bucket index: application ids with at least one request} over
+        [start, end) in buckets of ``step_seconds`` from ``start`` — from
+        usage_events, for sub-day steps, as request_buckets."""
+        params: dict = {"start": start, "end": end, "step": step_seconds}
+        where = self._filters(tenant_id, None, params)
+        rows = await self._all(
+            "SELECT floor(extract(epoch FROM occurred_at - :start) / :step)::int AS bucket, application_id"
+            f" FROM usage_events WHERE occurred_at >= :start AND occurred_at < :end"
+            f" AND application_id IS NOT NULL{where}"
+            f" GROUP BY 1, 2 HAVING {_REQUESTS} > 0",
+            params,
+        )
+        buckets: dict[int, set[int]] = {}
+        for row in rows:
+            buckets.setdefault(row.bucket, set()).add(row.application_id)
+        return buckets
+
     async def request_rows_from(self, start: datetime, end: datetime) -> Optional[datetime]:
         """When request rows begin inside [start, end): ``start`` when there
         are request rows from before it (fully covered), else the first one
