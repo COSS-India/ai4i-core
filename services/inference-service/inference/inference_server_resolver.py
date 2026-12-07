@@ -3,6 +3,7 @@ InferenceServerResolver — looks up Triton endpoints and adapter config from th
 model management service, with a TTL'd in-memory cache.
 """
 
+from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 import json
 import logging
@@ -18,7 +19,7 @@ from utils import HTTPServiceClient
 logger = logging.getLogger(__name__)
 
 # Written by platform-core (app/services/service_access_redis.py) after every
-# service commit: {"is_published": bool, "tier_ids": [str]}.
+# service commit: {"is_published": bool, "tier_ids": [str], "updated_at": ISO-8601}.
 _ACCESS_KEY_PREFIX = "core:service_access:"
 
 _access_redis: Optional[aioredis.Redis] = None
@@ -44,6 +45,29 @@ def _get_access_redis() -> aioredis.Redis:
             decode_responses=True,
         )
     return _access_redis
+
+
+def _parse_time(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _is_older(access: Dict[str, Any], service_info: Dict[str, Any]) -> bool:
+    """True when the Redis value was written for an older version of the
+    service than the cached copy. Unknown on either side counts as not older,
+    so a value without a timestamp still overlays."""
+    written = _parse_time(access.get("updated_at"))
+    cached = _parse_time(service_info.get("updated_at"))
+    if written is None or cached is None:
+        return False
+    try:
+        return written < cached
+    except TypeError:  # naive vs aware
+        return False
 
 
 class InferenceServerResolver:
@@ -85,8 +109,10 @@ class InferenceServerResolver:
         service info, so an unpublish or Tier change takes effect on the next
         request instead of when this pod's cache expires (AI4IDS-3603).
 
-        A missing key or a Redis failure keeps the cached values. Returns a new
-        dict when it overlays: the cached one is shared by every caller."""
+        A missing key, a Redis failure, or a value older than the cached copy
+        (a failed or out-of-order write in platform-core) keeps the cached
+        values. Returns a new dict when it overlays: the cached one is shared
+        by every caller."""
         global _access_down_until
         if time.monotonic() < _access_down_until:
             return service_info
@@ -104,7 +130,7 @@ class InferenceServerResolver:
         except ValueError:
             logger.warning("Service access value for %s is not JSON, using cached state", service_id)
             return service_info
-        if not isinstance(access, dict):
+        if not isinstance(access, dict) or _is_older(access, service_info):
             return service_info
         return {
             **service_info,
@@ -239,6 +265,7 @@ class InferenceServerResolver:
                 "class_instance": model_block.get("classInstance"),
                 "is_published": bool(data.get("isPublished", False)),
                 "tier_ids": data.get("tierIds") or [],
+                "updated_at": data.get("updatedAt"),
                 # Model identity metadata — surfaced in the inference response
                 # (models/common.py ModelMetadata) so clients can echo
                 # modelProvider/modelVersion into the Feedback API.
