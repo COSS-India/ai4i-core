@@ -13,7 +13,7 @@ from app.tools import registry
 from app.tools.dynamic import manager
 from app.tools.dynamic.parser import ScriptError
 
-router = APIRouter(prefix="/api/v1/agent/tools", tags=["Tools"])
+router = APIRouter(prefix="/api/v1/agent/tools", tags=["LangChain agent"])
 
 
 @router.get("")

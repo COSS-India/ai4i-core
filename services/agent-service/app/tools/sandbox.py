@@ -1,6 +1,7 @@
 """Run Python in a separate, resource-limited process.
 
-Shared by execute_python and by uploaded (dynamic) tools.
+Used by execute_python. Uploaded (dynamic) tools run in-process; their
+isolated path through this module is commented out in tools/dynamic/manager.py.
 
 NOT a security boundary: the child still has network and file-system access as
 the service user. TODO(design): move this behind a real sandbox (a sidecar

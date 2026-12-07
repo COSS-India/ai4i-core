@@ -36,7 +36,8 @@ class Settings(BaseSettings):
 
     # Uploaded (dynamic) tools
     dynamic_tools_enabled: bool = True
-    dynamic_tools_dir: str = "./data/tools"
+    dynamic_tools_dir: str = "./data/tools"                # LangChain agent uploads
+    openai_dynamic_tools_dir: str = "./data/openai_tools"  # OpenAI agent uploads
 
 
 settings = Settings()

@@ -23,17 +23,18 @@ import logging
 import types
 from typing import Any, Callable
 
-from app.tools.dynamic import store
+from app.tools.dynamic.store import langchain_store as store
 from app.tools.dynamic.parser import MethodSpec, ScriptError, parse_tools
 from app.tools.registry import registry
 
 logger = logging.getLogger(__name__)
 
 
-def _load(tool_id: str, source: str) -> Any:
-    """Run the script in a fresh module namespace and return its Tools() instance."""
+def _load(tool_id: str, source: str, path: Any = None) -> Any:
+    """Run the script in a fresh module namespace and return its Tools() instance.
+    `path` is only the module's __file__ (tracebacks); defaults to this store's file."""
     module = types.ModuleType(f"agent_tool_{tool_id}")
-    module.__file__ = str(store.path_for(tool_id))
+    module.__file__ = str(path or store.path_for(tool_id))
     try:
         exec(compile(source, module.__file__, "exec"), module.__dict__)
         return module.Tools()

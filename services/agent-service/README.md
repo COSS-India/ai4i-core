@@ -26,12 +26,17 @@ app/
   tools/sandbox.py       isolated process for execute_python
   tools/python_exec.py   execute_python tool                     (question 1)
   tools/dynamic/         upload: parser, store, manager          (question 3)
-  tools/admin_apis.py    platform-core + auth-service admin tools
+  tools/dynamic/openai_tools.py   uploads as OpenAI function definitions (OpenAI agent)
+  tools/admin_apis.py    platform-core + auth-service admin tools (LangChain @tool)
+  tools/admin_apis_openai.py      the same admin tools in OpenAI function-calling format
+  openai_agent/tools.py  every OpenAI-agent tool: admin + execute_python + uploads
+  openai_agent/loop.py   OpenAI SDK tool-calling loop over /chat/completions
   graph/builder.py       LangGraph ReAct loop                    (question 2)
   graph/trace.py         decisions (what the LLM asked) + callback handler timing what ran
   graph/cache.py         rebuilds the graph when the tool set changes
   routes/agent.py        POST /api/v1/agent/chat
   routes/tools.py        GET / POST /api/v1/agent/tools, DELETE /api/v1/agent/tools/{id}
+  routes/openai_agent.py the same four endpoints for the OpenAI agent, under /api/v1/agent/openai
 demo/tools/              example uploadable script: the format a tool upload must follow
 tests/                   includes a scripted-LLM test of call ordering
 ```
@@ -118,6 +123,33 @@ not supported.
 ```bash
 curl -X POST localhost:8099/api/v1/agent/tools -F "id=budget_forecast" -F "file=@demo/tools/budget_forecast.py"
 curl -X DELETE localhost:8099/api/v1/agent/tools/budget_forecast
+```
+
+## Two agents: LangChain and OpenAI
+
+The same assistant is built twice, so the two approaches can be compared side by side.
+Both use the same LLM (`LLM_BASE_URL`, `/chat/completions`), system prompt, admin tools,
+`execute_python` and upload format, and return the same response shape.
+
+| | LangChain agent | OpenAI agent |
+|---|---|---|
+| List tools | `GET /api/v1/agent/tools` | `GET /api/v1/agent/openai/tools` |
+| Upload tool | `POST /api/v1/agent/tools` (form-data `id`, `file`) | `POST /api/v1/agent/openai/tools` (form-data `id`, `file`) |
+| Delete tool | `DELETE /api/v1/agent/tools/{id}` | `DELETE /api/v1/agent/openai/tools/{id}` |
+| Chat | `POST /api/v1/agent/chat` | `POST /api/v1/agent/openai/chat` |
+| Tool definitions | LangChain `@tool` (schema from type hints) | hand-written OpenAI function JSON (`strict: true`) |
+| Loop | LangGraph `StateGraph` + `ToolNode` | plain `AsyncOpenAI` loop (`openai_agent/loop.py`) |
+| Upload store | `DYNAMIC_TOOLS_DIR` | `OPENAI_DYNAMIC_TOOLS_DIR` |
+
+Uploads are separate: a script uploaded to one agent is not visible to the other.
+In the OpenAI agent, uploaded methods become strict function definitions. Arguments with
+defaults are nullable, and the model sends `null` to use the default. A method that strict mode
+cannot describe (an untyped argument or a free-form `dict`) is sent with `strict: false`.
+
+```bash
+curl -X POST localhost:8099/api/v1/agent/openai/tools -F id=budget_forecast -F file=@demo/tools/budget_forecast.py
+curl -X POST localhost:8099/api/v1/agent/openai/chat -H 'Content-Type: application/json' \
+     -d '{"message": "format 1234567 in INR"}'
 ```
 
 ## Run

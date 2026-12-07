@@ -9,7 +9,7 @@ from app.core.context import caller_headers, forwarded_headers
 from app.graph import trace
 from app.graph.cache import get_graph
 
-router = APIRouter(prefix="/api/v1/agent", tags=["Agent"])
+router = APIRouter(prefix="/api/v1/agent", tags=["LangChain agent"])
 
 
 class ChatRequest(BaseModel):

@@ -11,6 +11,8 @@ langgraph>=0.2.0
 langchain-core>=0.3.0
 # OpenAI-compatible client, pointed at AI Switch's /v1/chat/completions
 langchain-openai>=0.2.0
+# OpenAI SDK, used directly by the OpenAI agent (app/openai_agent)
+openai>=1.40.0
 
 # ── HTTP client (admin API tools) ──
 httpx>=0.25.0
