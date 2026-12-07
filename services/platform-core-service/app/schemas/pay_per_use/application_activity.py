@@ -58,3 +58,45 @@ class ApplicationActivityChartResponse(BaseModel):
     period: Period
     step: str
     points: list[ActivityChartPoint]
+
+
+class CountPercent(BaseModel):
+    count: int
+    percentage: float
+
+
+class FallbackCount(BaseModel):
+    """Requests sent to a fallback service, and their rate: % of the
+    application's requests."""
+    count: int
+    rate: float
+
+
+class ApplicationActivityItem(BaseModel):
+    """One application's row. totalApiKeys and activeApiKeys count current
+    keys only; requests count every request the application made in the
+    period, as % of all applications' requests in scope (not just the
+    filtered rows). successful/failed/fallback are % of the application's
+    own requests."""
+    applicationId: int
+    applicationName: str
+    domain: Optional[str] = None
+    tenantId: int
+    institutionName: Optional[str] = None
+    totalApiKeys: int
+    activeApiKeys: CountPercent
+    requests: CountPercent
+    successful: CountPercent
+    failed: CountPercent
+    fallback: FallbackCount
+
+
+class ApplicationActivityListResponse(BaseModel):
+    """A page of the Applications table. total counts the rows that match the
+    search and filters; totalRequests is every application's requests in
+    scope. domains lists the domains in scope, for the Domain filter."""
+    period: Period
+    total: int
+    totalRequests: int
+    domains: list[str]
+    items: list[ApplicationActivityItem]

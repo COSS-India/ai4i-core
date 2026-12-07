@@ -283,3 +283,136 @@ async def test_chart_without_applications_skips_usage_queries():
 
     usage.application_buckets.assert_not_called()
     assert all(p.value == 0 for p in result.points)
+
+
+# --- Applications table (get_list) ---
+
+DETAILS = [
+    {"id": 1, "name": "Portal", "domain": "Health", "organisation": "Alpha Uni"},
+    {"id": 2, "name": "chatbot", "domain": "education", "organisation": "Alpha Uni"},
+    {"id": 3, "name": "Analytics", "domain": None, "organisation": "Beta Institute"},
+    {"id": 4, "name": "Kiosk", "domain": "Health", "organisation": "Beta Institute"},
+]
+
+
+def _list_auth_db(apps=APPS, keys=KEYS, details=DETAILS) -> MagicMock:
+    auth_db = MagicMock()
+    auth_db.execute = AsyncMock(side_effect=[
+        _rows(*({"id": a, "tenant_id": t} for a, t in apps)),
+        _rows(*({"id": k, "application_id": a} for k, a in keys)),
+        _rows(*details),
+    ])
+    return auth_db
+
+
+def _list_usage(groups: dict) -> MagicMock:
+    """groups: {(application id, key id): (requests, failed, fallback)}."""
+    usage = MagicMock()
+
+    async def aggregate(start, end, group_by, tenant_id=None):
+        assert group_by == ("application_id", "api_key_id")
+        return {k: UsageAgg(requests=r, failed=f, fallback=fb) for k, (r, f, fb) in groups.items()}
+
+    usage.aggregate = AsyncMock(side_effect=aggregate)
+    usage.request_rows_from = AsyncMock(side_effect=lambda start, end: start)
+    return usage
+
+
+USAGE_GROUPS = {
+    (1, 100): (60, 6, 3),
+    (1, 999): (20, 2, 1),     # a revoked key: its requests still count for app 1
+    (2, 200): (20, 0, 0),
+    (9, 900): (50, 0, 0),     # a deleted application: not listed, not in the total
+}
+
+
+async def _list(usage=None, tenant_id=None, auth_db=None, **kwargs):
+    usage = usage or _list_usage(USAGE_GROUPS)
+    auth_db = auth_db if auth_db is not None else _list_auth_db()
+    return await ApplicationActivityService(usage).get_list(tenant_id, _PERIOD, auth_db, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_list_rows_and_percentages():
+    result = await _list()
+
+    assert result.total == 4
+    assert result.totalRequests == 100
+    assert result.domains == ["education", "Health"]
+    portal = result.items[0]
+    assert (portal.applicationId, portal.applicationName, portal.domain) == (1, "Portal", "Health")
+    assert (portal.tenantId, portal.institutionName) == (10, "Alpha Uni")
+    assert portal.totalApiKeys == 2
+    assert (portal.activeApiKeys.count, portal.activeApiKeys.percentage) == (1, 50.0)
+    assert (portal.requests.count, portal.requests.percentage) == (80, 80.0)
+    assert (portal.successful.count, portal.successful.percentage) == (72, 90.0)
+    assert (portal.failed.count, portal.failed.percentage) == (8, 10.0)
+    assert (portal.fallback.count, portal.fallback.rate) == (4, 5.0)
+
+    idle = next(item for item in result.items if item.applicationId == 3)
+    assert idle.requests.count == 0 and idle.requests.percentage == 0.0
+    assert idle.totalApiKeys == 0 and idle.activeApiKeys.percentage == 0.0
+    assert idle.fallback.rate == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("show, ids", [
+    ("all", {1, 2, 3, 4}),
+    ("active", {1, 2}),
+    ("no_requests", {3, 4}),
+    ("without_api_keys", {3, 4}),
+    ("with_failures", {1}),
+])
+async def test_list_show_filter(show, ids):
+    result = await _list(show=show)
+    assert {item.applicationId for item in result.items} == ids
+    assert result.total == len(ids)
+    assert result.totalRequests == 100       # always every application in scope
+
+
+@pytest.mark.asyncio
+async def test_list_search_matches_application_or_institution_name():
+    assert [i.applicationId for i in (await _list(search="CHAT")).items] == [2]
+    assert {i.applicationId for i in (await _list(search="beta")).items} == {3, 4}
+
+
+@pytest.mark.asyncio
+async def test_list_domain_filter_ignores_case():
+    result = await _list(domain="health")
+    assert {item.applicationId for item in result.items} == {1, 4}
+
+
+@pytest.mark.asyncio
+async def test_list_sorting_and_paging():
+    by_name = await _list(sort_by="name", sort_order="asc")
+    assert [i.applicationName for i in by_name.items] == ["Analytics", "chatbot", "Kiosk", "Portal"]
+
+    # Ties on requests (apps 3 and 4: none) fall back to name order.
+    top = await _list(sort_by="requests", sort_order="desc", limit=3)
+    assert [i.applicationId for i in top.items] == [1, 2, 3]
+    assert top.total == 4
+
+    page = await _list(sort_by="name", sort_order="asc", limit=2, offset=2)
+    assert [i.applicationName for i in page.items] == ["Kiosk", "Portal"]
+
+
+@pytest.mark.asyncio
+async def test_list_scopes_to_one_institution():
+    auth_db = _list_auth_db(apps=[(1, 10), (2, 10)], keys=[(100, 1), (200, 2)], details=DETAILS[:2])
+    usage = _list_usage(USAGE_GROUPS)
+    await _list(usage, tenant_id="10", auth_db=auth_db)
+
+    for call in auth_db.execute.await_args_list:
+        assert call.args[1] == {"tenant_id": 10}
+    assert usage.aggregate.await_args.kwargs["tenant_id"] == 10
+
+
+@pytest.mark.asyncio
+async def test_list_without_applications_skips_usage_and_detail_queries():
+    auth_db = _list_auth_db(apps=[], keys=[], details=[])
+    usage = _list_usage(USAGE_GROUPS)
+    result = await _list(usage, auth_db=auth_db)
+
+    assert result.items == [] and result.total == 0 and result.totalRequests == 0
+    usage.aggregate.assert_not_awaited()
+    assert auth_db.execute.await_count == 2

@@ -29,18 +29,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository
+from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository, UsageAgg
 from app.schemas.pay_per_use.application_activity import (
     ActiveCount,
     ActivityChartPoint,
     ApplicationActivityChartResponse,
+    ApplicationActivityItem,
+    ApplicationActivityListResponse,
     ApplicationActivitySummaryResponse,
     ApplicationsWithoutApiKeys,
+    CountPercent,
+    FallbackCount,
     TotalApiKeys,
 )
 from app.services.metering_service import _range_chart_buckets, _step_seconds
@@ -50,6 +54,21 @@ _DAY_SECONDS = 86_400
 
 # An API key is current while it is neither revoked nor expired.
 CURRENT_KEY = "k.is_active AND (k.expires_at IS NULL OR k.expires_at > now())"
+
+
+# The table's Show filter: which applications to list.
+SHOW_FILTERS = ("all", "active", "no_requests", "without_api_keys", "with_failures")
+# The table's sort columns: the row's value to sort by.
+SORT_KEYS = {
+    "name": lambda item: item.applicationName.lower(),
+    "institution": lambda item: (item.institutionName or "").lower(),
+    "totalApiKeys": lambda item: item.totalApiKeys,
+    "activeApiKeys": lambda item: item.activeApiKeys.count,
+    "requests": lambda item: item.requests.count,
+    "successful": lambda item: item.successful.count,
+    "failed": lambda item: item.failed.count,
+    "fallback": lambda item: item.fallback.count,
+}
 
 
 def _pct(part: int, whole: int) -> float:
@@ -231,4 +250,113 @@ class ApplicationActivityService:
             period=period.to_schema(await self._usage.request_rows_from(period.start, period.end)),
             step=step,
             points=points,
+        )
+
+    @staticmethod
+    async def _application_details(tenant_pk: Optional[int], auth_db: AsyncSession) -> dict[int, Any]:
+        """{application id: row of name, domain, institution name} in scope."""
+        scope = " WHERE a.tenant_id = :tenant_id" if tenant_pk is not None else ""
+        params = {"tenant_id": tenant_pk} if tenant_pk is not None else {}
+        rows = await auth_db.execute(
+            text(
+                "SELECT a.id, a.name, a.domain, t.organisation FROM applications a"
+                f" LEFT JOIN tenants t ON t.id = a.tenant_id{scope}"
+            ),
+            params,
+        )
+        return {row.id: row for row in rows.all()}
+
+    @staticmethod
+    def _shown(item: ApplicationActivityItem, show: str) -> bool:
+        if show == "active":
+            return item.requests.count > 0
+        if show == "no_requests":
+            return item.requests.count == 0
+        if show == "without_api_keys":
+            return item.totalApiKeys == 0
+        if show == "with_failures":
+            return item.failed.count > 0
+        return True
+
+    async def get_list(
+        self,
+        tenant_id: Optional[str],
+        period: UsagePeriod,
+        auth_db: Optional[AsyncSession],
+        *,
+        search: Optional[str] = None,
+        domain: Optional[str] = None,
+        show: str = "all",
+        sort_by: str = "requests",
+        sort_order: str = "desc",
+        limit: int = 100,
+        offset: int = 0,
+    ) -> ApplicationActivityListResponse:
+        tenant_pk = _tenant_pk(tenant_id)
+        inventory = await self._inventory(tenant_id, auth_db)
+        details = await self._application_details(tenant_pk, auth_db) if inventory.tenant_by_app else {}
+
+        by_app: dict[int, UsageAgg] = {}
+        active_keys: set[int] = set()
+        if inventory.tenant_by_app:
+            rows = await self._usage.aggregate(
+                period.start, period.end, ("application_id", "api_key_id"), tenant_id=tenant_pk,
+            )
+            for (app_id, key_id), agg in rows.items():
+                if app_id not in inventory.tenant_by_app:
+                    continue        # deleted applications aren't listed
+                total = by_app.setdefault(app_id, UsageAgg())
+                total.requests += agg.requests
+                total.failed += agg.failed
+                total.fallback += agg.fallback
+                if agg.requests > 0 and key_id in inventory.app_by_key:
+                    active_keys.add(key_id)
+
+        keys_by_app: dict[int, int] = {}
+        active_by_app: dict[int, int] = {}
+        for key_id, app_id in inventory.app_by_key.items():
+            keys_by_app[app_id] = keys_by_app.get(app_id, 0) + 1
+            if key_id in active_keys:
+                active_by_app[app_id] = active_by_app.get(app_id, 0) + 1
+        total_requests = sum(agg.requests for agg in by_app.values())
+
+        items = []
+        for app_id, tenant in inventory.tenant_by_app.items():
+            row = details.get(app_id)
+            agg = by_app.get(app_id, UsageAgg())
+            keys, active = keys_by_app.get(app_id, 0), active_by_app.get(app_id, 0)
+            items.append(ApplicationActivityItem(
+                applicationId=app_id,
+                applicationName=row.name if row else str(app_id),
+                domain=(row.domain or None) if row else None,
+                tenantId=tenant,
+                institutionName=row.organisation if row else None,
+                totalApiKeys=keys,
+                activeApiKeys=CountPercent(count=active, percentage=_pct(active, keys)),
+                requests=CountPercent(count=agg.requests, percentage=_pct(agg.requests, total_requests)),
+                successful=CountPercent(count=agg.successful, percentage=_pct(agg.successful, agg.requests)),
+                failed=CountPercent(count=agg.failed, percentage=_pct(agg.failed, agg.requests)),
+                fallback=FallbackCount(count=agg.fallback, rate=_pct(agg.fallback, agg.requests)),
+            ))
+        domains = sorted({item.domain for item in items if item.domain}, key=str.lower)
+
+        needle = (search or "").strip().lower()
+        wanted_domain = (domain or "").strip().lower()
+        matching = [
+            item for item in items
+            if self._shown(item, show)
+            and (not wanted_domain or (item.domain or "").lower() == wanted_domain)
+            and (not needle or needle in item.applicationName.lower()
+                 or needle in (item.institutionName or "").lower())
+        ]
+        # Ties keep a stable order: by name, then id.
+        matching.sort(key=lambda item: (item.applicationName.lower(), item.applicationId))
+        matching.sort(key=SORT_KEYS[sort_by], reverse=sort_order == "desc")
+
+        return ApplicationActivityListResponse(
+            period=period.to_schema(await self._usage.request_rows_from(period.start, period.end)),
+            total=len(matching),
+            totalRequests=total_requests,
+            domains=domains,
+            items=matching[offset:offset + limit],
         )

@@ -2,7 +2,8 @@
 
 /usage-application* report budget and spend for one institution.
 /usage-applications-activity* report requests, active applications and API
-keys, for one institution or, with no tenant_id, all of them (Admin only).
+keys (KPIs, chart, table), for one institution or, with no tenant_id, all of
+them (Admin only).
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from app.repositories.pay_per_use.application_usage_repository import (
 from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository
 from app.schemas.pay_per_use.application_activity import (
     ApplicationActivityChartResponse,
+    ApplicationActivityListResponse,
     ApplicationActivitySummaryResponse,
 )
 from app.schemas.pay_per_use.application_usage import (
@@ -28,7 +30,11 @@ from app.schemas.pay_per_use.application_usage import (
     ApplicationUsageListResponse,
     ApplicationUsageSummaryResponse,
 )
-from app.services.pay_per_use.application_activity_service import ApplicationActivityService
+from app.services.pay_per_use.application_activity_service import (
+    SHOW_FILTERS,
+    SORT_KEYS,
+    ApplicationActivityService,
+)
 from app.services.pay_per_use.application_usage_service import ApplicationUsageService
 from app.utils.usage_period import (
     FROM_DESCRIPTION,
@@ -170,3 +176,38 @@ async def get_application_activity_chart(
     usage_period = period_from_request(request, period, from_, to)
     svc = ApplicationActivityService(MeteringUsageRepository(db))
     return await svc.get_chart(tenant_id, usage_period, auth_db)
+
+
+@router.get(
+    "/usage-applications-activity",
+    response_model=ApplicationActivityListResponse,
+    description="Applications table: each current application with its API keys, "
+    "requests in the period (% of all applications' requests), successful and failed "
+    "requests and fallback count and rate. Search by application or institution name, "
+    "filter by domain and Show, sort and page. Top Applications by Requests is "
+    "sortBy=requests&limit=5 (or 10).",
+)
+async def get_application_activity_list(
+    request: Request,
+    tenant_id: Optional[str] = Query(None, description=SCOPE_TENANT_DESCRIPTION),
+    period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
+    from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
+    to: Optional[str] = Query(None, description=TO_DESCRIPTION),
+    search: Optional[str] = Query(None, max_length=255, description="Application or institution name contains (case ignored)."),
+    domain: Optional[str] = Query(None, max_length=255, description="Application domain (case ignored)."),
+    show: str = Query("all", pattern=f"^({'|'.join(SHOW_FILTERS)})$", description="Which applications to list."),
+    sortBy: str = Query("requests", pattern=f"^({'|'.join(SORT_KEYS)})$", description="Column to sort by."),
+    sortOrder: str = Query("desc", pattern="^(asc|desc)$"),
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    auth_db: Optional[AsyncSession] = Depends(get_auth_db_optional),
+):
+    tenant_id = _scope_tenant(tenant_id)
+    _authorize_scope(request, tenant_id)
+    usage_period = period_from_request(request, period, from_, to)
+    svc = ApplicationActivityService(MeteringUsageRepository(db))
+    return await svc.get_list(
+        tenant_id, usage_period, auth_db, search=search, domain=domain, show=show,
+        sort_by=sortBy, sort_order=sortOrder, limit=limit, offset=offset,
+    )
