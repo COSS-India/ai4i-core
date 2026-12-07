@@ -341,6 +341,7 @@ def repo_state():
     """What the stubbed UsageRepository reads return; no patching."""
     state = SimpleNamespace(
         budgets={"1": _budget_ns(100, 40)},
+        nearing_pct=80,                   # the budget-status config's threshold
         data_from=SEP_START - (SEP_END - SEP_START),  # recording began long before September
         period_rows=[SimpleNamespace(tenant_id=1, cost=Decimal("12.5")),
                      SimpleNamespace(tenant_id=1, cost=Decimal("17.5"))],
@@ -359,8 +360,16 @@ def repo_state():
 
 @pytest.fixture
 def repo(monkeypatch, repo_state):
-    """UsageRepository's budget / period-spend reads, stubbed."""
+    """UsageRepository's budget / period-spend reads and the budget-status
+    threshold read, stubbed."""
+    from app.services.usage_report import collector as collector_module
+
     state = repo_state
+
+    async def nearing_pct(session):
+        return state.nearing_pct
+
+    monkeypatch.setattr(collector_module, "get_nearing_exhaustion_pct", nearing_pct)
     _stub_repo(monkeypatch, "get_tenant_budgets", lambda self, tenant_ids, auth_db=None: state.budgets)
     _stub_repo(monkeypatch, "get_usage_data_from", lambda self, p: state.data_from)
     _stub_repo(monkeypatch, "get_period_usage", lambda self, p, *a, **k: state.period_usage(p))
@@ -641,7 +650,7 @@ class TestBudgetSummary:
                                                          pytest.approx(50 / 3)]
 
     def test_used_pct_none_without_allocation(self):
-        assert BudgetSummary(Decimal(0), Decimal(5), Decimal(-5), 0, 0).used_pct is None
+        assert BudgetSummary(Decimal(0), Decimal(5), Decimal(-5), 0, 0, 80).used_pct is None
 
 
 class _BudgetAuthDB(_FakeAuthDB):
@@ -741,7 +750,7 @@ def _full_data() -> ReportData:
     d.total_applications, d.active_applications = 84, 61
     d.requests_by_task = [("NMT", 6_100_000), ("ASR", 4_400_000)]
     d.top_institutions = [RankedInstitution("Ministry A", 24.0, ["ASR", "TTS"])]
-    d.budget = BudgetSummary(Decimal(500), Decimal(215), Decimal(285), 2, 3)
+    d.budget = BudgetSummary(Decimal(500), Decimal(215), Decimal(285), 2, 3, 80)
     d.period_spend = PeriodSpend(Decimal(63_000_000), None, {"1": Decimal(62)})
     d.trailing_spend = PeriodSpend(Decimal(2_100_000), None)
     d.top_by_spend = [InstitutionSpend("Ministry A", Decimal(62), 100.0)]
@@ -987,7 +996,7 @@ class TestReportHtml:
 
     def test_one_institution_is_singular(self):
         d = _full_data()
-        d.budget = BudgetSummary(Decimal(500), Decimal(215), Decimal(285), 1, 0)
+        d.budget = BudgetSummary(Decimal(500), Decimal(215), Decimal(285), 1, 0, 80)
         b = report_context(d)["budget"]
         assert (b["exhausted"], b["nearing"]) == ({"count": "1", "unit": "institution"},
                                                   {"count": "0", "unit": "institutions"})
@@ -1060,7 +1069,7 @@ class TestReportHtml:
         d.total_institutions, d.active_institutions, d.prev_active_institutions = 140, 0, 0
         d.dormant_institutions, d.new_institutions = 112, 0
         d.total_applications, d.active_applications = 2_170, 0
-        d.budget = BudgetSummary(Decimal("712000000"), Decimal(3_000_000), Decimal("709000000"), 8, 2)
+        d.budget = BudgetSummary(Decimal("712000000"), Decimal(3_000_000), Decimal("709000000"), 8, 2, 80)
         d.period_spend = PeriodSpend(Decimal(0), None)
         d.trailing_spend = PeriodSpend(Decimal(0), None)
         return d
@@ -1092,7 +1101,7 @@ class TestReportHtml:
     def test_rates_with_nothing_to_divide_by_are_a_dash(self):
         d = self._quiet_period()
         d.total_applications = d.active_applications = 0
-        d.budget = BudgetSummary(Decimal(0), Decimal(0), Decimal(0), 0, 0)
+        d.budget = BudgetSummary(Decimal(0), Decimal(0), Decimal(0), 0, 0, 80)
         ctx = report_context(d)
         assert ctx["adoption"]["applications_active_pct"] == "Active: —"
         b = ctx["budget"]
@@ -1158,19 +1167,16 @@ class TestReportHtml:
 
     def test_bar_widths_are_clamped(self):
         d = _full_data()
-        d.budget = BudgetSummary(Decimal(1), Decimal(5), Decimal(-4), 1, 0)
+        d.budget = BudgetSummary(Decimal(1), Decimal(5), Decimal(-4), 1, 0, 80)
         ctx = report_context(d)
         assert ctx["budget"]["used_width"] == 100.0
 
 
 class TestThresholdsHaveOneSource:
     @pytest.mark.asyncio
-    async def test_changing_the_nearing_limit_changes_counts_and_pdf_together(self, retention_90d, repo, monkeypatch):
-        # Before: collector used NEARING_LIMIT_PCT, the PDF hard-coded 80 — at 70 a
-        # 75%-used institution was counted "nearing" under "80%+".
-        from app.services.usage_report import collector as collector_module
-
-        monkeypatch.setattr(collector_module, "NEARING_LIMIT_PCT", 70.0)
+    async def test_changing_the_nearing_limit_changes_counts_and_pdf_together(self, retention_90d, repo):
+        # The configured threshold drives both the count and the PDF label.
+        repo.nearing_pct = 70
         repo.budgets = {"1": _budget_ns(100, 75)}
         auth = _FakeAuthDB(tenants=TestCollector.TENANTS, budget_tenants=[("1", "Inst 1")])
         d = await UsageReportCollector(_fake_metering(), auth, AsyncMock()).collect(SEP, now=AFTER_SEP)
@@ -1178,6 +1184,12 @@ class TestThresholdsHaveOneSource:
         budget = report_context(d)["budget"]
         assert budget["nearing_range"] == "70%–<100%"
         assert "Nearing limit (70%–&lt;100%)" in render_report_html(d)
+
+    def test_no_range_when_budget_figures_failed(self):
+        d = _full_data()
+        d.budget = None
+        assert report_context(d)["budget"]["nearing_range"] is None
+        assert "Nearing limit</div>" in render_report_html(d)
 
 
 class TestReportPdf:
@@ -1196,7 +1208,7 @@ class TestReportPdf:
         # Every registered task type (3 rows of 4): with only the two above, a
         # layout that overflowed a real month still passed.
         d.models_by_task = {f"Audio Language Detection {i}": 10**6 for i in range(12)}
-        d.budget = BudgetSummary(Decimal(10**15), Decimal(10**15), Decimal(0), 99, 99)
+        d.budget = BudgetSummary(Decimal(10**15), Decimal(10**15), Decimal(0), 99, 99, 80)
         d.top_by_spend = [InstitutionSpend("S" * 300, Decimal(10**15), 100.0)] * 5
         return d
 
