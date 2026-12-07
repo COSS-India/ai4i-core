@@ -107,3 +107,48 @@ def test_bad_json_does_not_back_off(monkeypatch):
     asyncio.run(r.resolve_service("svc"))
 
     assert get.await_count == 2
+
+
+def _access(updated_at, is_published=False):
+    return json.dumps({"is_published": is_published, "tier_ids": [], "updated_at": updated_at})
+
+
+def test_value_older_than_cached_copy_is_ignored(monkeypatch):
+    # A failed or out-of-order write left an old value behind: the refreshed
+    # cache (the service's current state) must win, not the stale key.
+    r = _resolver(monkeypatch, AsyncMock(return_value=_access("2026-12-07T10:00:00+00:00", is_published=True)))
+    r._query_model_management_service = AsyncMock(
+        return_value={**CACHED, "is_published": False, "updated_at": "2026-12-07T10:05:00+00:00"}
+    )
+
+    assert asyncio.run(r.resolve_service("svc"))["is_published"] is False
+
+
+@pytest.mark.parametrize("written", ["2026-12-07T10:05:00+00:00", "2026-12-07T10:10:00+00:00"])
+def test_value_as_new_or_newer_than_cached_copy_overlays(monkeypatch, written):
+    r = _resolver(monkeypatch, AsyncMock(return_value=_access(written)))
+    r._query_model_management_service = AsyncMock(
+        return_value={**CACHED, "updated_at": "2026-12-07T10:05:00+00:00"}
+    )
+
+    assert asyncio.run(r.resolve_service("svc"))["is_published"] is False
+
+
+@pytest.mark.parametrize("written, cached", [
+    (None, "2026-12-07T10:05:00+00:00"),
+    ("2026-12-07T10:00:00+00:00", None),
+    ("garbage", "2026-12-07T10:05:00+00:00"),
+])
+def test_unknown_timestamp_still_overlays(monkeypatch, written, cached):
+    r = _resolver(monkeypatch, AsyncMock(return_value=_access(written)))
+    r._query_model_management_service = AsyncMock(return_value={**CACHED, "updated_at": cached})
+
+    assert asyncio.run(r.resolve_service("svc"))["is_published"] is False
+
+
+def test_normalize_carries_updated_at():
+    raw = {"success": True, "data": {"serviceName": "svc", "updatedAt": "2026-12-07T10:05:00+00:00"}}
+
+    info = InferenceServerResolver()._normalize_mms_response(raw, "svc")
+
+    assert info["updated_at"] == "2026-12-07T10:05:00+00:00"

@@ -1,6 +1,7 @@
 """A service's published status and Tiers in Redis, read by inference-service.
 
-    core:service_access:<service_id>   STRING   {"is_published": bool, "tier_ids": [str]}
+    core:service_access:<service_id>   STRING   {"is_published": bool, "tier_ids": [str],
+                                                 "updated_at": ISO-8601 | null}
 
 inference-service caches each service's details in memory for CACHE_TTL_SECONDS
 and reads this key on every request, so an unpublish or Tier change takes effect
@@ -11,9 +12,15 @@ DELETED_TTL_SECONDS, long enough to outlast any pod's cached copy.
 Written after every service commit and rebuilt at startup. A write failure is
 logged, not raised: the change is already committed, and inference-service
 falls back to its cached copy when the key is missing or unreadable.
+
+updated_at is the service row's updated_at as of the write. inference-service
+ignores a value older than its cached copy, so a failed write, or two racing
+edits landing out of order, can't hold an old state in force past the next
+cache refresh.
 """
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Iterable, Optional
 
 from sqlalchemy import select
@@ -41,10 +48,14 @@ def _get_redis():
         return None
 
 
-def _value(is_published: bool, tier_ids: Optional[Iterable]) -> str:
-    return json.dumps(
-        {"is_published": bool(is_published), "tier_ids": [str(t) for t in (tier_ids or [])]}
-    )
+def _value(
+    is_published: bool, tier_ids: Optional[Iterable], updated_at: Optional[datetime]
+) -> str:
+    return json.dumps({
+        "is_published": bool(is_published),
+        "tier_ids": [str(t) for t in (tier_ids or [])],
+        "updated_at": updated_at.isoformat() if updated_at else None,
+    })
 
 
 async def write_service(service: Service) -> None:
@@ -53,11 +64,11 @@ async def write_service(service: Service) -> None:
     if redis is None:
         return
     try:
-        await redis.set(_key(service.service_id), _value(service.is_published, service.tier_ids))
+        await redis.set(_key(service.service_id), _value(service.is_published, service.tier_ids, service.updated_at))
     except Exception as exc:
         logger.error(
             "Service %s access Redis write failed; inference may serve a stale "
-            "published state until its cache expires: %s",
+            "published state until its cache refreshes: %s",
             service.service_id, exc,
         )
 
@@ -68,7 +79,7 @@ async def mark_deleted(service_id: str) -> None:
     if redis is None:
         return
     try:
-        await redis.set(_key(service_id), _value(False, []), ex=DELETED_TTL_SECONDS)
+        await redis.set(_key(service_id), _value(False, [], datetime.now(timezone.utc)), ex=DELETED_TTL_SECONDS)
     except Exception as exc:
         logger.error("Service %s access Redis delete marker failed: %s", service_id, exc)
 
@@ -79,7 +90,9 @@ async def rebuild_all(session: AsyncSession) -> Optional[int]:
     if redis is None:
         return None
     result = await session.execute(
-        select(Service.service_id, Service.is_published, Service.tier_ids).where(
+        select(
+            Service.service_id, Service.is_published, Service.tier_ids, Service.updated_at
+        ).where(
             Service.deleted_at.is_(None)
         )
     )
@@ -94,6 +107,6 @@ async def rebuild_all(session: AsyncSession) -> Optional[int]:
     if stale:
         pipe.delete(*stale)
     for r in rows:
-        pipe.set(_key(r.service_id), _value(r.is_published, r.tier_ids))
+        pipe.set(_key(r.service_id), _value(r.is_published, r.tier_ids, r.updated_at))
     await pipe.execute()
     return len(rows)
