@@ -65,11 +65,11 @@ async def write_service(service: Service) -> None:
         return
     try:
         await redis.set(_key(service.service_id), _value(service.is_published, service.tier_ids, service.updated_at))
-    except Exception as exc:
-        logger.error(
+    except Exception:
+        logger.exception(
             "Service %s access Redis write failed; inference may serve a stale "
-            "published state until its cache refreshes: %s",
-            service.service_id, exc,
+            "published state until its cache refreshes",
+            service.service_id,
         )
 
 
@@ -80,8 +80,8 @@ async def mark_deleted(service_id: str) -> None:
         return
     try:
         await redis.set(_key(service_id), _value(False, [], datetime.now(timezone.utc)), ex=DELETED_TTL_SECONDS)
-    except Exception as exc:
-        logger.error("Service %s access Redis delete marker failed: %s", service_id, exc)
+    except Exception:
+        logger.exception("Service %s access Redis delete marker failed", service_id)
 
 
 async def rebuild_all(session: AsyncSession) -> Optional[int]:

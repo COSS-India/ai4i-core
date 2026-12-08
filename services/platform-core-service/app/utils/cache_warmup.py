@@ -34,9 +34,9 @@ async def warmup_service_access() -> None:
         async with get_primary_session_factory()() as session:
             count = await service_access_redis.rebuild_all(session)
         logger.info("Service access Redis keys rebuilt: %s services.", count)
-    except Exception as exc:
+    except Exception:
         # inference-service falls back to its cached copy on a missing key.
-        logger.error("Service access Redis rebuild failed; unpublish/Tier changes reach inference only after its cache expires: %s", exc)
+        logger.exception("Service access Redis rebuild failed; unpublish/Tier changes reach inference only after its cache expires")
 
 
 async def warmup_cache() -> None:
