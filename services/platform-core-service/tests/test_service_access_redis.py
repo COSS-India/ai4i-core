@@ -91,7 +91,8 @@ async def test_mark_deleted_writes_unpublished_marker_with_ttl(monkeypatch):
     key, value = redis.set.await_args.args
     assert key == "core:service_access:svc-1"
     written = json.loads(value)
-    assert written["is_published"] is False and written["tier_ids"] == []
+    assert written["is_published"] is False
+    assert written["tier_ids"] == []
     # Stamped with the delete time, so it outranks any pod's cached copy.
     assert datetime.fromisoformat(written["updated_at"]) > UPDATED
     assert redis.set.await_args.kwargs["ex"] == service_access_redis.DELETED_TTL_SECONDS
