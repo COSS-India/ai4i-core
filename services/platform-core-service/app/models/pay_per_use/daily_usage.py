@@ -71,6 +71,7 @@ class DailyUsage(Base):
         Index(DIMENSION_KEY, *DIMENSIONS, unique=True, postgresql_nulls_not_distinct=True),
         Index("ix_daily_usage_tenant_date", "tenant_id", "usage_date"),
         Index("ix_daily_usage_application_date", "application_id", "usage_date"),
+        Index("ix_daily_usage_api_key_date", "api_key_id", "usage_date"),
         Index("ix_daily_usage_service_date", "service_id", "usage_date"),
         Index("ix_daily_usage_billing_month", "billing_month", "tenant_id"),
         {"postgresql_partition_by": "RANGE (usage_date)"},

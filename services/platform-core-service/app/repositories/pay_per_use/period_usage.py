@@ -54,7 +54,7 @@ def _daily_usage_source(first_day: date, last_day: date) -> PeriodSource:
     )
 
 
-def _usage_events_source(start: datetime, end: datetime) -> PeriodSource:
+def usage_events_source(start: datetime, end: datetime) -> PeriodSource:
     return PeriodSource(
         model=UsageEvent,
         time_column=UsageEvent.occurred_at,
@@ -71,14 +71,14 @@ def period_sources(period: UsagePeriod) -> list[PeriodSource]:
     for the period's whole days, and usage_events for its last day when that
     is today, up to now (the period's end) — that day isn't rolled up yet."""
     if not period.uses_daily_usage:
-        return [_usage_events_source(period.start, period.end)]
+        return [usage_events_source(period.start, period.end)]
     last_day_whole = period.end >= ist_midnight(period.to_date + timedelta(days=1))
     last_rolled_day = period.to_date if last_day_whole else period.to_date - timedelta(days=1)
     sources = []
     if last_rolled_day >= period.from_date:
         sources.append(_daily_usage_source(period.from_date, last_rolled_day))
     if not last_day_whole:
-        sources.append(_usage_events_source(max(period.start, ist_midnight(period.to_date)), period.end))
+        sources.append(usage_events_source(max(period.start, ist_midnight(period.to_date)), period.end))
     return sources
 
 

@@ -1,15 +1,16 @@
-"""Application-level usage for the Metering Dashboard's Applications tab.
+"""Application-level usage for the Usage Dashboard's Applications and Budget tabs.
 
 Two kinds of spend, side by side:
-- all-time (spendBudget/remainingBudget): budget_usage, keyed by api_key_id
-  only, with no time dimension — so billingPeriod is always "lifetime";
-- the selected period (periodSpend): usage_events or daily_usage (see
-  period_usage.period_sources).
+- all-time: budget_usage, keyed by api_key_id only, with no time dimension;
+- the selected period (periodSpend, Spending Activity): usage_events or
+  daily_usage (see period_usage.period_sources).
 Identity/allocation (tenants/applications/api_key) lives in auth-service, read
 here via the auth_db cross-DB session — same pattern as
 UsageService._resolve_tenant_names.
 """
-from decimal import Decimal
+from dataclasses import replace
+from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from sqlalchemy import text
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import EntityNotFoundError
 from app.repositories.pay_per_use.application_usage_repository import (
     ApplicationUsageRepository,
+    Granularity,
 )
 from app.schemas.pay_per_use.application_usage import (
     ApiKeyUsageItem,
@@ -25,10 +27,22 @@ from app.schemas.pay_per_use.application_usage import (
     ApplicationUsageListItem,
     ApplicationUsageListResponse,
     ApplicationUsageSummaryResponse,
-    ApplicationUsageTotals,
+    BudgetFigures,
+    HighestDay,
+    KeyAllocation,
     MoneyPercent,
+    SpendActivityResponse,
+    SpendBucket,
 )
-from app.utils.usage_period import UsagePeriod
+from app.services.pay_per_use.budget_status import classify_budget, get_nearing_exhaustion_pct
+from app.utils.rounding import round_parts
+from app.utils.usage_period import UsagePeriod, ist_midnight, iso_ist
+
+_CENT = Decimal("0.01")
+_TENTH = Decimal("0.1")
+_HOUR = timedelta(hours=1)
+_DAY = timedelta(days=1)
+_MAX_DAY_BUCKETS = 31
 
 
 def _pct(amount: Decimal, denominator: Decimal) -> float:
@@ -41,8 +55,63 @@ def _money_percent(amount: Decimal, denominator: Decimal) -> MoneyPercent:
     return MoneyPercent(amount=float(amount), percentage=_pct(amount, denominator))
 
 
+def _money(amount: Decimal) -> float:
+    return float(Decimal(amount).quantize(_CENT, ROUND_HALF_UP))
+
+
+def _budget_figures(spent: Decimal, limit: Optional[Decimal], nearing_pct: int) -> BudgetFigures:
+    """Spend against a budget. No budget (NULL) leaves allocated, remaining and
+    the percentages null; a 0 budget has no percentages. remainingPct is
+    100 − usedPct, so the two always add up to 100.0."""
+    used_pct = remaining_pct = None
+    if limit is not None and limit > 0:
+        used = (spent / limit * 100).quantize(_TENTH, ROUND_HALF_UP)
+        used_pct, remaining_pct = float(used), float(100 - used)
+    return BudgetFigures(
+        allocated=None if limit is None else _money(limit),
+        spent=_money(spent),
+        remaining=None if limit is None else _money(limit - spent),
+        usedPct=used_pct,
+        remainingPct=remaining_pct,
+        status=classify_budget(spent, limit, nearing_pct),
+    )
+
+
+def _granularity(period: UsagePeriod) -> Granularity:
+    if period.key in ("today", "yesterday"):
+        return "hour"
+    return "day" if period.days <= _MAX_DAY_BUCKETS else "week"
+
+
+def _bucket_bounds(period: UsagePeriod, granularity: Granularity) -> list[tuple[datetime, datetime]]:
+    """Contiguous [start, end) buckets covering the period; the last one ends
+    at period.end (now, for a period running up to today)."""
+    if granularity == "hour":
+        starts = [period.start + i * _HOUR for i in range(-(-(period.end - period.start) // _HOUR))]
+    else:
+        step = 1 if granularity == "day" else 7
+        starts = [ist_midnight(period.from_date + d * _DAY) for d in range(0, period.days, step)]
+    return list(zip(starts, starts[1:] + [period.end]))
+
+
+def _previous_period(period: UsagePeriod) -> UsagePeriod:
+    """``today``: yesterday up to the same clock time. Otherwise the
+    ``period.days`` whole IST days before the period (daily_usage)."""
+    if period.key == "today":
+        return replace(
+            period, from_date=period.from_date - _DAY, to_date=period.to_date - _DAY,
+            start=period.start - _DAY, end=period.end - _DAY,
+        )
+    first = period.from_date - period.days * _DAY
+    return UsagePeriod("custom", first, period.from_date - _DAY, ist_midnight(first), period.start)
+
+
 def _mask_key(api_key: str) -> str:
-    return api_key[-4:] if api_key else ""
+    """First 4 and last 4 characters, as auth-service's mask_api_key shows
+    keys on API Key Management, e.g. ab12******gh78."""
+    if not api_key or len(api_key) <= 8:
+        return api_key or ""
+    return f"{api_key[:4]}{'*' * 6}{api_key[-4:]}"
 
 
 def _to_tenant_pk(tenant_id: str) -> Optional[int]:
@@ -53,8 +122,9 @@ def _to_tenant_pk(tenant_id: str) -> Optional[int]:
 
 
 class ApplicationUsageService:
-    def __init__(self, repo: ApplicationUsageRepository) -> None:
+    def __init__(self, repo: ApplicationUsageRepository, db: AsyncSession) -> None:
         self._repo = repo
+        self._db = db
 
     @staticmethod
     async def _load_tenant_budget(tenant_id: str, auth_db: Optional[AsyncSession]) -> Decimal:
@@ -204,6 +274,15 @@ class ApplicationUsageService:
             period=period.to_schema(await self._repo.get_usage_data_from(period)), data=items[offset : offset + limit], total=total,
         )
 
+    async def _load_application(
+        self, tenant_id: str, application_id: int, auth_db: Optional[AsyncSession]
+    ) -> dict:
+        applications = await self._load_tenant_applications(tenant_id, auth_db)
+        application = next((a for a in applications if a["id"] == application_id), None)
+        if application is None:
+            raise EntityNotFoundError(f"Application {application_id}")
+        return application
+
     async def get_application_detail(
         self,
         application_id: int,
@@ -211,56 +290,92 @@ class ApplicationUsageService:
         period: UsagePeriod,
         auth_db: Optional[AsyncSession],
     ) -> ApplicationUsageDetailResponse:
-        tenant_budget = await self._load_tenant_budget(tenant_id, auth_db)
-        applications = await self._load_tenant_applications(tenant_id, auth_db)
-        application = next((a for a in applications if a["id"] == application_id), None)
-        if application is None:
-            raise EntityNotFoundError(f"Application {application_id}")
-
-        spend_by_app, period_spend_by_app, keys_by_app = await self._spend_by_application(
+        """Lifetime budget figures for the application and each of its API
+        keys (revoked ones included), and each key's spend in ``period``."""
+        application = await self._load_application(tenant_id, application_id, auth_db)
+        spend_by_app, _, keys_by_app = await self._spend_by_application(
             [application], auth_db, period
         )
-        allocated_amount = application["allocated_budget"] or Decimal("0")
-        spend_amount = spend_by_app.get(application_id, Decimal("0"))
-        remaining_amount = allocated_amount - spend_amount
-        period_spend = period_spend_by_app.get(application_id, Decimal("0"))
+        nearing_pct = await get_nearing_exhaustion_pct(self._db)
+        keys = keys_by_app[application_id]
+        allocated = application["allocated_budget"]
 
-        api_key_items = []
-        for key in keys_by_app.get(application_id, []):
-            key_allocated = key["allocated_budget"] or Decimal("0")
-            key_spend = key["_spend"]
-            key_remaining = key_allocated - key_spend
-            api_key_items.append(
-                ApiKeyUsageItem(
-                    keyId=key["id"],
-                    keyName=key["key_name"],
-                    maskedKey=_mask_key(key["api_key"]),
-                    isActive=key["is_active"],
-                    # % of the parent application's total budget assigned to this key,
-                    # not the institution's — matches api_key.allocated_percentage
-                    # (api_key_service.py:547: allocated_budget = application.allocated_budget
-                    # * allocated_percentage / 100).
-                    allocatedBudget=_money_percent(key_allocated, allocated_amount),
-                    spendBudget=_money_percent(key_spend, key_allocated),
-                    remainingBudget=_money_percent(key_remaining, key_allocated),
-                    periodSpend=_money_percent(key["_period_spend"], key_allocated),
-                )
+        key_allocation = None
+        if allocated is not None:
+            assigned = sum(
+                (k["allocated_budget"] or Decimal("0") for k in keys if k["is_active"]), Decimal("0")
             )
+            key_allocation = KeyAllocation(assigned=_money(assigned), unassigned=_money(allocated - assigned))
 
         return ApplicationUsageDetailResponse(
             period=period.to_schema(await self._repo.get_usage_data_from(period)),
             applicationId=application["id"],
             applicationName=application["name"],
             domain=application["domain"],
-            allocatedBudget=_money_percent(allocated_amount, tenant_budget),
-            spendBudget=_money_percent(spend_amount, allocated_amount),
-            remainingBudget=_money_percent(remaining_amount, allocated_amount),
-            periodSpend=_money_percent(period_spend, allocated_amount),
-            apiKeys=api_key_items,
-            totals=ApplicationUsageTotals(
-                allocatedBudget=float(allocated_amount),
-                spendBudget=float(spend_amount),
-                remainingBudget=float(remaining_amount),
-                periodSpend=float(period_spend),
-            ),
+            budget=_budget_figures(spend_by_app[application_id], allocated, nearing_pct),
+            keyAllocation=key_allocation,
+            apiKeys=[
+                ApiKeyUsageItem(
+                    keyId=k["id"],
+                    keyName=k["key_name"],
+                    maskedKey=_mask_key(k["api_key"]),
+                    isActive=k["is_active"],
+                    budget=_budget_figures(k["_spend"], k["allocated_budget"], nearing_pct),
+                    periodSpend=_money(k["_period_spend"]),
+                )
+                for k in keys
+            ],
+        )
+
+    async def get_spend_activity(
+        self,
+        tenant_id: str,
+        application_id: Optional[int],
+        period: UsagePeriod,
+        auth_db: Optional[AsyncSession],
+    ) -> SpendActivityResponse:
+        """Spend in ``period`` by hour, day or week for one application's API
+        keys, or every key of the institution when ``application_id`` is None."""
+        if application_id is None:
+            applications = await self._load_tenant_applications(tenant_id, auth_db)
+        else:
+            applications = [await self._load_application(tenant_id, application_id, auth_db)]
+        keys = await self._load_application_api_keys([a["id"] for a in applications], auth_db)
+        key_ids = [k["id"] for k in keys]
+
+        granularity = _granularity(period)
+        bounds = _bucket_bounds(period, granularity)
+        by_bucket, by_day = await self._repo.get_spend_by_bucket(period, key_ids, granularity)
+        spend = [by_bucket.get(i, (Decimal("0"), 0))[0] for i in range(len(bounds))]
+        total = sum(spend, Decimal("0"))
+        if granularity == "hour":
+            by_day = {0: total}
+        elif granularity == "day":
+            by_day = dict(enumerate(spend))
+        previous = sum(
+            (await self._repo.get_period_spend_by_api_key_ids(_previous_period(period), key_ids)).values(),
+            Decimal("0"),
+        )
+        highest = None
+        if total > 0:
+            day, amount = max(by_day.items(), key=lambda kv: (kv[1], -kv[0]))
+            highest = HighestDay(date=(period.from_date + day * _DAY).isoformat(), amount=_money(amount))
+
+        return SpendActivityResponse(
+            period=period.to_schema(await self._repo.get_usage_data_from(period)),
+            granularity=granularity,
+            total=_money(total),
+            previousTotal=_money(previous),
+            changePct=float(((total - previous) / previous * 100).quantize(_TENTH, ROUND_HALF_UP))
+            if previous else None,
+            averagePerDay=_money(total / period.days),
+            highestDay=highest,
+            apiKeysTotal=len(key_ids),
+            buckets=[
+                SpendBucket(
+                    start=iso_ist(b_start), end=iso_ist(b_end), spend=float(amount),
+                    apiKeysSpending=by_bucket.get(i, (Decimal("0"), 0))[1],
+                )
+                for i, ((b_start, b_end), amount) in enumerate(zip(bounds, round_parts(spend, total)))
+            ],
         )

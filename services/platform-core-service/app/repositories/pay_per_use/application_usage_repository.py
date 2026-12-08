@@ -8,14 +8,22 @@ which resolves api_key -> application -> tenant via auth_db.
 """
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import Date, Integer, cast, distinct, func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pay_per_use.budget_usage import BudgetUsage
-from app.repositories.pay_per_use.period_usage import period_sources, usage_data_from
+from app.models.pay_per_use.daily_usage import DailyUsage
+from app.models.pay_per_use.usage_event import UsageEvent
+from app.repositories.pay_per_use.period_usage import (
+    period_sources,
+    usage_data_from,
+    usage_events_source,
+)
 from app.utils.usage_period import UsagePeriod
+
+Granularity = Literal["hour", "day", "week"]
 
 
 class ApplicationUsageRepository:
@@ -60,3 +68,50 @@ class ApplicationUsageRepository:
             for row in (await self._db.execute(stmt)).all():
                 spend[row.api_key_id] = spend.get(row.api_key_id, Decimal("0")) + (row.spend or Decimal("0"))
         return spend
+
+    async def get_spend_by_bucket(
+        self, period: UsagePeriod, api_key_ids: list[int], granularity: Granularity,
+    ) -> tuple[dict[int, tuple[Decimal, int]], dict[int, Decimal]]:
+        """({bucket index: (spend, API keys with spend)}, {day index: spend})
+        in ``period`` for the given keys, both counted from 0 at the period's
+        start. Buckets are hours, IST days or 7-day blocks; the day sums are
+        only read for weeks (for hours and days the buckets already give them).
+        Hours read usage_events for the whole period, since daily_usage has
+        nothing finer than a day."""
+        if not api_key_ids:
+            return {}, {}
+        if granularity == "hour":
+            hour = func.floor(func.extract("epoch", UsageEvent.occurred_at - period.start) / 3600)
+            sources = [(usage_events_source(period.start, period.end), hour)]
+        else:
+            ist_day = cast(func.timezone("Asia/Kolkata", UsageEvent.occurred_at), Date)
+            sources = [
+                (s, (DailyUsage.usage_date if s.model is DailyUsage else ist_day) - period.from_date)
+                for s in period_sources(period)
+            ]
+        spend = union_all(*(
+            select(
+                cast(slot, Integer).label("slot"),
+                source.model.api_key_id.label("api_key_id"),
+                source.total_cost.label("cost"),
+            ).where(source.in_period, source.model.api_key_id.in_(api_key_ids))
+            for source, slot in sources
+        )).subquery()
+
+        bucket = spend.c.slot.op("/")(7) if granularity == "week" else spend.c.slot
+        rows = (await self._db.execute(
+            select(
+                bucket.label("bucket"),
+                func.sum(spend.c.cost).label("spend"),
+                func.count(distinct(spend.c.api_key_id)).filter(spend.c.cost > 0).label("keys"),
+            ).group_by(bucket)
+        )).all()
+        buckets = {r.bucket: (r.spend or Decimal("0"), r.keys) for r in rows}
+
+        days: dict[int, Decimal] = {}
+        if granularity == "week":
+            day_rows = (await self._db.execute(
+                select(spend.c.slot, func.sum(spend.c.cost).label("spend")).group_by(spend.c.slot)
+            )).all()
+            days = {r.slot: r.spend or Decimal("0") for r in day_rows}
+        return buckets, days

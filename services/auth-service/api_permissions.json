@@ -135,6 +135,7 @@
     { "endpoint": "GET:/api/v1/pay-per-use/usage-applications-summary",                "permissionRequired": 146, "description": "Metering dashboard Applications tab — institution summary (usage.application_read); admin and usage viewer platform-wide, role 5 own tenant only" },
     { "endpoint": "GET:/api/v1/pay-per-use/usage-applications",                        "permissionRequired": 146, "description": "Metering dashboard Applications tab — per-application list (usage.application_read); admin and usage viewer platform-wide, role 5 own tenant only" },
     { "endpoint": "GET:/api/v1/pay-per-use/usage-application",                         "permissionRequired": 146, "description": "Metering dashboard Applications tab — spend by API key (usage.application_read); admin and usage viewer platform-wide, role 5 own tenant only" },
+    { "endpoint": "GET:/api/v1/pay-per-use/spend-activity",                            "permissionRequired": 146, "description": "Usage Dashboard Budget tab — spend by hour, day or week (usage.application_read); admin and usage viewer platform-wide, role 5 own tenant only" },
 
     { "endpoint": "POST:/api/v1/alerts/definitions",                       "permissionRequired": 117, "description": "Create alert definition (alerts.create)" },
     { "endpoint": "GET:/api/v1/alerts/definitions",                        "permissionRequired": 116, "description": "List alert definitions (alerts.read)" },

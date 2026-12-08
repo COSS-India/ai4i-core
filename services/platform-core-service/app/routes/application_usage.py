@@ -15,6 +15,7 @@ from app.schemas.pay_per_use.application_usage import (
     ApplicationUsageDetailResponse,
     ApplicationUsageListResponse,
     ApplicationUsageSummaryResponse,
+    SpendActivityResponse,
 )
 from app.services.pay_per_use.application_usage_service import ApplicationUsageService
 from app.utils.usage_period import (
@@ -45,7 +46,7 @@ async def get_application_usage_summary(
 ):
     _authorize_tenant(request, tenant_id)
     usage_period = period_from_request(request, period, from_, to)
-    svc = ApplicationUsageService(ApplicationUsageRepository(db))
+    svc = ApplicationUsageService(ApplicationUsageRepository(db), db)
     return await svc.get_summary(tenant_id, usage_period, auth_db)
 
 
@@ -69,15 +70,16 @@ async def get_application_usage_list(
 ):
     _authorize_tenant(request, tenant_id)
     usage_period = period_from_request(request, period, from_, to)
-    svc = ApplicationUsageService(ApplicationUsageRepository(db))
+    svc = ApplicationUsageService(ApplicationUsageRepository(db), db)
     return await svc.get_application_list(tenant_id, usage_period, auth_db, sortOrder, limit, offset)
 
 
 @router.get(
     "/usage-application",
     response_model=ApplicationUsageDetailResponse,
-    description="One application's spend in the selected period, per API key and "
-    "in total, next to all-time figures.",
+    description="One application's all-time budget figures with Budget Status, "
+    "the amount assigned to its API keys, and each key's all-time figures and "
+    "spend in the selected period.",
 )
 async def get_application_usage_detail(
     request: Request,
@@ -91,5 +93,27 @@ async def get_application_usage_detail(
 ):
     _authorize_tenant(request, tenant_id)
     usage_period = period_from_request(request, period, from_, to)
-    svc = ApplicationUsageService(ApplicationUsageRepository(db))
+    svc = ApplicationUsageService(ApplicationUsageRepository(db), db)
     return await svc.get_application_detail(application_id, tenant_id, usage_period, auth_db)
+
+
+@router.get(
+    "/spend-activity",
+    response_model=SpendActivityResponse,
+    description="Spend in the selected period by hour, day or week, for one "
+    "application's API keys or (without application_id) the whole institution.",
+)
+async def get_spend_activity(
+    request: Request,
+    tenant_id: str = Query(..., description="Institution (tenant) ID."),
+    application_id: Optional[int] = Query(None, description="Application ID; omit for the whole institution."),
+    period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
+    from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
+    to: Optional[str] = Query(None, description=TO_DESCRIPTION),
+    db: AsyncSession = Depends(get_db),
+    auth_db: Optional[AsyncSession] = Depends(get_auth_db_optional),
+):
+    _authorize_tenant(request, tenant_id)
+    usage_period = period_from_request(request, period, from_, to)
+    svc = ApplicationUsageService(ApplicationUsageRepository(db), db)
+    return await svc.get_spend_activity(tenant_id, application_id, usage_period, auth_db)

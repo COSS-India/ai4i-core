@@ -1,7 +1,10 @@
-"""Response schemas for the Metering Dashboard's Applications tab."""
+"""Response schemas for the Usage Dashboard's Applications and Budget tabs."""
+from typing import Literal, Optional
+
 from pydantic import BaseModel
 
 from app.schemas.period import Period
+from app.services.pay_per_use.budget_status import BudgetStatus
 
 
 class MoneyPercent(BaseModel):
@@ -43,26 +46,32 @@ class ApplicationUsageListResponse(BaseModel):
     total: int
 
 
+class BudgetFigures(BaseModel):
+    """Lifetime spend against a budget. allocated, remaining and the
+    percentages are null when there is no budget (percentages also when it
+    is 0); see budget_status.classify_budget for status."""
+
+    allocated: Optional[float]
+    spent: float
+    remaining: Optional[float]
+    usedPct: Optional[float]
+    remainingPct: Optional[float]
+    status: BudgetStatus
+
+
+class KeyAllocation(BaseModel):
+    """The application's budget assigned to its active API keys, and the rest."""
+
+    assigned: float
+    unassigned: float
+
+
 class ApiKeyUsageItem(BaseModel):
     keyId: int
     keyName: str
     maskedKey: str
     isActive: bool
-    # allocatedBudget.percentage is % of the parent application's budget,
-    # computed from the amount (see application_usage_service.py's
-    # get_application_detail).
-    # spendBudget/remainingBudget (all-time) and periodSpend (the selected
-    # period) percentages are % of this key's OWN allocation.
-    allocatedBudget: MoneyPercent
-    spendBudget: MoneyPercent
-    remainingBudget: MoneyPercent
-    periodSpend: MoneyPercent
-
-
-class ApplicationUsageTotals(BaseModel):
-    allocatedBudget: float
-    spendBudget: float
-    remainingBudget: float
+    budget: BudgetFigures
     periodSpend: float
 
 
@@ -71,9 +80,30 @@ class ApplicationUsageDetailResponse(BaseModel):
     applicationId: int
     applicationName: str
     domain: str | None = None
-    allocatedBudget: MoneyPercent
-    spendBudget: MoneyPercent
-    remainingBudget: MoneyPercent
-    periodSpend: MoneyPercent
+    budget: BudgetFigures
+    keyAllocation: Optional[KeyAllocation]
     apiKeys: list[ApiKeyUsageItem]
-    totals: ApplicationUsageTotals
+
+
+class SpendBucket(BaseModel):
+    start: str
+    end: str
+    spend: float
+    apiKeysSpending: int
+
+
+class HighestDay(BaseModel):
+    date: str
+    amount: float
+
+
+class SpendActivityResponse(BaseModel):
+    period: Period
+    granularity: Literal["hour", "day", "week"]
+    total: float
+    previousTotal: float
+    changePct: Optional[float]
+    averagePerDay: float
+    highestDay: Optional[HighestDay]
+    apiKeysTotal: int
+    buckets: list[SpendBucket]

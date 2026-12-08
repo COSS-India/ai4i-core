@@ -21,7 +21,7 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import sys
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -106,6 +106,7 @@ class TestNoBillingPeriodParam:
             "get_application_usage_summary",
             "get_application_usage_list",
             "get_application_usage_detail",
+            "get_spend_activity",
         ],
     )
     def test_route_function_has_no_billing_period_parameter(self, func_name):
@@ -131,3 +132,45 @@ class TestNoBillingPeriodParam:
                 db=MagicMock(),
                 auth_db=None,
             )
+
+
+class TestSpendActivityRoute:
+    """The route itself: the institution boundary and period validation run
+    before the service, and the service gets the caller's scope."""
+
+    @staticmethod
+    def _request(permission_ids: str, tenant_id: str | None = None) -> MagicMock:
+        request = _make_request(permission_ids=permission_ids, tenant_id=tenant_id)
+        request.query_params = {}
+        return request
+
+    @staticmethod
+    async def _call(request, monkeypatch, **params):
+        service = MagicMock()
+        service.get_spend_activity = AsyncMock(return_value="response")
+        monkeypatch.setattr(_application_usage_route_mod, "ApplicationUsageService", lambda repo, db: service)
+        args = {"tenant_id": "2", "application_id": 7, "period": "today", "from_": None, "to": None}
+        result = await _application_usage_route_mod.get_spend_activity(
+            request=request, db=MagicMock(), auth_db=None, **{**args, **params}
+        )
+        return result, service
+
+    @pytest.mark.asyncio
+    async def test_tenant_admin_of_another_institution_gets_403(self, monkeypatch):
+        with pytest.raises(InsufficientPermissionsError):
+            await self._call(self._request(str(ROLE_TENANT_ADMIN), tenant_id="9"), monkeypatch)
+
+    @pytest.mark.asyncio
+    async def test_invalid_period_is_422(self, monkeypatch):
+        with pytest.raises(HTTPException) as exc:
+            await self._call(self._request(str(ROLE_ADMIN)), monkeypatch, period="nope")
+        assert exc.value.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_passes_the_scope_and_period_to_the_service(self, monkeypatch):
+        result, service = await self._call(
+            self._request(str(ROLE_TENANT_ADMIN), tenant_id="2"), monkeypatch, application_id=None,
+        )
+        assert result == "response"
+        tenant_id, application_id, period, auth_db = service.get_spend_activity.await_args.args
+        assert (tenant_id, application_id, period.key, auth_db) == ("2", None, "today", None)
