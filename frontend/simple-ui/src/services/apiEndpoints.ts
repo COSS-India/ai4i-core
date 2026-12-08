@@ -280,6 +280,7 @@ export const apiEndpoints = {
     applicationsSummary: `${API_V1}/pay-per-use/usage-applications-summary`,
     applications: `${API_V1}/pay-per-use/usage-applications`,
     application: `${API_V1}/pay-per-use/usage-application`,
+    spendActivity: `${API_V1}/pay-per-use/spend-activity`,
   },
 } as const;
 

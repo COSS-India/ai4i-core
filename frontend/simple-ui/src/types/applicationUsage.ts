@@ -38,23 +38,25 @@ export interface ApplicationUsageListResponse {
   total: number;
 }
 
+export type BudgetStatus = "EXHAUSTED" | "NEARING_EXHAUSTION" | "WITHIN_LIMIT" | "NO_BUDGET";
+
+/** Lifetime spend against a budget. Nulls: no budget (percentages also when it is 0). */
+export interface BudgetFigures {
+  allocated: number | null;
+  spent: number;
+  remaining: number | null;
+  usedPct: number | null;
+  remainingPct: number | null;
+  status: BudgetStatus;
+}
+
 export interface ApiKeyUsageItem {
   keyId: number;
   keyName: string;
   maskedKey: string;
   isActive: boolean;
-  allocatedBudget: MoneyPercent;
-  spendBudget: MoneyPercent;
-  remainingBudget: MoneyPercent;
-  /** Spend in the period; % of this key's allocation. */
-  periodSpend: MoneyPercent;
-}
-
-export interface ApplicationUsageTotals {
-  allocatedBudget: number;
-  spendBudget: number;
-  remainingBudget: number;
-  /** Σ keys, period. */
+  budget: BudgetFigures;
+  /** Spend in the period. */
   periodSpend: number;
 }
 
@@ -63,13 +65,31 @@ export interface ApplicationUsageDetail {
   applicationId: number;
   applicationName: string;
   domain: string | null;
-  allocatedBudget: MoneyPercent;
-  spendBudget: MoneyPercent;
-  remainingBudget: MoneyPercent;
-  /** Spend in the period; % of the application's allocation. */
-  periodSpend: MoneyPercent;
+  budget: BudgetFigures;
+  /** Null when the application has no budget. */
+  keyAllocation: { assigned: number; unassigned: number } | null;
   apiKeys: ApiKeyUsageItem[];
-  totals: ApplicationUsageTotals;
+}
+
+export type SpendGranularity = "hour" | "day" | "week";
+
+export interface SpendBucket {
+  start: string;
+  end: string;
+  spend: number;
+  apiKeysSpending: number;
+}
+
+export interface SpendActivity {
+  period: MeteringPeriodEcho;
+  granularity: SpendGranularity;
+  total: number;
+  previousTotal: number;
+  changePct: number | null;
+  averagePerDay: number;
+  highestDay: { date: string; amount: number } | null;
+  apiKeysTotal: number;
+  buckets: SpendBucket[];
 }
 
 export interface ApplicationUsageListParams {

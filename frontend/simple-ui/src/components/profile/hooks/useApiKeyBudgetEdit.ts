@@ -4,7 +4,10 @@ import {
   getAllocationErrorCode,
   updateApiKeyAllocations,
 } from "../../../services/allocationService";
-import { fetchApplicationUsageDetail } from "../../../services/applicationUsageService";
+import {
+  type ApiKeyUsageItem,
+  fetchApplicationUsageDetail,
+} from "../../../services/applicationUsageService";
 import { parseError } from "../../../utils/errorHandler";
 import {
   resolveApplicationBudget,
@@ -145,33 +148,27 @@ function applyResolved(
 }
 
 function buildDraftFromUsageKey(
-  key: {
-    keyId: number;
-    keyName: string;
-    allocatedBudget: { amount: number; percentage: number };
-    spendBudget: { amount: number; percentage: number };
-  },
+  key: Pick<ApiKeyUsageItem, "keyId" | "keyName" | "budget">,
   applicationBudget: number,
 ): KeyBudgetDraft {
+  const allocated = key.budget.allocated ?? 0;
   const pct =
-    applicationBudget > 0 && key.allocatedBudget.amount > 0
-      ? roundPct((key.allocatedBudget.amount / applicationBudget) * 100)
-      : key.allocatedBudget.percentage;
+    applicationBudget > 0 && allocated > 0 ? roundPct((allocated / applicationBudget) * 100) : 0;
   const consumedPct =
     applicationBudget > 0
-      ? roundPct((key.spendBudget.amount / applicationBudget) * 100)
-      : key.spendBudget.percentage;
+      ? roundPct((key.budget.spent / applicationBudget) * 100)
+      : (key.budget.usedPct ?? 0);
   return {
     api_key_id: key.keyId,
     key_name: key.keyName,
     consumed_percentage: consumedPct,
-    consumed_budget: key.spendBudget.amount,
+    consumed_budget: key.budget.spent,
     originalPct: pct,
-    originalAmount: key.allocatedBudget.amount,
+    originalAmount: allocated,
     pctInput: pctString(pct),
-    amountInput: amountString(key.allocatedBudget.amount),
+    amountInput: amountString(allocated),
     resolvedPct: pct,
-    resolvedAmount: key.allocatedBudget.amount,
+    resolvedAmount: allocated,
     lastEditMode: "percentage",
     rowError: null,
     inputNotice: null,
@@ -304,7 +301,7 @@ export function useApiKeyBudgetEdit({
           applications.find((a) => a.application_id === applicationId) ?? null;
         const detail = await fetchApplicationUsageDetail(tid, Number(applicationId));
         if (pendingLoadApplicationIdRef.current !== applicationId) return;
-        const appAmount = detail.allocatedBudget.amount;
+        const appAmount = detail.budget.allocated ?? 0;
         const echo = resolveApplicationEcho(app);
         setApplicationName(detail.applicationName || app?.name || applicationId);
         setApplicationBudget(appAmount);

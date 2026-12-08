@@ -398,8 +398,8 @@ export function useApiKeyManagementTab({ user }: UseApiKeyManagementTabOptions) 
       .then((detail) => {
         if (revokeLoadRef.current !== loadId) return;
         const match = detail.apiKeys.find((item) => item.keyId === key.id);
-        const allocated = match?.allocatedBudget.amount;
-        const consumed = match?.spendBudget.amount;
+        const allocated = match ? (match.budget.allocated ?? 0) : undefined;
+        const consumed = match?.budget.spent;
         if (
           !match ||
           allocated == null ||

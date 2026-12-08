@@ -83,17 +83,20 @@ function usageDetailToKeyRows(
 ): ApplicationApiKeyRow[] {
   return apiKeys
     .filter((key) => key.isActive)
-    .map((key) => ({
-      id: key.keyId,
-      key_name: key.keyName,
-      allocated_percentage:
-        appAllocatedAmount > 0 && key.allocatedBudget.amount > 0
-          ? roundPct((key.allocatedBudget.amount / appAllocatedAmount) * 100)
-          : key.allocatedBudget.percentage,
-      allocated_budget: key.allocatedBudget.amount,
-      consumed_budget: key.spendBudget.amount,
-      is_active: key.isActive,
-    }));
+    .map((key) => {
+      const allocated = key.budget.allocated ?? 0;
+      return {
+        id: key.keyId,
+        key_name: key.keyName,
+        allocated_percentage:
+          appAllocatedAmount > 0 && allocated > 0
+            ? roundPct((allocated / appAllocatedAmount) * 100)
+            : 0,
+        allocated_budget: allocated,
+        consumed_budget: key.budget.spent,
+        is_active: key.isActive,
+      };
+    });
 }
 
 function parsePct(raw: string): number | null | "invalid" {
@@ -329,7 +332,7 @@ export function useApplicationManagement(
       if (bulkLoadGenerationRef.current !== generation) return;
       const activeKeys = usageDetailToKeyRows(
         detail.apiKeys,
-        detail.allocatedBudget.amount,
+        detail.budget.allocated ?? 0,
       );
       setBulkRows((prev) =>
         prev.map((row) => {
@@ -345,10 +348,10 @@ export function useApplicationManagement(
             keys: activeKeys,
             keyPreviews,
             consumed_percentage: toInstitutionConsumedPct(
-              detail.spendBudget.amount,
+              detail.budget.spent,
               tenantBudget,
             ),
-            consumed_budget: detail.spendBudget.amount,
+            consumed_budget: detail.budget.spent,
           };
           return { ...next, rowError: evaluateRowError(next, tenantBudget, currency) };
         }),
@@ -588,14 +591,14 @@ export function useApplicationManagement(
         if (budgetUsageRequestRef.current !== requestId) return;
         const activeKeys = usageDetailToKeyRows(
           detail.apiKeys,
-          detail.allocatedBudget.amount,
+          detail.budget.allocated ?? 0,
         );
         const keyHolders = allocatedKeyHolders(activeKeys);
         const keyFloorAmount = allocatedKeyFloorAmount(activeKeys);
         setBudgetUsage({
-          allocated: detail.allocatedBudget.amount,
-          consumed: detail.spendBudget.amount,
-          remaining: detail.remainingBudget.amount,
+          allocated: detail.budget.allocated ?? 0,
+          consumed: detail.budget.spent,
+          remaining: detail.budget.remaining ?? 0,
           keyFloorAmount,
           keyHolders,
         });

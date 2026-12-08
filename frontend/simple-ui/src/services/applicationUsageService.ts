@@ -7,6 +7,7 @@ import type {
   ApplicationUsageListParams,
   ApplicationUsageListResponse,
   ApplicationUsageSummary,
+  SpendActivity,
 } from "../types/applicationUsage";
 
 export type {
@@ -54,5 +55,17 @@ export async function fetchApplicationUsageDetail(
   const response = await apiClient.get(apiEndpoints.usage.application, {
     params: { tenant_id: tenantId, application_id: applicationId, ...periodParams(period) },
   });
+  return response.data;
+}
+
+/** Spend in the period by hour, day or week; the whole institution without `applicationId`. */
+export async function fetchSpendActivity(
+  tenantId: string,
+  period: MeteringPeriod,
+  applicationId?: number,
+): Promise<SpendActivity> {
+  const params: Record<string, string | number> = { tenant_id: tenantId, ...buildPeriodParams(period) };
+  if (applicationId != null) params.application_id = applicationId;
+  const response = await apiClient.get(apiEndpoints.usage.spendActivity, { params });
   return response.data;
 }

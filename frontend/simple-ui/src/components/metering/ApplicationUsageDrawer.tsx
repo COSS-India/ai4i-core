@@ -44,6 +44,9 @@ const CARD_BG = "#eef3fb";
 
 type ApiKeyRow = ApplicationUsageDetail["apiKeys"][number];
 
+/** `amount` as a % of `of`; 0 when there is nothing to divide by. */
+const pctOf = (amount: number, of: number | null): number => (of ? (amount / of) * 100 : 0);
+
 const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
   isOpen,
   onClose,
@@ -56,6 +59,11 @@ const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
   const copy = METERING.APPLICATION_USAGE;
   const tips = copy.TOOLTIPS;
   const cols = copy.TABLE;
+
+  const periodTotal = useMemo(
+    () => detail?.apiKeys.reduce((sum, key) => sum + key.periodSpend, 0) ?? 0,
+    [detail],
+  );
 
   const apiKeyColumns = useMemo<DataTableColumn<ApiKeyRow>[]>(() => {
     if (!detail) return [];
@@ -87,14 +95,14 @@ const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
         hint: tips.API_KEY_ALLOCATED,
         width: "18%",
         sortable: true,
-        sortAccessor: (key) => key.allocatedBudget.amount,
+        sortAccessor: (key) => key.budget.allocated ?? 0,
         cell: (key) => {
-          const keyLimit = key.allocatedBudget.amount;
+          const keyLimit = key.budget.allocated ?? 0;
           const keyHasBudget = keyLimit > 0;
           return keyHasBudget ? (
             <Text fontSize="13px" fontWeight="bold" color="gray.800">
               {formatSpendMoney(keyLimit, currency)}
-              <AllocatedPctPill pct={key.allocatedBudget.percentage} />
+              <AllocatedPctPill pct={pctOf(keyLimit, detail.budget.allocated)} />
             </Text>
           ) : (
             <Text fontSize="12px" color="gray.500" fontStyle="italic">
@@ -104,7 +112,7 @@ const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
         },
         footer: (
           <Text fontWeight="extrabold" fontSize="13px" color="gray.800">
-            {formatSpendMoney(detail.totals.allocatedBudget, currency)}
+            {formatSpendMoney(detail.budget.allocated ?? 0, currency)}
           </Text>
         ),
       },
@@ -114,19 +122,19 @@ const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
         hint: tips.API_KEY_PERIOD_SPEND,
         width: "16%",
         sortable: true,
-        sortAccessor: (key) => key.periodSpend.amount,
+        sortAccessor: (key) => key.periodSpend,
         cell: (key) => (
           <PeriodSpendCell
-            amount={key.periodSpend.amount}
-            percentage={key.periodSpend.percentage}
+            amount={key.periodSpend}
+            percentage={pctOf(key.periodSpend, key.budget.allocated)}
             currency={currency}
-            hasBudget={key.allocatedBudget.amount > 0}
+            hasBudget={(key.budget.allocated ?? 0) > 0}
             ofAllocationLabel={cols.PERIOD_OF_ALLOCATION}
           />
         ),
         footer: (
           <Text fontWeight="extrabold" fontSize="13px" color="gray.800">
-            {formatSpendMoneyExact(detail.totals.periodSpend, currency)}
+            {formatSpendMoneyExact(periodTotal, currency)}
           </Text>
         ),
       },
@@ -136,18 +144,14 @@ const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
         hint: tips.API_KEY_SPEND,
         width: "26%",
         sortable: true,
-        sortAccessor: (key) => key.spendBudget.amount,
+        sortAccessor: (key) => key.budget.spent,
         cell: (key) => {
-          const keyLimit = key.allocatedBudget.amount;
-          const keySpent = key.spendBudget.amount;
-          const keyRemaining = key.remainingBudget.amount;
-          const keyHasBudget = keyLimit > 0;
-          const keyPct = keyHasBudget ? (keySpent / keyLimit) * 100 : 0;
+          const keyHasBudget = (key.budget.allocated ?? 0) > 0;
           return (
             <ApplicationSpendCell
-              spent={keySpent}
-              remaining={keyRemaining}
-              pctUsed={keyPct}
+              spent={key.budget.spent}
+              remaining={key.budget.remaining ?? 0}
+              pctUsed={pctOf(key.budget.spent, key.budget.allocated)}
               currency={currency}
               hasBudget={keyHasBudget}
               noBudgetLabel={cols.NO_BUDGET}
@@ -157,7 +161,7 @@ const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
         },
         footer: (
           <Text fontWeight="extrabold" fontSize="13px" color="gray.800">
-            {formatSpendMoney(detail.totals.spendBudget, currency)}
+            {formatSpendMoney(detail.budget.spent, currency)}
           </Text>
         ),
       },
@@ -167,29 +171,27 @@ const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
         hint: tips.API_KEY_REMAINING,
         width: "18%",
         sortable: true,
-        sortAccessor: (key) => key.remainingBudget.amount,
+        sortAccessor: (key) => key.budget.remaining ?? 0,
         cell: (key) => {
-          const keyLimit = key.allocatedBudget.amount;
-          const keyRemaining = key.remainingBudget.amount;
-          const keyHasBudget = keyLimit > 0;
+          const keyRemaining = key.budget.remaining ?? 0;
           return (
             <ApplicationRemainingCell
               remaining={keyRemaining}
-              pctOfAllocation={key.remainingBudget.percentage}
+              pctOfAllocation={pctOf(keyRemaining, key.budget.allocated)}
               currency={currency}
-              hasBudget={keyHasBudget}
+              hasBudget={(key.budget.allocated ?? 0) > 0}
               ofAllocationLabel={cols.REMAINING_OF_KEY_ALLOCATION}
             />
           );
         },
         footer: (
           <Text fontWeight="extrabold" fontSize="13px" color="gray.800">
-            {formatSpendMoney(detail.totals.remainingBudget, currency)}
+            {formatSpendMoney(detail.budget.remaining ?? 0, currency)}
           </Text>
         ),
       },
     ];
-  }, [cols, currency, detail, tips]);
+  }, [cols, currency, detail, periodTotal, tips]);
 
   let body: React.ReactNode = null;
   if (isLoading && !detail) {
@@ -206,9 +208,9 @@ const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
       </Alert>
     );
   } else if (detail) {
-    const limit = detail.allocatedBudget.amount;
-    const spent = detail.spendBudget.amount;
-    const remaining = detail.remainingBudget.amount;
+    const limit = detail.budget.allocated ?? 0;
+    const spent = detail.budget.spent;
+    const remaining = detail.budget.remaining ?? 0;
     const hasBudget = limit > 0;
 
     body = (
@@ -265,8 +267,8 @@ const ApplicationUsageDrawer: React.FC<ApplicationUsageDrawerProps> = ({
             opacity={isLoading ? 0.55 : 1}
           >
             <PeriodSpendCell
-              amount={detail.periodSpend.amount}
-              percentage={detail.periodSpend.percentage}
+              amount={periodTotal}
+              percentage={pctOf(periodTotal, limit)}
               currency={currency}
               hasBudget={hasBudget}
               ofAllocationLabel={cols.PERIOD_OF_ALLOCATION}
