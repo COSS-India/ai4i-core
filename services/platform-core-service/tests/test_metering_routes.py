@@ -449,7 +449,8 @@ def _tenant_admin_request() -> SimpleNamespace:
 
 
 async def _call_overview(svc, request=None, db=None, redis=None, **params):
-    kwargs = dict(period=None, from_=None, to=None, limit=10, tenant_id=None, task_types=None)
+    kwargs = dict(period=None, from_=None, to=None, limit=10, tenant_id=None, task_types=None,
+                  application_id=None, application_activity=False, auth_db=None)
     kwargs.update(params)
     return await get_overview(
         request=request or _admin_request(), svc=svc, redis=redis or _empty_redis(),
@@ -1068,3 +1069,88 @@ class TestFallbackRequestsKpi:
         assert [k.key for k in _overview_kpis(_request_total())] == [
             "total_requests", "successful", "failed", "avg_rps",
         ]
+
+
+def _usage_events_svc() -> MagicMock:
+    """An overview service that passes the usage_events source check."""
+    from app.services.metering_service_usage_events import UsageEventsMeteringService
+
+    svc = _overview_svc()
+    svc.__class__ = type("UsageEventsMock", (MagicMock, UsageEventsMeteringService), {})
+    svc.scope_to_application = MagicMock()
+    return svc
+
+
+def _owner_auth_db(tenant_id) -> MagicMock:
+    auth_db = MagicMock()
+    auth_db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: tenant_id))
+    return auth_db
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("frozen_now", "fake_usage_repo")
+class TestOverviewApplicationScope:
+    """application_id narrows the KPIs and request-volume chart to one
+    application of the institution in scope (the drill-down chart)."""
+
+    async def test_scopes_the_service_to_the_tenants_application(self):
+        svc = _usage_events_svc()
+        await _call_overview(svc, request=_tenant_admin_request(), application_id=42, auth_db=_owner_auth_db(7))
+        svc.scope_to_application.assert_called_once_with(42)
+
+    async def test_another_institutions_application_is_404(self):
+        svc = _usage_events_svc()
+        with pytest.raises(HTTPException) as exc:
+            await _call_overview(svc, request=_tenant_admin_request(), application_id=42, auth_db=_owner_auth_db(8))
+        assert exc.value.status_code == 404
+        svc.scope_to_application.assert_not_called()
+
+    async def test_platform_wide_admin_must_name_the_tenant(self):
+        with pytest.raises(HTTPException) as exc:
+            await _call_overview(_usage_events_svc(), application_id=42, auth_db=_owner_auth_db(7))
+        assert exc.value.status_code == 422
+
+    async def test_other_metering_sources_are_rejected(self):
+        with pytest.raises(HTTPException) as exc:
+            await _call_overview(
+                _overview_svc(), request=_tenant_admin_request(), application_id=42, auth_db=_owner_auth_db(7),
+            )
+        assert exc.value.status_code == 422
+
+    async def test_cache_key_names_the_application(self):
+        redis = _empty_redis()
+        await _call_overview(
+            _usage_events_svc(), request=_tenant_admin_request(), redis=redis,
+            application_id=42, auth_db=_owner_auth_db(7),
+        )
+        assert all(key.endswith(":app42") for key in _overview_keys(redis))
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("frozen_now", "fake_usage_repo")
+class TestOverviewApplicationActivity:
+    async def test_absent_unless_asked_for(self):
+        response = await _call_overview(_overview_svc())
+        assert response.application_activity is None
+
+    async def test_added_for_the_tenant_in_scope(self, monkeypatch):
+        from app.schemas.metering import Graph
+
+        calls = []
+
+        class _FakeActivity:
+            def __init__(self, usage):
+                pass
+
+            async def activity_chart(self, tenant_id, period, auth_db):
+                calls.append(tenant_id)
+                return Graph(step="1h", series=[])
+
+        monkeypatch.setattr(_metering_route_mod, "ApplicationActivityService", _FakeActivity)
+        redis = _empty_redis()
+        response = await _call_overview(
+            _overview_svc(), request=_tenant_admin_request(), redis=redis, application_activity=True,
+        )
+        assert calls == ["7"]
+        assert response.application_activity.step == "1h"
+        assert all(key.endswith(":activity") for key in _overview_keys(redis))
