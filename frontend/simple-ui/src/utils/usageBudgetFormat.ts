@@ -22,6 +22,18 @@ export function formatInr(n: number | null | undefined): string {
   return `${sign}₹${grouped(a, 2)}`;
 }
 
+/** Short INR for chart axis ticks: ₹0, ₹500, ₹1.5K, ₹4K, ₹2.5L, ₹1Cr. */
+export function formatInrAxis(n: number): string {
+  if (!Number.isFinite(n)) return DASH;
+  const a = Math.abs(n);
+  const sign = n < 0 ? "-" : "";
+  const short = (v: number, unit: string) => `${sign}₹${Number(v.toFixed(1))}${unit}`;
+  if (a >= 1e7) return short(a / 1e7, "Cr");
+  if (a >= 1e5) return short(a / 1e5, "L");
+  if (a >= 1e3) return short(a / 1e3, "K");
+  return short(a, "");
+}
+
 /** Exact INR for hover titles: ₹10,00,000 or ₹4,089.95. */
 export function formatInrFull(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return DASH;

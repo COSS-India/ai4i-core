@@ -41,9 +41,8 @@ describe('Usage Dashboard v2.0 (AI4IDS-2908)', () => {
   });
 });
 
-describe('Application Usage tab (AI4IDS-2894)', () => {
-  it('documents lifetime-scoped application usage copy', () => {
-    expect(METERING.APPLICATION_USAGE.LIFETIME_NOTE.toLowerCase()).toContain('lifetime');
+describe('Applications tab', () => {
+  it('keeps the Applications sub-tab id', () => {
     expect(METERING.SUB_TAB.APPLICATIONS).toBe('applications');
   });
 });

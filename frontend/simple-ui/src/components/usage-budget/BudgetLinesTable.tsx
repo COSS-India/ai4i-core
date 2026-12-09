@@ -15,7 +15,7 @@ import DataTable, { type DataTableFilterDef } from "../common/table";
 import { StatusLegend } from "./BudgetPrimitives";
 import { buildBudgetColumns, type BudgetTableRow } from "./budgetTableColumns";
 
-const { COPY, STATUS_LABELS, STATUS_ORDER, TABLE, TABLE_STATUSES } = USAGE_BUDGET;
+const { COPY, STATUS_LABELS, STATUS_ORDER, TABLE } = USAGE_BUDGET;
 
 interface BudgetLinesTableProps {
   level: BudgetLevel;
@@ -127,7 +127,7 @@ const BudgetLinesTable = forwardRef<HTMLDivElement, BudgetLinesTableProps>(funct
         onChange: (v) => onStatusFilterChange(isStatus(v) ? v : null),
         options: [
           { label: COPY.STATUS_FILTER_ALL, value: TABLE.STATUS_FILTER_ALL },
-          ...TABLE_STATUSES.map((s) => ({ label: STATUS_LABELS[s], value: s })),
+          ...STATUS_ORDER.map((s) => ({ label: STATUS_LABELS[s], value: s })),
         ],
       },
     ];
@@ -162,6 +162,11 @@ const BudgetLinesTable = forwardRef<HTMLDivElement, BudgetLinesTableProps>(funct
             {copy.tableTitle}
           </Heading>
           {assignment ? <AssignmentSummary assignment={assignment} /> : null}
+          {level === "platform" && statusFilter === "none" ? (
+            <Text mt={1} fontSize="sm" color="gray.600">
+              {COPY.NO_BUDGET_PERIOD_NOTE}
+            </Text>
+          ) : null}
         </Box>
         {level === "application" ? (
           <Text fontSize="xs" color="gray.500">

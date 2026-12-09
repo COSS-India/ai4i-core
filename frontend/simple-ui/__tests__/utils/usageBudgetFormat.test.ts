@@ -2,6 +2,7 @@ import {
   formatBucketRange,
   formatBucketTick,
   formatInr,
+  formatInrAxis,
   formatInrFull,
   formatPct,
   formatSignedPct,
@@ -42,6 +43,21 @@ describe('formatPct', () => {
     expect(formatPct(100)).toBe('100%');
     expect(formatPct(0)).toBe('0%');
     expect(formatPct(null)).toBe('—');
+  });
+});
+
+describe('formatInrAxis', () => {
+  it.each([
+    [0, '₹0'],
+    [500, '₹500'],
+    [1_000, '₹1K'],
+    [1_500, '₹1.5K'],
+    [4_000, '₹4K'],
+    [250_000, '₹2.5L'],
+    [10_000_000, '₹1Cr'],
+    [-2_000, '-₹2K'],
+  ])('%p → %s', (n, expected) => {
+    expect(formatInrAxis(n)).toBe(expected);
   });
 });
 

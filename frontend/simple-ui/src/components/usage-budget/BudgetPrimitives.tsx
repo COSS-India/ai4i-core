@@ -129,7 +129,7 @@ export const StatusUtilisationCell: React.FC<{ utilisation: BudgetUtilisation }>
   </Box>
 );
 
-/** Legend for the utilisation bar colours of the statuses the table lists. */
+/** Legend for the utilisation bar colours (No Budget has no bar). */
 export const StatusLegend: React.FC = () => (
   <HStack
     spacing={3}
@@ -139,7 +139,7 @@ export const StatusLegend: React.FC = () => (
     display={{ base: "none", lg: "flex" }}
     aria-label="Utilisation bar colours"
   >
-    {USAGE_BUDGET.TABLE_STATUSES.map((status) => (
+    {USAGE_BUDGET.LEGEND_STATUSES.map((status) => (
       <HStack key={status} spacing={1.5}>
         <Box w="10px" h="10px" borderRadius="2px" bg={COLORS.STATUS[status]} aria-hidden />
         <Text as="span">{STATUS_LABELS[status]}</Text>

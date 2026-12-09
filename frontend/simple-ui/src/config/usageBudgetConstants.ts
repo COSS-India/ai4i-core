@@ -25,12 +25,8 @@ export interface BudgetLevelCopy {
 export const USAGE_BUDGET = {
   /** Cards, the stacked bar and the status filter always list statuses in this order. */
   STATUS_ORDER: ["exhausted", "nearing", "within", "none"] as const satisfies readonly BudgetStatus[],
-  /**
-   * Statuses the budget table can list: its status filter, its legend and the risk
-   * tiles that link to it ("View in table"). The API leaves lines without a budget
-   * out of the table, so No Budget is a count on the risk card only.
-   */
-  TABLE_STATUSES: ["exhausted", "nearing", "within"] as const satisfies readonly BudgetStatus[],
+  /** Statuses with a coloured utilisation bar: the table's legend. No Budget has no bar. */
+  LEGEND_STATUSES: ["exhausted", "nearing", "within"] as const satisfies readonly BudgetStatus[],
   STATUS_LABELS: {
     exhausted: "Exhausted",
     nearing: "Nearing Exhaustion",
@@ -107,7 +103,12 @@ export const USAGE_BUDGET = {
     /** Always per day: the API averages per day and picks the highest day, whatever the chart's buckets. */
     SPEND_AVERAGE: "Average per day",
     SPEND_HIGHEST: "Highest day",
-    SPEND_VS_PREVIOUS: "vs previous period",
+    /** Change line: "↑ 25% · Prev ₹32,000"; the arrow is read out as up / down. */
+    SPEND_UP: "Up",
+    SPEND_DOWN: "Down",
+    SPEND_PREV: (amount: string) => `Prev ${amount}`,
+    /** Highest day: "₹2,004 on 17 Nov". */
+    SPEND_HIGHEST_ON: (date: string) => `on ${date}`,
     SPEND_PREVIOUS_TIP: (amount: string) => `Previous period of the same length: ${amount}`,
     SPEND_NO_PREVIOUS: "No spend in the previous period",
     SPEND_CHART_LABEL: (unit: SpendGranularity) => `Spend per ${unit} in the selected period`,
@@ -120,6 +121,8 @@ export const USAGE_BUDGET = {
     SPEND_EMPTY: "No spend in this period.",
     VIEW_IN_TABLE: "View in table ›",
     SHOWING_STATUS: "Showing in table",
+    /** Institution table filtered to No Budget: it lists only institutions with usage in the period. */
+    NO_BUDGET_PERIOD_NOTE: `Only ${institutions} with usage in the selected period are listed. ${INSTITUTIONS} with no budget usually have no usage, so most of them don't appear here.`,
     COUNT_OF: (count: string, total: string, noun: string) => `${count} of ${total} ${noun}`,
     COL_TIER: "Tier",
     COL_ALLOCATED: "Allocated",
