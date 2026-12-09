@@ -114,12 +114,12 @@ async def get_application_usage_list(
         "all", pattern=f"^({'|'.join(SHOW_FILTERS)})$",
         description="all | with_requests | without_requests | only_failed (every request failed).",
     ),
-    sortBy: str = Query(
-        "periodSpend", pattern=f"^({'|'.join(SORT_KEYS)})$",
+    sort_by: str = Query(
+        "periodSpend", alias="sortBy", pattern=f"^({'|'.join(SORT_KEYS)})$",
         description="periodSpend | name | institution | requests | successRate | fallback | "
         "fallbackRate. Rows without a rate sort last.",
     ),
-    sortOrder: str = Query("desc", pattern="^(asc|desc)$"),
+    sort_order: str = Query("desc", alias="sortOrder", pattern="^(asc|desc)$"),
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -129,7 +129,7 @@ async def get_application_usage_list(
     _authorize_scope(request, tenant_id)
     usage_period = period_from_request(request, period, from_, to)
     query = ApplicationListQuery(
-        search=search, show=show, sort_by=sortBy, sort_order=sortOrder, limit=limit, offset=offset,
+        search=search, show=show, sort_by=sort_by, sort_order=sort_order, limit=limit, offset=offset,
     )
     return await _service(db).get_application_list(tenant_id, usage_period, auth_db, query)
 
