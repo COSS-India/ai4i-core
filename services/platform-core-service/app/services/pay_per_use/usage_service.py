@@ -22,7 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import EntityNotFoundError
 from app.repositories.pay_per_use.usage_repository import UsageRepository
-from app.services.pay_per_use.application_activity_service import ApplicationActivityService
+from app.schemas.pay_per_use.application_usage import AllInstitutionsApplicationList
+from app.services.pay_per_use.application_activity_service import (
+    ApplicationActivityService,
+    search_show_sort,
+)
+from app.services.pay_per_use.application_usage_service import ApplicationListQuery
 from app.utils.billing_month import current_billing_month
 from app.schemas.pay_per_use.usage import (
     CostShare,
@@ -336,6 +341,18 @@ async def _resolve_tenant_names(
         return {}
 
 
+def _application_list(figures, query: ApplicationListQuery | None) -> AllInstitutionsApplicationList:
+    """A page of every application across all institutions, for the All
+    Institutions applications table."""
+    query = query or ApplicationListQuery(sort_by="requests", limit=10)
+    matching = search_show_sort(figures.applications, query.search, query.show, query.sort_by, query.sort_order)
+    return AllInstitutionsApplicationList(
+        data=matching[query.offset : query.offset + query.limit],
+        total=len(matching),
+        totalRequests=figures.all_requests,
+    )
+
+
 class UsageService:
     def __init__(self, repo: UsageRepository, activity: Optional[ApplicationActivityService] = None) -> None:
         self._repo = repo
@@ -479,6 +496,7 @@ class UsageService:
         limit: int = 100,
         offset: int = 0,
         task_type_ids: list[int] | None = None,
+        application_query: ApplicationListQuery | None = None,
     ) -> TenantHierarchicalListResponse:
         """Institutions with usage in ``period`` (see period_usage.period_sources),
         sorted by spend in the period (tenant id as the tie-break, so pages
@@ -493,7 +511,10 @@ class UsageService:
 
         With an ApplicationActivityService, each row also carries the
         institution's applications and requests, and the response every
-        institution's (applications: listed or not, whatever the page).
+        institution's (applications: listed or not, whatever the page), the
+        applications with the most requests across them, and a page of every
+        application across them searched, filtered and sorted by
+        ``application_query`` (sort_by: requests unless given).
 
         Only the page's institutions get the all-time balance, this month's
         quota, names and tier names. Queries run one after another: the
@@ -524,7 +545,11 @@ class UsageService:
             if self._activity else None
         )
         totals = (
-            {"applications": figures.overall, "topApplications": figures.top_applications}
+            {
+                "applications": figures.overall,
+                "topApplications": figures.top_applications,
+                "applicationList": _application_list(figures, application_query),
+            }
             if figures else {}
         )
         if not page_ids:

@@ -140,9 +140,11 @@ async def test_institution_figures_per_institution_and_over_all():
     auth_db = _auth_db(
         *_inventory_results(),
         SimpleNamespace(scalar_one=lambda: 3),                     # institutions
-        _rows(                                                     # top applications' names
+        _rows(                                                     # every application's name
             {"id": 1, "name": "Alpha", "tenant_id": 10, "organisation": "Org Ten"},
+            {"id": 2, "name": "beta", "tenant_id": 10, "organisation": "Org Ten"},
             {"id": 3, "name": "Gamma", "tenant_id": 20, "organisation": None},
+            {"id": 4, "name": "Delta", "tenant_id": 20, "organisation": None},
         ),
     )
     figures = await ApplicationActivityService(usage).institution_figures(_PERIOD, auth_db, type_ids=[4])
@@ -171,8 +173,16 @@ async def test_institution_figures_per_institution_and_over_all():
            for t in figures.top_applications]
     assert top == [(3, "Gamma", "20", "20", 10, 40.0), (1, "Alpha", "10", "Org Ten", 8, 32.0)]
     names_call = auth_db.execute.await_args_list[-1]
-    assert "WHERE a.id = ANY(:ids)" in str(names_call.args[0])
-    assert sorted(names_call.args[1]["ids"]) == [1, 3]
+    assert "LEFT JOIN tenants" in str(names_call.args[0])
+
+    # the applications table: every current application, with or without requests
+    rows = {r.applicationId: r for r in figures.applications}
+    assert sorted(rows) == [1, 2, 3, 4]                         # deleted app 9 isn't listed
+    assert (rows[1].tenantId, rows[1].tenantName) == ("10", "Org Ten")
+    assert rows[1].requests.model_dump() == {"count": 8, "percentage": 32.0}
+    assert (rows[1].successful.percentage, rows[1].fallback.rate) == (75.0, 12.5)
+    assert rows[2].requests.count == 0
+    assert figures.all_requests == 25
 
 
 @pytest.mark.asyncio
@@ -196,6 +206,59 @@ async def test_top_applications_are_at_most_ten_with_ties_by_name():
     figures = await ApplicationActivityService(usage).institution_figures(_PERIOD, auth_db)
     ids = [t.applicationId for t in figures.top_applications]
     assert ids == [10, 9, 8, 7, 6, 5, 11, 12, 4, 3]     # 5, 11 and 12 tie at 5 requests: by name
+
+
+def _all_row(app_id, name, tenant, requests=0, failed=0, fallback=0):
+    from app.schemas.pay_per_use.application_usage import AllInstitutionsApplicationRow
+    from app.schemas.pay_per_use.application_usage import CountPercent as CP
+    from app.schemas.pay_per_use.application_usage import FallbackCount as FC
+    ok = requests - failed
+    pct = lambda part: part / requests * 100 if requests else 0.0     # noqa: E731
+    return AllInstitutionsApplicationRow(
+        applicationId=app_id, name=name, tenantId=str(tenant), tenantName=f"Org {tenant}",
+        requests=CP(count=requests, percentage=0.0), successful=CP(count=ok, percentage=pct(ok)),
+        failed=CP(count=failed, percentage=pct(failed)), fallback=FC(count=fallback, rate=pct(fallback)),
+    )
+
+
+_ALL_ROWS = [
+    _all_row(1, "Alpha", "Ten", 8, failed=1, fallback=2),
+    _all_row(2, "beta", "Ten", 2, failed=2),
+    _all_row(3, "Gamma", "Twenty"),
+    _all_row(4, "Delta", "Twenty", 5),
+]
+
+
+@pytest.mark.parametrize(("search", "show", "sort_by", "sort_order", "ids"), [
+    (None, "all", "requests", "desc", [1, 4, 2, 3]),
+    ("twenty", "all", "requests", "desc", [4, 3]),           # institution name
+    ("ALP", "all", "requests", "desc", [1]),                 # application name, ignoring case
+    (None, "with_requests", "name", "asc", [1, 2, 4]),
+    (None, "without_requests", "requests", "desc", [3]),
+    (None, "only_failed", "requests", "desc", [2]),
+    (None, "all", "institution", "asc", [1, 2, 4, 3]),       # Org Ten before Org Twenty, then by name
+    (None, "all", "successRate", "desc", [4, 1, 2, 3]),      # no requests: no rate, last
+])
+def test_all_institutions_table_search_show_sort(search, show, sort_by, sort_order, ids):
+    from app.services.pay_per_use.application_activity_service import search_show_sort
+    rows = search_show_sort(_ALL_ROWS, search, show, sort_by, sort_order)
+    assert [r.applicationId for r in rows] == ids
+
+
+@pytest.mark.asyncio
+async def test_all_institutions_rows_flag_applications_created_after_the_period():
+    period = resolve_period("yesterday", None, None, now=_NOW)
+    usage = MagicMock()
+    usage.aggregate = AsyncMock(return_value={})
+    auth_db = _auth_db(
+        *_inventory_results([(1, 10), (2, 10, _NOW)], []),       # app 2 created today
+        SimpleNamespace(scalar_one=lambda: 1),
+        _rows({"id": 1, "name": "A", "tenant_id": 10, "organisation": "Org"},
+              {"id": 2, "name": "B", "tenant_id": 10, "organisation": "Org"}),
+    )
+    figures = await ApplicationActivityService(usage).institution_figures(period, auth_db)
+    flags = {r.applicationId: r.createdAfterPeriod for r in figures.applications}
+    assert flags == {1: False, 2: True}
 
 
 # ── Table rows ────────────────────────────────────────────────────────────────

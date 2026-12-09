@@ -106,6 +106,25 @@ class ApplicationRequests(BaseModel):
     createdAfterPeriod: bool = False
 
 
+class AllInstitutionsApplicationRow(ApplicationRequests):
+    """One application in the All Institutions applications table
+    (/usage-tenants' applicationList), with its institution.
+    requests.percentage: % of every institution's requests."""
+    applicationId: int
+    name: str
+    tenantId: str
+    tenantName: str
+
+
+class AllInstitutionsApplicationList(BaseModel):
+    """A page of every application across all institutions. total counts
+    the rows that match applicationSearch and applicationShow; totalRequests
+    is every institution's requests."""
+    data: list[AllInstitutionsApplicationRow] = []
+    total: int = 0
+    totalRequests: int = 0
+
+
 class ApplicationUsageListItem(ApplicationRequests):
     applicationId: int
     name: str

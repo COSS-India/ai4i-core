@@ -22,7 +22,12 @@ from app.schemas.pay_per_use.usage import (
     TenantUsageDetailResponse,
     UsageSummaryResponse,
 )
-from app.services.pay_per_use.application_activity_service import ApplicationActivityService
+from app.services.pay_per_use.application_activity_service import (
+    ALL_INSTITUTIONS_SORT_KEYS,
+    SHOW_FILTERS,
+    ApplicationActivityService,
+)
+from app.services.pay_per_use.application_usage_service import ApplicationListQuery
 from app.services.pay_per_use.usage_service import UsageService
 from app.utils.usage_period import (
     FROM_DESCRIPTION,
@@ -121,8 +126,10 @@ async def get_usage_summary(
     response_model=TenantHierarchicalListResponse,
     description="Institutions with usage in the period, sorted by spend in it. Each row also "
     "carries its applications and requests (applications); the response carries every "
-    "institution's (applications) and the 10 applications with the most requests across "
-    "them (topApplications), for the Applications tab's All Institutions view.",
+    "institution's (applications), the 10 applications with the most requests across "
+    "them (topApplications), and a page of every application across them "
+    "(applicationList: searched, filtered, sorted and paged by the application* "
+    "parameters), for the Applications tab's All Institutions view.",
 )
 async def get_tenant_usage_list(
     request: Request,
@@ -135,6 +142,22 @@ async def get_tenant_usage_list(
     sortOrder: Annotated[str, Query(pattern="^(asc|desc)$", description="Sort institutions by spend in the period, ascending or descending.")] = "desc",
     limit: int = Query(100, ge=1, le=1000, description="Maximum number of tenants to return."),
     offset: int = Query(0, ge=0, description="Number of tenants to skip (for pagination)."),
+    application_search: Optional[str] = Query(
+        None, alias="applicationSearch", max_length=200,
+        description="applicationList: application or institution name contains (ignoring case).",
+    ),
+    application_show: str = Query(
+        "all", alias="applicationShow", pattern=f"^({'|'.join(SHOW_FILTERS)})$",
+        description="applicationList: all | with_requests | without_requests | only_failed (every request failed).",
+    ),
+    application_sort_by: str = Query(
+        "requests", alias="applicationSortBy", pattern=f"^({'|'.join(ALL_INSTITUTIONS_SORT_KEYS)})$",
+        description="applicationList: requests | name | institution | successRate | fallback | fallbackRate. "
+        "Rows without a rate sort last.",
+    ),
+    application_sort_order: str = Query("desc", alias="applicationSortOrder", pattern="^(asc|desc)$"),
+    application_limit: int = Query(10, alias="applicationLimit", ge=1, le=1000),
+    application_offset: int = Query(0, alias="applicationOffset", ge=0),
     db: AsyncSession = Depends(get_db),
     auth_db: Optional[AsyncSession] = Depends(get_auth_db_optional),
 ):
@@ -142,6 +165,10 @@ async def get_tenant_usage_list(
     usage_period = period_from_request(request, period, from_, to)
     tier_id = _validate_tier_id(tier_id)
     svc = UsageService(UsageRepository(db), ApplicationActivityService(MeteringUsageRepository(db)))
+    application_query = ApplicationListQuery(
+        search=application_search, show=application_show, sort_by=application_sort_by,
+        sort_order=application_sort_order, limit=application_limit, offset=application_offset,
+    )
     # Resolved to an id here, at the edge. A name that is not in the catalogue
     # stays lenient (None = no narrowing), which is the behaviour this parameter
     # has always had — unlike task_types, it never validated.
@@ -153,6 +180,7 @@ async def get_tenant_usage_list(
     return await svc.get_tenant_list(
         usage_period, tier_id, model_task_type_id, auth_db,
         sortOrder, limit, offset, task_type_ids=await _parse_task_type_ids(db, task_types),
+        application_query=application_query,
     )
 
 

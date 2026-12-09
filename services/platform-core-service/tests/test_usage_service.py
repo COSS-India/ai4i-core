@@ -431,6 +431,41 @@ class TestGetTenantList:
         assert [(t.name, t.tenantName) for t in result.topApplications] == [("Alpha", "Org One")]
         activity.institution_figures.assert_awaited_once_with(_TODAY, None, [3])
 
+    async def test_application_list_is_searched_sorted_and_paged_independently(self):
+        from app.schemas.pay_per_use.application_usage import (
+            AllInstitutionsApplicationRow,
+            AllInstitutionsApplications,
+            CountPercent,
+        )
+        from app.services.pay_per_use.application_activity_service import InstitutionFigures
+        from app.services.pay_per_use.application_usage_service import ApplicationListQuery
+
+        def row(app_id, name, tenant, requests):
+            return AllInstitutionsApplicationRow(
+                applicationId=app_id, name=name, tenantId=tenant, tenantName=f"Org {tenant}",
+                requests=CountPercent(count=requests, percentage=0.0),
+            )
+
+        apps = [row(1, "Alpha", "1", 3), row(2, "Beta", "2", 9), row(3, "Gamma", "2", 5)]
+        repo = _make_repo(get_period_usage=[_period_row()], get_tenant_tier_usage_breakdown=[])
+        activity = MagicMock()
+        activity.institution_figures = AsyncMock(return_value=InstitutionFigures(
+            by_tenant={}, overall=AllInstitutionsApplications(), applications=apps, all_requests=17,
+        ))
+        svc = UsageService(repo, activity)
+
+        default = await svc.get_tenant_list(_TODAY, None, None, None)
+        assert [r.applicationId for r in default.applicationList.data] == [2, 3, 1]   # most requests first
+        assert (default.applicationList.total, default.applicationList.totalRequests) == (3, 17)
+
+        page = await svc.get_tenant_list(
+            _TODAY, None, None, None, limit=1,
+            application_query=ApplicationListQuery(search="org 2", sort_by="name", sort_order="asc", limit=1, offset=1),
+        )
+        assert [r.applicationId for r in page.applicationList.data] == [3]
+        assert page.applicationList.total == 2
+        assert len(page.data) == 1                    # institution paging is separate
+
     async def test_totals_come_back_on_an_empty_page_too(self):
         from app.schemas.pay_per_use.application_usage import AllInstitutionsApplications
         from app.services.pay_per_use.application_activity_service import InstitutionFigures
@@ -450,6 +485,7 @@ class TestGetTenantList:
         assert result.applications.totalApplications == 0
         assert result.data[0].applications.totalApplications == 0
         assert result.topApplications == []
+        assert result.applicationList.total == 0
 
     async def test_reads_the_period_from_the_repository(self):
         repo = _make_repo(get_period_usage=[], get_tenant_tier_usage_breakdown=[])

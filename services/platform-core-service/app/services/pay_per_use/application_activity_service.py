@@ -45,6 +45,7 @@ from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository,
 from app.schemas.metering import Graph, GraphPoint, GraphSeries
 from app.schemas.pay_per_use.application_usage import (
     ActiveCount,
+    AllInstitutionsApplicationRow,
     AllInstitutionsApplications,
     ApplicationRequestPerformance,
     ApplicationRequests,
@@ -80,6 +81,13 @@ TOP_APPLICATIONS = 10
 
 # An API key is current while it is neither revoked nor expired.
 CURRENT_KEY = "k.is_active AND (k.expires_at IS NULL OR k.expires_at > now())"
+
+
+def _add(total: UsageAgg, agg: UsageAgg) -> None:
+    """Add agg's requests, failures and fallbacks to total."""
+    total.requests += agg.requests
+    total.failed += agg.failed
+    total.fallback += agg.fallback
 
 
 def _pct(part: int, whole: int) -> float:
@@ -122,6 +130,9 @@ class InstitutionFigures:
     by_tenant: dict[int, InstitutionApplications]
     overall: AllInstitutionsApplications
     top_applications: list[TopApplication] = field(default_factory=list)
+    # Every current application across all institutions (unfiltered).
+    applications: list[AllInstitutionsApplicationRow] = field(default_factory=list)
+    all_requests: int = 0
 
 
 @dataclass
@@ -215,32 +226,51 @@ class ApplicationActivityService:
         return int((await auth_db.execute(text("SELECT COUNT(*) FROM tenants"))).scalar_one())
 
     @staticmethod
-    async def _top_applications(
-        requests_by_app: dict[int, int], all_requests: int, auth_db: Optional[AsyncSession],
-    ) -> list[TopApplication]:
-        """The TOP_APPLICATIONS current applications with the most requests,
-        most first (ties by name, then id), with their institution's name."""
-        if auth_db is None or not requests_by_app:
+    async def _application_rows(
+        inventory: _Inventory, agg_by_app: dict[int, UsageAgg], all_requests: int,
+        cutoff: datetime, auth_db: Optional[AsyncSession],
+    ) -> list[AllInstitutionsApplicationRow]:
+        """Every current application with its institution and requests, for
+        the All Institutions applications table and Top Applications."""
+        if auth_db is None or not inventory.tenant_by_app:
             return []
-        rows = (await auth_db.execute(
-            text(
-                "SELECT a.id, a.name, a.tenant_id, t.organisation FROM applications a"
-                " LEFT JOIN tenants t ON t.id = a.tenant_id WHERE a.id = ANY(:ids)"
-            ),
-            {"ids": list(requests_by_app)},
-        )).all()
-        rows = sorted(rows, key=lambda r: (-requests_by_app[r.id], (r.name or "").lower(), r.id))
-        return [
-            TopApplication(
+        rows = (await auth_db.execute(text(
+            "SELECT a.id, a.name, a.tenant_id, t.organisation FROM applications a"
+            " LEFT JOIN tenants t ON t.id = a.tenant_id"
+        ))).all()
+        created_before = inventory.created_before(cutoff)
+        result = []
+        for r in rows:
+            if r.id not in inventory.tenant_by_app:
+                continue    # created since the inventory was read
+            agg = agg_by_app.get(r.id, UsageAgg())
+            result.append(AllInstitutionsApplicationRow(
                 applicationId=r.id,
                 name=r.name,
                 tenantId=str(r.tenant_id),
                 tenantName=r.organisation or str(r.tenant_id),
-                requests=CountPercent(
-                    count=requests_by_app[r.id], percentage=_pct(requests_by_app[r.id], all_requests),
-                ),
+                requests=CountPercent(count=agg.requests, percentage=_pct(agg.requests, all_requests)),
+                successful=CountPercent(count=agg.successful, percentage=_pct(agg.successful, agg.requests)),
+                failed=CountPercent(count=agg.failed, percentage=_pct(agg.failed, agg.requests)),
+                fallback=FallbackCount(count=agg.fallback, rate=_pct(agg.fallback, agg.requests)),
+                createdAfterPeriod=r.id not in created_before and agg.requests == 0,
+            ))
+        return result
+
+    @staticmethod
+    def _top_applications(rows: list[AllInstitutionsApplicationRow]) -> list[TopApplication]:
+        """The TOP_APPLICATIONS applications with the most requests, most
+        first (ties by name, then id)."""
+        ranked = sorted(
+            (r for r in rows if r.requests.count > 0),
+            key=lambda r: (-r.requests.count, r.name.lower(), r.applicationId),
+        )
+        return [
+            TopApplication(
+                applicationId=r.applicationId, name=r.name, tenantId=r.tenantId,
+                tenantName=r.tenantName, requests=r.requests,
             )
-            for r in rows[:TOP_APPLICATIONS]
+            for r in ranked[:TOP_APPLICATIONS]
         ]
 
     @staticmethod
@@ -262,25 +292,22 @@ class ApplicationActivityService:
         self, period: UsagePeriod, auth_db: Optional[AsyncSession], type_ids: Optional[list[int]] = None,
     ) -> InstitutionFigures:
         """Every institution's applications and requests in the period, for
-        /usage-tenants, and the applications with the most requests across
-        them. An institution's requests include its deleted applications', as
+        /usage-tenants, and every current application across them (the
+        applications table and the ones with the most requests). An institution's requests include its deleted applications', as
         /usage-applications' totalRequests does; type_ids narrows the requests
         (and so which applications are active and top)."""
         inventory = await self._inventory(None, auth_db)
         rows = await self._usage.aggregate(period.start, period.end, ("tenant_id", "application_id"), type_ids=type_ids)
 
         agg_by_tenant: dict[int, UsageAgg] = {}
-        requests_by_app: dict[int, int] = {}       # current applications with requests
+        agg_by_app: dict[int, UsageAgg] = {}        # current applications only
         for (tenant, app_id), agg in rows.items():
             if tenant is None:
                 continue
-            total = agg_by_tenant.setdefault(int(tenant), UsageAgg())
-            total.requests += agg.requests
-            total.failed += agg.failed
-            total.fallback += agg.fallback
-            if agg.requests > 0 and app_id in inventory.tenant_by_app:
-                requests_by_app[app_id] = requests_by_app.get(app_id, 0) + agg.requests
-        active_apps = set(requests_by_app)
+            _add(agg_by_tenant.setdefault(int(tenant), UsageAgg()), agg)
+            if app_id in inventory.tenant_by_app:
+                _add(agg_by_app.setdefault(app_id, UsageAgg()), agg)
+        active_apps = {app_id for app_id, agg in agg_by_app.items() if agg.requests > 0}
         # An application with requests counts even if its clock says it's newer.
         eligible_apps = inventory.created_before(_created_cutoff(period)) | active_apps
 
@@ -300,14 +327,20 @@ class ApplicationActivityService:
         overall = self._institution_applications(
             set(inventory.tenant_by_app), active_apps, eligible_apps, everything, all_requests,
         )
+        institution_count = await self._institution_count(auth_db)
+        applications = await self._application_rows(
+            inventory, agg_by_app, all_requests, _created_cutoff(period), auth_db,
+        )
         return InstitutionFigures(
             by_tenant=by_tenant,
             overall=AllInstitutionsApplications(
                 **overall.model_dump(),
-                institutionCount=await self._institution_count(auth_db),
+                institutionCount=institution_count,
                 institutionsWithApplications=len(apps_by_tenant),
             ),
-            top_applications=await self._top_applications(requests_by_app, all_requests, auth_db),
+            top_applications=self._top_applications(applications),
+            applications=applications,
+            all_requests=all_requests,
         )
 
     # ── Applications table ────────────────────────────────────────────────────
@@ -357,9 +390,7 @@ class ApplicationActivityService:
     def _total(by_key: dict[Optional[int], UsageAgg]) -> UsageAgg:
         total = UsageAgg()
         for agg in by_key.values():
-            total.requests += agg.requests
-            total.failed += agg.failed
-            total.fallback += agg.fallback
+            _add(total, agg)
         return total
 
     async def application_performance(
@@ -478,3 +509,32 @@ SORT_KEYS: dict[str, Callable[[Any], Any]] = {
     "fallback": lambda item: item.fallback.count,
     "fallbackRate": lambda item: item.fallback.rate if item.requests.count else None,
 }
+
+# The All Institutions applications table's sort columns: SORT_KEYS without
+# spend (the table has none) and with the institution's name.
+ALL_INSTITUTIONS_SORT_KEYS: dict[str, Callable[[Any], Any]] = {
+    **{key: value for key, value in SORT_KEYS.items() if key != "periodSpend"},
+    "institution": lambda item: item.tenantName.lower(),
+}
+
+
+def sort_rows(items: list, key: Callable[[Any], Any], descending: bool) -> list:
+    """Sorted by ``key``, rows without a value (None) last either way, ties
+    by name then application id."""
+    by_name = sorted(items, key=lambda i: (i.name.lower(), i.applicationId))
+    valued = [i for i in by_name if key(i) is not None]
+    valued.sort(key=key, reverse=descending)
+    return valued + [i for i in by_name if key(i) is None]
+
+
+def search_show_sort(
+    rows: list[AllInstitutionsApplicationRow], search: Optional[str], show: str, sort_by: str, sort_order: str,
+) -> list[AllInstitutionsApplicationRow]:
+    """The All Institutions applications table's rows: search (application
+    or institution name, ignoring case), the Show filter, then sorted."""
+    needle = (search or "").strip().lower()
+    matching = [
+        r for r in rows
+        if SHOW_FILTERS[show](r) and (needle in r.name.lower() or needle in r.tenantName.lower())
+    ]
+    return sort_rows(matching, ALL_INSTITUTIONS_SORT_KEYS[sort_by], sort_order == "desc")

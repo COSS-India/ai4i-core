@@ -5,6 +5,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel
 
 from app.schemas.pay_per_use.application_usage import (
+    AllInstitutionsApplicationList,
     AllInstitutionsApplications,
     InstitutionApplications,
     TopApplication,
@@ -164,6 +165,10 @@ class TenantHierarchicalListResponse(BaseModel):
     # first, at most 10 (the All Institutions Top Applications panel; Top 5 is
     # the first 5).
     topApplications: list[TopApplication] = []
+    # Every application across all institutions, searched, filtered, sorted
+    # and paged by the application* parameters (the All Institutions
+    # applications table). Independent of the institution paging above.
+    applicationList: AllInstitutionsApplicationList = AllInstitutionsApplicationList()
 
 
 class TenantBudgetDetail(TenantBudget):

@@ -37,6 +37,7 @@ from app.services.pay_per_use.application_activity_service import (
     SHOW_FILTERS,
     SORT_KEYS,
     ApplicationActivityService,
+    sort_rows,
 )
 from app.services.pay_per_use.budget_status import classify_budget
 from app.utils.usage_period import UsagePeriod
@@ -206,14 +207,10 @@ class ApplicationUsageService:
         """Sorted by the column, rows without a value last either way. Spend
         ties break by application id (as before, so pages stay stable),
         other columns' by name then id."""
-        key = SORT_KEYS[query.sort_by]
         desc = query.sort_order == "desc"
         if query.sort_by == "periodSpend":
             return sorted(items, key=lambda i: (i.periodSpend.amount, i.applicationId), reverse=desc)
-        by_name = sorted(items, key=lambda i: (i.name.lower(), i.applicationId))
-        valued = [i for i in by_name if key(i) is not None]
-        valued.sort(key=key, reverse=desc)
-        return valued + [i for i in by_name if key(i) is None]
+        return sort_rows(items, SORT_KEYS[query.sort_by], desc)
 
     async def get_application_list(
         self,
