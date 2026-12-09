@@ -158,11 +158,11 @@ class TestAllInstitutionsScope:
     def test_an_institution_id_is_kept(self):
         assert _application_usage_route_mod._scope_tenant(" 7 ") == "7"
 
-    @pytest.mark.parametrize("value", ["", "  "])
-    def test_blank_tenant_id_is_rejected(self, value):
+    @pytest.mark.parametrize("value", ["", "  ", "al", "alll", "x7", "7a", "-7", "7.0", "\u200b", "all 7"])
+    def test_blank_or_malformed_tenant_id_is_rejected(self, value):
         assert re.search(_application_usage_route_mod.TENANT_ID_PATTERN, value) is None
 
-    @pytest.mark.parametrize("value", ["all", "7", " 7 "])
+    @pytest.mark.parametrize("value", ["all", "ALL", " All ", "7", " 7 ", "9001"])
     def test_non_blank_tenant_id_is_accepted(self, value):
         assert re.search(_application_usage_route_mod.TENANT_ID_PATTERN, value)
 

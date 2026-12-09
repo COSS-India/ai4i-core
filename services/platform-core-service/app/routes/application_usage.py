@@ -45,9 +45,9 @@ from app.utils.usage_period import (
 router = APIRouter(prefix="/pay-per-use", tags=["Usage"])
 
 ALL_INSTITUTIONS = "all"
-# At least one non-blank character, so a blank tenant_id is a 422 (validation
-# error) rather than being read as every institution.
-TENANT_ID_PATTERN = r"\S"
+# "all" (any case) or a numeric institution ID, so a blank or malformed
+# tenant_id is a 422 (validation error) rather than an empty institution.
+TENANT_ID_PATTERN = r"^\s*((?i:all)|[0-9]+)\s*$"
 SCOPE_TENANT_DESCRIPTION = (
     f'Institution (tenant) ID, or "{ALL_INSTITUTIONS}" for every institution (Admin only).'
 )
@@ -66,7 +66,7 @@ def _authorize_scope(request: Request, tenant_id: Optional[str]) -> None:
 
 def _scope_tenant(tenant_id: str) -> Optional[str]:
     """The institution's ID, or None for "all" (every institution, any case).
-    A blank tenant_id never gets here: TENANT_ID_PATTERN rejects it with a 422."""
+    Any other value never gets here: TENANT_ID_PATTERN rejects it with a 422."""
     tenant_id = tenant_id.strip()
     return None if tenant_id.lower() == ALL_INSTITUTIONS else tenant_id
 
