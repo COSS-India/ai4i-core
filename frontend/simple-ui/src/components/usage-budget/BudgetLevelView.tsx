@@ -86,7 +86,7 @@ const BudgetLevelView: React.FC<BudgetLevelViewProps> = ({ scope, period, refres
         nearingPct={view.nearingPct}
         isLoading={isLoading}
       />
-      <SpendingActivityCard stats={view.stats} isLoading={view.isLinesLoading} />
+      <SpendingActivityCard stats={view.stats} isLoading={view.isLinesLoading} copy={copy} />
       <BudgetLinesTable
         ref={tableRef}
         level={scope.level}

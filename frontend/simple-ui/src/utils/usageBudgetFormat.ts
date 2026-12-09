@@ -1,4 +1,6 @@
 /** Usage Dashboard — Budget tab display formatting. Pure. */
+import { METERING } from "../config/meteringConstants";
+import type { SpendBucket, SpendGranularity } from "../types/usageBudget";
 
 const DASH = "—";
 
@@ -37,4 +39,43 @@ export function formatPct(n: number | null | undefined): string {
 /** Whole counts with Indian grouping. */
 export function formatCount(n: number): string {
   return grouped(n);
+}
+
+/** "+12.3%" / "-4%" / "0%": a signed change, one decimal, no trailing .0. */
+export function formatSignedPct(n: number): string {
+  let sign = "";
+  if (n > 0) sign = "+";
+  else if (n < 0) sign = "-";
+  return `${sign}${formatPct(Math.abs(n))}`;
+}
+
+// ---------------------------------------------------------------- spend buckets (IST)
+
+const IST = METERING.IST_TIME_ZONE;
+const timeFmt = new Intl.DateTimeFormat("en-IN", { timeZone: IST, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const dayMonthFmt = new Intl.DateTimeFormat("en-IN", { timeZone: IST, day: "numeric", month: "short" });
+const dayMonthYearFmt = new Intl.DateTimeFormat("en-IN", { timeZone: IST, day: "numeric", month: "short", year: "numeric" });
+
+/** The last instant inside a bucket, for its closing date (`end` is exclusive). */
+const lastInstant = (bucket: Pick<SpendBucket, "end">): Date => new Date(Date.parse(bucket.end) - 1);
+
+/** Axis tick: "14:00" (hour), "9 Dec" (day, and the first day of a week). */
+export function formatBucketTick(start: string, granularity: SpendGranularity): string {
+  const date = new Date(start);
+  if (Number.isNaN(date.getTime())) return DASH;
+  return granularity === "hour" ? timeFmt.format(date) : dayMonthFmt.format(date);
+}
+
+/** Full bucket: "9 Dec 2026, 14:00–15:00" · "9 Dec 2026" · "1 Dec – 7 Dec 2026". */
+export function formatBucketRange(bucket: Pick<SpendBucket, "start" | "end">, granularity: SpendGranularity): string {
+  const start = new Date(bucket.start);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(Date.parse(bucket.end))) return DASH;
+  switch (granularity) {
+    case "hour":
+      return `${dayMonthYearFmt.format(start)}, ${timeFmt.format(start)}–${timeFmt.format(new Date(bucket.end))}`;
+    case "day":
+      return dayMonthYearFmt.format(start);
+    case "week":
+      return `${dayMonthFmt.format(start)} – ${dayMonthYearFmt.format(lastInstant(bucket))}`;
+  }
 }

@@ -5,10 +5,12 @@ import {
   institutionLines,
   institutionSummary,
   platformSummary,
+  spendActivity,
   statusCountsFromApi,
 } from '../../src/services/usageBudgetMapping';
 import type {
   ApplicationUsageDetailDto,
+  SpendActivityDto,
   TenantUsagePageItem,
 } from '../../src/services/dto/schemas/usageBudget';
 
@@ -22,6 +24,42 @@ const period = {
 };
 
 const money = (amount: number) => ({ amount });
+
+const activityDto: SpendActivityDto = {
+  granularity: 'hour',
+  total: 12,
+  previousTotal: 8,
+  averagePerBucket: 0.5,
+  highestBucket: { start: '2026-12-08T10:00:00+05:30', end: '2026-12-08T11:00:00+05:30', spend: 7, entitiesSpending: 2 },
+  entitiesTotal: 5,
+  buckets: [
+    { start: '2026-12-08T10:00:00+05:30', end: '2026-12-08T11:00:00+05:30', spend: 7, entitiesSpending: 2 },
+    { start: '2026-12-08T11:00:00+05:30', end: '2026-12-08T12:00:00+05:30', spend: 5, entitiesSpending: 1 },
+  ],
+};
+
+describe('spendActivity', () => {
+  it('maps the spend activity block, entities as lines', () => {
+    expect(spendActivity(activityDto)).toEqual({
+      granularity: 'hour',
+      total: 12,
+      previousTotal: 8,
+      averagePerBucket: 0.5,
+      highestBucket: { start: '2026-12-08T10:00:00+05:30', end: '2026-12-08T11:00:00+05:30', spend: 7, linesSpending: 2 },
+      linesTotal: 5,
+      buckets: [
+        { start: '2026-12-08T10:00:00+05:30', end: '2026-12-08T11:00:00+05:30', spend: 7, linesSpending: 2 },
+        { start: '2026-12-08T11:00:00+05:30', end: '2026-12-08T12:00:00+05:30', spend: 5, linesSpending: 1 },
+      ],
+    });
+  });
+
+  it('is null when the API sends none', () => {
+    expect(spendActivity(undefined)).toBeNull();
+    expect(spendActivity(null)).toBeNull();
+    expect(spendActivity({ ...activityDto, highestBucket: null })?.highestBucket).toBeNull();
+  });
+});
 
 describe('platformSummary', () => {
   it('maps the budget block and the API status counts', () => {
@@ -100,6 +138,11 @@ describe('institutionLines', () => {
     expect(result.lines[1]).toMatchObject({ name: 't2', tier: null });
     expect(result.periodTotal).toBe(42);
     expect(result.period).toBe(period);
+    expect(result.activity).toBeNull();
+  });
+
+  it('carries the spend activity of the list', () => {
+    expect(institutionLines([item({})], period, activityDto).activity?.linesTotal).toBe(5);
   });
 });
 
@@ -130,6 +173,11 @@ describe('institution level', () => {
     expect(result.lines[0].budget).toEqual({ allocated: 500, spent: 50 });
     expect(result.byLine['7']).toEqual({ spend: 5 });
     expect(result.periodTotal).toBe(5);
+    expect(result.activity).toBeNull();
+  });
+
+  it('carries the spend activity of the list', () => {
+    expect(applicationLines([], period, activityDto).activity?.total).toBe(12);
   });
 });
 
@@ -168,5 +216,10 @@ describe('application level', () => {
     expect(result.byLine['1']).toEqual({ spend: 4 });
     expect(result.periodTotal).toBe(4);
     expect(result.period).toBe(period);
+    expect(result.activity).toBeNull();
+  });
+
+  it('carries the spend activity of the application', () => {
+    expect(apiKeyLines({ ...detail, spendActivity: activityDto }).activity?.granularity).toBe('hour');
   });
 });

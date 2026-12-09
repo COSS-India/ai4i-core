@@ -113,6 +113,35 @@ export interface LinePeriodSpend {
   tiers?: LineTierSpend[];
 }
 
+/** Bucket size of the spend-over-time chart: hour for one day, day up to 31 days, week beyond. */
+export type SpendGranularity = "hour" | "day" | "week";
+
+/** Spend in one hour, day or week of the period. */
+export interface SpendBucket {
+  /** ISO instants (IST offset); `end` is exclusive. */
+  start: string;
+  end: string;
+  spend: number;
+  /** Lines (institutions / applications / API Keys) that spent in this bucket. */
+  linesSpending: number;
+}
+
+/** Spend over time across the lines in scope, as the API buckets it. */
+export interface SpendActivity {
+  granularity: SpendGranularity;
+  /** Σ bucket spend: the chart and this total always agree. */
+  total: number;
+  /** Spend in the previous period of the same length. */
+  previousTotal: number;
+  averagePerBucket: number;
+  /** null only when there are no buckets. */
+  highestBucket: SpendBucket | null;
+  /** Lines in scope for the whole period — the tooltip's "N of <linesTotal>". */
+  linesTotal: number;
+  /** Every bucket of the period, zero-filled, oldest first. */
+  buckets: SpendBucket[];
+}
+
 /** The table's rows and their spend in the selected period. */
 export interface BudgetLines<L extends BudgetLine = BudgetLine> {
   level: BudgetLevel;
@@ -123,4 +152,6 @@ export interface BudgetLines<L extends BudgetLine = BudgetLine> {
   byLine: Record<string, LinePeriodSpend>;
   /** Σ spend in the period across the lines. */
   periodTotal: number;
+  /** Spend over time; null when the API doesn't send it. */
+  activity: SpendActivity | null;
 }
