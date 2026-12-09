@@ -29,22 +29,6 @@ export function billingPeriodValue(key: BillingPeriodKey): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-function formatBudgetDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-}
-
-export function formatBudgetEffectiveRange(
-  from?: string | null,
-  to?: string | null,
-): string | null {
-  if (from && to) return `Effective ${formatBudgetDate(from)} – ${formatBudgetDate(to)}`;
-  if (from) return `Effective from ${formatBudgetDate(from)}`;
-  if (to) return `Effective until ${formatBudgetDate(to)}`;
-  return null;
-}
-
 /** Budget and spend figures display as whole currency units — decimals rounded away. */
 export function formatSpendMoney(n: number, currency = "INR"): string {
   try {

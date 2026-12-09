@@ -1,0 +1,40 @@
+/** Usage Dashboard — Budget tab display formatting. Pure. */
+
+const DASH = "—";
+
+const grouped = (n: number, fractionDigits = 0): string =>
+  n.toLocaleString("en-IN", { minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits });
+
+/**
+ * Compact INR as in the design: ₹1.25Cr, ₹10.00L, ₹4,090, ₹37.89, ₹0.
+ * Paise only below ₹1,000, where rounding would hide small spends.
+ */
+export function formatInr(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return DASH;
+  const a = Math.abs(n);
+  const sign = n < 0 ? "-" : "";
+  if (a >= 1e7) return `${sign}₹${(a / 1e7).toFixed(2)}Cr`;
+  if (a >= 1e5) return `${sign}₹${(a / 1e5).toFixed(2)}L`;
+  const paise = Math.round(a * 100) % 100;
+  if (a >= 1000 || paise === 0) return `${sign}₹${grouped(Math.round(a))}`;
+  return `${sign}₹${grouped(a, 2)}`;
+}
+
+/** Exact INR for hover titles: ₹10,00,000 or ₹4,089.95. */
+export function formatInrFull(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return DASH;
+  const sign = n < 0 ? "-" : "";
+  const a = Math.abs(n);
+  return `${sign}₹${Number.isInteger(a) ? grouped(a) : grouped(a, 2)}`;
+}
+
+/** 59.1% · 100% · 0% (one decimal, no trailing .0). */
+export function formatPct(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return DASH;
+  return `${n.toFixed(1).replace(/\.0$/, "")}%`;
+}
+
+/** Whole counts with Indian grouping. */
+export function formatCount(n: number): string {
+  return grouped(n);
+}
