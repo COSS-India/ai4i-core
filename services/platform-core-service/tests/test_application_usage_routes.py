@@ -131,3 +131,24 @@ class TestNoBillingPeriodParam:
                 db=MagicMock(),
                 auth_db=None,
             )
+
+
+class TestAllInstitutionsScope:
+    """/usage-applications-summary without a tenant_id covers every
+    institution: Admin only."""
+
+    _authorize_scope = staticmethod(_application_usage_route_mod._authorize_scope)
+
+    def test_admin_may_omit_tenant_id(self):
+        self._authorize_scope(_make_request(permission_ids=str(ROLE_ADMIN)), None)
+
+    def test_tenant_admin_may_not_omit_tenant_id(self):
+        with pytest.raises((HTTPException, InsufficientPermissionsError)):
+            self._authorize_scope(_make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="7"), None)
+
+    def test_tenant_admin_with_their_own_tenant_id_passes(self):
+        self._authorize_scope(_make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="7"), "7")
+
+    def test_blank_tenant_id_means_all_institutions(self):
+        assert _application_usage_route_mod._scope_tenant("  ") is None
+        assert _application_usage_route_mod._scope_tenant(" 7 ") == "7"
