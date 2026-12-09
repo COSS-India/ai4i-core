@@ -1,6 +1,5 @@
 import {
   formatBillingMonth,
-  formatSpendMoneyExact,
   spendBarColor,
   USAGE_SPEND_ACCENT,
   USAGE_SPEND_DANGER,
@@ -9,11 +8,6 @@ import {
 import { formatPeriodTitle } from '../../src/utils/meteringFormatters';
 
 describe('Budget tab formatters', () => {
-  it('keeps paise on period spend', () => {
-    expect(formatSpendMoneyExact(0.42)).toBe('₹0.42');
-    expect(formatSpendMoneyExact(120.5)).toBe('₹120.50');
-  });
-
   it('formats a billing month', () => {
     expect(formatBillingMonth('2026-10')).toBe('Oct 2026');
     expect(formatBillingMonth('bad')).toBe('bad');

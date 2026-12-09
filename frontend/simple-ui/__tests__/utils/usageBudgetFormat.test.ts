@@ -5,7 +5,6 @@ import {
   formatInrAxis,
   formatInrFull,
   formatPct,
-  formatSignedPct,
 } from '../../src/utils/usageBudgetFormat';
 
 describe('formatInr', () => {
@@ -58,14 +57,6 @@ describe('formatInrAxis', () => {
     [-2_000, '-₹2K'],
   ])('%p → %s', (n, expected) => {
     expect(formatInrAxis(n)).toBe(expected);
-  });
-});
-
-describe('formatSignedPct', () => {
-  it('signs the change', () => {
-    expect(formatSignedPct(12.3)).toBe('+12.3%');
-    expect(formatSignedPct(-4)).toBe('-4%');
-    expect(formatSignedPct(0)).toBe('0%');
   });
 });
 

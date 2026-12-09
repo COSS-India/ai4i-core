@@ -43,23 +43,6 @@ export function formatSpendMoney(n: number, currency = "INR"): string {
   }
 }
 
-/**
- * Period spend and per-token-type costs keep paise (2 decimals): a day's spend
- * is often under ₹1, which `formatSpendMoney` would round to ₹0.
- */
-export function formatSpendMoneyExact(n: number, currency = "INR"): string {
-  try {
-    return new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(n);
-  } catch {
-    return `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }
-}
-
 /** "Oct 2026" for a "YYYY-MM" billing month; the input unchanged if malformed. */
 export function formatBillingMonth(billingMonth: string): string {
   const [year, month] = billingMonth.split("-").map(Number);

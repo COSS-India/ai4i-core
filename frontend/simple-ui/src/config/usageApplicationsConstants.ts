@@ -131,7 +131,6 @@ export const USAGE_APPLICATIONS = {
     LOADING: "Loading applications…",
     SUCCESSFUL: "successful",
     FAILED: "failed",
-    OF_REQUESTS: "of requests",
 
     // Drill-down
     BREADCRUMB_ROOT: "Applications",
@@ -152,8 +151,6 @@ export const USAGE_APPLICATIONS = {
       "Requests that triggered a fallback service, each counted once. A higher rate is not by itself a failure.",
     KPI_FALLBACK_RATE: (pct: string) => `${pct} fallback rate`,
     PREV: (value: string) => `Prev ${value}`,
-    NO_CHANGE: "No change",
-    NEW_ACTIVITY: "New activity",
     REQUEST_ACTIVITY_TITLE: "Request Activity",
     REQUEST_ACTIVITY_SUBTITLE: "Requests from this application by outcome",
     REQUEST_ACTIVITY_EMPTY: "No requests from this application in this period",
