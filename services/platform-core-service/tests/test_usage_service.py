@@ -584,8 +584,10 @@ class TestGetTenantList:
         assert [t.tierName for t in result.data[0].tierBreakdown] == ["Pro", "Enterprise"]
 
     async def test_spend_activity_built_from_current_and_previous_buckets(self):
-        """get_spend_buckets is called twice — the period itself and its
-        previous_period() — and the two results must not get crossed."""
+        """get_spend_buckets is called three times for an hour-granularity
+        period: the period itself, its previous_period(), and a day-grain
+        call for the "Average per day"/"Highest day" KPIs — the results must
+        not get crossed."""
         current = [
             _row(start=datetime(2026, 10, 9, 0, tzinfo=timezone.utc), end=datetime(2026, 10, 9, 1, tzinfo=timezone.utc),
                  spend=Decimal("10"), entities_spending=2),
@@ -596,9 +598,17 @@ class TestGetTenantList:
             _row(start=datetime(2026, 10, 8, 0, tzinfo=timezone.utc), end=datetime(2026, 10, 8, 1, tzinfo=timezone.utc),
                  spend=Decimal("4"), entities_spending=1),
         ]
+        day = [
+            _row(start=datetime(2026, 10, 9, 0, tzinfo=timezone.utc), end=datetime(2026, 10, 10, 0, tzinfo=timezone.utc),
+                 spend=Decimal("40"), entities_spending=6),
+        ]
         repo = _make_repo(
             get_period_usage=[_period_row(tenant_id=1)], get_tenant_tier_usage_breakdown=[],
-            get_spend_buckets=_Seq([current, previous]),
+            get_spend_buckets=_Seq([current, previous, day]),
+            # 2 institutions with a budget on file, 1 without — entitiesTotal
+            # must count all 3, not just the 1 with usage in the period.
+            get_budgeted_tenant_budgets={"1": object(), "2": object()},
+            count_unbudgeted_tenants=1,
         )
 
         result = await UsageService(repo).get_tenant_list(_TODAY, None, None, None)
@@ -607,13 +617,20 @@ class TestGetTenantList:
         assert activity.granularity == "hour"
         assert activity.total == 40.0
         assert activity.previousTotal == 4.0
-        assert activity.averagePerBucket == 20.0
-        assert (activity.highestBucket.spend, activity.highestBucket.entitiesSpending) == (30.0, 5)
+        # Per day, not per hour-bucket: total (40) / period.days (1), not
+        # total / len(buckets) (2) — the KPI definition, not the chart grain.
+        assert activity.averagePerBucket == 40.0
+        # From the day-grain query, not the busiest hour bucket.
+        assert (activity.highestBucket.spend, activity.highestBucket.entitiesSpending) == (40.0, 6)
         assert [b.spend for b in activity.buckets] == [10.0, 30.0]
-        assert activity.entitiesTotal == result.total == 1
+        # result.total is institutions WITH usage (pagination count: 1);
+        # entitiesTotal is every active institution (3) — deliberately not
+        # equal, unlike before this fix.
+        assert result.total == 1
+        assert activity.entitiesTotal == 3
         calls = repo.get_spend_buckets.await_args_list
-        assert [c.args[0] for c in calls] == [_TODAY, _TODAY.previous_period()]
-        assert {c.args[1] for c in calls} == {"hour"}
+        assert [c.args[0] for c in calls] == [_TODAY, _TODAY.previous_period(), _TODAY]
+        assert [c.args[1] for c in calls] == ["hour", "hour", "day"]
 
     async def test_empty_page_still_carries_spend_activity(self):
         repo = _make_repo(get_period_usage=[], get_spend_buckets=[])

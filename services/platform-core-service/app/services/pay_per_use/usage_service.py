@@ -215,6 +215,87 @@ def _period_spend(period_rows) -> Decimal:
     return sum((_to_decimal(r.cost) for r in period_rows), Decimal("0"))
 
 
+def _group_tenant_cells(period_rows, quota_rows) -> dict[tuple[str, object], dict]:
+    """Period usage and quota rows of a tenant, grouped into one cell per
+    (tier, task type) — the unit _build_period_item's tier/task-type
+    breakdown is built from."""
+    cells: dict[tuple[str, object], dict] = {}
+
+    def cell(row) -> dict:
+        key = (_tier_key(row.tier_id), _task_type_key(row))
+        return cells.setdefault(key, {
+            "tier_id": row.tier_id, "task_type": row.task_type, "unit": _row_unit(row),
+            "rows": [], "quota": None,
+        })
+
+    for row in period_rows:
+        cell(row)["rows"].append(row)
+    for row in quota_rows:
+        cell(row)["quota"] = row
+    return cells
+
+
+def _order_tiers_by_first_activity(cells: dict) -> list[tuple[str, dict]]:
+    """Cells grouped by tier and ordered by first activity in the period;
+    tiers known only from this month's quota (no period rows) come last."""
+    tiers: dict[str, dict] = {}
+    for (tier_key, _), c in cells.items():
+        first = min((r.first_seen for r in c["rows"]), default=None)
+        tier = tiers.setdefault(tier_key, {"tier_id": c["tier_id"], "first_seen": None, "cells": []})
+        tier["cells"].append(c)
+        if first is not None and (tier["first_seen"] is None or first < tier["first_seen"]):
+            tier["first_seen"] = first
+
+    return sorted(
+        tiers.items(),
+        key=lambda kv: (kv[1]["first_seen"] is None, kv[1]["first_seen"] or 0, kv[0]),
+    )
+
+
+def _build_tier_breakdown(ordered_tiers, tier_names: dict, billing_month: str) -> list[TierUsageBreakdown]:
+    """One TierUsageBreakdown per tier, each pairing its task types' period
+    usage with the quota row of the same tier and type."""
+    return [
+        TierUsageBreakdown(
+            tierId=tier_key,
+            tierName=_resolve_tier_name(tier["tier_id"], tier_names),
+            taskTypes=[
+                TaskTypeUsage(
+                    taskType=c["task_type"],
+                    unit=c["unit"],
+                    quota=_monthly_quota(c["quota"], billing_month),
+                    periodUsage=_period_usage(
+                        c["rows"], (c["task_type"] or "").lower() == _LLM_TASK_TYPE,
+                    ),
+                )
+                for c in sorted(tier["cells"], key=lambda c: c["task_type"] or "")
+            ],
+        )
+        for tier_key, tier in ordered_tiers
+    ]
+
+
+def _current_tier(period_rows, budget_row) -> Optional[str]:
+    """Tier of the most recent usage in the period, or the institution's
+    current tier (tenants.tier_id) without any."""
+    if period_rows:
+        return _latest_tier(period_rows)
+    return budget_row.tier_id if budget_row is not None else None
+
+
+def _tenant_budget_block(tenant_id: str, budgets_by_tenant: dict) -> TenantBudget:
+    budget_limit, available_balance, _ = _resolve_budget(tenant_id, budgets_by_tenant)
+    spent = round(_resolve_spent(tenant_id, budgets_by_tenant), 2)
+    budget_limit = round(budget_limit, 2)
+    return TenantBudget(
+        limit=budget_limit,
+        spent=spent,
+        remaining=round(available_balance, 2),
+        percentageUsed=round(spent / budget_limit * 100, 1) if budget_limit > 0 else Decimal("0"),
+        percentageRemaining=round(available_balance / budget_limit * 100, 1) if budget_limit > 0 else Decimal("0"),
+    )
+
+
 def _build_period_item(
     tenant_id: str,
     tenant_name: str,
@@ -234,59 +315,12 @@ def _build_period_item(
     type. tier/tierId is the tier of the most recent usage in the period, or
     the institution's current tier (tenants.tier_id) without any.
     """
-    cells: dict[tuple[str, object], dict] = {}
-
-    def cell(row) -> dict:
-        key = (_tier_key(row.tier_id), _task_type_key(row))
-        return cells.setdefault(key, {
-            "tier_id": row.tier_id, "task_type": row.task_type, "unit": _row_unit(row),
-            "rows": [], "quota": None,
-        })
-
-    for row in period_rows:
-        cell(row)["rows"].append(row)
-    for row in quota_rows:
-        cell(row)["quota"] = row
-
-    tiers: dict[str, dict] = {}
-    for (tier_key, _), c in cells.items():
-        first = min((r.first_seen for r in c["rows"]), default=None)
-        tier = tiers.setdefault(tier_key, {"tier_id": c["tier_id"], "first_seen": None, "cells": []})
-        tier["cells"].append(c)
-        if first is not None and (tier["first_seen"] is None or first < tier["first_seen"]):
-            tier["first_seen"] = first
-
-    ordered = sorted(
-        tiers.items(),
-        key=lambda kv: (kv[1]["first_seen"] is None, kv[1]["first_seen"] or 0, kv[0]),
-    )
-    tier_breakdown = [
-        TierUsageBreakdown(
-            tierId=tier_key,
-            tierName=_resolve_tier_name(tier["tier_id"], tier_names),
-            taskTypes=[
-                TaskTypeUsage(
-                    taskType=c["task_type"],
-                    unit=c["unit"],
-                    quota=_monthly_quota(c["quota"], billing_month),
-                    periodUsage=_period_usage(
-                        c["rows"], (c["task_type"] or "").lower() == _LLM_TASK_TYPE,
-                    ),
-                )
-                for c in sorted(tier["cells"], key=lambda c: c["task_type"] or "")
-            ],
-        )
-        for tier_key, tier in ordered
-    ]
+    cells = _group_tenant_cells(period_rows, quota_rows)
+    ordered_tiers = _order_tiers_by_first_activity(cells)
+    tier_breakdown = _build_tier_breakdown(ordered_tiers, tier_names, billing_month)
 
     budget_row = budgets_by_tenant.get(tenant_id)
-    if period_rows:
-        current_tier = _latest_tier(period_rows)
-    else:
-        current_tier = budget_row.tier_id if budget_row is not None else None
-    budget_limit, available_balance, _ = _resolve_budget(tenant_id, budgets_by_tenant)
-    spent = round(_resolve_spent(tenant_id, budgets_by_tenant), 2)
-    budget_limit = round(budget_limit, 2)
+    current_tier = _current_tier(period_rows, budget_row)
     return TenantHierarchicalItem(
         tenantId=tenant_id,
         tenantName=tenant_name,
@@ -294,13 +328,7 @@ def _build_period_item(
         tierId=_tier_key(current_tier),
         currency=_CURRENCY,
         periodSpend=round(_period_spend(period_rows), 2),
-        budget=TenantBudget(
-            limit=budget_limit,
-            spent=spent,
-            remaining=round(available_balance, 2),
-            percentageUsed=round(spent / budget_limit * 100, 1) if budget_limit > 0 else Decimal("0"),
-            percentageRemaining=round(available_balance / budget_limit * 100, 1) if budget_limit > 0 else Decimal("0"),
-        ),
+        budget=_tenant_budget_block(tenant_id, budgets_by_tenant),
         usage=TenantUsageCount(taskTypeCount=len({_task_type_key(r) for r in period_rows})),
         tierBreakdown=tier_breakdown,
     )
@@ -524,10 +552,24 @@ class UsageService:
 
         candidates.sort(reverse=(sort_order != "asc"))
         page_ids = [tid for _, _, tid in candidates[offset : offset + limit]]
+        # entitiesTotal (the chart's "N of <entitiesTotal>" denominator) is
+        # every active institution, not just the ones with usage in period —
+        # matching applications'/API keys' totalApplications/totalApiKeys,
+        # which count their whole roster the same way. Spend Activity ("Total
+        # Spend in Period: spend across all institutions") is deliberately
+        # not narrowed by tier_id/model_task_type_id: those filter the table
+        # below, not this card, so entitiesTotal and the chart stay in
+        # agreement with each other regardless of the table's filters.
+        budgeted = await self._repo.get_budgeted_tenant_budgets(auth_db)
+        no_budget = await self._repo.count_unbudgeted_tenants(auth_db)
+        entities_total = len(budgeted) + no_budget
         granularity = period.granularity
         buckets = await self._repo.get_spend_buckets(period, granularity)
         previous_buckets = await self._repo.get_spend_buckets(period.previous_period(), granularity)
-        spend_activity = build_spend_activity(buckets, previous_buckets, granularity, len(candidates))
+        day_buckets = buckets if granularity == "day" else await self._repo.get_spend_buckets(period, "day")
+        spend_activity = build_spend_activity(
+            buckets, previous_buckets, day_buckets, granularity, entities_total, period.days,
+        )
         if not page_ids:
             return TenantHierarchicalListResponse(
                 period=period_block, data=[], total=len(candidates), spendActivity=spend_activity,

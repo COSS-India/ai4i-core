@@ -27,8 +27,12 @@ class SpendActivity(BaseModel):
     highestBucket: Optional[SpendBucket] = None
     # Institutions/applications/API keys in scope for the whole period (not
     # just the ones with spend) — the hover tooltip's "N of <entitiesTotal>"
-    # denominator. Reused from whichever count the endpoint already computes
-    # for its list (TenantHierarchicalListResponse.total, totalApplications,
-    # totalApiKeys), not a separate query.
+    # denominator. For applications/API keys this is reused from the count
+    # the endpoint already computes for its list (totalApplications,
+    # totalApiKeys — their whole roster, not a separate query); institutions
+    # has no such period-independent roster already in hand
+    # (TenantHierarchicalListResponse.total is institutions WITH usage, the
+    # list's own pagination count), so get_tenant_list queries every active
+    # institution separately for this field.
     entitiesTotal: int
     buckets: list[SpendBucket]

@@ -212,9 +212,14 @@ class ApplicationUsageService:
             previous_buckets = await self._repo.get_application_spend_buckets(
                 period.previous_period(), granularity, tenant_pk
             )
+            day_buckets = buckets if granularity == "day" else await self._repo.get_application_spend_buckets(
+                period, "day", tenant_pk
+            )
         else:
-            buckets, previous_buckets = [], []
-        spend_activity = build_spend_activity(buckets, previous_buckets, granularity, total)
+            buckets, previous_buckets, day_buckets = [], [], []
+        spend_activity = build_spend_activity(
+            buckets, previous_buckets, day_buckets, granularity, total, period.days,
+        )
         return ApplicationUsageListResponse(
             period=period.to_schema(await self._repo.get_usage_data_from(period)),
             data=items[offset : offset + limit], total=total, spendActivity=spend_activity,
@@ -275,9 +280,14 @@ class ApplicationUsageService:
             previous_buckets = await self._repo.get_api_key_spend_buckets(
                 period.previous_period(), granularity, tenant_pk, application_id
             )
+            day_buckets = buckets if granularity == "day" else await self._repo.get_api_key_spend_buckets(
+                period, "day", tenant_pk, application_id
+            )
         else:
-            buckets, previous_buckets = [], []
-        spend_activity = build_spend_activity(buckets, previous_buckets, granularity, len(app_keys))
+            buckets, previous_buckets, day_buckets = [], [], []
+        spend_activity = build_spend_activity(
+            buckets, previous_buckets, day_buckets, granularity, len(app_keys), period.days,
+        )
 
         return ApplicationUsageDetailResponse(
             period=period.to_schema(await self._repo.get_usage_data_from(period)),
