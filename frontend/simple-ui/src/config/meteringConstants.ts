@@ -155,51 +155,7 @@ export const METERING = {
     TITLE: "My Usage",
   },
   USAGE_SPEND: {
-    BUDGET_SUMMARY: "Budget Summary",
     BUDGET: "Budget",
-    QUOTA_SUMMARY: "Quota Summary",
-    USAGE_BY_TASK_TYPE: "Usage by Task Type",
-    /** Followed by the billing month, e.g. "Usage vs. Quota (Oct 2026)". */
-    USAGE_VS_QUOTA: "Usage vs. Quota",
-    THIS_MONTH: "This Month",
-    NO_QUOTA_THIS_MONTH: "No quota this month",
-    USAGE_IN_PERIOD: "Usage in Period",
-    PERIOD_SPEND: "Spend in Period",
-    TABLE_PERIOD_SPEND: "Spend in Period",
-    TIER_FILTER_ALL: "Filter by Tier · All Tiers",
-    TABLE_TIER: "Tier",
-    TABLE_ALLOCATED_BUDGET: "Allocated Budget (INR)",
-    TABLE_BUDGET: "Budget",
-    /** Expandable LLM rows: input / cached input / output tokens and their cost. */
-    TOGGLE_COST_BREAKDOWN: "Toggle cost breakdown for",
-    COST_SHARE_SUFFIX: "% of cost",
-    BREAKDOWN_TOTAL: "Total",
-    TABLE_NOTE:
-      "Spend and usage are for the selected period. Budget is all-time and quota is for the current month — open an institution for the full breakdown.",
-    MULTI_TIER_NOTE: `Grouped by tier since this ${INSTITUTION.toLowerCase()} changed tier during the period.`,
-    /** @deprecated Use USAGE_BY_TASK_TYPE */
-    SPEND_BY_TASK_TYPE: "Usage by Task Type",
-    TENANT_DETAIL_TITLE: `${INSTITUTION} Usage Details`,
-    BUDGET_TOTALS_NOTE:
-      "Allocated and Remaining Budget reflect overall totals and are not affected by the selected date range.",
-    TIER_BREAKDOWN_NOTE:
-      "Usage in the selected period; quota is for the current billing month.",
-    TOTAL_ALLOCATED: "Total Allocated",
-    TOTAL_USED: "Total Used",
-    TOTAL_REMAINING: "Total Remaining",
-    TOOLTIPS: {
-      TOTAL_ALLOCATED: "Total budget allocated to institutions.",
-      TOTAL_USED: "Total budget used by institutions.",
-      TOTAL_REMAINING: "Total budget remaining across institutions.",
-      ALLOCATED_BUDGET: "Monetary budget assigned to this institution.",
-      BUDGET: "All-time: how much of the allocated budget has been spent versus what remains. Not affected by the selected period.",
-      ALLOCATED_TOKENS: "Token allowance assigned to this institution.",
-      USAGE: "This month's quota used versus remaining for this task type.",
-      PERIOD_USAGE: "Units used and their cost in the selected period.",
-      PERIOD_SPEND: `Spend by this ${INSTITUTION.toLowerCase()} in the selected period.`,
-      TASK_TYPES: `Number of task types this ${INSTITUTION.toLowerCase()} has consumed.`,
-    },
-    TABLE_TASK_TYPES: "Task Types",
   },
   APPLICATION_USAGE: {
     TENANT_SUBTITLE: "Application usage and spend",

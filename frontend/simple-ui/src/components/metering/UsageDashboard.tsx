@@ -124,6 +124,7 @@ const UsageDashboard: React.FC<UsageDashboardProps> = (props) => {
           modelQuery={modelQuery}
           parseQueryError={parseQueryError}
           scopeTenantId={scopeTenantId}
+          onScopeTenantChange={setScopeTenantId}
           refreshNonce={refreshNonce}
         />
       )}
