@@ -127,7 +127,28 @@ const ApplicationDrilldownView: React.FC<ApplicationDrilldownViewProps> = ({
   }
 
   // An all-zero series has nothing to draw: let the section show its empty state.
-  const volumeGraph = perf && perf.totalRequests.count === 0 ? null : overview?.request_volume;
+  const volumeGraph = perf?.totalRequests.count === 0 ? null : overview?.request_volume;
+
+  let requestActivity: React.ReactNode;
+  if (overview) {
+    requestActivity = (
+      <RequestVolumeSection
+        graph={volumeGraph}
+        scope={overview.scope}
+        title={COPY.REQUEST_ACTIVITY_TITLE}
+        subtitle={COPY.REQUEST_ACTIVITY_SUBTITLE}
+        emptyMessage={COPY.REQUEST_ACTIVITY_EMPTY}
+      />
+    );
+  } else if (view.overviewError) {
+    requestActivity = (
+      <MeteringSectionCard title={COPY.REQUEST_ACTIVITY_TITLE} sectionLabel>
+        <MeteringEmptyState height={240} message={view.overviewError} />
+      </MeteringSectionCard>
+    );
+  } else {
+    requestActivity = <Skeleton h="360px" borderRadius="lg" />;
+  }
 
   return (
     <VStack align="stretch" spacing={5}>
@@ -163,21 +184,7 @@ const ApplicationDrilldownView: React.FC<ApplicationDrilldownViewProps> = ({
         )}
       </Box>
 
-      {overview ? (
-        <RequestVolumeSection
-          graph={volumeGraph}
-          scope={overview.scope}
-          title={COPY.REQUEST_ACTIVITY_TITLE}
-          subtitle={COPY.REQUEST_ACTIVITY_SUBTITLE}
-          emptyMessage={COPY.REQUEST_ACTIVITY_EMPTY}
-        />
-      ) : view.overviewError ? (
-        <MeteringSectionCard title={COPY.REQUEST_ACTIVITY_TITLE} sectionLabel>
-          <MeteringEmptyState height={240} message={view.overviewError} />
-        </MeteringSectionCard>
-      ) : (
-        <Skeleton h="360px" borderRadius="lg" />
-      )}
+      {requestActivity}
 
       <ApiKeyPerformanceTable apiKeys={apiKeys} activeApiKeys={perf?.activeApiKeys ?? null} isLoading={view.isDetailLoading} />
     </VStack>

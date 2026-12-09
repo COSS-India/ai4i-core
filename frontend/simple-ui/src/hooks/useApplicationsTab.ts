@@ -93,11 +93,11 @@ const isSortBy = (key: string): key is ApplicationSortBy => (SORT_KEYS as readon
 /** The Applications table: search, Show filter, sort and paging all on the server. */
 export function useApplicationsTable({ tenantId, period, refreshNonce }: ScopeArgs) {
   const scope = tenantId?.trim() || null;
-  const [search, setSearchState] = useState("");
-  const [show, setShowState] = useState<ApplicationShowFilter>("all");
-  const [sort, setSortState] = useState<DataTableSortState>({ ...TABLE.DEFAULT_SORT });
+  const [search, setSearch] = useState("");
+  const [show, setShow] = useState<ApplicationShowFilter>("all");
+  const [sort, setSort] = useState<DataTableSortState>({ ...TABLE.DEFAULT_SORT });
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSizeState] = useState<number>(TABLE.PAGE_SIZE);
+  const [pageSize, setPageSize] = useState<number>(TABLE.PAGE_SIZE);
 
   const sortBy: ApplicationSortBy = isSortBy(sort.key) ? sort.key : "requests";
 
@@ -117,25 +117,26 @@ export function useApplicationsTable({ tenantId, period, refreshNonce }: ScopeAr
     ...meteringQueryDefaults,
   });
 
-  const setSearch = useCallback((value: string) => {
-    setSearchState(value);
+  // Changing the search, filter, sort or page size starts again from the first page.
+  const changeSearch = useCallback((value: string) => {
+    setSearch(value);
     setPage(1);
   }, []);
-  const setShow = useCallback((value: ApplicationShowFilter) => {
-    setShowState(value);
+  const changeShow = useCallback((value: ApplicationShowFilter) => {
+    setShow(value);
     setPage(1);
   }, []);
-  const setSort = useCallback((next: DataTableSortState) => {
-    setSortState(next);
+  const changeSort = useCallback((next: DataTableSortState) => {
+    setSort(next);
     setPage(1);
   }, []);
-  const setPageSize = useCallback((size: number) => {
-    setPageSizeState(size);
+  const changePageSize = useCallback((size: number) => {
+    setPageSize(size);
     setPage(1);
   }, []);
   const clearFilters = useCallback(() => {
-    setSearchState("");
-    setShowState("all");
+    setSearch("");
+    setShow("all");
     setPage(1);
   }, []);
 
@@ -151,15 +152,15 @@ export function useApplicationsTable({ tenantId, period, refreshNonce }: ScopeAr
     error: errorText(listQuery.error),
     refetch: listQuery.refetch,
     search,
-    setSearch,
+    changeSearch,
     show,
-    setShow,
+    changeShow,
     sort,
-    setSort,
+    changeSort,
     page,
     setPage,
     pageSize,
-    setPageSize,
+    changePageSize,
     hasActiveFilters,
     clearFilters,
   };
