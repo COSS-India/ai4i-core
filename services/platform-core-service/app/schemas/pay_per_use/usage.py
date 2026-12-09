@@ -157,7 +157,10 @@ class TenantHierarchicalListResponse(BaseModel):
     data: list[TenantHierarchicalItem]
     total: int
     # Spend-over-time chart across every institution in scope (scope:
-    # "all_institutions"); institutionTotal is this response's own ``total``.
+    # "all_institutions"); institutionTotal is every active
+    # (non-DEACTIVATED) institution — not this response's own ``total``,
+    # which counts only institutions with usage in the period matching
+    # tier_id/model_task_type_id.
     spendActivity: InstitutionSpendActivity
 
 

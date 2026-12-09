@@ -2,7 +2,7 @@
 shared by /usage-tenants (scope: every institution), /usage-applications
 (scope: one institution's applications) and /usage-application (scope: one
 application's API keys), but each scope gets its own schema so the entity
-count/bucket fields read as institutionTotal/applicationTotal/apikeyTotal
+count/bucket fields read as institutionTotal/applicationTotal/apiKeyTotal
 rather than a generic, scope-ambiguous "entitiesTotal"."""
 from datetime import datetime
 from typing import Literal, Optional
@@ -50,8 +50,8 @@ class ApplicationSpendActivity(_SpendActivityBase):
     highestDay: Optional[ApplicationSpendBucket] = None
     # Applications in scope for the whole period (not just the ones with
     # spend) — the hover tooltip's "N of <applicationTotal>" denominator.
-    # Reused from the endpoint's own roster count (totalApplications), not a
-    # separate query.
+    # Reused from the institution's whole application roster
+    # (len(applications), unfiltered), not a separate query.
     applicationTotal: int
     buckets: list[ApplicationSpendBucket]
 
@@ -59,13 +59,13 @@ class ApplicationSpendActivity(_SpendActivityBase):
 class ApiKeySpendBucket(_SpendBucketBase):
     # Distinct API keys that spent in this bucket — the hover tooltip's
     # second line.
-    apikeySpending: int
+    apiKeySpending: int
 
 
 class ApiKeySpendActivity(_SpendActivityBase):
     highestDay: Optional[ApiKeySpendBucket] = None
     # API keys in scope for the whole period (not just the ones with spend)
-    # — the hover tooltip's "N of <apikeyTotal>" denominator. Reused from the
+    # — the hover tooltip's "N of <apiKeyTotal>" denominator. Reused from the
     # endpoint's own roster count (totalApiKeys), not a separate query.
-    apikeyTotal: int
+    apiKeyTotal: int
     buckets: list[ApiKeySpendBucket]

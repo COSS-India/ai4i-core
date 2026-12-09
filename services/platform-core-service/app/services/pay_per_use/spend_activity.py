@@ -3,7 +3,7 @@ ApplicationUsageService: each fetches its own scope's buckets (see
 period_usage.spend_buckets and its three repository call sites) and hands
 them here to build the response block. The calculation is identical for
 every scope; only the output schema's field names differ (institutionTotal/
-applicationTotal/apikeyTotal), so callers pass which scope they're building
+applicationTotal/apiKeyTotal), so callers pass which scope they're building
 for and get back the matching schema."""
 from decimal import Decimal
 from typing import Literal
@@ -23,7 +23,7 @@ Scope = Literal["institution", "application", "api_key"]
 _SCHEMAS_BY_SCOPE = {
     "institution": (InstitutionSpendActivity, InstitutionSpendBucket, "institutionTotal", "institutionSpending"),
     "application": (ApplicationSpendActivity, ApplicationSpendBucket, "applicationTotal", "applicationSpending"),
-    "api_key": (ApiKeySpendActivity, ApiKeySpendBucket, "apikeyTotal", "apikeySpending"),
+    "api_key": (ApiKeySpendActivity, ApiKeySpendBucket, "apiKeyTotal", "apiKeySpending"),
 }
 
 
@@ -45,8 +45,8 @@ def build_spend_activity(
 
     ``scope`` picks the response schema — "institution"/"application"/
     "api_key" — so the entity-count fields come back named institutionTotal/
-    applicationTotal/apikeyTotal (and the per-bucket institutionSpending/
-    applicationSpending/apikeySpending) instead of a scope-ambiguous generic
+    applicationTotal/apiKeyTotal (and the per-bucket institutionSpending/
+    applicationSpending/apiKeySpending) instead of a scope-ambiguous generic
     name."""
     activity_cls, bucket_cls, total_field, spending_field = _SCHEMAS_BY_SCOPE[scope]
 
