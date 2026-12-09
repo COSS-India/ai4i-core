@@ -716,6 +716,7 @@ async def _application_activity_chart(
 ) -> Graph:
     """The Applications with Requests chart, narrowed by the same task types
     and application as the rest of the overview."""
+    # get_overview rejects task_types with this chart on any other source.
     type_ids = await svc.type_ids_for(task_type_filter) if isinstance(svc, UsageEventsMeteringService) else None
     return await ApplicationActivityService(MeteringUsageRepository(db)).activity_chart(
         scope_tenant, usage_period, auth_db, type_ids=type_ids, application_id=application_id,
@@ -757,6 +758,12 @@ async def get_overview(
     task_type_filter = _parse_task_types(task_types)
     if application_id is not None:
         await _scope_to_application(svc, application_id, scope_tenant, auth_db)
+    if application_activity and task_type_filter and not isinstance(svc, UsageEventsMeteringService):
+        # The chart couldn't be narrowed by task type, unlike the rest.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="application_activity with task_types needs the usage_events metering source.",
+        )
     # UI/playground calls are free — restrict the request-count KPI and the
     # request-volume chart to API-key-authenticated traffic only, same as
     # payperuse_consumer/handler.py already restricts billing.

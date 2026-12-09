@@ -49,7 +49,7 @@ from app.schemas.pay_per_use.application_usage import (
     CountPercent,
     FallbackCount,
 )
-from app.utils.metering_promql_builder import AbsoluteRange
+from app.utils.metering_promql_builder import AbsoluteRange, step_for_duration
 from app.utils.usage_period import IST, UsagePeriod, ist_midnight
 
 _HOUR_SECONDS = 3_600
@@ -57,18 +57,17 @@ _DAY_SECONDS = 86_400
 _WEEK_SECONDS = 7 * _DAY_SECONDS
 
 
+_STEP_SECONDS = {"1h": _HOUR_SECONDS, "1d": _DAY_SECONDS, "1w": _WEEK_SECONDS}
+
+
 def _activity_buckets(window: AbsoluteRange) -> tuple[str, int, int, int]:
     """(step, step seconds, full-bar count, tail seconds) for the Applications with
-    Requests chart: 1h up to a day, 1d up to a week, 1w beyond. Bars start at
-    the period's start; a range that isn't whole steps ends in a partial bar
-    of ``tail`` seconds."""
+    Requests chart, with the Overview's request_volume steps (step_for_duration):
+    1h up to a day, 1d up to 31 days, 1w beyond. Bars start at the period's
+    start; a range that isn't whole steps ends in a partial bar of ``tail`` seconds."""
     duration = window.duration_seconds
-    if duration <= _DAY_SECONDS:
-        step, step_secs = "1h", _HOUR_SECONDS
-    elif duration <= _WEEK_SECONDS:
-        step, step_secs = "1d", _DAY_SECONDS
-    else:
-        step, step_secs = "1w", _WEEK_SECONDS
+    step = step_for_duration(duration)
+    step_secs = _STEP_SECONDS[step]
     n_full, tail = divmod(duration, step_secs)
     return step, step_secs, n_full, tail
 
@@ -217,13 +216,16 @@ class ApplicationActivityService:
         pk = tenant_pk(tenant_id)
         inventory = await self._inventory(tenant_id, auth_db)
         by_app: dict[int, UsageAgg] = {}
+        total_requests = 0
         if inventory.tenant_by_app:
             rows = await self._usage.aggregate(period.start, period.end, ("application_id",), tenant_id=pk)
-            # deleted applications aren't listed
+            # deleted applications aren't listed, but their requests count in
+            # the total, so % of total matches the drill-down's % of
+            # institution requests
             by_app = {app_id: agg for (app_id,), agg in rows.items() if app_id in inventory.tenant_by_app}
+            total_requests = await self._institution_requests((period.start, period.end), pk)
 
         created_before = inventory.created_before(_created_cutoff(period))
-        total_requests = sum(agg.requests for agg in by_app.values())
         result = {}
         for app_id in inventory.tenant_by_app:
             agg = by_app.get(app_id, UsageAgg())
@@ -330,8 +332,8 @@ class ApplicationActivityService:
         application_id: Optional[int] = None,
     ) -> Graph:
         """Applications and current API keys with at least one request per
-        bar: by hour for a range of up to a day, by day up to a week, by
-        week beyond; each point at its bar's start, the last bar partial when
+        bar: by hour for a range of up to a day, by day up to 31 days, by
+        week beyond (as request_volume); each point at its bar's start, the last bar partial when
         the range isn't whole steps. Empty bars are 0. type_ids and
         application_id narrow it as they narrow the rest of the overview."""
         pk = tenant_pk(tenant_id)

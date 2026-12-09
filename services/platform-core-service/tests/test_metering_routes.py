@@ -1184,3 +1184,9 @@ class TestOverviewApplicationActivity:
         )
         assert seen == {"type_ids": [3], "application_id": 42}
         svc.type_ids_for.assert_awaited_once_with(["llm"])
+
+    async def test_task_types_on_other_metering_sources_are_rejected(self):
+        svc, request = _overview_svc(), _tenant_admin_request()
+        with pytest.raises(HTTPException) as exc:
+            await _call_overview(svc, request=request, application_activity=True, task_types="llm")
+        assert exc.value.status_code == 422

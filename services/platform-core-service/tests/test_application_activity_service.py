@@ -137,9 +137,16 @@ def _agg(requests=0, failed=0, fallback=0) -> UsageAgg:
 
 
 def _rows_usage(by_app: dict) -> MagicMock:
-    """by_app: {application id: UsageAgg in the period}."""
+    """by_app: {application id: UsageAgg in the period}. Grouped by nothing,
+    the institution's total: every application's, deleted ones' included."""
     usage = MagicMock()
-    usage.aggregate = AsyncMock(return_value={(app,): agg for app, agg in by_app.items()})
+
+    async def aggregate(start, end, group_by, tenant_id=None, **_):
+        if group_by == ():
+            return {(): UsageAgg(requests=sum(agg.requests for agg in by_app.values()))}
+        return {(app,): agg for app, agg in by_app.items()}
+
+    usage.aggregate = AsyncMock(side_effect=aggregate)
     return usage
 
 
@@ -148,15 +155,17 @@ async def test_application_rows_add_up_percentages():
     usage = _rows_usage({1: _agg(8, failed=2, fallback=2), 2: _agg(2, failed=2), 9: _agg(50)})
     rows = await ApplicationActivityService(usage).application_rows(None, _PERIOD, _auth_db(*_inventory_results()))
 
-    assert rows.total_requests == 10                      # deleted app 9 isn't counted
+    assert 9 not in rows.by_app                           # deleted app 9 isn't listed
+    assert rows.total_requests == 60                      # but its requests count in the total
     app1 = rows.by_app[1]
-    assert (app1.requests.count, app1.requests.percentage) == (8, 80.0)
+    assert (app1.requests.count, app1.requests.percentage) == (8, pytest.approx(13.333, rel=1e-3))
     assert (app1.successful.count, app1.successful.percentage) == (6, 75.0)
     assert (app1.fallback.count, app1.fallback.rate) == (2, 25.0)
     assert (rows.by_app[2].successful.count, rows.by_app[2].failed.percentage) == (0, 100.0)
     assert rows.by_app[3].requests.count == 0
     assert not rows.by_app[3].createdAfterPeriod
-    assert usage.aggregate.await_args.args[2] == ("application_id",)
+    group_bys = [c.args[2] for c in usage.aggregate.await_args_list]
+    assert group_bys == [("application_id",), ()]
 
 
 @pytest.mark.asyncio
@@ -217,20 +226,31 @@ async def test_chart_weekly_counts_an_application_once_a_week():
 
 
 @pytest.mark.asyncio
-async def test_chart_thirty_days_is_weekly_from_the_first_day_with_a_partial_last_bar():
+async def test_chart_thirty_days_is_daily_as_request_volume():
     period = resolve_period("custom", "2026-08-01", "2026-08-30", now=_NOW)
     day = lambda n: (period.start + timedelta(days=n)).astimezone(IST).date()   # noqa: E731
     usage = _span_usage({period.start: {
-        (day(0), 1, 100): 1, (day(6), 2, 200): 1,      # 1–7 Aug
-        (day(7), 1, 100): 2,                           # 8–14 Aug
-        (day(29), 2, 200): 1,                          # 29–30 Aug (partial)
+        (day(0), 1, 100): 1, (day(0), 2, 200): 1,      # 1 Aug
+        (day(7), 1, 100): 2,                           # 8 Aug
+        (day(29), 2, 200): 1,                          # 30 Aug
     }})
     graph = await ApplicationActivityService(usage).activity_chart(None, period, _auth_db(*_inventory_results()))
     apps = graph.series[0]
-    assert graph.step == "1w"
-    assert [p.value for p in apps.points] == [2.0, 1.0, 0.0, 0.0, 1.0]
-    assert apps.points[1].ts - apps.points[0].ts == 7 * 86_400
+    assert graph.step == "1d"
+    assert len(apps.points) == 30
+    assert [apps.points[i].value for i in (0, 1, 7, 29)] == [2.0, 0.0, 1.0, 1.0]
+    assert apps.points[1].ts - apps.points[0].ts == 86_400
     assert apps.points[0].ts == int(period.start.timestamp())
+
+
+@pytest.mark.asyncio
+async def test_chart_thirty_two_days_is_weekly_with_a_partial_last_bar():
+    period = resolve_period("custom", "2026-08-01", "2026-09-01", now=_NOW)
+    graph = await ApplicationActivityService(_span_usage({})).activity_chart(
+        None, period, _auth_db(*_inventory_results()),
+    )
+    assert graph.step == "1w"
+    assert len(graph.series[0].points) == 5          # 4 full weeks and 4 days
 
 
 @pytest.mark.asyncio
