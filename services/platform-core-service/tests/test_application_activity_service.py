@@ -101,6 +101,14 @@ async def test_summary_active_pct_leaves_out_applications_created_after_the_peri
 
 
 @pytest.mark.asyncio
+async def test_summary_counts_an_application_without_created_at_as_existing():
+    apps = [(1, 10), (2, 10, None)]                       # legacy row: created_at NULL
+    auth_db = _auth_db(*_inventory_results(apps, []), SimpleNamespace(scalar_one=lambda: 1))
+    result = await ApplicationActivityService(_usage({1: 1})).summary(None, _PERIOD, auth_db)
+    assert (result.active_applications.count, result.active_applications.outOf) == (1, 2)
+
+
+@pytest.mark.asyncio
 async def test_summary_for_one_institution_counts_that_tenant():
     usage = _usage({})
     _, auth_db = await _summary(usage, tenant_id="10")
@@ -163,7 +171,7 @@ def _span_usage(by_span: dict) -> MagicMock:
     """by_span: {span start: {(day, application, key): requests}}."""
     usage = MagicMock()
 
-    async def aggregate(start, end, group_by, tenant_id=None, application_id=None):
+    async def aggregate(start, end, group_by, tenant_id=None, type_ids=None, application_id=None):
         return {k: UsageAgg(requests=v) for k, v in by_span.get(start, {}).items()}
 
     usage.aggregate = AsyncMock(side_effect=aggregate)
@@ -223,6 +231,20 @@ async def test_chart_seven_days_is_daily():
     service = ApplicationActivityService(_span_usage({}))
     graph = await service.activity_chart(None, period, _auth_db(*_inventory_results()))
     assert graph.step == "1d" and len(graph.series[0].points) == 7
+
+
+@pytest.mark.asyncio
+async def test_chart_passes_the_task_type_and_application_filters_on():
+    daily = resolve_period("custom", "2026-08-01", "2026-08-07", now=_NOW)
+    usage = _span_usage({})
+    usage.activity_buckets = AsyncMock(return_value={})
+    service = ApplicationActivityService(usage)
+    await service.activity_chart(None, daily, _auth_db(*_inventory_results()), type_ids=[3], application_id=1)
+    hourly = resolve_period("today", None, None, now=_NOW)
+    await service.activity_chart(None, hourly, _auth_db(*_inventory_results()), type_ids=[3], application_id=1)
+
+    for call in (usage.aggregate.await_args, usage.activity_buckets.await_args):
+        assert (call.kwargs["type_ids"], call.kwargs["application_id"]) == ([3], 1)
 
 
 # ── Merged into ApplicationUsageService ───────────────────────────────────────

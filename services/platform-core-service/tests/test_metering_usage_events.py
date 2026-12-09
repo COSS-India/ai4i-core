@@ -680,6 +680,10 @@ class TestApplicationReads:
             1: {(_APP_A, _KEY_A1), (_APP_A, _KEY_A2), (_APP_B, _KEY_B1)},
             5: {(_APP_B, _KEY_B1)},
         }
+        one_app = await MeteringUsageRepository(session).activity_buckets(
+            start, start + timedelta(days=1), 3600, tenant_id=_TENANT, application_id=_APP_B,
+        )
+        assert one_app == {1: {(_APP_B, _KEY_B1)}, 5: {(_APP_B, _KEY_B1)}}
 
     async def test_aggregate_by_application_and_key_mixes_rollup_and_usage_events(self, session):
         await session.execute(text(

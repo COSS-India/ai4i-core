@@ -164,6 +164,10 @@ class UsageEventsMeteringService(MeteringService):
             self._types = types
         return self._types
 
+    async def type_ids_for(self, task_types: Optional[list[str]]) -> Optional[list[int]]:
+        """Public form of _type_ids, for the overview's other charts."""
+        return await self._type_ids(task_types)
+
     async def _type_ids(self, task_types: Optional[list[str]]) -> Optional[list[int]]:
         """Catalogue ids for the dashboard's task keys; None = every type."""
         if not task_types:

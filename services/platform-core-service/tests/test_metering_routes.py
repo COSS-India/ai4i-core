@@ -1105,6 +1105,13 @@ class TestOverviewApplicationScope:
         assert exc.value.status_code == 404
         svc.scope_to_application.assert_not_called()
 
+    async def test_without_the_auth_db_is_503_not_404(self):
+        svc = _usage_events_svc()
+        with pytest.raises(HTTPException) as exc:
+            await _call_overview(svc, request=_tenant_admin_request(), application_id=42, auth_db=None)
+        assert exc.value.status_code == 503
+        svc.scope_to_application.assert_not_called()
+
     async def test_platform_wide_admin_must_name_the_tenant(self):
         with pytest.raises(HTTPException) as exc:
             await _call_overview(_usage_events_svc(), application_id=42, auth_db=_owner_auth_db(7))
@@ -1142,7 +1149,7 @@ class TestOverviewApplicationActivity:
             def __init__(self, usage):
                 pass
 
-            async def activity_chart(self, tenant_id, period, auth_db):
+            async def activity_chart(self, tenant_id, period, auth_db, type_ids=None, application_id=None):
                 calls.append(tenant_id)
                 return Graph(step="1h", series=[])
 
@@ -1154,3 +1161,26 @@ class TestOverviewApplicationActivity:
         assert calls == ["7"]
         assert response.application_activity.step == "1h"
         assert all(key.endswith(":activity") for key in _overview_keys(redis))
+
+    async def test_narrowed_by_task_types_and_application(self, monkeypatch):
+        from app.schemas.metering import Graph
+
+        seen = {}
+
+        class _FakeActivity:
+            def __init__(self, usage):
+                pass
+
+            async def activity_chart(self, tenant_id, period, auth_db, type_ids=None, application_id=None):
+                seen.update(type_ids=type_ids, application_id=application_id)
+                return Graph(step="1h", series=[])
+
+        monkeypatch.setattr(_metering_route_mod, "ApplicationActivityService", _FakeActivity)
+        svc = _usage_events_svc()
+        svc.type_ids_for = AsyncMock(return_value=[3])
+        await _call_overview(
+            svc, request=_tenant_admin_request(), application_activity=True, task_types="llm",
+            application_id=42, auth_db=_owner_auth_db(7),
+        )
+        assert seen == {"type_ids": [3], "application_id": 42}
+        svc.type_ids_for.assert_awaited_once_with(["llm"])

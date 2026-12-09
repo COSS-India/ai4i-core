@@ -352,12 +352,14 @@ class MeteringUsageRepository:
         step_seconds: int,
         *,
         tenant_id: Optional[int] = None,
+        type_ids: Optional[list[int]] = None,
+        application_id: Optional[int] = None,
     ) -> dict[int, set[tuple[int, Optional[int]]]]:
         """{bucket index: (application id, API key id) pairs with at least one
         request} over [start, end) in buckets of ``step_seconds`` from
         ``start`` — from usage_events, for sub-day steps, as request_buckets."""
         params: dict = {"start": start, "end": end, "step": step_seconds}
-        where = self._filters(tenant_id, None, params)
+        where = self._filters(tenant_id, type_ids, params, application_id)
         rows = await self._all(
             "SELECT floor(extract(epoch FROM occurred_at - :start) / :step)::int AS bucket,"
             " application_id, api_key_id"
