@@ -55,6 +55,13 @@ def _make_repo(**method_returns) -> MagicMock:
     tests that don't care about budgets would otherwise need to mock it just to avoid
     an unconfigured-MagicMock-isn't-awaitable error.
 
+    get_active_tenants defaults to exactly the tenant_ids seen in get_period_usage
+    (each with no current tier, i.e. (tenant_id, None)) — get_tenant_list's roster
+    then matches what tests already expect to see, without every existing test
+    having to mock the roster explicitly. Override it to add institutions with NO
+    usage in the period, to exercise get_tenant_list now always listing every
+    active institution (see institutionTotal's own tests).
+
     get_usage_data_from defaults to a date before every period (the usage
     data covers it whole).
     """
@@ -63,11 +70,18 @@ def _make_repo(**method_returns) -> MagicMock:
     method_returns.setdefault("get_tenant_budgets", {})
     method_returns.setdefault("get_budgeted_tenant_budgets", {})
     method_returns.setdefault("count_unbudgeted_tenants", 0)
-    method_returns.setdefault("count_active_tenants", 0)
     method_returns.setdefault("get_tenants_with_usage_tier", [])
     method_returns.setdefault("get_tenant_tier_usage_breakdown", [])
     method_returns.setdefault("get_usage_data_from", _DATA_SINCE)
     method_returns.setdefault("get_spend_buckets", [])
+    if "get_active_tenants" not in method_returns:
+        usage_rows = method_returns.get("get_period_usage", [])
+        tenant_ids = (
+            sorted({str(r.tenant_id) for r in usage_rows if getattr(r, "tenant_id", None) is not None})
+            if isinstance(usage_rows, list) and not isinstance(usage_rows, _Seq)
+            else []
+        )
+        method_returns["get_active_tenants"] = [(tid, None) for tid in tenant_ids]
     for method, value in method_returns.items():
         if isinstance(value, _Seq):
             setattr(repo, method, AsyncMock(side_effect=list(value)))
@@ -608,7 +622,7 @@ class TestGetTenantList:
             get_spend_buckets=_Seq([current, previous, day]),
             # institutionTotal must count all active institutions (3), not
             # just the 1 with usage in the period.
-            count_active_tenants=3,
+            get_active_tenants=[("1", None), ("2", None), ("3", None)],
         )
 
         result = await UsageService(repo).get_tenant_list(_TODAY, None, None, None)
