@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import EntityNotFoundError
 from app.repositories.pay_per_use.usage_repository import UsageRepository
+from app.services.pay_per_use.spend_activity import build_spend_activity
 from app.utils.billing_month import current_billing_month
 from app.schemas.pay_per_use.usage import (
     CostShare,
@@ -298,6 +299,7 @@ def _build_period_item(
             spent=spent,
             remaining=round(available_balance, 2),
             percentageUsed=round(spent / budget_limit * 100, 1) if budget_limit > 0 else Decimal("0"),
+            percentageRemaining=round(available_balance / budget_limit * 100, 1) if budget_limit > 0 else Decimal("0"),
         ),
         usage=TenantUsageCount(taskTypeCount=len({_task_type_key(r) for r in period_rows})),
         tierBreakdown=tier_breakdown,
@@ -392,8 +394,13 @@ class UsageService:
         their budget: institution spend >= institution budget, the same >=
         comparison billing applies per key — but per institution, so it isn't
         the number of institutions with blocked keys. A zero budget isn't
-        counted: nothing was allocated to exhaust."""
+        counted: nothing was allocated to exhaust.
+
+        noBudgetInstitutions counts institutions with no budget on file at
+        all (allocated_budget IS NULL) — a separate query, since they never
+        appear in get_budgeted_tenant_budgets' result."""
         budgets = await self._repo.get_budgeted_tenant_budgets(auth_db, tier_id)
+        no_budget = await self._repo.count_unbudgeted_tenants(auth_db, tier_id)
         allocated = spent = remaining = Decimal("0")
         exceeded = 0
         for tid in budgets:
@@ -406,11 +413,16 @@ class UsageService:
             remaining += available_balance
             if budget_limit > 0 and tenant_spent >= budget_limit:
                 exceeded += 1
+        spent_pct = round(spent / allocated * 100, 2) if allocated > 0 else Decimal("0")
+        remaining_pct = round(remaining / allocated * 100, 2) if allocated > 0 else Decimal("0")
         return SummaryBudget(
             institutions=len(budgets),
             allocated=round(allocated, 2),
             spent=round(spent, 2),
             remaining=round(remaining, 2),
+            spentPercentage=spent_pct,
+            remainingPercentage=remaining_pct,
+            noBudgetInstitutions=no_budget,
             exceededTenants=exceeded,
             tierFilter="current_tier" if tier_id else None,
         )
@@ -512,9 +524,13 @@ class UsageService:
 
         candidates.sort(reverse=(sort_order != "asc"))
         page_ids = [tid for _, _, tid in candidates[offset : offset + limit]]
+        granularity = period.granularity
+        buckets = await self._repo.get_spend_buckets(period, granularity)
+        previous_buckets = await self._repo.get_spend_buckets(period.previous_period(), granularity)
+        spend_activity = build_spend_activity(buckets, previous_buckets, granularity, len(candidates))
         if not page_ids:
             return TenantHierarchicalListResponse(
-                period=period_block, data=[], total=len(candidates),
+                period=period_block, data=[], total=len(candidates), spendActivity=spend_activity,
             )
 
         billing_month = current_billing_month()
@@ -537,7 +553,7 @@ class UsageService:
             for tid in page_ids
         ]
         return TenantHierarchicalListResponse(
-            period=period_block, data=items, total=len(candidates),
+            period=period_block, data=items, total=len(candidates), spendActivity=spend_activity,
         )
 
     async def get_tenant_detail(

@@ -14,7 +14,12 @@ from app.models.pay_per_use.budget_usage import BudgetUsage
 from app.models.pay_per_use.inference_type import InferenceType
 from app.models.pay_per_use.quota_usage import QuotaUsage
 from app.models.pay_per_use.tier import Tier
-from app.repositories.pay_per_use.period_usage import period_sources, tenant_pks, usage_data_from
+from app.repositories.pay_per_use.period_usage import (
+    period_sources,
+    spend_buckets,
+    tenant_pks,
+    usage_data_from,
+)
 from app.utils.billing_month import shift_billing_month
 from app.utils.usage_period import UsagePeriod, ist_midnight
 
@@ -170,6 +175,25 @@ class UsageRepository:
             params["tier_id"] = tier_id
         tenant_rows = (await auth_db.execute(text(sql), params)).all()
         return await self._budgets_for(tenant_rows, auth_db)
+
+    async def count_unbudgeted_tenants(
+        self, auth_db: Optional[AsyncSession], tier_id: str | None = None,
+    ) -> int:
+        """How many institutions have no budget on file (tenants.allocated_budget
+        IS NULL), the complement of get_budgeted_tenant_budgets: same
+        DEACTIVATED exclusion and the same current-tier filter when tier_id is
+        given. 0 without an auth DB."""
+        if auth_db is None:
+            return 0
+        sql = (
+            "SELECT COUNT(*) FROM tenants"
+            " WHERE allocated_budget IS NULL AND status <> 'DEACTIVATED'"
+        )
+        params: dict = {}
+        if tier_id is not None:
+            sql += " AND tier_id = CAST(:tier_id AS uuid)"
+            params["tier_id"] = tier_id
+        return (await auth_db.execute(text(sql), params)).scalar_one()
 
     async def get_tenant_budgets(
         self,
@@ -425,6 +449,12 @@ class UsageRepository:
     async def get_usage_data_from(self, period: UsagePeriod) -> Optional[datetime]:
         """When the usage data begins inside ``period`` (see period_usage.usage_data_from)."""
         return await usage_data_from(self._db, period)
+
+    async def get_spend_buckets(self, period: UsagePeriod, granularity: str):
+        """Spend-over-time buckets across every institution — the
+        usage-tenants Spend Activity chart's "all_institutions" scope, no
+        tenant filter (see period_usage.spend_buckets)."""
+        return await spend_buckets(self._db, period, granularity, "tenant_id")
 
     async def get_tier_names(self) -> dict:
         """{tier_id: name} for every tier, read straight from ppu_tiers.

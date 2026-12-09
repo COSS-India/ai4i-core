@@ -19,6 +19,7 @@ from app.core.exceptions import EntityNotFoundError
 from app.repositories.pay_per_use.application_usage_repository import (
     ApplicationUsageRepository,
 )
+from app.services.pay_per_use.spend_activity import build_spend_activity
 from app.schemas.pay_per_use.application_usage import (
     ApiKeyUsageItem,
     ApplicationUsageDetailResponse,
@@ -149,9 +150,13 @@ class ApplicationUsageService:
         remaining_amount = allocated_amount - spend_amount
         period_spend = sum(period_spend_by_app.values(), Decimal("0"))
 
+        no_budget_applications = sum(
+            1 for app in applications if app["allocated_budget"] is None
+        )
         return ApplicationUsageSummaryResponse(
             period=period.to_schema(await self._repo.get_usage_data_from(period)),
             totalApplications=len(applications),
+            noBudgetApplications=no_budget_applications,
             allocatedBudget=_money_percent(allocated_amount, tenant_budget),
             spendBudget=_money_percent(spend_amount, tenant_budget),
             remainingBudget=_money_percent(remaining_amount, tenant_budget),
@@ -200,8 +205,19 @@ class ApplicationUsageService:
             reverse=(sort_order == "desc"),
         )
         total = len(items)
+        granularity = period.granularity
+        tenant_pk = _to_tenant_pk(tenant_id)
+        if tenant_pk is not None:
+            buckets = await self._repo.get_application_spend_buckets(period, granularity, tenant_pk)
+            previous_buckets = await self._repo.get_application_spend_buckets(
+                period.previous_period(), granularity, tenant_pk
+            )
+        else:
+            buckets, previous_buckets = [], []
+        spend_activity = build_spend_activity(buckets, previous_buckets, granularity, total)
         return ApplicationUsageListResponse(
-            period=period.to_schema(await self._repo.get_usage_data_from(period)), data=items[offset : offset + limit], total=total,
+            period=period.to_schema(await self._repo.get_usage_data_from(period)),
+            data=items[offset : offset + limit], total=total, spendActivity=spend_activity,
         )
 
     async def get_application_detail(
@@ -225,8 +241,11 @@ class ApplicationUsageService:
         remaining_amount = allocated_amount - spend_amount
         period_spend = period_spend_by_app.get(application_id, Decimal("0"))
 
+        app_keys = keys_by_app.get(application_id, [])
+        no_budget_api_keys = sum(1 for key in app_keys if key["allocated_budget"] is None)
+
         api_key_items = []
-        for key in keys_by_app.get(application_id, []):
+        for key in app_keys:
             key_allocated = key["allocated_budget"] or Decimal("0")
             key_spend = key["_spend"]
             key_remaining = key_allocated - key_spend
@@ -247,6 +266,19 @@ class ApplicationUsageService:
                 )
             )
 
+        granularity = period.granularity
+        tenant_pk = _to_tenant_pk(tenant_id)
+        if tenant_pk is not None:
+            buckets = await self._repo.get_api_key_spend_buckets(
+                period, granularity, tenant_pk, application_id
+            )
+            previous_buckets = await self._repo.get_api_key_spend_buckets(
+                period.previous_period(), granularity, tenant_pk, application_id
+            )
+        else:
+            buckets, previous_buckets = [], []
+        spend_activity = build_spend_activity(buckets, previous_buckets, granularity, len(app_keys))
+
         return ApplicationUsageDetailResponse(
             period=period.to_schema(await self._repo.get_usage_data_from(period)),
             applicationId=application["id"],
@@ -257,10 +289,13 @@ class ApplicationUsageService:
             remainingBudget=_money_percent(remaining_amount, allocated_amount),
             periodSpend=_money_percent(period_spend, allocated_amount),
             apiKeys=api_key_items,
+            totalApiKeys=len(app_keys),
+            noBudgetApiKeys=no_budget_api_keys,
             totals=ApplicationUsageTotals(
                 allocatedBudget=float(allocated_amount),
                 spendBudget=float(spend_amount),
                 remainingBudget=float(remaining_amount),
                 periodSpend=float(period_spend),
             ),
+            spendActivity=spend_activity,
         )

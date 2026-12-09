@@ -5,6 +5,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel
 
 from app.schemas.period import Period
+from app.schemas.pay_per_use.spend_activity import SpendActivity
 
 
 class QuotaUsageItem(BaseModel):
@@ -34,6 +35,11 @@ class SummaryBudget(BaseModel):
     allocated: float            # sum of their allocated budgets
     spent: float                # sum of their lifetime spend (budget_usage)
     remaining: float            # allocated − spent; negative when overspent overall
+    spentPercentage: float      # spent / allocated * 100; 0 when nothing is allocated
+    remainingPercentage: float  # remaining / allocated * 100; 0 when nothing is allocated
+    # Institutions with no budget on file at all (tenants.allocated_budget IS NULL,
+    # DEACTIVATED excluded) — not counted in `institutions` or any of the sums above.
+    noBudgetInstitutions: int
     # Institutions whose lifetime spend has reached their budget: institution
     # spend >= institution budget — the same >= comparison billing applies per
     # key, but not the same quantity, so this isn't the number of institutions
@@ -123,6 +129,7 @@ class TenantBudget(BaseModel):
     spent: float
     remaining: float
     percentageUsed: float
+    percentageRemaining: float  # remaining / limit * 100; 0 when limit is 0
 
 
 class TenantUsageCount(BaseModel):
@@ -149,6 +156,9 @@ class TenantHierarchicalListResponse(BaseModel):
     period: Period
     data: list[TenantHierarchicalItem]
     total: int
+    # Spend-over-time chart across every institution in scope (scope:
+    # "all_institutions"); entitiesTotal is this response's own ``total``.
+    spendActivity: SpendActivity
 
 
 class TenantBudgetDetail(TenantBudget):

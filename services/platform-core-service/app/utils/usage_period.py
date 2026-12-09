@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Optional, Union
+from typing import Literal, Optional, Union
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, Request, status
@@ -93,6 +93,33 @@ class UsagePeriod:
     @property
     def cache_part(self) -> str:
         return f"{self.key}:{int(self.start.timestamp())}-{int(self.end.timestamp())}"
+
+    @property
+    def granularity(self) -> Literal["hour", "day", "week"]:
+        """The Spend Activity chart's bucket size for this period: hour for a
+        single IST day (today/yesterday, or a one-day custom range), day up
+        to 31 days, week beyond — the same length breakpoints
+        absolute_range's previous-period shift already uses."""
+        if self.days <= 1:
+            return "hour"
+        if self.days <= 31:
+            return "day"
+        return "week"
+
+    def previous_period(self) -> "UsagePeriod":
+        """The immediately preceding period of the same length — the
+        Spend Activity KPIs' comparison window, the same shift
+        absolute_range already uses for Prometheus/OpenSearch (``days``
+        earlier). ``key`` is "custom": this window is never "today" itself,
+        so period_sources treats it as ordinary past days."""
+        shift = timedelta(days=self.days)
+        return UsagePeriod(
+            key="custom",
+            from_date=self.from_date - shift,
+            to_date=self.to_date - shift,
+            start=self.start - shift,
+            end=self.end - shift,
+        )
 
     def to_schema(self, data_since: Union[datetime, None, _FullCoverage] = FULL_COVERAGE) -> Period:
         """The response's period block. ``data_since`` is when the figures'

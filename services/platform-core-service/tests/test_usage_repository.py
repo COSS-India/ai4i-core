@@ -528,3 +528,23 @@ class TestGetBudgetedTenantBudgets:
         auth_db.execute = AsyncMock(side_effect=RuntimeError("connection dropped"))
         with pytest.raises(RuntimeError):
             await UsageRepository(MagicMock()).get_budgeted_tenant_budgets(auth_db)
+
+
+class TestGetSpendBuckets:
+    """get_spend_buckets forwards to period_usage.spend_buckets with the
+    tenant-scope entity column and no filter — the full bucketing/merging
+    logic itself is covered live in test_spend_buckets.py."""
+
+    @pytest.mark.asyncio
+    async def test_forwards_tenant_scope_with_no_filter(self):
+        from unittest.mock import patch
+
+        period = object()
+        with patch("app.repositories.pay_per_use.usage_repository.spend_buckets", new=AsyncMock(return_value=["sentinel"])) as mocked:
+            result = await UsageRepository(MagicMock()).get_spend_buckets(period, "day")
+
+        assert result == ["sentinel"]
+        args, kwargs = mocked.call_args
+        assert args[1:3] == (period, "day")
+        assert args[3] == "tenant_id"
+        assert kwargs == {} or kwargs.get("filters") is None

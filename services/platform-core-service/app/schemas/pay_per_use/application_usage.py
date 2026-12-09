@@ -2,6 +2,7 @@
 from pydantic import BaseModel
 
 from app.schemas.period import Period
+from app.schemas.pay_per_use.spend_activity import SpendActivity
 
 
 class MoneyPercent(BaseModel):
@@ -12,6 +13,9 @@ class MoneyPercent(BaseModel):
 class ApplicationUsageSummaryResponse(BaseModel):
     period: Period
     totalApplications: int
+    # Applications with no budget on file (applications.allocated_budget IS
+    # NULL) — already counted in totalApplications, called out separately.
+    noBudgetApplications: int
     allocatedBudget: MoneyPercent
     spendBudget: MoneyPercent
     remainingBudget: MoneyPercent
@@ -41,6 +45,9 @@ class ApplicationUsageListResponse(BaseModel):
     period: Period
     data: list[ApplicationUsageListItem]
     total: int
+    # Spend-over-time chart across this institution's applications (scope:
+    # "application"); entitiesTotal is this response's own ``total``.
+    spendActivity: SpendActivity
 
 
 class ApiKeyUsageItem(BaseModel):
@@ -76,4 +83,11 @@ class ApplicationUsageDetailResponse(BaseModel):
     remainingBudget: MoneyPercent
     periodSpend: MoneyPercent
     apiKeys: list[ApiKeyUsageItem]
+    totalApiKeys: int
+    # API keys with no budget on file (api_key.allocated_budget IS NULL) —
+    # already counted in totalApiKeys, called out separately.
+    noBudgetApiKeys: int
     totals: ApplicationUsageTotals
+    # Spend-over-time chart across this application's API keys (scope:
+    # "api_key"); entitiesTotal is this response's own totalApiKeys.
+    spendActivity: SpendActivity
