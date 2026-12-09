@@ -11,6 +11,8 @@ import type {
   BudgetStatus,
   BudgetStatusCounts,
   LineTierSpend,
+  SpendBucket,
+  SpendGranularity,
 } from "../types/usageBudget";
 
 export type { BudgetStatusCounts } from "../types/usageBudget";
@@ -224,12 +226,57 @@ export function periodDayCount(period: Pick<MeteringPeriodEcho, "from" | "to">):
 export interface SpendStats {
   /** Spend across all lines in the period. */
   total: number;
-  /** total ÷ days in the period. */
-  averagePerDay: number;
-  dayCount: number;
+  /** What `average` and `highest` are per. "day" when the API sends no spend activity. */
+  granularity: SpendGranularity;
+  /** total ÷ hours, days or weeks in the period. */
+  average: number;
+  /** Spend in the previous period of the same length; null when unknown. */
+  previousTotal: number | null;
+  /** % change against previousTotal, one decimal; null when unknown or the previous period had no spend. */
+  changePct: number | null;
+  /** The bucket with the most spend; null when unknown or nothing was spent. */
+  highest: SpendBucket | null;
+  /** Chart data, oldest first; empty when unknown. */
+  buckets: SpendBucket[];
+  /** Lines in scope for the tooltip's "N of M"; null when unknown. */
+  linesTotal: number | null;
 }
 
-export function spendStats(data: Pick<BudgetLines, "period" | "periodTotal">): SpendStats {
-  const dayCount = periodDayCount(data.period);
-  return { total: data.periodTotal, averagePerDay: data.periodTotal / dayCount, dayCount };
+/** % change from `previous` to `current`; null when there is nothing to compare against. */
+export function spendChangePct(current: number, previous: number): number | null {
+  if (!(previous > 0)) return null;
+  return round1(((current - previous) / previous) * 100);
+}
+
+/**
+ * Spending Activity figures. From the API's spend activity when it sends it;
+ * otherwise the period total from the lines, averaged per day, with no trend,
+ * highest bucket or chart.
+ */
+export function spendStats(data: Pick<BudgetLines, "period" | "periodTotal" | "activity">): SpendStats {
+  const { activity } = data;
+  if (!activity) {
+    const dayCount = periodDayCount(data.period);
+    return {
+      total: data.periodTotal,
+      granularity: "day",
+      average: data.periodTotal / dayCount,
+      previousTotal: null,
+      changePct: null,
+      highest: null,
+      buckets: [],
+      linesTotal: null,
+    };
+  }
+  const highest = activity.highestBucket;
+  return {
+    total: activity.total,
+    granularity: activity.granularity,
+    average: activity.averagePerBucket,
+    previousTotal: activity.previousTotal,
+    changePct: spendChangePct(activity.total, activity.previousTotal),
+    highest: highest && highest.spend > 0 ? highest : null,
+    buckets: activity.buckets,
+    linesTotal: activity.linesTotal,
+  };
 }

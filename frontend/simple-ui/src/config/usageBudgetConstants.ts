@@ -3,7 +3,7 @@
  * "Institution" wording always comes from INSTITUTION / INSTITUTIONS.
  */
 import { INSTITUTION, INSTITUTIONS } from "./constants";
-import type { BudgetLevel, BudgetStatus } from "../types/usageBudget";
+import type { BudgetLevel, BudgetStatus, SpendGranularity } from "../types/usageBudget";
 
 const institution = INSTITUTION.toLowerCase();
 const institutions = INSTITUTIONS.toLowerCase();
@@ -98,7 +98,18 @@ export const USAGE_BUDGET = {
     ACROSS_ALL: (count: string) => `Across all ${count} ${institutions}`,
     SPEND_TITLE: "Spending Activity",
     SPEND_TOTAL: "Total Spend in Period",
-    SPEND_AVERAGE_PER_DAY: "Average per day",
+    SPEND_AVERAGE: (unit: SpendGranularity) => `Average per ${unit}`,
+    SPEND_HIGHEST: (unit: SpendGranularity) => `Highest ${unit}`,
+    SPEND_VS_PREVIOUS: "vs previous period",
+    SPEND_PREVIOUS_TIP: (amount: string) => `Previous period of the same length: ${amount}`,
+    SPEND_NO_PREVIOUS: "No spend in the previous period",
+    SPEND_CHART_LABEL: (unit: SpendGranularity) => `Spend per ${unit} in the selected period`,
+    SPEND_COL_WHEN: "Period",
+    SPEND_COL_SPEND: "Spend",
+    SPEND_COL_LINES: "Spending",
+    /** Tooltip / table: "3 of 6 institutions spending". */
+    SPEND_LINES_SPENDING: (count: string, total: string | null, noun: string) =>
+      total == null ? `${count} ${noun} spending` : `${count} of ${total} ${noun} spending`,
     SPEND_EMPTY: "No spend in this period.",
     VIEW_IN_TABLE: "View in table ›",
     SHOWING_STATUS: "Showing in table",

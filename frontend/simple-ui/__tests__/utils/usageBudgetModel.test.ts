@@ -9,10 +9,11 @@ import {
   countByStatus,
   filterBudgetRows,
   periodDayCount,
+  spendChangePct,
   spendStats,
   tiersOf,
 } from '../../src/utils/usageBudgetModel';
-import type { ApplicationBudgetLine, BudgetLine, BudgetLines } from '../../src/types/usageBudget';
+import type { ApplicationBudgetLine, BudgetLine, BudgetLines, SpendActivity, SpendBucket } from '../../src/types/usageBudget';
 
 /** The budget-status config's default Nearing Exhaustion threshold. */
 const NEARING = 80;
@@ -41,6 +42,7 @@ const linesOf = <L extends BudgetLine>(lines: L[], byLine: BudgetLines['byLine']
   lines,
   byLine,
   periodTotal: Object.values(byLine).reduce((sum, l) => sum + l.spend, 0),
+  activity: null,
 });
 
 describe('budget scope', () => {
@@ -202,16 +204,76 @@ describe('periodDayCount', () => {
 });
 
 describe('spendStats', () => {
-  it('divides the period total by the days in the period', () => {
-    expect(spendStats({ period: period('2026-11-24', '2026-11-30'), periodTotal: 700 })).toEqual({
+  const bucket = (day: number, spend: number, linesSpending = 1): SpendBucket => ({
+    start: `2026-11-${String(day).padStart(2, '0')}T00:00:00+05:30`,
+    end: `2026-11-${String(day + 1).padStart(2, '0')}T00:00:00+05:30`,
+    spend,
+    linesSpending,
+  });
+  const activity = (overrides: Partial<SpendActivity> = {}): SpendActivity => ({
+    granularity: 'day',
+    total: 300,
+    previousTotal: 200,
+    averagePerBucket: 100,
+    highestBucket: bucket(25, 200, 2),
+    linesTotal: 6,
+    buckets: [bucket(24, 0, 0), bucket(25, 200, 2), bucket(26, 100)],
+    ...overrides,
+  });
+
+  it('without spend activity, divides the period total by the days in the period', () => {
+    expect(spendStats({ period: period('2026-11-24', '2026-11-30'), periodTotal: 700, activity: null })).toEqual({
       total: 700,
-      averagePerDay: 100,
-      dayCount: 7,
+      granularity: 'day',
+      average: 100,
+      previousTotal: null,
+      changePct: null,
+      highest: null,
+      buckets: [],
+      linesTotal: null,
     });
   });
 
   it('is zero with no spend', () => {
-    expect(spendStats({ period: period('2026-11-30', '2026-11-30'), periodTotal: 0 }).averagePerDay).toBe(0);
+    expect(spendStats({ period: period('2026-11-30', '2026-11-30'), periodTotal: 0, activity: null }).average).toBe(0);
+  });
+
+  it("takes the figures from the API's spend activity, not the lines", () => {
+    const a = activity();
+    const stats = spendStats({ period: period('2026-11-24', '2026-11-26'), periodTotal: 999, activity: a });
+    expect(stats).toEqual({
+      total: 300,
+      granularity: 'day',
+      average: 100,
+      previousTotal: 200,
+      changePct: 50,
+      highest: a.highestBucket,
+      buckets: a.buckets,
+      linesTotal: 6,
+    });
+  });
+
+  it('has no highest bucket when nothing was spent', () => {
+    const stats = spendStats({
+      period: period('2026-11-24', '2026-11-26'),
+      periodTotal: 0,
+      activity: activity({ total: 0, highestBucket: bucket(24, 0, 0) }),
+    });
+    expect(stats.highest).toBeNull();
+  });
+});
+
+describe('spendChangePct', () => {
+  it.each([
+    [300, 200, 50],
+    [100, 300, -66.7],
+    [200, 200, 0],
+  ])('%p against %p is %p%', (current, previous, pct) => {
+    expect(spendChangePct(current, previous)).toBe(pct);
+  });
+
+  it('is unknown when the previous period had no spend', () => {
+    expect(spendChangePct(100, 0)).toBeNull();
   });
 });
 

@@ -13,6 +13,7 @@ import {
   applicationUsageSummarySchema,
   tenantUsagePageSchema,
   usageSummaryBudgetResponseSchema,
+  type SpendActivityDto,
 } from "./dto/schemas/usageBudget";
 import { getViewTenant } from "./tenantService";
 import {
@@ -27,7 +28,16 @@ import { buildPeriodParams } from "../utils/meteringDateRange";
 import type { MeteringPeriod, MeteringPeriodEcho } from "../types/metering";
 import type { BudgetLines, BudgetScope, BudgetSummary } from "../types/usageBudget";
 
-export type { BudgetLine, BudgetLines, BudgetScope, BudgetStatus, BudgetSummary } from "../types/usageBudget";
+export type {
+  BudgetLine,
+  BudgetLines,
+  BudgetScope,
+  BudgetStatus,
+  BudgetSummary,
+  SpendActivity,
+  SpendBucket,
+  SpendGranularity,
+} from "../types/usageBudget";
 
 /** Errors are shown inline on the tab, not as toasts. */
 const SILENT = { suppressErrorAlert: true as const };
@@ -46,10 +56,20 @@ interface Page<T> {
   period: MeteringPeriodEcho;
   total: number;
   data: T[];
+  spendActivity?: SpendActivityDto | null;
 }
 
-/** Every row of a paginated list endpoint, with the period of its first page. */
-async function fetchAllPages<T>(fetchPage: (offset: number) => Promise<Page<T>>): Promise<{ period: MeteringPeriodEcho; data: T[] }> {
+interface AllPages<T> {
+  period: MeteringPeriodEcho;
+  data: T[];
+  spendActivity: SpendActivityDto | null;
+}
+
+/**
+ * Every row of a paginated list endpoint, with the first page's period and
+ * spend activity (both the same on every page).
+ */
+async function fetchAllPages<T>(fetchPage: (offset: number) => Promise<Page<T>>): Promise<AllPages<T>> {
   const first = await fetchPage(0);
   const data = [...first.data];
   for (let page = 1; page < MAX_PAGES && data.length < first.total; page++) {
@@ -60,7 +80,7 @@ async function fetchAllPages<T>(fetchPage: (offset: number) => Promise<Page<T>>)
   if (data.length < first.total) {
     throw new Error(`Only ${data.length} of ${first.total} rows could be loaded.`);
   }
-  return { period: first.period, data };
+  return { period: first.period, data, spendActivity: first.spendActivity ?? null };
 }
 
 /** The institution's name for the overview; the generic word when it can't be read. */
@@ -103,20 +123,20 @@ export async function fetchBudgetLines(scope: BudgetScope, period: MeteringPerio
   const periodParams = buildPeriodParams(period);
   switch (scope.level) {
     case "platform": {
-      const { period: echo, data } = await fetchAllPages((offset) =>
+      const { period: echo, data, spendActivity } = await fetchAllPages((offset) =>
         get(ep.tenants, { ...periodParams, sortOrder: "desc", limit: PAGE_LIMIT, offset }, tenantUsagePageSchema),
       );
-      return institutionLines(data, echo);
+      return institutionLines(data, echo, spendActivity);
     }
     case "institution": {
-      const { period: echo, data } = await fetchAllPages((offset) =>
+      const { period: echo, data, spendActivity } = await fetchAllPages((offset) =>
         get(
           ep.applications,
           { tenant_id: scope.tenantId, ...periodParams, sortOrder: "desc", limit: PAGE_LIMIT, offset },
           applicationUsagePageSchema,
         ),
       );
-      return applicationLines(data, echo);
+      return applicationLines(data, echo, spendActivity);
     }
     case "application":
       return apiKeyLines(

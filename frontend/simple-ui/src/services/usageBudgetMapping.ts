@@ -12,11 +12,14 @@ import type {
   BudgetSummary,
   InstitutionBudgetLine,
   LinePeriodSpend,
+  SpendActivity,
+  SpendBucket,
 } from "../types/usageBudget";
 import type {
   ApplicationUsageDetailDto,
   ApplicationUsagePageItem,
   ApplicationUsageSummaryDto,
+  SpendActivityDto,
   TenantUsagePageItem,
   UsageSummaryBudgetResponse,
 } from "./dto/schemas/usageBudget";
@@ -35,6 +38,26 @@ export function statusCountsFromApi(counts: ApiStatusCounts, total: number | nul
   const within = counts.withinLimit;
   const none = counts.noBudget ?? (total == null ? 0 : Math.max(0, total - exhausted - nearing - within));
   return { exhausted, nearing, within, none };
+}
+
+// ---------------------------------------------------------------- spend activity
+
+function spendBucket(dto: SpendActivityDto["buckets"][number]): SpendBucket {
+  return { start: dto.start, end: dto.end, spend: dto.spend, linesSpending: dto.entitiesSpending };
+}
+
+/** The API's spend-over-time block; null when the response has none. */
+export function spendActivity(dto: SpendActivityDto | null | undefined): SpendActivity | null {
+  if (!dto) return null;
+  return {
+    granularity: dto.granularity,
+    total: dto.total,
+    previousTotal: dto.previousTotal,
+    averagePerBucket: dto.averagePerBucket,
+    highestBucket: dto.highestBucket ? spendBucket(dto.highestBucket) : null,
+    linesTotal: dto.entitiesTotal,
+    buckets: dto.buckets.map(spendBucket),
+  };
 }
 
 // ---------------------------------------------------------------- platform
@@ -68,6 +91,7 @@ function institutionPeriodSpend(item: TenantUsagePageItem): LinePeriodSpend {
 export function institutionLines(
   items: readonly TenantUsagePageItem[],
   period: MeteringPeriodEcho,
+  activity: SpendActivityDto | null | undefined = null,
 ): BudgetLines<InstitutionBudgetLine> {
   const byLine: Record<string, LinePeriodSpend> = {};
   const lines = items.map<InstitutionBudgetLine>((item) => {
@@ -80,7 +104,14 @@ export function institutionLines(
       tier: item.tierId && item.tierId !== UNASSIGNED_TIER_ID ? { id: item.tierId, name: item.tier } : null,
     };
   });
-  return { level: "platform", period, lines, byLine, periodTotal: sum(items.map((i) => i.periodSpend)) };
+  return {
+    level: "platform",
+    period,
+    lines,
+    byLine,
+    periodTotal: sum(items.map((i) => i.periodSpend)),
+    activity: spendActivity(activity),
+  };
 }
 
 // ---------------------------------------------------------------- institution
@@ -105,6 +136,7 @@ export function institutionSummary(
 export function applicationLines(
   items: readonly ApplicationUsagePageItem[],
   period: MeteringPeriodEcho,
+  activity: SpendActivityDto | null | undefined = null,
 ): BudgetLines<ApplicationBudgetLine> {
   const byLine: Record<string, LinePeriodSpend> = {};
   const lines = items.map<ApplicationBudgetLine>((item) => {
@@ -117,7 +149,14 @@ export function applicationLines(
       budget: { allocated: item.allocatedBudget.amount, spent: item.spendBudget.amount },
     };
   });
-  return { level: "institution", period, lines, byLine, periodTotal: sum(items.map((i) => i.periodSpend.amount)) };
+  return {
+    level: "institution",
+    period,
+    lines,
+    byLine,
+    periodTotal: sum(items.map((i) => i.periodSpend.amount)),
+    activity: spendActivity(activity),
+  };
 }
 
 // ---------------------------------------------------------------- application
@@ -155,5 +194,6 @@ export function apiKeyLines(response: ApplicationUsageDetailDto): BudgetLines<Ap
     lines,
     byLine,
     periodTotal: sum(response.apiKeys.map((k) => k.periodSpend.amount)),
+    activity: spendActivity(response.spendActivity),
   };
 }

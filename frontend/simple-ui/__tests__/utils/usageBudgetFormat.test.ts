@@ -1,4 +1,11 @@
-import { formatInr, formatInrFull, formatPct } from '../../src/utils/usageBudgetFormat';
+import {
+  formatBucketRange,
+  formatBucketTick,
+  formatInr,
+  formatInrFull,
+  formatPct,
+  formatSignedPct,
+} from '../../src/utils/usageBudgetFormat';
 
 describe('formatInr', () => {
   it.each([
@@ -35,5 +42,36 @@ describe('formatPct', () => {
     expect(formatPct(100)).toBe('100%');
     expect(formatPct(0)).toBe('0%');
     expect(formatPct(null)).toBe('—');
+  });
+});
+
+describe('formatSignedPct', () => {
+  it('signs the change', () => {
+    expect(formatSignedPct(12.3)).toBe('+12.3%');
+    expect(formatSignedPct(-4)).toBe('-4%');
+    expect(formatSignedPct(0)).toBe('0%');
+  });
+});
+
+describe('spend bucket labels (IST)', () => {
+  const hour = { start: '2026-12-08T08:30:00.000Z', end: '2026-12-08T09:30:00.000Z' };
+  const day = { start: '2026-12-07T18:30:00.000Z', end: '2026-12-08T18:30:00.000Z' };
+  const week = { start: '2026-11-30T00:00:00+05:30', end: '2026-12-07T00:00:00+05:30' };
+
+  it('labels axis ticks by the hour or the day', () => {
+    expect(formatBucketTick(hour.start, 'hour')).toBe('14:00');
+    expect(formatBucketTick(day.start, 'day')).toBe('8 Dec');
+    expect(formatBucketTick(week.start, 'week')).toBe('30 Nov');
+  });
+
+  it('gives the full bucket for the tooltip, ending a week on its last day', () => {
+    expect(formatBucketRange(hour, 'hour')).toBe('8 Dec 2026, 14:00–15:00');
+    expect(formatBucketRange(day, 'day')).toBe('8 Dec 2026');
+    expect(formatBucketRange(week, 'week')).toBe('30 Nov – 6 Dec 2026');
+  });
+
+  it('shows a dash for a bad instant', () => {
+    expect(formatBucketTick('x', 'day')).toBe('—');
+    expect(formatBucketRange({ start: 'x', end: 'y' }, 'day')).toBe('—');
   });
 });

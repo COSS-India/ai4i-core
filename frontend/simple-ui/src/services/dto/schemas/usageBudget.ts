@@ -26,10 +26,32 @@ export const usageSummaryBudgetResponseSchema = z.object({
   }),
 });
 
-/** GET /usage-tenants (one page). */
+const spendBucketSchema = z.object({
+  start: z.string(),
+  end: z.string(),
+  spend: z.number(),
+  entitiesSpending: z.number().int(),
+});
+
+/**
+ * Spend over time across the response's lines (institutions, applications or
+ * API Keys). Optional until every deployment sends it.
+ */
+export const spendActivitySchema = z.object({
+  granularity: z.enum(["hour", "day", "week"]),
+  total: z.number(),
+  previousTotal: z.number(),
+  averagePerBucket: z.number(),
+  highestBucket: spendBucketSchema.nullish(),
+  entitiesTotal: z.number().int(),
+  buckets: z.array(spendBucketSchema),
+});
+
+/** GET /usage-tenants (one page). spendActivity is the same on every page. */
 export const tenantUsagePageSchema = z.object({
   period: meteringPeriodSchema,
   total: z.number().int(),
+  spendActivity: spendActivitySchema.nullish(),
   data: z.array(
     z.object({
       tenantId: z.string(),
@@ -62,10 +84,11 @@ export const applicationUsageSummarySchema = z.object({
   ...lifetimeBudgetFields,
 });
 
-/** GET /usage-applications (one page). */
+/** GET /usage-applications (one page). spendActivity is the same on every page. */
 export const applicationUsagePageSchema = z.object({
   period: meteringPeriodSchema,
   total: z.number().int(),
+  spendActivity: spendActivitySchema.nullish(),
   data: z.array(
     z.object({
       applicationId: z.number().int(),
@@ -92,8 +115,10 @@ export const applicationUsageDetailSchema = z.object({
       periodSpend: moneyPercentSchema,
     }),
   ),
+  spendActivity: spendActivitySchema.nullish(),
 });
 
+export type SpendActivityDto = z.infer<typeof spendActivitySchema>;
 export type UsageSummaryBudgetResponse = z.infer<typeof usageSummaryBudgetResponseSchema>;
 export type TenantUsagePage = z.infer<typeof tenantUsagePageSchema>;
 export type TenantUsagePageItem = TenantUsagePage["data"][number];
