@@ -71,6 +71,13 @@ const MeteringSectionCard: React.FC<MeteringSectionCardProps> = ({
 
 export default MeteringSectionCard;
 
+/** Arrow for a change against the previous period. */
+function trendArrow(pctChange: number): string {
+  if (pctChange > 0) return "↑";
+  if (pctChange < 0) return "↓";
+  return "→";
+}
+
 interface KpiCardProps {
   label: string;
   value: React.ReactNode;
@@ -127,7 +134,7 @@ export const KpiCard: React.FC<KpiCardProps> = ({
           </Text>
           {pctChange == null ? null : (
             <Text fontSize="sm" fontWeight="medium" color={trendColor}>
-              {pctChange === 0 ? "→" : pctChange > 0 ? "↑" : "↓"}{" "}
+              {trendArrow(pctChange)}{" "}
               {Math.abs(pctChange).toFixed(1)}% vs previous
               {previous ? (
                 <Text as="span" fontWeight="normal" color="gray.500" ml={2}>

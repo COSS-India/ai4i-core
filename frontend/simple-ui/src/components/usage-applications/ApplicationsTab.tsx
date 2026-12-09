@@ -61,7 +61,7 @@ const ApplicationsTabContent: React.FC<ApplicationsTabContentProps> = ({
 }) => {
   const scope = tenantId?.trim() ?? "";
   const [drill, setDrill] = useState<Drilldown | null>(null);
-  const activeDrill = drill && drill.scope === scope ? drill : null;
+  const activeDrill = drill?.scope === scope ? drill : null;
   const viewKey = activeDrill ? `app:${activeDrill.tenantId}:${activeDrill.applicationId}` : `scope:${scope}`;
 
   // Bring the new view's top into sight when it changes (not on first render).
@@ -71,7 +71,8 @@ const ApplicationsTabContent: React.FC<ApplicationsTabContentProps> = ({
     if (lastViewKey.current === viewKey) return;
     lastViewKey.current = viewKey;
     const node = topRef.current;
-    if (node && node.getBoundingClientRect().top < 0) node.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (!node) return;
+    if (node.getBoundingClientRect().top < 0) node.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [viewKey]);
 
   const openApplication = useCallback(

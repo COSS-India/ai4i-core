@@ -160,7 +160,7 @@ const ApplicationsTable: React.FC<ApplicationsTableProps> = ({
 }) => {
   const columns = useMemo(() => buildColumns(isAllInstitutions, onOpenInstitution), [isAllInstitutions, onOpenInstitution]);
 
-  const { show, setShow } = table;
+  const { show, changeShow } = table;
   const filterDefs = useMemo<DataTableFilterDef[]>(
     () => [
       {
@@ -170,11 +170,11 @@ const ApplicationsTable: React.FC<ApplicationsTableProps> = ({
         param: "show",
         type: "select",
         value: show,
-        onChange: (v) => setShow(isShowFilter(v) ? v : "all"),
+        onChange: (v) => changeShow(isShowFilter(v) ? v : "all"),
         options: SHOW_OPTIONS.map((o) => ({ label: o.label, value: o.value })),
       },
     ],
-    [show, setShow],
+    [show, changeShow],
   );
 
   const searchLabel = isAllInstitutions ? COPY.SEARCH_ALL : COPY.SEARCH_ONE;
@@ -205,7 +205,7 @@ const ApplicationsTable: React.FC<ApplicationsTableProps> = ({
         hasActiveFilters={table.hasActiveFilters}
         onClearFilters={table.clearFilters}
         sort={table.sort}
-        onSortChange={table.setSort}
+        onSortChange={table.changeSort}
         paginate="server"
         paginationPosition="bottom"
         initialPageSize={table.pageSize}
@@ -215,7 +215,7 @@ const ApplicationsTable: React.FC<ApplicationsTableProps> = ({
           pageSize: table.pageSize,
           totalItems: table.total,
           onPageChange: table.setPage,
-          onPageSizeChange: table.setPageSize,
+          onPageSizeChange: table.changePageSize,
           pageSizeOptions: TABLE.PAGE_SIZE_OPTIONS,
         }}
         maxHeight="none"
@@ -223,7 +223,7 @@ const ApplicationsTable: React.FC<ApplicationsTableProps> = ({
           label: searchLabel,
           hideLabel: true,
           value: table.search,
-          onChange: table.setSearch,
+          onChange: table.changeSearch,
           placeholder: searchLabel,
           debounceMs: TABLE.SEARCH_DEBOUNCE_MS,
         }}
