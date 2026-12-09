@@ -2,7 +2,7 @@
 budget and spend next to requests, active applications and API keys.
 
 /usage-applications-summary and /usage-applications cover one institution
-or, with no tenant_id, all of them (Admin only); /usage-application one
+or, with tenant_id "all", all of them (Admin only); /usage-application one
 application of an institution (the drill-down). The Applications with
 Requests and Request Activity charts come from /metering/overview.
 """
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_auth_db_optional, get_db
@@ -44,12 +44,15 @@ from app.utils.usage_period import (
 
 router = APIRouter(prefix="/pay-per-use", tags=["Usage"])
 
-SCOPE_TENANT_DESCRIPTION = "Institution (tenant) ID. Omit for all institutions (Admin only)."
+ALL_INSTITUTIONS = "all"
+SCOPE_TENANT_DESCRIPTION = (
+    f'Institution (tenant) ID, or "{ALL_INSTITUTIONS}" for every institution (Admin only).'
+)
 
 
 def _authorize_scope(request: Request, tenant_id: Optional[str]) -> None:
     """One institution: _authorize_tenant (an Institution Admin only their
-    own). All institutions (no tenant_id): Admin only."""
+    own). All institutions (tenant_id "all", here None): Admin only."""
     if tenant_id is not None:
         _authorize_tenant(request, tenant_id)
         return
@@ -58,9 +61,16 @@ def _authorize_scope(request: Request, tenant_id: Optional[str]) -> None:
         raise InsufficientPermissionsError()
 
 
-def _scope_tenant(tenant_id: Optional[str]) -> Optional[str]:
-    """A blank tenant_id means all institutions."""
-    return (tenant_id or "").strip() or None
+def _scope_tenant(tenant_id: str) -> Optional[str]:
+    """The institution's ID, or None for "all" (every institution, any case).
+    A blank tenant_id is rejected rather than read as every institution."""
+    tenant_id = tenant_id.strip()
+    if not tenant_id:
+        raise HTTPException(
+            status_code=422,
+            detail=f'tenant_id is required: an institution ID or "{ALL_INSTITUTIONS}".',
+        )
+    return None if tenant_id.lower() == ALL_INSTITUTIONS else tenant_id
 
 
 def _service(db: AsyncSession) -> ApplicationUsageService:
@@ -79,7 +89,7 @@ def _service(db: AsyncSession) -> ApplicationUsageService:
 )
 async def get_application_usage_summary(
     request: Request,
-    tenant_id: Optional[str] = Query(None, description=SCOPE_TENANT_DESCRIPTION),
+    tenant_id: str = Query(..., description=SCOPE_TENANT_DESCRIPTION),
     period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
     from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
     to: Optional[str] = Query(None, description=TO_DESCRIPTION),
@@ -102,13 +112,13 @@ async def get_application_usage_summary(
 )
 async def get_application_usage_list(
     request: Request,
-    tenant_id: Optional[str] = Query(None, description=SCOPE_TENANT_DESCRIPTION),
+    tenant_id: str = Query(..., description=SCOPE_TENANT_DESCRIPTION),
     period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
     from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
     to: Optional[str] = Query(None, description=TO_DESCRIPTION),
     search: Optional[str] = Query(
         None, max_length=200,
-        description="Application name contains (ignoring case); with no tenant_id, or institution name.",
+        description=f'Application name contains (ignoring case); with tenant_id "{ALL_INSTITUTIONS}", or institution name.',
     ),
     show: str = Query(
         "all", pattern=f"^({'|'.join(SHOW_FILTERS)})$",

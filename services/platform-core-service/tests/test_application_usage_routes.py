@@ -134,15 +134,15 @@ class TestNoBillingPeriodParam:
 
 
 class TestAllInstitutionsScope:
-    """/usage-applications-summary and /usage-applications without a
-    tenant_id cover every institution: Admin only."""
+    """/usage-applications-summary and /usage-applications with tenant_id
+    "all" cover every institution: Admin only."""
 
     _authorize_scope = staticmethod(_application_usage_route_mod._authorize_scope)
 
-    def test_admin_may_omit_tenant_id(self):
+    def test_admin_may_ask_for_all_institutions(self):
         self._authorize_scope(_make_request(permission_ids=str(ROLE_ADMIN)), None)
 
-    def test_tenant_admin_may_not_omit_tenant_id(self):
+    def test_tenant_admin_may_not_ask_for_all_institutions(self):
         request = _make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="7")
         with pytest.raises((HTTPException, InsufficientPermissionsError)):
             self._authorize_scope(request, None)
@@ -150,6 +150,20 @@ class TestAllInstitutionsScope:
     def test_tenant_admin_with_their_own_tenant_id_passes(self):
         self._authorize_scope(_make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="7"), "7")
 
-    def test_blank_tenant_id_means_all_institutions(self):
-        assert _application_usage_route_mod._scope_tenant("  ") is None
+    @pytest.mark.parametrize("value", ["all", "ALL", " All "])
+    def test_all_means_every_institution(self, value):
+        assert _application_usage_route_mod._scope_tenant(value) is None
+
+    def test_an_institution_id_is_kept(self):
         assert _application_usage_route_mod._scope_tenant(" 7 ") == "7"
+
+    @pytest.mark.parametrize("value", ["", "  "])
+    def test_blank_tenant_id_is_rejected(self, value):
+        with pytest.raises(HTTPException) as exc:
+            _application_usage_route_mod._scope_tenant(value)
+        assert exc.value.status_code == 422
+
+    @pytest.mark.parametrize("route", ["get_application_usage_summary", "get_application_usage_list"])
+    def test_tenant_id_is_required(self, route):
+        handler = getattr(_application_usage_route_mod, route)
+        assert inspect.signature(handler).parameters["tenant_id"].default.is_required()
