@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_auth_db_optional, get_db
@@ -45,6 +45,9 @@ from app.utils.usage_period import (
 router = APIRouter(prefix="/pay-per-use", tags=["Usage"])
 
 ALL_INSTITUTIONS = "all"
+# At least one non-blank character, so a blank tenant_id is a 422 (validation
+# error) rather than being read as every institution.
+TENANT_ID_PATTERN = r"\S"
 SCOPE_TENANT_DESCRIPTION = (
     f'Institution (tenant) ID, or "{ALL_INSTITUTIONS}" for every institution (Admin only).'
 )
@@ -63,13 +66,8 @@ def _authorize_scope(request: Request, tenant_id: Optional[str]) -> None:
 
 def _scope_tenant(tenant_id: str) -> Optional[str]:
     """The institution's ID, or None for "all" (every institution, any case).
-    A blank tenant_id is rejected rather than read as every institution."""
+    A blank tenant_id never gets here: TENANT_ID_PATTERN rejects it with a 422."""
     tenant_id = tenant_id.strip()
-    if not tenant_id:
-        raise HTTPException(
-            status_code=422,
-            detail=f'tenant_id is required: an institution ID or "{ALL_INSTITUTIONS}".',
-        )
     return None if tenant_id.lower() == ALL_INSTITUTIONS else tenant_id
 
 
@@ -89,7 +87,7 @@ def _service(db: AsyncSession) -> ApplicationUsageService:
 )
 async def get_application_usage_summary(
     request: Request,
-    tenant_id: str = Query(..., description=SCOPE_TENANT_DESCRIPTION),
+    tenant_id: str = Query(..., pattern=TENANT_ID_PATTERN, description=SCOPE_TENANT_DESCRIPTION),
     period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
     from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
     to: Optional[str] = Query(None, description=TO_DESCRIPTION),
@@ -112,7 +110,7 @@ async def get_application_usage_summary(
 )
 async def get_application_usage_list(
     request: Request,
-    tenant_id: str = Query(..., description=SCOPE_TENANT_DESCRIPTION),
+    tenant_id: str = Query(..., pattern=TENANT_ID_PATTERN, description=SCOPE_TENANT_DESCRIPTION),
     period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
     from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
     to: Optional[str] = Query(None, description=TO_DESCRIPTION),

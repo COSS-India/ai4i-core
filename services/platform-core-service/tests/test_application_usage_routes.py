@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
+import re
 import sys
 from unittest.mock import MagicMock
 
@@ -159,9 +160,18 @@ class TestAllInstitutionsScope:
 
     @pytest.mark.parametrize("value", ["", "  "])
     def test_blank_tenant_id_is_rejected(self, value):
-        with pytest.raises(HTTPException) as exc:
-            _application_usage_route_mod._scope_tenant(value)
-        assert exc.value.status_code == 422
+        assert re.search(_application_usage_route_mod.TENANT_ID_PATTERN, value) is None
+
+    @pytest.mark.parametrize("value", ["all", "7", " 7 "])
+    def test_non_blank_tenant_id_is_accepted(self, value):
+        assert re.search(_application_usage_route_mod.TENANT_ID_PATTERN, value)
+
+    @pytest.mark.parametrize("route", ["get_application_usage_summary", "get_application_usage_list"])
+    def test_tenant_id_is_validated_by_the_pattern(self, route):
+        handler = getattr(_application_usage_route_mod, route)
+        query = inspect.signature(handler).parameters["tenant_id"].default
+        patterns = [getattr(m, "pattern", None) for m in query.metadata]
+        assert _application_usage_route_mod.TENANT_ID_PATTERN in patterns
 
     @pytest.mark.parametrize("route", ["get_application_usage_summary", "get_application_usage_list"])
     def test_tenant_id_is_required(self, route):
