@@ -124,13 +124,16 @@ class TestGranularity:
     def test_up_to_31_days_is_day(self):
         assert _resolve("last_7_days").granularity == "day"
         p = _resolve("custom", "2026-09-01", "2026-09-30")  # 30 days
-        assert p.days == 30 and p.granularity == "day"
+        assert p.days == 30
+        assert p.granularity == "day"
         p31 = _resolve("custom", "2000-01-01", "2000-01-31")
-        assert p31.days == 31 and p31.granularity == "day"
+        assert p31.days == 31
+        assert p31.granularity == "day"
 
     def test_beyond_31_days_is_week(self):
         p = _resolve("custom", "2026-01-01", "2026-03-15")
-        assert p.days > 31 and p.granularity == "week"
+        assert p.days > 31
+        assert p.granularity == "week"
 
 
 class TestPreviousPeriod:

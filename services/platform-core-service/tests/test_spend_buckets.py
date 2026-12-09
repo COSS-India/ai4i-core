@@ -117,9 +117,11 @@ class TestHourGranularity:
         by_start = _by_start(buckets)
         assert by_start[today.start.astimezone(IST)].spend == Decimal("0")
         hour_2_start = (today.start + timedelta(hours=2)).astimezone(IST)
-        assert by_start[hour_2_start].spend == Decimal("10") and by_start[hour_2_start].entities_spending == 1
+        assert by_start[hour_2_start].spend == Decimal("10")
+        assert by_start[hour_2_start].entities_spending == 1
         hour_5_start = (today.start + timedelta(hours=5)).astimezone(IST)
-        assert by_start[hour_5_start].spend == Decimal("7") and by_start[hour_5_start].entities_spending == 2
+        assert by_start[hour_5_start].spend == Decimal("7")
+        assert by_start[hour_5_start].entities_spending == 2
         assert all((b.end - b.start) == timedelta(hours=1) for b in buckets)
 
     async def test_yesterday_reads_usage_events_not_daily_usage(self, session):
@@ -136,7 +138,8 @@ class TestHourGranularity:
 
         assert sum(b.spend for b in buckets) == Decimal("2")
         bucket_3 = _by_start(buckets)[(yesterday.start + timedelta(hours=3)).astimezone(IST)]
-        assert bucket_3.spend == Decimal("2") and bucket_3.entities_spending == 1
+        assert bucket_3.spend == Decimal("2")
+        assert bucket_3.entities_spending == 1
 
 
 @pytest.mark.asyncio
