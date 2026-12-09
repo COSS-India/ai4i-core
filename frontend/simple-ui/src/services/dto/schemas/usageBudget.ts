@@ -25,32 +25,75 @@ export const usageSummaryBudgetResponseSchema = z.object({
   }),
 });
 
-const spendBucketSchema = z.object({
+/**
+ * Spend over time across the response's lines. The fields are the same for
+ * every endpoint except the line counts, which the API names after the scope:
+ * institutionTotal / institutionSpending on /usage-tenants,
+ * applicationTotal / applicationSpending on /usage-applications and
+ * apiKeyTotal / apiKeySpending on /usage-application. averagePerDay and
+ * highestDay are in calendar days whatever the chart's granularity.
+ * Optional until every deployment sends it.
+ */
+const spendBucketFields = {
   start: z.string(),
   end: z.string(),
   spend: z.number(),
-  entitiesSpending: z.number().int(),
-});
+};
 
-/**
- * Spend over time across the response's lines (institutions, applications or
- * API Keys). Optional until every deployment sends it.
- */
-export const spendActivitySchema = z.object({
+const spendActivityFields = {
   granularity: z.enum(["hour", "day", "week"]),
   total: z.number(),
   previousTotal: z.number(),
-  averagePerBucket: z.number(),
-  highestBucket: spendBucketSchema.nullish(),
-  entitiesTotal: z.number().int(),
-  buckets: z.array(spendBucketSchema),
+  averagePerDay: z.number(),
+};
+
+const institutionSpendBucketSchema = z.object({
+  ...spendBucketFields,
+  /** Institutions that spent in this bucket. */
+  institutionSpending: z.number().int(),
+});
+
+export const institutionSpendActivitySchema = z.object({
+  ...spendActivityFields,
+  highestDay: institutionSpendBucketSchema.nullish(),
+  /** Every active institution, not just those with spend. */
+  institutionTotal: z.number().int(),
+  buckets: z.array(institutionSpendBucketSchema),
+});
+
+const applicationSpendBucketSchema = z.object({
+  ...spendBucketFields,
+  /** Applications that spent in this bucket. */
+  applicationSpending: z.number().int(),
+});
+
+export const applicationSpendActivitySchema = z.object({
+  ...spendActivityFields,
+  highestDay: applicationSpendBucketSchema.nullish(),
+  /** Every application of the institution, not just those with spend. */
+  applicationTotal: z.number().int(),
+  buckets: z.array(applicationSpendBucketSchema),
+});
+
+const apiKeySpendBucketSchema = z.object({
+  ...spendBucketFields,
+  /** API Keys that spent in this bucket. */
+  apiKeySpending: z.number().int(),
+});
+
+export const apiKeySpendActivitySchema = z.object({
+  ...spendActivityFields,
+  highestDay: apiKeySpendBucketSchema.nullish(),
+  /** Every API Key of the application, not just those with spend. */
+  apiKeyTotal: z.number().int(),
+  buckets: z.array(apiKeySpendBucketSchema),
 });
 
 /** GET /usage-tenants (one page). spendActivity is the same on every page. */
 export const tenantUsagePageSchema = z.object({
   period: meteringPeriodSchema,
   total: z.number().int(),
-  spendActivity: spendActivitySchema.nullish(),
+  spendActivity: institutionSpendActivitySchema.nullish(),
   data: z.array(
     z.object({
       tenantId: z.string(),
@@ -95,7 +138,7 @@ export const applicationUsageSummarySchema = z.object({
 export const applicationUsagePageSchema = z.object({
   period: meteringPeriodSchema,
   total: z.number().int(),
-  spendActivity: spendActivitySchema.nullish(),
+  spendActivity: applicationSpendActivitySchema.nullish(),
   data: z.array(
     z.object({
       applicationId: z.number().int(),
@@ -122,10 +165,12 @@ export const applicationUsageDetailSchema = z.object({
       periodSpend: moneyPercentSchema,
     }),
   ),
-  spendActivity: spendActivitySchema.nullish(),
+  spendActivity: apiKeySpendActivitySchema.nullish(),
 });
 
-export type SpendActivityDto = z.infer<typeof spendActivitySchema>;
+export type InstitutionSpendActivityDto = z.infer<typeof institutionSpendActivitySchema>;
+export type ApplicationSpendActivityDto = z.infer<typeof applicationSpendActivitySchema>;
+export type ApiKeySpendActivityDto = z.infer<typeof apiKeySpendActivitySchema>;
 export type UsageSummaryBudgetResponse = z.infer<typeof usageSummaryBudgetResponseSchema>;
 export type TenantUsagePage = z.infer<typeof tenantUsagePageSchema>;
 export type TenantUsagePageItem = TenantUsagePage["data"][number];
