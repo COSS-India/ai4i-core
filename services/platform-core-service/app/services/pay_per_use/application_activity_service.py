@@ -1,7 +1,7 @@
 """Requests by application and API key for the Usage Dashboard's
 Applications tab, for one institution or, with no tenant id, all of them:
-the summary KPIs that ApplicationUsageService puts next to budget and spend,
-and the Applications with Requests chart for /metering/overview.
+the request figures that ApplicationUsageService puts next to budget and
+spend, and the Applications with Requests chart for /metering/overview.
 
 Applications and API keys are current figures from auth-service's tables,
 read via the auth_db cross-DB session, whatever the period:
@@ -11,12 +11,13 @@ read via the auth_db cross-DB session, whatever the period:
   expired.
 
 Active applications and API keys are those with at least one request in the
-period (or chart bar), counted by MeteringUsageRepository as the Overview tab
-counts requests (request rows; daily_usage for whole past days, usage_events
-for the rest). Only current applications and keys count, so the percentages
-stay within their totals. Active Applications' % leaves out applications
-created after the period (on or after the IST midnight that ends its last
-day), as they couldn't have had requests in it.
+period, counted by MeteringUsageRepository as the Overview tab counts
+requests (request rows; daily_usage for whole past days, usage_events for the
+rest). Only current applications and keys count, so the percentages stay
+within their totals. Active Applications' % leaves out applications created
+after the period (on or after the IST midnight that ends its last day), as
+they couldn't have had requests in it; those rows are flagged
+createdAfterPeriod.
 
 Figures are for the selected period only: no previous-period values or %
 changes (out of scope for this release).
@@ -31,16 +32,22 @@ days it had requests on.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository
+from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository, UsageAgg
 from app.schemas.metering import Graph, GraphPoint, GraphSeries
-from app.schemas.pay_per_use.application_usage import ActiveCount
+from app.schemas.pay_per_use.application_usage import (
+    ActiveCount,
+    ApplicationRequests,
+    CountPercent,
+    FallbackCount,
+)
 from app.utils.metering_promql_builder import AbsoluteRange
 from app.utils.usage_period import IST, UsagePeriod, ist_midnight
 
@@ -100,6 +107,24 @@ class _Inventory:
 class SummaryFigures:
     institution_count: int
     active_applications: ActiveCount
+
+
+@dataclass
+class ApplicationRows:
+    """Request figures per current application in scope."""
+    by_app: dict[int, ApplicationRequests]
+    tenant_by_app: dict[int, int]
+    total_requests: int
+
+
+# The Applications table's Show filter: which applications to list.
+# only_failed is applications whose every request failed.
+SHOW_FILTERS: dict[str, Callable[[ApplicationRequests], bool]] = {
+    "all": lambda row: True,
+    "with_requests": lambda row: row.requests.count > 0,
+    "without_requests": lambda row: row.requests.count == 0,
+    "only_failed": lambda row: row.requests.count > 0 and row.successful.count == 0,
+}
 
 
 class ApplicationActivityService:
@@ -173,6 +198,34 @@ class ApplicationActivityService:
             ),
         )
 
+    # ── Applications table ────────────────────────────────────────────────────
+
+    async def application_rows(
+        self, tenant_id: Optional[str], period: UsagePeriod, auth_db: Optional[AsyncSession],
+    ) -> ApplicationRows:
+        """Request figures per current application, for /usage-applications."""
+        pk = tenant_pk(tenant_id)
+        inventory = await self._inventory(tenant_id, auth_db)
+        by_app: dict[int, UsageAgg] = {}
+        if inventory.tenant_by_app:
+            rows = await self._usage.aggregate(period.start, period.end, ("application_id",), tenant_id=pk)
+            # deleted applications aren't listed
+            by_app = {app_id: agg for (app_id,), agg in rows.items() if app_id in inventory.tenant_by_app}
+
+        created_before = inventory.created_before(_created_cutoff(period))
+        total_requests = sum(agg.requests for agg in by_app.values())
+        result = {}
+        for app_id in inventory.tenant_by_app:
+            agg = by_app.get(app_id, UsageAgg())
+            result[app_id] = ApplicationRequests(
+                requests=CountPercent(count=agg.requests, percentage=_pct(agg.requests, total_requests)),
+                successful=CountPercent(count=agg.successful, percentage=_pct(agg.successful, agg.requests)),
+                failed=CountPercent(count=agg.failed, percentage=_pct(agg.failed, agg.requests)),
+                fallback=FallbackCount(count=agg.fallback, rate=_pct(agg.fallback, agg.requests)),
+                createdAfterPeriod=app_id not in created_before and agg.requests == 0,
+            )
+        return ApplicationRows(by_app=result, tenant_by_app=inventory.tenant_by_app, total_requests=total_requests)
+
     # ── Applications with Requests chart ──────────────────────────────────────
 
     async def _sub_day_buckets(
@@ -234,3 +287,16 @@ class ApplicationActivityService:
                             points=[GraphPoint(ts=t, value=float(v)) for t, v in zip(stamps, keys)]),
             ],
         )
+
+
+# The Applications table's sort columns: the row's value to sort by. None (a
+# rate with nothing to divide by: no requests) sorts last either way.
+SORT_KEYS: dict[str, Callable[[Any], Any]] = {
+    "periodSpend": lambda item: item.periodSpend.amount,
+    "name": lambda item: item.name.lower(),
+    "institution": lambda item: (item.institutionName or "").lower(),
+    "requests": lambda item: item.requests.count,
+    "successRate": lambda item: item.successful.percentage if item.requests.count else None,
+    "fallback": lambda item: item.fallback.count,
+    "fallbackRate": lambda item: item.fallback.rate if item.requests.count else None,
+}

@@ -1,4 +1,11 @@
-"""Response schemas for the Metering Dashboard's Applications tab."""
+"""Response schemas for the Usage Dashboard's Applications tab: budget and
+spend, next to requests, active applications and API keys.
+
+Request figures count API-key requests as the Overview tab does (request rows
+in usage_events, daily_usage for whole past days). Applications and API keys
+are current figures from auth-service, whatever the period: an application
+counts while its row exists, an API key while it is neither revoked nor
+expired."""
 from pydantic import BaseModel
 
 from app.schemas.period import Period
@@ -9,12 +16,24 @@ class MoneyPercent(BaseModel):
     percentage: float
 
 
+class CountPercent(BaseModel):
+    count: int
+    percentage: float
+
+
 class ActiveCount(BaseModel):
     """How many had at least one request in the period, as a % of outOf:
     every current application created before the period's end."""
     count: int
     outOf: int
     percentage: float
+
+
+class FallbackCount(BaseModel):
+    """Requests sent to a fallback service, each counted once, and their
+    rate: % of the requests."""
+    count: int
+    rate: float
 
 
 class ApplicationUsageSummaryResponse(BaseModel):
@@ -38,10 +57,25 @@ class ApplicationUsageSummaryResponse(BaseModel):
     activeApplications: ActiveCount = ActiveCount(count=0, outOf=0, percentage=0.0)
 
 
-class ApplicationUsageListItem(BaseModel):
+class ApplicationRequests(BaseModel):
+    """An application's requests in the period. requests.percentage is % of every
+    application's requests in scope (not just the filtered rows);
+    successful/failed/fallback are % of the application's own requests.
+    createdAfterPeriod marks an application created after the period, so it
+    couldn't have had requests in it."""
+    requests: CountPercent = CountPercent(count=0, percentage=0.0)
+    successful: CountPercent = CountPercent(count=0, percentage=0.0)
+    failed: CountPercent = CountPercent(count=0, percentage=0.0)
+    fallback: FallbackCount = FallbackCount(count=0, rate=0.0)
+    createdAfterPeriod: bool = False
+
+
+class ApplicationUsageListItem(ApplicationRequests):
     applicationId: int
     name: str
     domain: str | None = None
+    tenantId: int | None = None
+    institutionName: str | None = None
     # allocatedBudget.percentage is % of the institution's total budget.
     # spendBudget/remainingBudget (all-time) and periodSpend (the selected
     # period) percentages are % of this application's OWN allocation.
@@ -52,9 +86,13 @@ class ApplicationUsageListItem(BaseModel):
 
 
 class ApplicationUsageListResponse(BaseModel):
+    """A page of the Applications table. total counts the rows that match the
+    search and filters; totalRequests is every application's requests in
+    scope."""
     period: Period
     data: list[ApplicationUsageListItem]
     total: int
+    totalRequests: int = 0
 
 
 class ApiKeyUsageItem(BaseModel):

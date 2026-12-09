@@ -1,9 +1,8 @@
 """Application-level usage for the Usage Dashboard's Applications tab.
 
-The summary's budget and spend sit next to request KPIs
-(ApplicationActivityService) when the route passes one. The summary covers
-one institution, or with no tenant id (Admin only) all of them: the
-institution budget is then every institution's.
+Budget and spend, next to requests (ApplicationActivityService) when the
+route passes one. One institution, or with no tenant id (Admin only) all of
+them: the institution budget is then every institution's.
 
 Two kinds of spend, side by side:
 - all-time (spendBudget/remainingBudget): budget_usage, keyed by api_key_id
@@ -14,6 +13,7 @@ Identity/allocation (tenants/applications/api_key) lives in auth-service, read
 here via the auth_db cross-DB session — same pattern as
 UsageService._resolve_tenant_names.
 """
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 
@@ -33,7 +33,11 @@ from app.schemas.pay_per_use.application_usage import (
     ApplicationUsageTotals,
     MoneyPercent,
 )
-from app.services.pay_per_use.application_activity_service import ApplicationActivityService
+from app.services.pay_per_use.application_activity_service import (
+    SHOW_FILTERS,
+    SORT_KEYS,
+    ApplicationActivityService,
+)
 from app.utils.usage_period import UsagePeriod
 
 
@@ -49,6 +53,19 @@ def _money_percent(amount: Decimal, denominator: Decimal) -> MoneyPercent:
 
 def _mask_key(api_key: str) -> str:
     return api_key[-4:] if api_key else ""
+
+
+@dataclass(frozen=True)
+class ApplicationListQuery:
+    """The Applications table's search, filters, sorting and page. Search
+    matches the application's name, and across all institutions its
+    institution's too."""
+    search: Optional[str] = None
+    show: str = "all"
+    sort_by: str = "periodSpend"
+    sort_order: str = "desc"
+    limit: int = 100
+    offset: int = 0
 
 
 def _to_tenant_pk(tenant_id: str) -> Optional[int]:
@@ -148,7 +165,7 @@ class ApplicationUsageService:
         return spend_by_app, period_spend_by_app, keys_by_app
 
     async def get_summary(
-        self, tenant_id: Optional[str], period: UsagePeriod, auth_db: Optional[AsyncSession]
+        self, tenant_id: str, period: UsagePeriod, auth_db: Optional[AsyncSession]
     ) -> ApplicationUsageSummaryResponse:
         tenant_budget = await self._load_tenant_budget(tenant_id, auth_db)
         applications = await self._load_tenant_applications(tenant_id, auth_db)
@@ -181,22 +198,45 @@ class ApplicationUsageService:
             **requests,
         )
 
+    @staticmethod
+    def _matches(item: ApplicationUsageListItem, query: ApplicationListQuery, by_institution: bool) -> bool:
+        if not SHOW_FILTERS[query.show](item):
+            return False
+        search = (query.search or "").strip().lower()
+        if not search or search in item.name.lower():
+            return True
+        return by_institution and search in (item.institutionName or "").lower()
+
+    @staticmethod
+    def _sorted(items: list[ApplicationUsageListItem], query: ApplicationListQuery) -> list[ApplicationUsageListItem]:
+        """Sorted by the column, rows without a value last either way. Spend
+        ties break by application id (as before, so pages stay stable),
+        other columns' by name then id."""
+        key = SORT_KEYS[query.sort_by]
+        desc = query.sort_order == "desc"
+        if query.sort_by == "periodSpend":
+            return sorted(items, key=lambda i: (i.periodSpend.amount, i.applicationId), reverse=desc)
+        by_name = sorted(items, key=lambda i: (i.name.lower(), i.applicationId))
+        valued = [i for i in by_name if key(i) is not None]
+        valued.sort(key=key, reverse=desc)
+        return valued + [i for i in by_name if key(i) is None]
+
     async def get_application_list(
         self,
-        tenant_id: str,
+        tenant_id: Optional[str],
         period: UsagePeriod,
         auth_db: Optional[AsyncSession],
-        sort_order: str = "desc",
-        limit: int = 100,
-        offset: int = 0,
+        query: Optional[ApplicationListQuery] = None,
     ) -> ApplicationUsageListResponse:
-        """Sorted by spend in the period (application id as the tie-break,
-        so pages stay stable), then paginated."""
+        """Filtered, sorted (by spend in the period unless asked otherwise),
+        then paginated."""
+        query = query or ApplicationListQuery()
         tenant_budget = await self._load_tenant_budget(tenant_id, auth_db)
         applications = await self._load_tenant_applications(tenant_id, auth_db)
         spend_by_app, period_spend_by_app, _ = await self._spend_by_application(
             applications, auth_db, period
         )
+        rows = await self._activity.application_rows(tenant_id, period, auth_db) if self._activity else None
 
         items = []
         for app in applications:
@@ -205,9 +245,12 @@ class ApplicationUsageService:
             remaining_amount = allocated_amount - spend_amount
             items.append(
                 ApplicationUsageListItem(
+                    **(rows.by_app[app["id"]].model_dump() if rows and app["id"] in rows.by_app else {}),
                     applicationId=app["id"],
                     name=app["name"],
                     domain=app["domain"],
+                    tenantId=app.get("tenant_id"),
+                    institutionName=app.get("organisation"),
                     allocatedBudget=_money_percent(allocated_amount, tenant_budget),
                     spendBudget=_money_percent(spend_amount, allocated_amount),
                     remainingBudget=_money_percent(remaining_amount, allocated_amount),
@@ -217,13 +260,12 @@ class ApplicationUsageService:
                 )
             )
 
-        items.sort(
-            key=lambda i: (i.periodSpend.amount, i.applicationId),
-            reverse=(sort_order == "desc"),
-        )
-        total = len(items)
+        matching = self._sorted([i for i in items if self._matches(i, query, tenant_id is None)], query)
         return ApplicationUsageListResponse(
-            period=period.to_schema(await self._repo.get_usage_data_from(period)), data=items[offset : offset + limit], total=total,
+            period=period.to_schema(await self._repo.get_usage_data_from(period)),
+            data=matching[query.offset : query.offset + query.limit],
+            total=len(matching),
+            totalRequests=rows.total_requests if rows else 0,
         )
 
     async def get_application_detail(
