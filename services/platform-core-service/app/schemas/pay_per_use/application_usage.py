@@ -62,8 +62,9 @@ class ApplicationUsageSummaryResponse(BaseModel):
 
 
 class ApplicationRequests(BaseModel):
-    """An application's requests in the period. requests.percentage is % of every
-    application's requests in scope (not just the filtered rows);
+    """An application's requests in the period. requests.percentage is % of the
+    institution's requests (every institution's with no tenant_id), deleted
+    applications' included, as the drill-down's totalRequests;
     successful/failed/fallback are % of the application's own requests.
     createdAfterPeriod marks an application created after the period, so it
     couldn't have had requests in it."""
@@ -91,8 +92,8 @@ class ApplicationUsageListItem(ApplicationRequests):
 
 class ApplicationUsageListResponse(BaseModel):
     """A page of the Applications table. total counts the rows that match the
-    search and filters; totalRequests is every application's requests in
-    scope."""
+    search and filters; totalRequests is the institution's requests (every
+    institution's with no tenant_id), deleted applications' included."""
     period: Period
     data: list[ApplicationUsageListItem]
     total: int
