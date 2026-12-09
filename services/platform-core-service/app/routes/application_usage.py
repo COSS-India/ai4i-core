@@ -45,9 +45,10 @@ from app.utils.usage_period import (
 router = APIRouter(prefix="/pay-per-use", tags=["Usage"])
 
 ALL_INSTITUTIONS = "all"
-# "all" (any case) or a numeric institution ID, so a blank or malformed
-# tenant_id is a 422 (validation error) rather than an empty institution.
-TENANT_ID_PATTERN = r"^\s*((?i:all)|[0-9]+)\s*$"
+# "all" (any case) or a numeric institution ID of up to nine digits (within
+# the Integer tenants.id range), so a blank, malformed or too-long tenant_id
+# is a 422 (validation error) rather than an empty institution or a 500.
+TENANT_ID_PATTERN = r"^\s*((?i:all)|[0-9]{1,9})\s*$"
 SCOPE_TENANT_DESCRIPTION = (
     f'Institution (tenant) ID, or "{ALL_INSTITUTIONS}" for every institution (Admin only).'
 )
