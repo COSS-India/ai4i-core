@@ -64,6 +64,17 @@ class AllInstitutionsApplications(InstitutionApplications):
     institutionsWithApplications: int = 0
 
 
+class TopApplication(BaseModel):
+    """One of the applications with the most requests across every
+    institution (the All Institutions Top Applications panel).
+    requests.percentage: % of every institution's requests."""
+    applicationId: int
+    name: str
+    tenantId: str
+    tenantName: str
+    requests: CountPercent
+
+
 class ApplicationUsageSummaryResponse(BaseModel):
     """One institution. activeApplications: its applications with requests
     in the period."""

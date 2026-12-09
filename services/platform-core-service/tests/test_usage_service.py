@@ -404,7 +404,9 @@ class TestGetTenantList:
     async def test_rows_and_response_carry_applications_with_the_activity_service(self):
         from app.schemas.pay_per_use.application_usage import (
             AllInstitutionsApplications,
+            CountPercent,
             InstitutionApplications,
+            TopApplication,
         )
         from app.services.pay_per_use.application_activity_service import InstitutionFigures
 
@@ -414,6 +416,10 @@ class TestGetTenantList:
         activity.institution_figures = AsyncMock(return_value=InstitutionFigures(
             by_tenant={1: InstitutionApplications(totalApplications=3)},
             overall=AllInstitutionsApplications(totalApplications=7, institutionCount=4),
+            top_applications=[TopApplication(
+                applicationId=5, name="Alpha", tenantId="1", tenantName="Org One",
+                requests=CountPercent(count=9, percentage=90.0),
+            )],
         ))
         result = await UsageService(repo, activity).get_tenant_list(
             _TODAY, None, None, None, task_type_ids=[3],
@@ -422,6 +428,7 @@ class TestGetTenantList:
         assert by_id["1"].applications.totalApplications == 3
         assert by_id["2"].applications.totalApplications == 0     # none of its own
         assert (result.applications.totalApplications, result.applications.institutionCount) == (7, 4)
+        assert [(t.name, t.tenantName) for t in result.topApplications] == [("Alpha", "Org One")]
         activity.institution_figures.assert_awaited_once_with(_TODAY, None, [3])
 
     async def test_totals_come_back_on_an_empty_page_too(self):
@@ -442,6 +449,7 @@ class TestGetTenantList:
         result = await UsageService(repo).get_tenant_list(_TODAY, None, None, None)
         assert result.applications.totalApplications == 0
         assert result.data[0].applications.totalApplications == 0
+        assert result.topApplications == []
 
     async def test_reads_the_period_from_the_repository(self):
         repo = _make_repo(get_period_usage=[], get_tenant_tier_usage_breakdown=[])

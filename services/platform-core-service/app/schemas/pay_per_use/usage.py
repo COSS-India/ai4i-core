@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from app.schemas.pay_per_use.application_usage import (
     AllInstitutionsApplications,
     InstitutionApplications,
+    TopApplication,
 )
 from app.schemas.period import Period
 
@@ -159,6 +160,10 @@ class TenantHierarchicalListResponse(BaseModel):
     # Every institution's applications and requests, not just this page's or
     # the listed ones' (the Applications tab's All Institutions KPI cards).
     applications: AllInstitutionsApplications = AllInstitutionsApplications()
+    # The applications with the most requests across every institution, most
+    # first, at most 10 (the All Institutions Top Applications panel; Top 5 is
+    # the first 5).
+    topApplications: list[TopApplication] = []
 
 
 class TenantBudgetDetail(TenantBudget):

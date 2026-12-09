@@ -137,7 +137,14 @@ async def test_institution_figures_per_institution_and_over_all():
         (20, 3): _agg(10, failed=5),
         (30, None): _agg(5),                       # an institution with no current application
     })
-    auth_db = _auth_db(*_inventory_results(), SimpleNamespace(scalar_one=lambda: 3))
+    auth_db = _auth_db(
+        *_inventory_results(),
+        SimpleNamespace(scalar_one=lambda: 3),                     # institutions
+        _rows(                                                     # top applications' names
+            {"id": 1, "name": "Alpha", "tenant_id": 10, "organisation": "Org Ten"},
+            {"id": 3, "name": "Gamma", "tenant_id": 20, "organisation": None},
+        ),
+    )
     figures = await ApplicationActivityService(usage).institution_figures(_PERIOD, auth_db, type_ids=[4])
 
     ten = figures.by_tenant[10]
@@ -159,6 +166,14 @@ async def test_institution_figures_per_institution_and_over_all():
     assert call.args[2] == ("tenant_id", "application_id")
     assert call.kwargs == {"type_ids": [4]}
 
+    # current applications with requests, most first; deleted app 9 isn't listed
+    top = [(t.applicationId, t.name, t.tenantId, t.tenantName, t.requests.count, t.requests.percentage)
+           for t in figures.top_applications]
+    assert top == [(3, "Gamma", "20", "20", 10, 40.0), (1, "Alpha", "10", "Org Ten", 8, 32.0)]
+    names_call = auth_db.execute.await_args_list[-1]
+    assert "WHERE a.id = ANY(:ids)" in str(names_call.args[0])
+    assert sorted(names_call.args[1]["ids"]) == [1, 3]
+
 
 @pytest.mark.asyncio
 async def test_institution_figures_without_auth_db_still_count_requests():
@@ -168,6 +183,19 @@ async def test_institution_figures_without_auth_db_still_count_requests():
     assert figures.by_tenant[10].requests.count == 4
     assert figures.by_tenant[10].totalApplications == 0
     assert (figures.overall.institutionCount, figures.overall.totalApplications) == (0, 0)
+    assert figures.top_applications == []
+
+
+@pytest.mark.asyncio
+async def test_top_applications_are_at_most_ten_with_ties_by_name():
+    apps = [(a, 10) for a in range(1, 13)]
+    usage = MagicMock()
+    usage.aggregate = AsyncMock(return_value={(10, a): _agg(5 if a in (11, 12) else a) for a in range(1, 13)})
+    names = _rows(*({"id": a, "name": f"App {a:02d}", "tenant_id": 10, "organisation": "Org"} for a in range(1, 13)))
+    auth_db = _auth_db(*_inventory_results(apps, []), SimpleNamespace(scalar_one=lambda: 1), names)
+    figures = await ApplicationActivityService(usage).institution_figures(_PERIOD, auth_db)
+    ids = [t.applicationId for t in figures.top_applications]
+    assert ids == [10, 9, 8, 7, 6, 5, 11, 12, 4, 3]     # 5, 11 and 12 tie at 5 requests: by name
 
 
 # ── Table rows ────────────────────────────────────────────────────────────────

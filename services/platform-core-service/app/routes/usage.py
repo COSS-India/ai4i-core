@@ -121,7 +121,8 @@ async def get_usage_summary(
     response_model=TenantHierarchicalListResponse,
     description="Institutions with usage in the period, sorted by spend in it. Each row also "
     "carries its applications and requests (applications); the response carries every "
-    "institution's (applications), for the Applications tab's All Institutions view.",
+    "institution's (applications) and the 10 applications with the most requests across "
+    "them (topApplications), for the Applications tab's All Institutions view.",
 )
 async def get_tenant_usage_list(
     request: Request,

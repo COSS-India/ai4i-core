@@ -523,7 +523,10 @@ class UsageService:
             await self._activity.institution_figures(period, auth_db, task_type_ids)
             if self._activity else None
         )
-        totals = {"applications": figures.overall} if figures else {}
+        totals = (
+            {"applications": figures.overall, "topApplications": figures.top_applications}
+            if figures else {}
+        )
         if not page_ids:
             return TenantHierarchicalListResponse(
                 period=period_block, data=[], total=len(candidates), **totals,
