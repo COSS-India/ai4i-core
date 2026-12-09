@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.database import get_db
+from app.core.database import get_auth_db_optional, get_db
 from app.core.exceptions import InsufficientPermissionsError
 from app.core.redis import get_redis
 from app.dependencies.services import get_metering_service
@@ -40,7 +40,10 @@ from app.schemas.metering import (
     TopModelRow,
     UsageConcentration,
 )
+from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository
 from app.services.metering_service import MeteringService
+from app.services.metering_service_usage_events import UsageEventsMeteringService
+from app.services.pay_per_use.application_activity_service import ApplicationActivityService
 from app.utils.metering_promql_builder import (
     API_KEY_AUTH_TYPE,
     SERVICE_BREAKDOWN_CONFIG,
@@ -648,6 +651,35 @@ WindowParam = Literal["1h", "24h", "7d", "30d"]
 # ── Tab 1: Overview ───────────────────────────────────────────────────────────
 
 
+async def _scope_to_application(
+    svc: MeteringService, application_id: int, scope_tenant: Optional[str], auth_db: Optional[AsyncSession],
+) -> None:
+    """Narrow the KPIs and request-volume chart to one application of the
+    institution in scope (the Applications tab's drill-down). Only the
+    usage_events source records requests by application."""
+    if not isinstance(svc, UsageEventsMeteringService):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="application_id needs the usage_events metering source.",
+        )
+    if not scope_tenant:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="application_id needs tenant_id: the application's institution.",
+        )
+    owner = None
+    if auth_db is not None:
+        owner = (await auth_db.execute(
+            text("SELECT tenant_id FROM applications WHERE id = :id"), {"id": application_id},
+        )).scalar_one_or_none()
+    if owner is None or str(owner) != str(scope_tenant):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Application {application_id} not found in tenant_id={scope_tenant}.",
+        )
+    svc.scope_to_application(application_id)
+
+
 @router.get("/overview", response_model=OverviewResponse)
 async def get_overview(
     request: Request,
@@ -661,9 +693,18 @@ async def get_overview(
         "chart, and usage concentration to (e.g. llm,nmt). Unsupported values are "
         "rejected with 422."
     ),
+    application_id: Optional[int] = Query(
+        None, ge=1, description="Narrow the KPIs and the request-volume chart to one application "
+        "of the institution in scope (an admin passes tenant_id too). usage_events source only.",
+    ),
+    application_activity: bool = Query(
+        False, description="Add application_activity: applications and API keys with at least "
+        "one request per bar, bucketed as request_volume (the Applications tab's chart).",
+    ),
     svc: MeteringService = Depends(get_metering_service),
     redis: aioredis.Redis = Depends(get_redis),
     db: AsyncSession = Depends(get_db),
+    auth_db: Optional[AsyncSession] = Depends(get_auth_db_optional),
 ):
     _require_metering_access(request)
 
@@ -672,6 +713,8 @@ async def get_overview(
     is_admin = _is_platform_admin(request)
     scope_tenant, scope_tenant_name = await _resolve_tenant_scope(request, svc, tenant_id, is_admin)
     task_type_filter = _parse_task_types(task_types)
+    if application_id is not None:
+        await _scope_to_application(svc, application_id, scope_tenant, auth_db)
     # UI/playground calls are free — restrict the request-count KPI and the
     # request-volume chart to API-key-authenticated traffic only, same as
     # payperuse_consumer/handler.py already restricts billing.
@@ -683,6 +726,8 @@ async def get_overview(
         f"metering:overview:v11:{usage_period.cache_part}:{scope_tenant_name or 'all'}:"
         f"{_caller_role_label(request)}:{','.join(task_type_filter) if task_type_filter else 'all'}"
         + (f":{limit}" if ranking_active else "")
+        + (f":app{application_id}" if application_id is not None else "")
+        + (":activity" if application_activity else "")
     )
     cached = await _cache_get(redis, cache_key)
     if cached:
@@ -764,6 +809,12 @@ async def get_overview(
     # After the gather: it reads the shared core-DB session.
     data_since = await svc.data_since(usage_period)
     generated_at = iso_ist(datetime.now(tz=timezone.utc))
+    # Also after it: the core-DB and auth-DB sessions are shared.
+    activity_chart = None
+    if application_activity:
+        activity_chart = await ApplicationActivityService(MeteringUsageRepository(db)).activity_chart(
+            scope_tenant, usage_period, auth_db,
+        )
 
     response = OverviewResponse(
         scope=PeriodScope(
@@ -776,6 +827,7 @@ async def get_overview(
         platform_adoption=platform_adoption,
         usage_concentration=usage_conc,
         request_volume=chart,
+        application_activity=activity_chart,
         first_usage_at=first_usage_at,
         onboarded_at=iso_ist(onboarded_at) if onboarded_at else None,
         degraded=degraded,
