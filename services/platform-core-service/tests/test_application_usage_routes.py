@@ -134,8 +134,8 @@ class TestNoBillingPeriodParam:
 
 
 class TestAllInstitutionsScope:
-    """/usage-applications-summary without a tenant_id covers every
-    institution: Admin only."""
+    """/usage-applications-summary and /usage-applications without a
+    tenant_id cover every institution: Admin only."""
 
     _authorize_scope = staticmethod(_application_usage_route_mod._authorize_scope)
 

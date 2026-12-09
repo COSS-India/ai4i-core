@@ -1,7 +1,11 @@
-"""Application-level usage routes for the Usage Dashboard's Applications tab.
+"""Application-level usage routes for the Usage Dashboard's Applications tab:
+budget and spend next to requests, active applications and API keys.
 
-/usage-applications-summary covers one institution or, with no tenant_id,
-all of them (Admin only)."""
+/usage-applications-summary and /usage-applications cover one institution
+or, with no tenant_id, all of them (Admin only); /usage-application one
+application of an institution (the drill-down). The Applications with
+Requests and Request Activity charts come from /metering/overview.
+"""
 from __future__ import annotations
 
 from typing import Optional
@@ -22,8 +26,15 @@ from app.schemas.pay_per_use.application_usage import (
     ApplicationUsageListResponse,
     ApplicationUsageSummaryResponse,
 )
-from app.services.pay_per_use.application_activity_service import ApplicationActivityService
-from app.services.pay_per_use.application_usage_service import ApplicationUsageService
+from app.services.pay_per_use.application_activity_service import (
+    SHOW_FILTERS,
+    SORT_KEYS,
+    ApplicationActivityService,
+)
+from app.services.pay_per_use.application_usage_service import (
+    ApplicationListQuery,
+    ApplicationUsageService,
+)
 from app.utils.usage_period import (
     FROM_DESCRIPTION,
     PERIOD_DESCRIPTION,
@@ -52,6 +63,12 @@ def _scope_tenant(tenant_id: Optional[str]) -> Optional[str]:
     return (tenant_id or "").strip() or None
 
 
+def _service(db: AsyncSession) -> ApplicationUsageService:
+    return ApplicationUsageService(
+        ApplicationUsageRepository(db), ApplicationActivityService(MeteringUsageRepository(db)),
+    )
+
+
 @router.get(
     "/usage-applications-summary",
     response_model=ApplicationUsageSummaryResponse,
@@ -72,34 +89,49 @@ async def get_application_usage_summary(
     tenant_id = _scope_tenant(tenant_id)
     _authorize_scope(request, tenant_id)
     usage_period = period_from_request(request, period, from_, to)
-    svc = ApplicationUsageService(
-        ApplicationUsageRepository(db), ApplicationActivityService(MeteringUsageRepository(db)),
-    )
-    return await svc.get_summary(tenant_id, usage_period, auth_db)
+    return await _service(db).get_summary(tenant_id, usage_period, auth_db)
 
 
 @router.get(
     "/usage-applications",
     response_model=ApplicationUsageListResponse,
-    description="Per-application spend in the selected period next to all-time "
-    "figures, sorted by spend in the period.",
+    description="The Applications table for one institution, or all of them: each "
+    "application's spend in the selected period next to all-time figures, with its "
+    "requests (successful, failed, fallback). Searchable, filterable by "
+    "Show, sortable; sorted by spend in the period unless sortBy says otherwise.",
 )
 async def get_application_usage_list(
     request: Request,
-    tenant_id: str = Query(..., description="Institution (tenant) ID."),
+    tenant_id: Optional[str] = Query(None, description=SCOPE_TENANT_DESCRIPTION),
     period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
     from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
     to: Optional[str] = Query(None, description=TO_DESCRIPTION),
-    sortOrder: str = Query("desc", pattern="^(asc|desc)$", description="Sort applications by spend in the period."),
+    search: Optional[str] = Query(
+        None, max_length=200,
+        description="Application name contains (ignoring case); with no tenant_id, or institution name.",
+    ),
+    show: str = Query(
+        "all", pattern=f"^({'|'.join(SHOW_FILTERS)})$",
+        description="all | with_requests | without_requests | only_failed (every request failed).",
+    ),
+    sortBy: str = Query(
+        "periodSpend", pattern=f"^({'|'.join(SORT_KEYS)})$",
+        description="periodSpend | name | institution | requests | successRate | fallback | "
+        "fallbackRate. Rows without a rate sort last.",
+    ),
+    sortOrder: str = Query("desc", pattern="^(asc|desc)$"),
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     auth_db: Optional[AsyncSession] = Depends(get_auth_db_optional),
 ):
-    _authorize_tenant(request, tenant_id)
+    tenant_id = _scope_tenant(tenant_id)
+    _authorize_scope(request, tenant_id)
     usage_period = period_from_request(request, period, from_, to)
-    svc = ApplicationUsageService(ApplicationUsageRepository(db))
-    return await svc.get_application_list(tenant_id, usage_period, auth_db, sortOrder, limit, offset)
+    query = ApplicationListQuery(
+        search=search, show=show, sort_by=sortBy, sort_order=sortOrder, limit=limit, offset=offset,
+    )
+    return await _service(db).get_application_list(tenant_id, usage_period, auth_db, query)
 
 
 @router.get(
@@ -120,5 +152,4 @@ async def get_application_usage_detail(
 ):
     _authorize_tenant(request, tenant_id)
     usage_period = period_from_request(request, period, from_, to)
-    svc = ApplicationUsageService(ApplicationUsageRepository(db))
-    return await svc.get_application_detail(application_id, tenant_id, usage_period, auth_db)
+    return await _service(db).get_application_detail(application_id, tenant_id, usage_period, auth_db)

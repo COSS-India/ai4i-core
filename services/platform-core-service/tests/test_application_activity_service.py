@@ -1,6 +1,7 @@
 """Unit tests for ApplicationActivityService: the summary KPIs (the
-Applications tab's institutions and active applications), how
-ApplicationUsageService puts them next to budget and spend, and the
+Applications tab's institutions and active applications), the Applications
+table's request figures, how ApplicationUsageService puts them next to budget
+and spend (with the table's search, Show filter and sorting), and the
 Applications with Requests chart. The usage repository and auth_db are
 mocked."""
 from __future__ import annotations
@@ -14,7 +15,10 @@ import pytest
 
 from app.repositories.pay_per_use.metering_usage import UsageAgg
 from app.services.pay_per_use.application_activity_service import ApplicationActivityService
-from app.services.pay_per_use.application_usage_service import ApplicationUsageService
+from app.services.pay_per_use.application_usage_service import (
+    ApplicationListQuery,
+    ApplicationUsageService,
+)
 from app.utils.usage_period import IST, resolve_period
 
 _NOW = datetime(2026, 10, 9, 8, 50, tzinfo=timezone.utc)
@@ -109,6 +113,45 @@ async def test_summary_for_one_institution_counts_that_tenant():
 async def test_summary_with_no_auth_db_is_zero():
     result = await ApplicationActivityService(_usage({})).summary("10", _PERIOD, None)
     assert result.institution_count == 0 and result.active_applications.count == 0
+
+
+# ── Table rows ────────────────────────────────────────────────────────────────
+
+
+def _agg(requests=0, failed=0, fallback=0) -> UsageAgg:
+    return UsageAgg(requests=requests, failed=failed, fallback=fallback)
+
+
+def _rows_usage(by_app: dict) -> MagicMock:
+    """by_app: {application id: UsageAgg in the period}."""
+    usage = MagicMock()
+    usage.aggregate = AsyncMock(return_value={(app,): agg for app, agg in by_app.items()})
+    return usage
+
+
+@pytest.mark.asyncio
+async def test_application_rows_add_up_percentages():
+    usage = _rows_usage({1: _agg(8, failed=2, fallback=2), 2: _agg(2, failed=2), 9: _agg(50)})
+    rows = await ApplicationActivityService(usage).application_rows(None, _PERIOD, _auth_db(*_inventory_results()))
+
+    assert rows.total_requests == 10                      # deleted app 9 isn't counted
+    app1 = rows.by_app[1]
+    assert (app1.requests.count, app1.requests.percentage) == (8, 80.0)
+    assert (app1.successful.count, app1.successful.percentage) == (6, 75.0)
+    assert (app1.fallback.count, app1.fallback.rate) == (2, 25.0)
+    assert (rows.by_app[2].successful.count, rows.by_app[2].failed.percentage) == (0, 100.0)
+    assert rows.by_app[3].requests.count == 0 and not rows.by_app[3].createdAfterPeriod
+    assert usage.aggregate.await_args.args[2] == ("application_id",)
+
+
+@pytest.mark.asyncio
+async def test_application_rows_flag_applications_created_after_the_period():
+    period = resolve_period("yesterday", None, None, now=_NOW)
+    apps = [(1, 10), (2, 10, _NOW)]                       # app 2 created today
+    rows = await ApplicationActivityService(_rows_usage({})).application_rows(
+        None, period, _auth_db(*_inventory_results(apps, [])),
+    )
+    assert (rows.by_app[1].createdAfterPeriod, rows.by_app[2].createdAfterPeriod) == (False, True)
 
 
 # ── Applications with Requests chart ──────────────────────────────────────────
@@ -228,3 +271,64 @@ async def test_summary_without_activity_service_keeps_defaults():
     auth_db = _auth_db(SimpleNamespace(first=lambda: (Decimal("1000"),)), _mapping_rows(), _mapping_rows())
     result = await ApplicationUsageService(_budget_repo()).get_summary("10", _PERIOD, auth_db)
     assert result.institutionCount == 0 and result.activeApplications.count == 0
+
+
+# ── Applications table, merged into ApplicationUsageService ───────────────────
+
+
+_LIST_APPS = [
+    {"id": 1, "name": "Alpha", "domain": "Health", "allocated_percentage": None, "allocated_budget": Decimal("100"),
+     "status": "ACTIVE", "tenant_id": 10, "organisation": "Org Ten"},
+    {"id": 2, "name": "beta", "domain": "health", "allocated_percentage": None, "allocated_budget": Decimal("50"),
+     "status": "ACTIVE", "tenant_id": 10, "organisation": "Org Ten"},
+    {"id": 3, "name": "Gamma", "domain": "Edu", "allocated_percentage": None, "allocated_budget": None,
+     "status": "ACTIVE", "tenant_id": 20, "organisation": "Org Twenty"},
+    {"id": 4, "name": "Delta", "domain": None, "allocated_percentage": None, "allocated_budget": None,
+     "status": "ACTIVE", "tenant_id": 20, "organisation": "Org Twenty"},
+]
+
+
+async def _list(query: ApplicationListQuery, tenant_id=None):
+    auth_db = _auth_db(
+        SimpleNamespace(first=lambda: (Decimal("1000"),)),      # institutions' budget
+        _mapping_rows(*_LIST_APPS),                             # applications
+        _mapping_rows(),                                        # their API keys (budget)
+        *_inventory_results(),                                  # request figures
+    )
+    usage = _rows_usage({1: _agg(8, failed=1, fallback=2), 2: _agg(2, failed=2)})
+    svc = ApplicationUsageService(_budget_repo(), ApplicationActivityService(usage))
+    return await svc.get_application_list(tenant_id, _PERIOD, auth_db, query), auth_db
+
+
+@pytest.mark.asyncio
+async def test_list_items_carry_requests_next_to_spend():
+    result, auth_db = await _list(ApplicationListQuery(sort_by="requests"))
+    assert [i.applicationId for i in result.data] == [1, 2, 4, 3]     # ties in name order
+    alpha = result.data[0]
+    assert (alpha.name, alpha.institutionName, alpha.tenantId) == ("Alpha", "Org Ten", 10)
+    assert (alpha.requests.count, alpha.successful.count, alpha.fallback.count) == (8, 7, 2)
+    assert alpha.allocatedBudget.amount == 100.0
+    assert (result.total, result.totalRequests) == (4, 10)
+    assert "SUM(allocated_budget) FROM tenants" in str(auth_db.execute.await_args_list[0].args[0])
+
+
+# Default order: spend in the period (all 0 here), then application id, descending.
+@pytest.mark.parametrize(("query", "ids"), [
+    (ApplicationListQuery(show="with_requests"), [2, 1]),
+    (ApplicationListQuery(show="without_requests"), [4, 3]),
+    (ApplicationListQuery(show="only_failed"), [2]),
+    (ApplicationListQuery(search="twenty"), [4, 3]),                 # institution name, all institutions
+    (ApplicationListQuery(search="ALP"), [1]),                       # application name, ignoring case
+    (ApplicationListQuery(sort_by="successRate", sort_order="asc"), [2, 1, 4, 3]),
+    (ApplicationListQuery(sort_by="name", sort_order="asc", limit=2, offset=1), [2, 4]),
+])
+@pytest.mark.asyncio
+async def test_list_filters_sorts_and_pages(query, ids):
+    result, _ = await _list(query)
+    assert [i.applicationId for i in result.data] == ids
+
+
+@pytest.mark.asyncio
+async def test_list_default_sort_is_still_spend_in_the_period():
+    result, _ = await _list(ApplicationListQuery())
+    assert [i.applicationId for i in result.data] == [4, 3, 2, 1]    # all 0 spend: id desc, as before

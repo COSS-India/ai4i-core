@@ -14,7 +14,7 @@ import pytest
 from datetime import datetime, timezone
 
 from app.core.exceptions import EntityNotFoundError
-from app.services.pay_per_use.application_usage_service import ApplicationUsageService
+from app.services.pay_per_use.application_usage_service import ApplicationListQuery, ApplicationUsageService
 from app.utils.usage_period import resolve_period
 
 _PERIOD = resolve_period("last_7_days", None, None, now=datetime(2026, 10, 9, 8, 50, tzinfo=timezone.utc))
@@ -296,7 +296,7 @@ class TestGetApplicationList:
         )
         svc = ApplicationUsageService(repo)
 
-        result = await svc.get_application_list("1", _PERIOD, auth_db, sort_order="desc")
+        result = await svc.get_application_list("1", _PERIOD, auth_db, ApplicationListQuery(sort_order="desc"))
 
         # Sorting is by spend in the PERIOD, so App B (900) sorts first even though
         # App A's all-time spend is higher.
@@ -343,7 +343,7 @@ class TestGetApplicationList:
         repo = _make_repo({})
         svc = ApplicationUsageService(repo)
 
-        result = await svc.get_application_list("1", _PERIOD, auth_db, limit=1, offset=1)
+        result = await svc.get_application_list("1", _PERIOD, auth_db, ApplicationListQuery(limit=1, offset=1))
 
         assert result.total == 3
         assert len(result.data) == 1
