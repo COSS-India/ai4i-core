@@ -1,4 +1,8 @@
-"""Application-level usage for the Metering Dashboard's Applications tab.
+"""Application-level usage for the Usage Dashboard's Applications tab.
+
+Budget and spend, next to requests (ApplicationActivityService) when the
+route passes one. One institution, or with no tenant id (Admin only) all of
+them: the institution budget is then every institution's.
 
 Two kinds of spend, side by side:
 - all-time (spendBudget/remainingBudget): budget_usage, keyed by api_key_id
@@ -9,6 +13,8 @@ Identity/allocation (tenants/applications/api_key) lives in auth-service, read
 here via the auth_db cross-DB session — same pattern as
 UsageService._resolve_tenant_names.
 """
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -29,6 +35,12 @@ from app.schemas.pay_per_use.application_usage import (
     ApplicationUsageTotals,
     MoneyPercent,
 )
+from app.services.pay_per_use.application_activity_service import (
+    SHOW_FILTERS,
+    SORT_KEYS,
+    ApplicationActivityService,
+)
+from app.services.pay_per_use.budget_status import classify_budget
 from app.utils.usage_period import UsagePeriod
 
 
@@ -46,6 +58,25 @@ def _mask_key(api_key: str) -> str:
     return api_key[-4:] if api_key else ""
 
 
+@dataclass(frozen=True)
+class ApplicationListQuery:
+    """The Applications table's search, filters, sorting and page. Search
+    matches the application's name, and across all institutions its
+    institution's too."""
+    search: Optional[str] = None
+    show: str = "all"
+    sort_by: str = "periodSpend"
+    sort_order: str = "desc"
+    limit: int = 100
+    offset: int = 0
+
+
+def _is_current(key: dict) -> bool:
+    """Neither revoked nor expired."""
+    expires = key.get("expires_at")
+    return bool(key["is_active"]) and (expires is None or expires > datetime.now(timezone.utc))
+
+
 def _to_tenant_pk(tenant_id: str) -> Optional[int]:
     """tenants.id/applications.tenant_id are Integer columns; asyncpg (unlike
     psycopg2) won't coerce a string bind param, so this must be cast before
@@ -54,8 +85,11 @@ def _to_tenant_pk(tenant_id: str) -> Optional[int]:
 
 
 class ApplicationUsageService:
-    def __init__(self, repo: ApplicationUsageRepository) -> None:
+    def __init__(
+        self, repo: ApplicationUsageRepository, activity: Optional[ApplicationActivityService] = None,
+    ) -> None:
         self._repo = repo
+        self._activity = activity
 
     @staticmethod
     async def _load_tenant_budget(tenant_id: str, auth_db: Optional[AsyncSession]) -> Decimal:
@@ -66,6 +100,10 @@ class ApplicationUsageService:
         # name to an ID — harmless), swallowing this would silently turn real
         # money into a false zero. Let it propagate; the global exception handler
         # turns it into a proper 500 instead of a misleading 200/404.
+        if auth_db and tenant_id is None:
+            result = await auth_db.execute(text("SELECT SUM(allocated_budget) FROM tenants"))
+            row = result.first()
+            return row[0] if row and row[0] is not None else Decimal("0")
         tenant_pk = _to_tenant_pk(tenant_id)
         if not auth_db or tenant_pk is None:
             return Decimal("0")
@@ -82,16 +120,17 @@ class ApplicationUsageService:
     ) -> list[dict]:
         # See _load_tenant_budget: only "not configured" degrades gracefully here;
         # a real query failure must propagate, not be reported as "zero applications".
+        columns = (
+            "SELECT a.id, a.name, a.domain, a.allocated_percentage, a.allocated_budget, a.status, "
+            "a.tenant_id, t.organisation FROM applications a LEFT JOIN tenants t ON t.id = a.tenant_id"
+        )
+        if auth_db and tenant_id is None:
+            result = await auth_db.execute(text(columns))
+            return [dict(row._mapping) for row in result.all()]
         tenant_pk = _to_tenant_pk(tenant_id)
         if not auth_db or tenant_pk is None:
             return []
-        result = await auth_db.execute(
-            text(
-                "SELECT id, name, domain, allocated_percentage, allocated_budget, status "
-                "FROM applications WHERE tenant_id = :tenant_id"
-            ),
-            {"tenant_id": tenant_pk},
-        )
+        result = await auth_db.execute(text(f"{columns} WHERE a.tenant_id = :tenant_id"), {"tenant_id": tenant_pk})
         return [dict(row._mapping) for row in result.all()]
 
     @staticmethod
@@ -105,7 +144,7 @@ class ApplicationUsageService:
         result = await auth_db.execute(
             text(
                 "SELECT id, application_id, key_name, api_key, allocated_percentage, "
-                "allocated_budget, is_active FROM api_key WHERE application_id = ANY(:app_ids)"
+                "allocated_budget, is_active, expires_at FROM api_key WHERE application_id = ANY(:app_ids)"
             ),
             {"app_ids": application_ids},
         )
@@ -153,6 +192,13 @@ class ApplicationUsageService:
         no_budget_applications = sum(
             1 for app in applications if app["allocated_budget"] is None
         )
+        requests = {}
+        if self._activity is not None:
+            figures = await self._activity.summary(tenant_id, period, auth_db)
+            requests = {
+                "institutionCount": figures.institution_count,
+                "activeApplications": figures.active_applications,
+            }
         return ApplicationUsageSummaryResponse(
             period=period.to_schema(await self._repo.get_usage_data_from(period)),
             totalApplications=len(applications),
@@ -162,24 +208,48 @@ class ApplicationUsageService:
             remainingBudget=_money_percent(remaining_amount, tenant_budget),
             periodSpend=_money_percent(period_spend, tenant_budget),
             billingPeriod="lifetime",
+            **requests,
         )
+
+    @staticmethod
+    def _matches(item: ApplicationUsageListItem, query: ApplicationListQuery, by_institution: bool) -> bool:
+        if not SHOW_FILTERS[query.show](item):
+            return False
+        search = (query.search or "").strip().lower()
+        if not search or search in item.name.lower():
+            return True
+        return by_institution and search in (item.institutionName or "").lower()
+
+    @staticmethod
+    def _sorted(items: list[ApplicationUsageListItem], query: ApplicationListQuery) -> list[ApplicationUsageListItem]:
+        """Sorted by the column, rows without a value last either way. Spend
+        ties break by application id (as before, so pages stay stable),
+        other columns' by name then id."""
+        key = SORT_KEYS[query.sort_by]
+        desc = query.sort_order == "desc"
+        if query.sort_by == "periodSpend":
+            return sorted(items, key=lambda i: (i.periodSpend.amount, i.applicationId), reverse=desc)
+        by_name = sorted(items, key=lambda i: (i.name.lower(), i.applicationId))
+        valued = [i for i in by_name if key(i) is not None]
+        valued.sort(key=key, reverse=desc)
+        return valued + [i for i in by_name if key(i) is None]
 
     async def get_application_list(
         self,
-        tenant_id: str,
+        tenant_id: Optional[str],
         period: UsagePeriod,
         auth_db: Optional[AsyncSession],
-        sort_order: str = "desc",
-        limit: int = 100,
-        offset: int = 0,
+        query: Optional[ApplicationListQuery] = None,
     ) -> ApplicationUsageListResponse:
-        """Sorted by spend in the period (application id as the tie-break,
-        so pages stay stable), then paginated."""
+        """Filtered, sorted (by spend in the period unless asked otherwise),
+        then paginated."""
+        query = query or ApplicationListQuery()
         tenant_budget = await self._load_tenant_budget(tenant_id, auth_db)
         applications = await self._load_tenant_applications(tenant_id, auth_db)
         spend_by_app, period_spend_by_app, _ = await self._spend_by_application(
             applications, auth_db, period
         )
+        rows = await self._activity.application_rows(tenant_id, period, auth_db) if self._activity else None
 
         items = []
         for app in applications:
@@ -188,9 +258,12 @@ class ApplicationUsageService:
             remaining_amount = allocated_amount - spend_amount
             items.append(
                 ApplicationUsageListItem(
+                    **(rows.by_app[app["id"]].model_dump() if rows and app["id"] in rows.by_app else {}),
                     applicationId=app["id"],
                     name=app["name"],
                     domain=app["domain"],
+                    tenantId=app.get("tenant_id"),
+                    institutionName=app.get("organisation"),
                     allocatedBudget=_money_percent(allocated_amount, tenant_budget),
                     spendBudget=_money_percent(spend_amount, allocated_amount),
                     remainingBudget=_money_percent(remaining_amount, allocated_amount),
@@ -200,11 +273,8 @@ class ApplicationUsageService:
                 )
             )
 
-        items.sort(
-            key=lambda i: (i.periodSpend.amount, i.applicationId),
-            reverse=(sort_order == "desc"),
-        )
-        total = len(items)
+        matching = self._sorted([i for i in items if self._matches(i, query, tenant_id is None)], query)
+        total = len(matching)
         granularity = period.granularity
         tenant_pk = _to_tenant_pk(tenant_id)
         if tenant_pk is not None:
@@ -222,7 +292,10 @@ class ApplicationUsageService:
         )
         return ApplicationUsageListResponse(
             period=period.to_schema(await self._repo.get_usage_data_from(period)),
-            data=items[offset : offset + limit], total=total, spendActivity=spend_activity,
+            data=matching[query.offset : query.offset + query.limit],
+            total=total,
+            spendActivity=spend_activity,
+            totalRequests=rows.total_requests if rows else 0,
         )
 
     async def get_application_detail(
@@ -245,6 +318,13 @@ class ApplicationUsageService:
         spend_amount = spend_by_app.get(application_id, Decimal("0"))
         remaining_amount = allocated_amount - spend_amount
         period_spend = period_spend_by_app.get(application_id, Decimal("0"))
+        keys = keys_by_app.get(application_id, [])
+        nearing_pct = await self._repo.get_nearing_exhaustion_pct()
+        performance, key_requests = None, {}
+        if self._activity is not None:
+            performance, key_requests = await self._activity.application_performance(
+                tenant_id, application_id, {k["id"] for k in keys if _is_current(k)}, period,
+            )
 
         app_keys = keys_by_app.get(application_id, [])
         no_budget_api_keys = sum(1 for key in app_keys if key["allocated_budget"] is None)
@@ -254,12 +334,16 @@ class ApplicationUsageService:
             key_allocated = key["allocated_budget"] or Decimal("0")
             key_spend = key["_spend"]
             key_remaining = key_allocated - key_spend
+            requests = key_requests.get(key["id"])
             api_key_items.append(
                 ApiKeyUsageItem(
+                    **(vars(requests) if requests else {}),
                     keyId=key["id"],
                     keyName=key["key_name"],
                     maskedKey=_mask_key(key["api_key"]),
                     isActive=key["is_active"],
+                    isCurrent=_is_current(key),
+                    budgetStatus=classify_budget(key_spend, key["allocated_budget"], nearing_pct),
                     # % of the parent application's total budget assigned to this key,
                     # not the institution's — matches api_key.allocated_percentage
                     # (api_key_service.py:547: allocated_budget = application.allocated_budget
@@ -308,4 +392,5 @@ class ApplicationUsageService:
                 periodSpend=float(period_spend),
             ),
             spendActivity=spend_activity,
+            requestPerformance=performance,
         )

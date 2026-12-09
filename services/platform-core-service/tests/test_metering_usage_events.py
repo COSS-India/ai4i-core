@@ -646,3 +646,76 @@ class TestDroppedDays:
         await _daily(session, _D6, await _llm_id(session), requests=1, failed=0, units=0)
         first = await _svc(session).first_request_at(None, tenant_id=str(_TENANT))
         assert first == _mid(_D6) + timedelta(hours=9)
+
+
+_APP_A, _APP_B, _APP_C = 990301, 990302, 990303
+_KEY_A1, _KEY_A2, _KEY_B1 = 990401, 990402, 990403
+
+
+async def _app_request(session, corr: str, at: datetime, app, key, status=200, units=0) -> None:
+    """A request row (units 0, a status), or with units and no status a usage row."""
+    await session.execute(text(
+        "INSERT INTO usage_events (correlation_id, occurred_at, tenant_id, application_id, api_key_id,"
+        " task_type, status_code, total_units) VALUES (:c, :at, :t, :a, :k, 'llm', :st, :u)"
+    ), {"c": corr, "at": at, "t": _TENANT, "a": app, "k": key, "st": status, "u": units})
+
+
+@pytest.mark.asyncio
+class TestApplicationReads:
+    """The Applications tab's reads: requests by application and API key."""
+
+    async def test_activity_buckets_list_applications_and_keys_with_request_rows(self, session):
+        start = _mid(_D3)
+        hour = lambda h, m=0: start + timedelta(hours=h, minutes=m)   # noqa: E731
+        await _app_request(session, "ab-1", hour(1), _APP_A, _KEY_A1)
+        await _app_request(session, "ab-2", hour(1, 30), _APP_A, _KEY_A2, status=502)  # failed, still a request
+        await _app_request(session, "ab-3", hour(1, 45), _APP_B, _KEY_B1)
+        await _app_request(session, "ab-4", hour(2), _APP_C, None, status=None, units=10)  # usage row only
+        await _app_request(session, "ab-5", hour(5), _APP_B, _KEY_B1)
+
+        buckets = await MeteringUsageRepository(session).activity_buckets(
+            start, start + timedelta(days=1), 3600, tenant_id=_TENANT,
+        )
+        assert buckets == {
+            1: {(_APP_A, _KEY_A1), (_APP_A, _KEY_A2), (_APP_B, _KEY_B1)},
+            5: {(_APP_B, _KEY_B1)},
+        }
+        one_app = await MeteringUsageRepository(session).activity_buckets(
+            start, start + timedelta(days=1), 3600, tenant_id=_TENANT, application_id=_APP_B,
+        )
+        assert one_app == {1: {(_APP_B, _KEY_B1)}, 5: {(_APP_B, _KEY_B1)}}
+
+    async def test_aggregate_by_application_and_key_mixes_rollup_and_usage_events(self, session):
+        await session.execute(text(
+            "INSERT INTO daily_usage (usage_date, billing_month, tenant_id, application_id, api_key_id,"
+            " task_type, request_count, success_count, failed_count)"
+            " VALUES (:d, :m, :t, :a, :k, 'llm', 4, 3, 1)"
+        ), {"d": _D5, "m": _D5.strftime("%Y-%m"), "t": _TENANT, "a": _APP_A, "k": _KEY_A1})
+        await _app_request(session, "ag-1", _mid(_D3) + timedelta(hours=2), _APP_A, _KEY_A1)
+        await _app_request(session, "ag-2", _mid(_D3) + timedelta(hours=3), _APP_B, _KEY_B1, status=500)
+
+        rows = await MeteringUsageRepository(session).aggregate(
+            _mid(_D5), _mid(_D3 + timedelta(days=1)), ("application_id", "api_key_id"), tenant_id=_TENANT,
+        )
+        assert (rows[(_APP_A, _KEY_A1)].requests, rows[(_APP_A, _KEY_A1)].failed) == (5, 1)
+        assert (rows[(_APP_B, _KEY_B1)].requests, rows[(_APP_B, _KEY_B1)].failed) == (1, 1)
+
+    async def test_application_filter_keeps_one_applications_rows(self, session):
+        await session.execute(text(
+            "INSERT INTO daily_usage (usage_date, billing_month, tenant_id, application_id, api_key_id,"
+            " task_type, request_count, success_count, failed_count)"
+            " VALUES (:d, :m, :t, :a, :k, 'llm', 4, 3, 1), (:d, :m, :t, :b, :kb, 'llm', 7, 7, 0)"
+        ), {"d": _D5, "m": _D5.strftime("%Y-%m"), "t": _TENANT, "a": _APP_A, "k": _KEY_A1, "b": _APP_B, "kb": _KEY_B1})
+        start = _mid(_D3)
+        await _app_request(session, "af-1", start + timedelta(hours=2), _APP_A, _KEY_A2, status=500)
+        await _app_request(session, "af-2", start + timedelta(hours=2), _APP_B, _KEY_B1)
+        repo = MeteringUsageRepository(session)
+
+        rows = await repo.aggregate(
+            _mid(_D5), _mid(_D3 + timedelta(days=1)), ("api_key_id",), tenant_id=_TENANT, application_id=_APP_A,
+        )
+        assert {key: (agg.requests, agg.failed) for (key,), agg in rows.items()} == {_KEY_A1: (4, 1), _KEY_A2: (1, 1)}
+        buckets = await repo.request_buckets(
+            start, start + timedelta(days=1), 3600, tenant_id=_TENANT, application_id=_APP_A,
+        )
+        assert buckets == {2: (1, 1)}

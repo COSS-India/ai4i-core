@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pay_per_use.budget_usage import BudgetUsage
 from app.repositories.pay_per_use.period_usage import period_sources, spend_buckets, usage_data_from
+from app.services.pay_per_use.budget_status import get_nearing_exhaustion_pct
 from app.utils.usage_period import UsagePeriod
 
 
@@ -46,6 +47,10 @@ class ApplicationUsageRepository:
             self._db, period, granularity, "api_key_id",
             filters={"tenant_id": tenant_id, "application_id": application_id},
         )
+
+    async def get_nearing_exhaustion_pct(self) -> int:
+        """The configured Nearing Exhaustion threshold (see budget_status)."""
+        return await get_nearing_exhaustion_pct(self._db)
 
     async def get_spend_by_api_key_ids(self, api_key_ids: list[int]) -> dict[int, Decimal]:
         """{api_key_id: api_key_budget_used} for the given keys.
