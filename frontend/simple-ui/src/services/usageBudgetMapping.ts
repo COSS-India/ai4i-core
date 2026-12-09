@@ -8,7 +8,6 @@ import type {
   ApiKeyBudgetLine,
   ApplicationBudgetLine,
   BudgetLines,
-  BudgetStatusCounts,
   BudgetSummary,
   InstitutionBudgetLine,
   LinePeriodSpend,
