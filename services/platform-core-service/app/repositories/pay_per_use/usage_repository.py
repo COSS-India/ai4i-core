@@ -195,7 +195,9 @@ class UsageRepository:
             params["tier_id"] = tier_id
         return (await auth_db.execute(text(sql), params)).scalar_one()
 
-    async def get_active_tenants(self, auth_db: Optional[AsyncSession]) -> list[tuple[str, Optional[str]]]:
+    async def get_active_tenants(
+        self, auth_db: Optional[AsyncSession], tenant_ids: Optional[list[str]] = None,
+    ) -> list[tuple[str, Optional[str]]]:
         """Every institution not DEACTIVATED, as (tenant_id, current tier_id) —
         the roster get_tenant_list seeds candidates from (matching how
         applications'/API keys' own lists always show their whole roster,
@@ -203,11 +205,23 @@ class UsageRepository:
         denominator (len() of this). tier_id here is read straight off
         tenants, independent of budget_usage, so it's a tier fallback that
         works even for an institution with no budget on file. [] without an
-        auth DB."""
+        auth DB.
+
+        tenant_ids narrows the roster to those ids (get_tenant_detail's single-
+        institution lookup), still excluding DEACTIVATED — matching how such a
+        tenant is absent from get_tenant_list too unless it has usage in the
+        period."""
         if auth_db is None:
             return []
         sql = "SELECT id, tier_id FROM tenants WHERE status <> 'DEACTIVATED'"
-        rows = (await auth_db.execute(text(sql))).all()
+        params: dict = {}
+        if tenant_ids is not None:
+            numeric_ids = [int(t) for t in tenant_ids if t and t.isdigit()]
+            if not numeric_ids:
+                return []
+            sql += " AND id = ANY(:ids)"
+            params["ids"] = numeric_ids
+        rows = (await auth_db.execute(text(sql), params)).all()
         return [(str(r.id), str(r.tier_id) if r.tier_id is not None else None) for r in rows]
 
     async def get_tenant_budgets(

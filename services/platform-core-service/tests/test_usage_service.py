@@ -492,6 +492,51 @@ class TestGetTenantList:
         tenant_1 = next(i for i in both.data if i.tenantId == "1")
         assert (tenant_1.tier, tenant_1.tierId) == ("Silver", tier_b)
 
+    async def test_no_filter_includes_institution_with_no_usage_in_the_period(self):
+        rows = [_period_row(tenant_id=1, cost=Decimal("5"))]
+        repo = _make_repo(
+            get_period_usage=rows, get_tenant_tier_usage_breakdown=[],
+            get_active_tenants=[("1", "1"), ("2", "1")],
+        )
+        result = await UsageService(repo).get_tenant_list(_TODAY, None, None, None)
+        assert result.total == 2
+        zero_usage = next(i for i in result.data if i.tenantId == "2")
+        assert zero_usage.periodSpend == 0
+        assert zero_usage.tierBreakdown == []
+        assert zero_usage.usage.taskTypeCount == 0
+
+    async def test_deactivated_institution_with_usage_still_gets_a_row(self):
+        """Deactivated mid-period, tenant "2" is absent from get_active_tenants
+        (so outside institutionTotal) but still has usage rows — it must still
+        get a table row, since get_spend_buckets' total already counts its
+        spend."""
+        rows = [
+            _period_row(tenant_id=1, cost=Decimal("5")),
+            _period_row(tenant_id=2, cost=Decimal("9")),
+        ]
+        repo = _make_repo(
+            get_period_usage=rows, get_tenant_tier_usage_breakdown=[],
+            get_active_tenants=[("1", "1")],
+        )
+        result = await UsageService(repo).get_tenant_list(_TODAY, None, None, None)
+        assert [i.tenantId for i in result.data] == ["2", "1"]
+        assert result.total == 2
+        assert result.spendActivity.institutionTotal == 1
+
+    async def test_tier_filter_matches_zero_usage_institution_via_its_current_tier(self):
+        tier_a, tier_b = "6f1c2a9e-4b1d-4f0e-9a51-3c7d2e8b1f04", "0b5e0d2a-9c41-4a7e-8e0f-2d6c4f1a3b77"
+        rows = [_period_row(tenant_id=1, tier_id=tier_a)]
+        repo = _make_repo(
+            get_period_usage=rows, get_tenant_tier_usage_breakdown=[],
+            get_tier_names={tier_a: "Gold", tier_b: "Silver"},
+            get_active_tenants=[("1", tier_a), ("2", tier_b)],
+        )
+        result = await UsageService(repo).get_tenant_list(_TODAY, tier_b.upper(), None, None)
+        assert [i.tenantId for i in result.data] == ["2"]
+        zero_usage = result.data[0]
+        assert (zero_usage.tier, zero_usage.tierId) == ("Silver", tier_b)
+        assert zero_usage.periodSpend == 0
+
     async def test_model_task_type_keeps_institutions_that_used_it(self):
         rows = [_period_row(tenant_id=1, task_type="nmt"), _llm_row(tenant_id=2)]
         repo = _make_repo(get_period_usage=rows, get_tenant_tier_usage_breakdown=[])
@@ -637,10 +682,7 @@ class TestGetTenantList:
         # From the day-grain query, not the busiest hour bucket.
         assert (activity.highestDay.spend, activity.highestDay.institutionSpending) == (40.0, 6)
         assert [b.spend for b in activity.buckets] == [10.0, 30.0]
-        # result.total is institutions WITH usage (pagination count: 1);
-        # institutionTotal is every active institution (3) — deliberately not
-        # equal, unlike before this fix.
-        assert result.total == 1
+        assert result.total == 3
         assert activity.institutionTotal == 3
         calls = repo.get_spend_buckets.await_args_list
         assert [c.args[0] for c in calls] == [_TODAY, _TODAY.previous_period(), _TODAY]
@@ -689,6 +731,23 @@ class TestGetTenantDetail:
         assert result.usage.taskTypeCount == 0
         task = result.tierBreakdown[0].taskTypes[0]
         assert task.periodUsage.units == 0 and task.quota.used == 40
+
+    async def test_no_budget_and_no_usage_falls_back_to_current_tier(self, monkeypatch):
+        """Regression: get_tenant_list already falls back to tenants.tier_id
+        (via get_active_tenants) for an institution with no budget on file and
+        no usage in the period; get_tenant_detail used to skip that fallback
+        and show "Unassigned" for the same institution instead."""
+        _freeze_now(monkeypatch, datetime(2026, 10, 9, tzinfo=timezone.utc))
+        repo = _make_repo(
+            get_period_usage=[],
+            get_tenant_tier_usage_breakdown=[],
+            get_tenant_budgets={},
+            get_active_tenants=[("1", "2")],
+        )
+        result = await UsageService(repo).get_tenant_detail("1", _TODAY, auth_db=None)
+
+        assert (result.tier, result.tierId) == ("Enterprise", "2")
+        repo.get_active_tenants.assert_awaited_once_with(None, tenant_ids=["1"])
 
     async def test_unknown_institution_is_404(self):
         auth_db = AsyncMock()

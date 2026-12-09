@@ -424,6 +424,58 @@ class TestGetTenantBudgets:
             await repo.get_tenant_budgets(["2"], auth_db)
 
 
+class TestGetActiveTenants:
+    """tenant_ids narrows the roster to those ids — added for
+    get_tenant_detail's single-institution tier fallback (previously only
+    get_tenant_list's whole-roster call existed)."""
+
+    @staticmethod
+    def _auth_db(rows: list) -> MagicMock:
+        auth_db = MagicMock()
+        auth_db.execute = AsyncMock(return_value=SimpleNamespace(all=lambda: rows))
+        return auth_db
+
+    @pytest.mark.asyncio
+    async def test_no_tenant_ids_returns_the_whole_roster(self):
+        auth_db = self._auth_db(
+            [SimpleNamespace(id=1, tier_id="t1"), SimpleNamespace(id=2, tier_id=None)]
+        )
+        repo = UsageRepository(db=AsyncMock())
+
+        result = await repo.get_active_tenants(auth_db)
+
+        assert result == [("1", "t1"), ("2", None)]
+
+    @pytest.mark.asyncio
+    async def test_tenant_ids_filters_to_those_ids(self):
+        auth_db = self._auth_db([SimpleNamespace(id=2, tier_id="t2")])
+        repo = UsageRepository(db=AsyncMock())
+
+        result = await repo.get_active_tenants(auth_db, tenant_ids=["2"])
+
+        assert result == [("2", "t2")]
+        params = auth_db.execute.call_args.args[1]
+        assert params == {"ids": [2]}
+
+    @pytest.mark.asyncio
+    async def test_non_digit_tenant_id_short_circuits_without_querying(self):
+        auth_db = self._auth_db([])
+        repo = UsageRepository(db=AsyncMock())
+
+        result = await repo.get_active_tenants(auth_db, tenant_ids=["not-a-number"])
+
+        assert result == []
+        auth_db.execute.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_auth_db_none_returns_empty(self):
+        repo = UsageRepository(db=AsyncMock())
+
+        result = await repo.get_active_tenants(None, tenant_ids=["1"])
+
+        assert result == []
+
+
 def _make_min_db(created_at, billing_month) -> AsyncMock:
     """Fake AsyncSession whose execute() returns the single
     (MIN(created_at), MIN(billing_month)) row get_first_usage_at selects."""
