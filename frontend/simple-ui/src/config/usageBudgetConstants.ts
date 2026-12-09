@@ -25,6 +25,12 @@ export interface BudgetLevelCopy {
 export const USAGE_BUDGET = {
   /** Cards, the stacked bar and the status filter always list statuses in this order. */
   STATUS_ORDER: ["exhausted", "nearing", "within", "none"] as const satisfies readonly BudgetStatus[],
+  /**
+   * Statuses the budget table can list: its status filter, its legend and the risk
+   * tiles that link to it ("View in table"). The API leaves lines without a budget
+   * out of the table, so No Budget is a count on the risk card only.
+   */
+  TABLE_STATUSES: ["exhausted", "nearing", "within"] as const satisfies readonly BudgetStatus[],
   STATUS_LABELS: {
     exhausted: "Exhausted",
     nearing: "Nearing Exhaustion",
@@ -98,8 +104,9 @@ export const USAGE_BUDGET = {
     ACROSS_ALL: (count: string) => `Across all ${count} ${institutions}`,
     SPEND_TITLE: "Spending Activity",
     SPEND_TOTAL: "Total Spend in Period",
-    SPEND_AVERAGE: (unit: SpendGranularity) => `Average per ${unit}`,
-    SPEND_HIGHEST: (unit: SpendGranularity) => `Highest ${unit}`,
+    /** Always per day: the API averages per day and picks the highest day, whatever the chart's buckets. */
+    SPEND_AVERAGE: "Average per day",
+    SPEND_HIGHEST: "Highest day",
     SPEND_VS_PREVIOUS: "vs previous period",
     SPEND_PREVIOUS_TIP: (amount: string) => `Previous period of the same length: ${amount}`,
     SPEND_NO_PREVIOUS: "No spend in the previous period",

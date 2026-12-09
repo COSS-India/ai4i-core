@@ -4,6 +4,7 @@
  */
 import type { MeteringPeriodEcho } from "../types/metering";
 import type {
+  ApiStatusCounts,
   BudgetFigures,
   BudgetLine,
   BudgetLines,
@@ -113,6 +114,20 @@ export function countByStatus(lines: ReadonlyArray<{ budget: BudgetFigures }>, n
   const counts: BudgetStatusCounts = { exhausted: 0, nearing: 0, within: 0, none: 0 };
   for (const line of lines) counts[budgetStatusOf(line.budget, nearingPct)] += 1;
   return counts;
+}
+
+/**
+ * Risk counts when the API counts some statuses across every line (All
+ * Institutions): Exhausted and No Budget are the API's. No API counts Nearing
+ * Exhaustion, so it comes from the lines, which leave out institutions with no
+ * usage in the period: one of those that is nearing shows as Within Limit.
+ * Within Limit is the rest of the total, so the four always add up to it.
+ */
+export function riskCounts(api: ApiStatusCounts, total: number, fromLines: BudgetStatusCounts): BudgetStatusCounts {
+  const { exhausted, none } = api;
+  const withBudget = Math.max(0, total - exhausted - none);
+  const nearing = Math.min(fromLines.nearing, withBudget);
+  return { exhausted, nearing, within: withBudget - nearing, none };
 }
 
 // ---------------------------------------------------------------- table rows
@@ -226,15 +241,15 @@ export function periodDayCount(period: Pick<MeteringPeriodEcho, "from" | "to">):
 export interface SpendStats {
   /** Spend across all lines in the period. */
   total: number;
-  /** What `average` and `highest` are per. "day" when the API sends no spend activity. */
+  /** Chart bucket size. "day" when the API sends no spend activity. */
   granularity: SpendGranularity;
-  /** total ÷ hours, days or weeks in the period. */
+  /** total ÷ days in the period, whatever the chart's granularity. */
   average: number;
   /** Spend in the previous period of the same length; null when unknown. */
   previousTotal: number | null;
   /** % change against previousTotal, one decimal; null when unknown or the previous period had no spend. */
   changePct: number | null;
-  /** The bucket with the most spend; null when unknown or nothing was spent. */
+  /** The day with the most spend (a day bucket, whatever the chart's granularity); null when unknown or nothing was spent. */
   highest: SpendBucket | null;
   /** Chart data, oldest first; empty when unknown. */
   buckets: SpendBucket[];

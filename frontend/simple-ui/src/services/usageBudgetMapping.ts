@@ -20,6 +20,7 @@ import type {
   ApplicationUsagePageItem,
   ApplicationUsageSummaryDto,
   SpendActivityDto,
+  TenantBudgetResponse,
   TenantUsagePageItem,
   UsageSummaryBudgetResponse,
 } from "./dto/schemas/usageBudget";
@@ -28,17 +29,6 @@ import type {
 const UNASSIGNED_TIER_ID = "unassigned";
 
 const sum = (values: readonly number[]): number => values.reduce((total, v) => total + v, 0);
-
-type ApiStatusCounts = NonNullable<UsageSummaryBudgetResponse["budget"]["statusCounts"]>;
-
-/** No Budget, when the API leaves it out, is what the other three don't cover. */
-export function statusCountsFromApi(counts: ApiStatusCounts, total: number | null | undefined): BudgetStatusCounts {
-  const exhausted = counts.exhausted;
-  const nearing = counts.nearingExhaustion;
-  const within = counts.withinLimit;
-  const none = counts.noBudget ?? (total == null ? 0 : Math.max(0, total - exhausted - nearing - within));
-  return { exhausted, nearing, within, none };
-}
 
 // ---------------------------------------------------------------- spend activity
 
@@ -62,9 +52,15 @@ export function spendActivity(dto: SpendActivityDto | null | undefined): SpendAc
 
 // ---------------------------------------------------------------- platform
 
+/**
+ * All Institutions overview. With noBudgetInstitutions the API covers every
+ * institution: the total is those with a budget plus those without, and
+ * Exhausted and No Budget are its counts. Without it, all are null and the
+ * counts come from the lines.
+ */
 export function platformSummary(response: UsageSummaryBudgetResponse): BudgetSummary {
   const { budget } = response;
-  const lineTotal = budget.totalInstitutions ?? null;
+  const noBudget = budget.noBudgetInstitutions ?? null;
   return {
     level: "platform",
     subject: {
@@ -72,8 +68,8 @@ export function platformSummary(response: UsageSummaryBudgetResponse): BudgetSum
       name: `All ${INSTITUTIONS}`,
       budget: { allocated: budget.institutions > 0 ? budget.allocated : null, spent: budget.spent },
     },
-    lineTotal,
-    statusCounts: budget.statusCounts ? statusCountsFromApi(budget.statusCounts, lineTotal) : null,
+    lineTotal: noBudget == null ? null : budget.institutions + noBudget,
+    apiStatusCounts: noBudget == null ? null : { exhausted: budget.exceededTenants, none: noBudget },
   };
 }
 
@@ -116,20 +112,28 @@ export function institutionLines(
 
 // ---------------------------------------------------------------- institution
 
+/**
+ * The institution's overview. The budget is the institution's own, from its
+ * tenant record (the same figures as its All Institutions row): the
+ * applications summary's allocatedBudget is the sum of the applications'
+ * budgets, which is not the institution's budget. The summary gives only the
+ * application count.
+ */
 export function institutionSummary(
   tenantId: string,
   name: string,
-  response: ApplicationUsageSummaryDto,
+  tenant: TenantBudgetResponse,
+  applications: ApplicationUsageSummaryDto,
 ): BudgetSummary {
   return {
     level: "institution",
     subject: {
       id: tenantId,
       name,
-      budget: { allocated: response.allocatedBudget.amount, spent: response.spendBudget.amount },
+      budget: { allocated: tenant.budget.limit, spent: tenant.budget.spent },
     },
-    lineTotal: response.totalApplications,
-    statusCounts: null,
+    lineTotal: applications.totalApplications,
+    apiStatusCounts: null,
   };
 }
 
@@ -170,7 +174,7 @@ export function applicationSummary(response: ApplicationUsageDetailDto): BudgetS
       budget: { allocated: response.allocatedBudget.amount, spent: response.spendBudget.amount },
     },
     lineTotal: response.apiKeys.length,
-    statusCounts: null,
+    apiStatusCounts: null,
   };
 }
 

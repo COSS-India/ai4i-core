@@ -6,7 +6,10 @@ import { formatCount } from "../../utils/usageBudgetFormat";
 import type { BudgetStatusCounts } from "../../utils/usageBudgetModel";
 import { BudgetSection, NUM } from "./BudgetPrimitives";
 
-const { COLORS, COPY, STATUS_LABELS, STATUS_DESCRIPTIONS, STATUS_ORDER } = USAGE_BUDGET;
+const { COLORS, COPY, STATUS_LABELS, STATUS_DESCRIPTIONS, STATUS_ORDER, TABLE_STATUSES } = USAGE_BUDGET;
+
+/** Statuses whose tile opens the table: the ones the table lists. */
+const inTable = (status: BudgetStatus): boolean => (TABLE_STATUSES as readonly BudgetStatus[]).includes(status);
 
 interface BudgetRiskCardProps {
   copy: BudgetLevelCopy;
@@ -62,6 +65,8 @@ const BudgetRiskCard: React.FC<BudgetRiskCardProps> = ({
             {STATUS_ORDER.map((status) => {
               const n = counts[status];
               const isZero = n === 0;
+              // A count only (no link) when there's nothing to show or the table doesn't list this status.
+              const canOpen = !isZero && inTable(status);
               const isActive = activeStatus === status;
               const tile = COLORS.TILE[status];
               return (
@@ -69,10 +74,10 @@ const BudgetRiskCard: React.FC<BudgetRiskCardProps> = ({
                   key={status}
                   type="button"
                   onClick={() => onSelect(status)}
-                  disabled={isZero}
+                  disabled={!canOpen}
                   aria-pressed={isActive}
                   aria-label={`${STATUS_LABELS[status]}: ${COPY.COUNT_OF(formatCount(n), formatCount(total), noun)}. ${
-                    isZero ? "" : COPY.VIEW_IN_TABLE
+                    canOpen ? COPY.VIEW_IN_TABLE : ""
                   }`}
                   textAlign="left"
                   display="flex"
@@ -88,9 +93,9 @@ const BudgetRiskCard: React.FC<BudgetRiskCardProps> = ({
                   borderColor={isZero ? "#E2E8F0" : tile.border}
                   borderLeftColor={isZero ? "#E2E8F0" : COLORS.STATUS[status]}
                   boxShadow={isActive ? `inset 0 0 0 2px ${COLORS.ACTIVE_RING}` : undefined}
-                  cursor={isZero ? "default" : "pointer"}
+                  cursor={canOpen ? "pointer" : "default"}
                   transition="background 0.15s"
-                  _hover={isZero ? undefined : { bg: tile.hover }}
+                  _hover={canOpen ? { bg: tile.hover } : undefined}
                   _focusVisible={{ outline: `2px solid ${COLORS.ACTIVE_RING}`, outlineOffset: "2px" }}
                   _disabled={{ opacity: 1 }}
                 >
@@ -108,11 +113,11 @@ const BudgetRiskCard: React.FC<BudgetRiskCardProps> = ({
                       of {formatCount(total)} {noun}
                     </Text>
                   </Flex>
-                  {isZero ? null : (
+                  {canOpen ? (
                     <Text mt="auto" pt={1} fontSize="xs" fontWeight="semibold" color={COLORS.ACTIVE_RING}>
                       {isActive ? COPY.SHOWING_STATUS : COPY.VIEW_IN_TABLE}
                     </Text>
-                  )}
+                  ) : null}
                 </TileButton>
               );
             })}

@@ -65,7 +65,7 @@ const SpendFigure: React.FC<{ label: string; value: string; title?: string; note
 
 /**
  * Spend in the period: the total and its change against the previous period,
- * the average and highest hour/day/week, and spend over time. Without the
+ * the average per day and the highest day, and spend over time by hour, day or week. Without the
  * API's spend activity, only the total and the average per day.
  */
 const SpendingActivityCard: React.FC<SpendingActivityCardProps> = ({ stats, isLoading, copy }) => {
@@ -91,16 +91,16 @@ const SpendingActivityCard: React.FC<SpendingActivityCardProps> = ({ stats, isLo
           <SpendChange stats={stats} />
         </Box>
         <SpendFigure
-          label={COPY.SPEND_AVERAGE(granularity)}
+          label={COPY.SPEND_AVERAGE}
           value={formatInr(stats.average)}
           title={formatInrFull(stats.average)}
         />
         {highest ? (
           <SpendFigure
-            label={COPY.SPEND_HIGHEST(granularity)}
+            label={COPY.SPEND_HIGHEST}
             value={formatInr(highest.spend)}
             title={formatInrFull(highest.spend)}
-            note={formatBucketRange(highest, granularity)}
+            note={formatBucketRange(highest, "day")}
           />
         ) : null}
       </Flex>

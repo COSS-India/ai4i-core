@@ -7,6 +7,7 @@ import {
   budgetUtilisation,
   buildBudgetRows,
   countByStatus,
+  riskCounts,
   filterBudgetRows,
   periodDayCount,
   spendChangePct,
@@ -148,6 +149,19 @@ describe('countByStatus', () => {
     const lines = [app('1', 100, 100), app('2', 100, 85), app('3', 100, 10), app('4', 100, 20), app('5', null, 0)];
     expect(countByStatus(lines, NEARING)).toEqual({ exhausted: 1, nearing: 1, within: 2, none: 1 });
     expect(countByStatus([], NEARING)).toEqual({ exhausted: 0, nearing: 0, within: 0, none: 0 });
+  });
+});
+
+describe('riskCounts', () => {
+  it("takes Exhausted and No Budget from the API, Nearing from the lines, and Within as the rest", () => {
+    // 10 institutions; the lines list only the 4 with usage in the period.
+    const fromLines = { exhausted: 1, nearing: 1, within: 2, none: 0 };
+    expect(riskCounts({ exhausted: 2, none: 3 }, 10, fromLines)).toEqual({ exhausted: 2, nearing: 1, within: 4, none: 3 });
+  });
+
+  it('always adds up to the total', () => {
+    const counts = riskCounts({ exhausted: 3, none: 2 }, 6, { exhausted: 0, nearing: 4, within: 0, none: 0 });
+    expect(counts).toEqual({ exhausted: 3, nearing: 1, within: 0, none: 2 });
   });
 });
 
