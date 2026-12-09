@@ -21,6 +21,7 @@ from app.dependencies.services import get_metering_service
 from app.repositories.pay_per_use.usage_repository import UsageRepository
 from app.schemas.metering import (
     Cell,
+    Graph,
     HighestFailureModel,
     HighestFailureService,
     ModelConsumptionResponse,
@@ -683,6 +684,44 @@ async def _scope_to_application(
     svc.scope_to_application(application_id)
 
 
+def _overview_cache_key(
+    request: Request,
+    usage_period: UsagePeriod,
+    scope_tenant_name: Optional[str],
+    task_type_filter: Optional[list[str]],
+    ranking_limit: Optional[int],
+    application_id: Optional[int],
+    application_activity: bool,
+) -> str:
+    """/overview's cache key. ranking_limit: the usage-concentration limit
+    when that ranking is shown, else None."""
+    # v11: fallback_successful / fallback_failed; v10: fallback_requests; v9: usage_events source (v8: period.dataFrom/partial; v7: onboarded_at; v6: period filter).
+    return (
+        f"metering:overview:v11:{usage_period.cache_part}:{scope_tenant_name or 'all'}:"
+        f"{_caller_role_label(request)}:{','.join(task_type_filter) if task_type_filter else 'all'}"
+        + (f":{ranking_limit}" if ranking_limit is not None else "")
+        + (f":app{application_id}" if application_id is not None else "")
+        + (":activity" if application_activity else "")
+    )
+
+
+async def _application_activity_chart(
+    svc: MeteringService,
+    db: AsyncSession,
+    auth_db: Optional[AsyncSession],
+    scope_tenant: Optional[str],
+    usage_period: UsagePeriod,
+    task_type_filter: Optional[list[str]],
+    application_id: Optional[int],
+) -> Graph:
+    """The Applications with Requests chart, narrowed by the same task types
+    and application as the rest of the overview."""
+    type_ids = await svc.type_ids_for(task_type_filter) if isinstance(svc, UsageEventsMeteringService) else None
+    return await ApplicationActivityService(MeteringUsageRepository(db)).activity_chart(
+        scope_tenant, usage_period, auth_db, type_ids=type_ids, application_id=application_id,
+    )
+
+
 @router.get("/overview", response_model=OverviewResponse)
 async def get_overview(
     request: Request,
@@ -724,13 +763,9 @@ async def get_overview(
     auth_type_filter = API_KEY_AUTH_TYPE
 
     ranking_active = is_admin and not scope_tenant
-    # v11: fallback_successful / fallback_failed; v10: fallback_requests; v9: usage_events source (v8: period.dataFrom/partial; v7: onboarded_at; v6: period filter).
-    cache_key = (
-        f"metering:overview:v11:{usage_period.cache_part}:{scope_tenant_name or 'all'}:"
-        f"{_caller_role_label(request)}:{','.join(task_type_filter) if task_type_filter else 'all'}"
-        + (f":{limit}" if ranking_active else "")
-        + (f":app{application_id}" if application_id is not None else "")
-        + (":activity" if application_activity else "")
+    cache_key = _overview_cache_key(
+        request, usage_period, scope_tenant_name, task_type_filter,
+        limit if ranking_active else None, application_id, application_activity,
     )
     cached = await _cache_get(redis, cache_key)
     if cached:
@@ -813,14 +848,12 @@ async def get_overview(
     data_since = await svc.data_since(usage_period)
     generated_at = iso_ist(datetime.now(tz=timezone.utc))
     # Also after it: the core-DB and auth-DB sessions are shared.
-    activity_chart = None
-    if application_activity:
-        type_ids = (
-            await svc.type_ids_for(task_type_filter) if isinstance(svc, UsageEventsMeteringService) else None
+    activity_chart = (
+        await _application_activity_chart(
+            svc, db, auth_db, scope_tenant, usage_period, task_type_filter, application_id,
         )
-        activity_chart = await ApplicationActivityService(MeteringUsageRepository(db)).activity_chart(
-            scope_tenant, usage_period, auth_db, type_ids=type_ids, application_id=application_id,
-        )
+        if application_activity else None
+    )
 
     response = OverviewResponse(
         scope=PeriodScope(
