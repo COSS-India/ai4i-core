@@ -9,7 +9,19 @@ class MoneyPercent(BaseModel):
     percentage: float
 
 
+class ActiveCount(BaseModel):
+    """How many had at least one request in the period, as a % of outOf:
+    every current application created before the period's end."""
+    count: int
+    outOf: int
+    percentage: float
+
+
 class ApplicationUsageSummaryResponse(BaseModel):
+    """One institution, or all of them when no tenant_id is given. Requests
+    KPIs: institutionCount (every institution in scope, with or without
+    applications, whatever the period) and activeApplications (those with
+    requests in it, counted as the Overview tab counts requests)."""
     period: Period
     totalApplications: int
     allocatedBudget: MoneyPercent
@@ -22,6 +34,8 @@ class ApplicationUsageSummaryResponse(BaseModel):
     # "lifetime", since they come from budget_usage, which has no time
     # dimension. periodSpend is the period-scoped figure.
     billingPeriod: str = "lifetime"
+    institutionCount: int = 0
+    activeApplications: ActiveCount = ActiveCount(count=0, outOf=0, percentage=0.0)
 
 
 class ApplicationUsageListItem(BaseModel):

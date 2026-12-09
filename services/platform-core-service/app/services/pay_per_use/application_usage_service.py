@@ -1,4 +1,9 @@
-"""Application-level usage for the Metering Dashboard's Applications tab.
+"""Application-level usage for the Usage Dashboard's Applications tab.
+
+The summary's budget and spend sit next to request KPIs
+(ApplicationActivityService) when the route passes one. The summary covers
+one institution, or with no tenant id (Admin only) all of them: the
+institution budget is then every institution's.
 
 Two kinds of spend, side by side:
 - all-time (spendBudget/remainingBudget): budget_usage, keyed by api_key_id
@@ -28,6 +33,7 @@ from app.schemas.pay_per_use.application_usage import (
     ApplicationUsageTotals,
     MoneyPercent,
 )
+from app.services.pay_per_use.application_activity_service import ApplicationActivityService
 from app.utils.usage_period import UsagePeriod
 
 
@@ -53,8 +59,11 @@ def _to_tenant_pk(tenant_id: str) -> Optional[int]:
 
 
 class ApplicationUsageService:
-    def __init__(self, repo: ApplicationUsageRepository) -> None:
+    def __init__(
+        self, repo: ApplicationUsageRepository, activity: Optional[ApplicationActivityService] = None,
+    ) -> None:
         self._repo = repo
+        self._activity = activity
 
     @staticmethod
     async def _load_tenant_budget(tenant_id: str, auth_db: Optional[AsyncSession]) -> Decimal:
@@ -65,6 +74,10 @@ class ApplicationUsageService:
         # name to an ID — harmless), swallowing this would silently turn real
         # money into a false zero. Let it propagate; the global exception handler
         # turns it into a proper 500 instead of a misleading 200/404.
+        if auth_db and tenant_id is None:
+            result = await auth_db.execute(text("SELECT SUM(allocated_budget) FROM tenants"))
+            row = result.first()
+            return row[0] if row and row[0] is not None else Decimal("0")
         tenant_pk = _to_tenant_pk(tenant_id)
         if not auth_db or tenant_pk is None:
             return Decimal("0")
@@ -81,16 +94,17 @@ class ApplicationUsageService:
     ) -> list[dict]:
         # See _load_tenant_budget: only "not configured" degrades gracefully here;
         # a real query failure must propagate, not be reported as "zero applications".
+        columns = (
+            "SELECT a.id, a.name, a.domain, a.allocated_percentage, a.allocated_budget, a.status, "
+            "a.tenant_id, t.organisation FROM applications a LEFT JOIN tenants t ON t.id = a.tenant_id"
+        )
+        if auth_db and tenant_id is None:
+            result = await auth_db.execute(text(columns))
+            return [dict(row._mapping) for row in result.all()]
         tenant_pk = _to_tenant_pk(tenant_id)
         if not auth_db or tenant_pk is None:
             return []
-        result = await auth_db.execute(
-            text(
-                "SELECT id, name, domain, allocated_percentage, allocated_budget, status "
-                "FROM applications WHERE tenant_id = :tenant_id"
-            ),
-            {"tenant_id": tenant_pk},
-        )
+        result = await auth_db.execute(text(f"{columns} WHERE a.tenant_id = :tenant_id"), {"tenant_id": tenant_pk})
         return [dict(row._mapping) for row in result.all()]
 
     @staticmethod
@@ -134,7 +148,7 @@ class ApplicationUsageService:
         return spend_by_app, period_spend_by_app, keys_by_app
 
     async def get_summary(
-        self, tenant_id: str, period: UsagePeriod, auth_db: Optional[AsyncSession]
+        self, tenant_id: Optional[str], period: UsagePeriod, auth_db: Optional[AsyncSession]
     ) -> ApplicationUsageSummaryResponse:
         tenant_budget = await self._load_tenant_budget(tenant_id, auth_db)
         applications = await self._load_tenant_applications(tenant_id, auth_db)
@@ -149,6 +163,13 @@ class ApplicationUsageService:
         remaining_amount = allocated_amount - spend_amount
         period_spend = sum(period_spend_by_app.values(), Decimal("0"))
 
+        requests = {}
+        if self._activity is not None:
+            figures = await self._activity.summary(tenant_id, period, auth_db)
+            requests = {
+                "institutionCount": figures.institution_count,
+                "activeApplications": figures.active_applications,
+            }
         return ApplicationUsageSummaryResponse(
             period=period.to_schema(await self._repo.get_usage_data_from(period)),
             totalApplications=len(applications),
@@ -157,6 +178,7 @@ class ApplicationUsageService:
             remainingBudget=_money_percent(remaining_amount, tenant_budget),
             periodSpend=_money_percent(period_spend, tenant_budget),
             billingPeriod="lifetime",
+            **requests,
         )
 
     async def get_application_list(
