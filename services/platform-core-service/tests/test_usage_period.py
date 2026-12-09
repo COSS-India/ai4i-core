@@ -1,5 +1,5 @@
 """Unit tests for the Usage Dashboard's period filter (app.utils.usage_period)."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -108,6 +108,71 @@ class TestSchema:
 
     def test_cache_part_differs_by_range(self):
         assert _resolve("today").cache_part != _resolve("yesterday").cache_part
+
+
+class TestGranularity:
+    def test_today_and_yesterday_are_hour(self):
+        assert _resolve("today").granularity == "hour"
+        assert _resolve("yesterday").granularity == "hour"
+
+    def test_a_single_day_custom_range_is_day(self):
+        # Hour buckets always read usage_events, which pyjob drops after a
+        # few closed days, so a one-day custom range (unlike today/yesterday)
+        # must fall through to day buckets instead of hour.
+        assert _resolve("custom", "2026-10-08", "2026-10-08").granularity == "day"
+
+    def test_up_to_31_days_is_day(self):
+        assert _resolve("last_7_days").granularity == "day"
+        p = _resolve("custom", "2026-09-01", "2026-09-30")  # 30 days
+        assert p.days == 30
+        assert p.granularity == "day"
+        p31 = _resolve("custom", "2000-01-01", "2000-01-31")
+        assert p31.days == 31
+        assert p31.granularity == "day"
+
+    def test_beyond_31_days_is_week(self):
+        p = _resolve("custom", "2026-01-01", "2026-03-15")
+        assert p.days > 31
+        assert p.granularity == "week"
+
+
+class TestPreviousPeriod:
+    def test_shifts_back_by_the_same_length(self):
+        p = _resolve("last_7_days")
+        prev = p.previous_period()
+        shift = timedelta(days=p.days)
+        assert prev.days == p.days
+        assert (prev.start, prev.end) == (p.start - shift, p.end - shift)
+        assert (prev.from_date, prev.to_date) == (p.from_date - shift, p.to_date - shift)
+
+    def test_today_compares_with_the_same_clock_span_yesterday(self):
+        p = _resolve("today")
+        prev = p.previous_period()
+        # Yesterday midnight to the same clock time yesterday, not all of
+        # yesterday — matches absolute_range's Prometheus-side convention.
+        assert (prev.start, prev.end) == (_utc(2026, 10, 7, 18, 30), _utc(2026, 10, 8, 8, 50))
+        assert prev.key == "custom"
+
+    def test_is_never_today_so_it_always_reads_past_data(self):
+        assert _resolve("today").previous_period().uses_daily_usage
+
+    def test_ending_today_and_past_retention_snaps_the_last_day_whole(self):
+        # last_7_days (dashboard: include_today) ends today, up to now; its
+        # previous window would otherwise end 7 days ago at the same clock
+        # time, a day past usage_events' default 3-day retention — snapped
+        # to that day's midnight so it reads whole from daily_usage.
+        p = resolve_period("last_7_days", None, None, now=_NOW, include_today=True)
+        prev = p.previous_period()
+        assert prev.end == _utc(2026, 10, 2, 18, 30)
+        assert prev.uses_daily_usage
+
+    def test_ending_today_and_within_retention_keeps_the_partial_end(self):
+        # A 2-day custom range ending today: its previous window ends 2 days
+        # ago, still within the default 3-day retention, so usage_events
+        # still has it — the partial, same-clock-time end is kept.
+        p = resolve_period("custom", "2026-10-08", "2026-10-09", now=_NOW, include_today=True)
+        prev = p.previous_period()
+        assert prev.end == _utc(2026, 10, 7, 8, 50)
 
 
 class TestValidation:

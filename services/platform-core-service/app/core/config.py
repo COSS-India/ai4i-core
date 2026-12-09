@@ -153,6 +153,14 @@ class CoreSettings(BaseSettings):
     # zero.
     prometheus_retention_days: int = 15
 
+    # Closed days of usage_events pyjob's daily_usage_consolidation keeps
+    # before dropping them (its USAGE_EVENTS_RETENTION, unset there defaults
+    # to EVENT_USAGE_ROLLUP + 1 = 3). Spend Activity's previous-period
+    # comparison uses this to tell whether a past day it would otherwise read
+    # from usage_events has already been dropped, and reads daily_usage for
+    # it instead. Must match the pyjob deployment's actual retention.
+    usage_events_retention_days: int = 3
+
     # ── Model management business rules ──
     max_active_versions_per_model: int = 5
     allow_deprecated_model_changes: bool = True

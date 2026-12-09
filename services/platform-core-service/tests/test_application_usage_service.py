@@ -49,6 +49,8 @@ def _make_repo(spend_by_key: dict, period_spend_by_key: dict | None = None) -> M
     repo.get_period_spend_by_api_key_ids = AsyncMock(return_value=period_spend_by_key or {})
     # Before every period the tests use: the usage data covers them whole.
     repo.get_usage_data_from = AsyncMock(return_value=datetime(2020, 1, 1, tzinfo=timezone.utc))
+    repo.get_application_spend_buckets = AsyncMock(return_value=[])
+    repo.get_api_key_spend_buckets = AsyncMock(return_value=[])
     repo.get_nearing_exhaustion_pct = AsyncMock(return_value=80)
     return repo
 
@@ -222,12 +224,38 @@ class TestGetSummary:
         result = await svc.get_summary("1", _PERIOD, auth_db)
 
         assert result.totalApplications == 2
+        assert result.noBudgetApplications == 0
         assert result.allocatedBudget.amount == 600000.0
         assert result.allocatedBudget.percentage == 60.0
         assert result.spendBudget.amount == 100000.0
         assert result.spendBudget.percentage == 10.0
         assert result.remainingBudget.amount == 500000.0
         assert result.remainingBudget.percentage == 50.0
+
+    @pytest.mark.asyncio
+    async def test_no_budget_applications_counted_separately(self):
+        """An application with allocated_budget NULL is still counted in
+        totalApplications (treated as 0 for the money figures) but called
+        out separately via noBudgetApplications."""
+        auth_db = _make_auth_db(
+            [
+                _budget_result(Decimal("1000000.00")),
+                _rows_result(
+                    [
+                        _Row(id=1, name="Citizen Services", domain="cs.gov", allocated_percentage=Decimal("40.00"), allocated_budget=Decimal("400000.00"), status="ACTIVE"),
+                        _Row(id=2, name="Unbudgeted App", domain=None, allocated_percentage=None, allocated_budget=None, status="ACTIVE"),
+                    ]
+                ),
+                _rows_result([]),  # no api keys
+            ]
+        )
+        repo = _make_repo({})
+        svc = ApplicationUsageService(repo)
+
+        result = await svc.get_summary("1", _PERIOD, auth_db)
+
+        assert result.totalApplications == 2
+        assert result.noBudgetApplications == 1
 
     @pytest.mark.asyncio
     async def test_summary_billing_period_is_always_lifetime(self):
@@ -349,6 +377,30 @@ class TestGetApplicationList:
         assert result.total == 3
         assert len(result.data) == 1
 
+    @pytest.mark.asyncio
+    async def test_spend_activity_scoped_to_the_tenant(self):
+        auth_db = _make_auth_db(
+            [_budget_result(Decimal("1000000.00")), _rows_result([]), _rows_result([])]
+        )
+        repo = _make_repo({})
+        current = [SimpleNamespace(start=datetime(2026, 10, 2, tzinfo=timezone.utc),
+                                    end=datetime(2026, 10, 3, tzinfo=timezone.utc),
+                                    spend=Decimal("9"), entities_spending=3)]
+        previous = [SimpleNamespace(start=datetime(2026, 9, 25, tzinfo=timezone.utc),
+                                     end=datetime(2026, 9, 26, tzinfo=timezone.utc),
+                                     spend=Decimal("6"), entities_spending=1)]
+        repo.get_application_spend_buckets = AsyncMock(side_effect=[current, previous])
+        svc = ApplicationUsageService(repo)
+
+        result = await svc.get_application_list("1", _PERIOD, auth_db)
+
+        assert (result.spendActivity.total, result.spendActivity.previousTotal) == (9.0, 6.0)
+        assert result.spendActivity.granularity == _PERIOD.granularity
+        calls = repo.get_application_spend_buckets.await_args_list
+        assert [c.args for c in calls] == [
+            (_PERIOD, _PERIOD.granularity, 1), (_PERIOD.previous_period(), _PERIOD.granularity, 1),
+        ]
+
 
 class TestGetApplicationDetail:
     @pytest.mark.asyncio
@@ -398,6 +450,8 @@ class TestGetApplicationDetail:
         assert result.totals.allocatedBudget == 400000.0
         assert result.totals.spendBudget == 100000.0
         assert result.totals.remainingBudget == 300000.0
+        assert result.totalApiKeys == 2
+        assert result.noBudgetApiKeys == 0
         keys_by_id = {k.keyId: k for k in result.apiKeys}
         assert keys_by_id[10].maskedKey == "a91d"
         assert keys_by_id[10].spendBudget.percentage == pytest.approx(29.1666, rel=1e-3)
@@ -407,6 +461,61 @@ class TestGetApplicationDetail:
         # application scale.
         assert keys_by_id[10].allocatedBudget.percentage == 60.0
         assert keys_by_id[11].allocatedBudget.percentage == 40.0
+
+    @pytest.mark.asyncio
+    async def test_spend_activity_scoped_to_the_tenant_and_application(self):
+        auth_db = _make_auth_db(
+            [
+                _budget_result(Decimal("1000000.00")),
+                _rows_result([_Row(id=1, name="Citizen Services", domain=None,
+                                    allocated_percentage=Decimal("40.00"),
+                                    allocated_budget=Decimal("400000.00"), status="ACTIVE")]),
+                _rows_result([]),
+            ]
+        )
+        repo = _make_repo({})
+        current = [SimpleNamespace(start=datetime(2026, 10, 9, tzinfo=timezone.utc),
+                                    end=datetime(2026, 10, 10, tzinfo=timezone.utc),
+                                    spend=Decimal("2"), entities_spending=1)]
+        repo.get_api_key_spend_buckets = AsyncMock(side_effect=[current, []])
+        svc = ApplicationUsageService(repo)
+
+        result = await svc.get_application_detail(1, "1", _PERIOD, auth_db)
+
+        assert (result.spendActivity.total, result.spendActivity.previousTotal) == (2.0, 0.0)
+        calls = repo.get_api_key_spend_buckets.await_args_list
+        assert [c.args for c in calls] == [
+            (_PERIOD, _PERIOD.granularity, 1, 1), (_PERIOD.previous_period(), _PERIOD.granularity, 1, 1),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_no_budget_api_keys_counted_separately(self):
+        """A key with allocated_budget NULL is still counted in totalApiKeys
+        (treated as 0 for the money figures) but called out separately via
+        noBudgetApiKeys."""
+        auth_db = _make_auth_db(
+            [
+                _budget_result(Decimal("1000000.00")),
+                _rows_result(
+                    [
+                        _Row(id=1, name="Citizen Services", domain="cs.gov", allocated_percentage=Decimal("40.00"), allocated_budget=Decimal("400000.00"), status="ACTIVE"),
+                    ]
+                ),
+                _rows_result(
+                    [
+                        _Row(id=10, application_id=1, key_name="Web Frontend", api_key="0" * 28 + "a91d", allocated_percentage=Decimal("60.00"), allocated_budget=Decimal("240000.00"), is_active=True),
+                        _Row(id=11, application_id=1, key_name="Unbudgeted Key", api_key="0" * 28 + "44f2", allocated_percentage=None, allocated_budget=None, is_active=True),
+                    ]
+                ),
+            ]
+        )
+        repo = _make_repo({10: Decimal("70000.00")})
+        svc = ApplicationUsageService(repo)
+
+        result = await svc.get_application_detail(1, "1", _PERIOD, auth_db)
+
+        assert result.totalApiKeys == 2
+        assert result.noBudgetApiKeys == 1
 
     @pytest.mark.asyncio
     async def test_reported_bug_scenario_key_984_reads_10_not_1_percent(self):

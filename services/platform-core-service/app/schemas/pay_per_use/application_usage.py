@@ -11,6 +11,7 @@ from typing import Optional
 from pydantic import BaseModel
 
 from app.schemas.period import Period
+from app.schemas.pay_per_use.spend_activity import ApiKeySpendActivity, ApplicationSpendActivity
 from app.services.pay_per_use.budget_status import BudgetStatus
 
 
@@ -47,6 +48,9 @@ class ApplicationUsageSummaryResponse(BaseModel):
     requests in it)."""
     period: Period
     totalApplications: int
+    # Applications with no budget on file (applications.allocated_budget IS
+    # NULL) — already counted in totalApplications, called out separately.
+    noBudgetApplications: int
     allocatedBudget: MoneyPercent
     spendBudget: MoneyPercent
     remainingBudget: MoneyPercent
@@ -97,6 +101,12 @@ class ApplicationUsageListResponse(BaseModel):
     period: Period
     data: list[ApplicationUsageListItem]
     total: int
+    # Spend-over-time chart across this institution's applications (scope:
+    # "application"); applicationTotal is the institution's whole
+    # application roster (len(applications), unfiltered) — not this
+    # response's own ``total``, which counts only rows matching search/
+    # filters.
+    spendActivity: ApplicationSpendActivity
     totalRequests: int = 0
 
 
@@ -157,5 +167,12 @@ class ApplicationUsageDetailResponse(BaseModel):
     remainingBudget: MoneyPercent
     periodSpend: MoneyPercent
     apiKeys: list[ApiKeyUsageItem]
+    totalApiKeys: int
+    # API keys with no budget on file (api_key.allocated_budget IS NULL) —
+    # already counted in totalApiKeys, called out separately.
+    noBudgetApiKeys: int
     totals: ApplicationUsageTotals
+    # Spend-over-time chart across this application's API keys (scope:
+    # "api_key"); apiKeyTotal is this response's own totalApiKeys.
+    spendActivity: ApiKeySpendActivity
     requestPerformance: Optional[ApplicationRequestPerformance] = None

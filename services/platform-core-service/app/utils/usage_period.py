@@ -20,11 +20,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Optional, Union
+from typing import Literal, Optional, Union
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, Request, status
 
+from app.core.config import settings
 from app.schemas.period import Period
 from app.utils.metering_promql_builder import AbsoluteRange
 
@@ -93,6 +94,53 @@ class UsagePeriod:
     @property
     def cache_part(self) -> str:
         return f"{self.key}:{int(self.start.timestamp())}-{int(self.end.timestamp())}"
+
+    @property
+    def granularity(self) -> Literal["hour", "day", "week"]:
+        """The Spend Activity chart's bucket size for this period: hour for
+        today/yesterday, day up to 31 days, week beyond — the same length
+        breakpoints absolute_range's previous-period shift already uses.
+        Hour buckets always read usage_events, which pyjob drops after a few
+        closed days, so a one-day *custom* range (e.g. last week) must fall
+        through to day buckets instead, even though it's the same length."""
+        if self.key in ("today", "yesterday"):
+            return "hour"
+        if self.days <= 31:
+            return "day"
+        return "week"
+
+    def previous_period(self) -> "UsagePeriod":
+        """The immediately preceding period of the same length — the
+        Spend Activity KPIs' comparison window, the same shift
+        absolute_range already uses for Prometheus/OpenSearch (``days``
+        earlier). ``key`` is "custom": this window is never "today" itself,
+        so period_sources treats it as ordinary past days.
+
+        When ``self`` runs up to now (last_7_days, or a custom range ending
+        today — the only case where its own end isn't day-aligned, which is
+        also why ``self.to_date`` is "today" here), the shifted window's
+        ``end`` lands at the same not-midnight clock time days ago, so
+        period_sources would read its last day from usage_events as a
+        partial day. Once that day is past usage_events' retention it's
+        been dropped, and the comparison would silently miss a whole day of
+        spend. Past retention, ``end`` is snapped to that day's midnight
+        instead, so period_sources reads it whole from daily_usage — the
+        comparison is then against the whole day, not the same clock time."""
+        shift = timedelta(days=self.days)
+        to_date = self.to_date - shift
+        end = self.end - shift
+        last_day_whole = end == ist_midnight(to_date + timedelta(days=1))
+        if not last_day_whole:
+            retained_from = self.to_date - timedelta(days=settings.usage_events_retention_days)
+            if to_date < retained_from:
+                end = ist_midnight(to_date + timedelta(days=1))
+        return UsagePeriod(
+            key="custom",
+            from_date=self.from_date - shift,
+            to_date=to_date,
+            start=self.start - shift,
+            end=end,
+        )
 
     def to_schema(self, data_since: Union[datetime, None, _FullCoverage] = FULL_COVERAGE) -> Period:
         """The response's period block. ``data_since`` is when the figures'

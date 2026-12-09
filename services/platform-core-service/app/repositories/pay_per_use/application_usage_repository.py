@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pay_per_use.budget_usage import BudgetUsage
-from app.repositories.pay_per_use.period_usage import period_sources, usage_data_from
+from app.repositories.pay_per_use.period_usage import period_sources, spend_buckets, usage_data_from
 from app.services.pay_per_use.budget_status import get_nearing_exhaustion_pct
 from app.utils.usage_period import UsagePeriod
 
@@ -26,6 +26,27 @@ class ApplicationUsageRepository:
     async def get_usage_data_from(self, period: UsagePeriod) -> Optional[datetime]:
         """When the usage data begins inside ``period`` (see period_usage.usage_data_from)."""
         return await usage_data_from(self._db, period)
+
+    async def get_application_spend_buckets(
+        self, period: UsagePeriod, granularity: str, tenant_id: int,
+    ):
+        """Spend-over-time buckets across one institution's applications —
+        the usage-applications Spend Activity chart's "application" scope
+        (see period_usage.spend_buckets)."""
+        return await spend_buckets(
+            self._db, period, granularity, "application_id", filters={"tenant_id": tenant_id},
+        )
+
+    async def get_api_key_spend_buckets(
+        self, period: UsagePeriod, granularity: str, tenant_id: int, application_id: int,
+    ):
+        """Spend-over-time buckets across one application's API keys — the
+        usage-application Spend Activity chart's "api_key" scope (see
+        period_usage.spend_buckets)."""
+        return await spend_buckets(
+            self._db, period, granularity, "api_key_id",
+            filters={"tenant_id": tenant_id, "application_id": application_id},
+        )
 
     async def get_nearing_exhaustion_pct(self) -> int:
         """The configured Nearing Exhaustion threshold (see budget_status)."""
