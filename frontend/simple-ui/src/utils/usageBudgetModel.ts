@@ -244,7 +244,7 @@ export interface SpendStats {
 
 /** % change from `previous` to `current`; null when there is nothing to compare against. */
 export function spendChangePct(current: number, previous: number): number | null {
-  if (!(previous > 0)) return null;
+  if (previous <= 0) return null;
   return round1(((current - previous) / previous) * 100);
 }
 
