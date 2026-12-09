@@ -26,6 +26,7 @@ import {
   budgetUtilisation,
   buildBudgetRows,
   countByStatus,
+  riskCounts,
   spendStats,
   type BudgetAssignment,
   type BudgetRow,
@@ -113,12 +114,17 @@ export function useUsageBudget({
 
   const derived = useMemo(() => {
     const lineList = lines?.lines ?? [];
+    const lineCounts = lines ? countByStatus(lineList, nearingPct) : null;
+    const apiCounts = summary?.apiStatusCounts;
     return {
       overview: summary ? budgetUtilisation(summary.subject.budget, nearingPct) : null,
       lineTotal: summary?.lineTotal ?? lineList.length,
-      // The API's counts when it sends them (they cover lines the list leaves
-      // out); otherwise counted from the lines.
-      statusCounts: summary?.statusCounts ?? (lines ? countByStatus(lineList, nearingPct) : null),
+      // Exhausted, No Budget and the total from the API when it sends them
+      // (they cover lines the list leaves out); otherwise all from the lines.
+      statusCounts:
+        apiCounts && summary.lineTotal != null && lineCounts
+          ? riskCounts(apiCounts, summary.lineTotal, lineCounts)
+          : lineCounts,
       rows: lines ? buildBudgetRows(lines, nearingPct) : [],
       assignment: summary && lines ? budgetAssignment(summary.subject.budget, lineList) : null,
       stats: lines ? spendStats(lines) : null,

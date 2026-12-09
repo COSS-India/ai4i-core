@@ -7,22 +7,21 @@ import { meteringPeriodSchema } from "./metering";
  * types/usageBudget.ts by services/usageBudgetMapping.ts.
  */
 
-/** GET /usage-summary. statusCounts and totalInstitutions are new and optional until the API sends them. */
+/**
+ * GET /usage-summary. Counts cover every institution (DEACTIVATED left out),
+ * not just those with usage in the period. noBudgetInstitutions is new and
+ * optional until every deployment sends it.
+ */
 export const usageSummaryBudgetResponseSchema = z.object({
   budget: z.object({
     /** Institutions with a budget on file. */
     institutions: z.number(),
     allocated: z.number(),
     spent: z.number(),
-    totalInstitutions: z.number().int().nullish(),
-    statusCounts: z
-      .object({
-        exhausted: z.number().int(),
-        nearingExhaustion: z.number().int(),
-        withinLimit: z.number().int(),
-        noBudget: z.number().int().nullish(),
-      })
-      .nullish(),
+    /** Institutions whose lifetime spend has reached their budget (a zero budget doesn't count). */
+    exceededTenants: z.number().int(),
+    /** Institutions with no budget on file; not in `institutions`. */
+    noBudgetInstitutions: z.number().int().nullish(),
   }),
 });
 
@@ -69,6 +68,14 @@ export const tenantUsagePageSchema = z.object({
       ),
     }),
   ),
+});
+
+/**
+ * GET /usage-tenant: only the institution's own budget (lifetime), set on the
+ * institution itself, not the sum of its applications' budgets.
+ */
+export const tenantBudgetResponseSchema = z.object({
+  budget: z.object({ limit: z.number(), spent: z.number() }),
 });
 
 const moneyPercentSchema = z.object({ amount: z.number() });
@@ -122,6 +129,7 @@ export type SpendActivityDto = z.infer<typeof spendActivitySchema>;
 export type UsageSummaryBudgetResponse = z.infer<typeof usageSummaryBudgetResponseSchema>;
 export type TenantUsagePage = z.infer<typeof tenantUsagePageSchema>;
 export type TenantUsagePageItem = TenantUsagePage["data"][number];
+export type TenantBudgetResponse = z.infer<typeof tenantBudgetResponseSchema>;
 export type ApplicationUsageSummaryDto = z.infer<typeof applicationUsageSummarySchema>;
 export type ApplicationUsagePage = z.infer<typeof applicationUsagePageSchema>;
 export type ApplicationUsagePageItem = ApplicationUsagePage["data"][number];

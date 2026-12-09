@@ -11,6 +11,7 @@ import {
   applicationUsageDetailSchema,
   applicationUsagePageSchema,
   applicationUsageSummarySchema,
+  tenantBudgetResponseSchema,
   tenantUsagePageSchema,
   usageSummaryBudgetResponseSchema,
   type SpendActivityDto,
@@ -100,11 +101,13 @@ export async function fetchBudgetSummary(scope: BudgetScope): Promise<BudgetSumm
     case "platform":
       return platformSummary(await get(ep.summary, {}, usageSummaryBudgetResponseSchema));
     case "institution": {
-      const [summary, name] = await Promise.all([
+      // The budget is lifetime, so usage-tenant's period (its default) doesn't matter here.
+      const [tenant, applications, name] = await Promise.all([
+        get(ep.tenant, { tenant_id: scope.tenantId }, tenantBudgetResponseSchema),
         get(ep.applicationsSummary, { tenant_id: scope.tenantId }, applicationUsageSummarySchema),
         institutionName(scope.tenantId),
       ]);
-      return institutionSummary(scope.tenantId, name, summary);
+      return institutionSummary(scope.tenantId, name, tenant, applications);
     }
     case "application":
       return applicationSummary(

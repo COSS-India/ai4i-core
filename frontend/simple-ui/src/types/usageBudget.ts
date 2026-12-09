@@ -5,7 +5,8 @@
  *
  *   level        summary (lifetime, no period)                  lines (selected period)
  *   platform     GET usage-summary                              GET usage-tenants
- *   institution  GET usage-applications-summary?tenant_id       GET usage-applications?tenant_id
+ *   institution  GET usage-tenant?tenant_id (budget)             GET usage-applications?tenant_id
+ *                + usage-applications-summary?tenant_id (count)
  *   application  GET usage-application?tenant_id&application_id  (same endpoint, with the period)
  *
  * Two kinds of data, kept apart:
@@ -20,9 +21,9 @@
  *
  * Amounts are INR rupees, as plain numbers. Budget status is derived in the
  * UI from allocated/spent with one rule (utils/usageBudgetModel.ts). The one
- * exception: the platform risk counts use usage-summary's statusCounts when the
- * API sends them, because usage-tenants lists only institutions with usage in
- * the period.
+ * exception: the platform risk counts take Exhausted, No Budget and the total
+ * from usage-summary when it sends them, because usage-tenants lists only
+ * institutions with usage in the period (see riskCounts).
  */
 import type { MeteringPeriodEcho } from "./metering";
 
@@ -37,6 +38,9 @@ export type BudgetScope =
 export type BudgetStatus = "exhausted" | "nearing" | "within" | "none";
 
 export type BudgetStatusCounts = Record<BudgetStatus, number>;
+
+/** The statuses the API counts itself, across every line (platform only). */
+export type ApiStatusCounts = Pick<BudgetStatusCounts, "exhausted" | "none">;
 
 /** Lifetime budget figures of one entity. Remaining is derived: allocated − spent. */
 export interface BudgetFigures {
@@ -96,8 +100,8 @@ export interface BudgetSummary {
   subject: BudgetSubject;
   /** Lines in scope as the API counts them; null when it doesn't say (count the lines instead). */
   lineTotal: number | null;
-  /** Lines per status as the API counts them; null when it doesn't send them (count the lines instead). */
-  statusCounts: BudgetStatusCounts | null;
+  /** Exhausted and No Budget as the API counts them; null when it doesn't (count the lines instead). */
+  apiStatusCounts: ApiStatusCounts | null;
 }
 
 /** Spend of one tier within the period — institutions only. */

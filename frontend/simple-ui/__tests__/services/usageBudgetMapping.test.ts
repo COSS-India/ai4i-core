@@ -6,7 +6,6 @@ import {
   institutionSummary,
   platformSummary,
   spendActivity,
-  statusCountsFromApi,
 } from '../../src/services/usageBudgetMapping';
 import type {
   ApplicationUsageDetailDto,
@@ -62,39 +61,27 @@ describe('spendActivity', () => {
 });
 
 describe('platformSummary', () => {
-  it('maps the budget block and the API status counts', () => {
+  it('counts every institution: those with a budget plus those without, with Exhausted and No Budget from the API', () => {
     const summary = platformSummary({
-      budget: {
-        institutions: 3,
-        allocated: 101500,
-        spent: 500,
-        totalInstitutions: 4,
-        statusCounts: { exhausted: 0, nearingExhaustion: 1, withinLimit: 2 },
-      },
+      budget: { institutions: 5, allocated: 101500, spent: 500, exceededTenants: 1, noBudgetInstitutions: 2 },
     });
     expect(summary.subject.budget).toEqual({ allocated: 101500, spent: 500 });
-    expect(summary.lineTotal).toBe(4);
-    // noBudget left out: what the other three don't cover.
-    expect(summary.statusCounts).toEqual({ exhausted: 0, nearing: 1, within: 2, none: 1 });
+    expect(summary.lineTotal).toBe(7);
+    expect(summary.apiStatusCounts).toEqual({ exhausted: 1, none: 2 });
   });
 
-  it('has no allocated budget when no institution has one, and no counts until the API sends them', () => {
-    const summary = platformSummary({ budget: { institutions: 0, allocated: 0, spent: 0 } });
-    expect(summary.subject.budget.allocated).toBeNull();
-    expect(summary.lineTotal).toBeNull();
-    expect(summary.statusCounts).toBeNull();
-  });
-});
-
-describe('statusCountsFromApi', () => {
-  it('uses noBudget when sent', () => {
-    expect(statusCountsFromApi({ exhausted: 1, nearingExhaustion: 0, withinLimit: 0, noBudget: 5 }, 2)).toMatchObject({
-      none: 5,
+  it('has no allocated budget when no institution has one', () => {
+    const summary = platformSummary({
+      budget: { institutions: 0, allocated: 0, spent: 0, exceededTenants: 0, noBudgetInstitutions: 4 },
     });
+    expect(summary.subject.budget.allocated).toBeNull();
+    expect(summary.lineTotal).toBe(4);
   });
 
-  it('is zero No Budget when neither noBudget nor a total is known', () => {
-    expect(statusCountsFromApi({ exhausted: 1, nearingExhaustion: 0, withinLimit: 0 }, null).none).toBe(0);
+  it('has no total or counts until the API sends noBudgetInstitutions', () => {
+    const summary = platformSummary({ budget: { institutions: 3, allocated: 900, spent: 0, exceededTenants: 1 } });
+    expect(summary.lineTotal).toBeNull();
+    expect(summary.apiStatusCounts).toBeNull();
   });
 });
 
@@ -147,18 +134,29 @@ describe('institutionLines', () => {
 });
 
 describe('institution level', () => {
-  it('maps the applications summary to the overview', () => {
-    const summary = institutionSummary('t1', 'Agri Board', {
-      totalApplications: 3,
-      allocatedBudget: money(900),
-      spendBudget: money(100),
-    });
+  it("takes the institution's own budget, not the sum of its applications' budgets", () => {
+    const summary = institutionSummary(
+      't1',
+      'Agri Board',
+      { budget: { limit: 100000, spent: 1250 } },
+      { totalApplications: 3, allocatedBudget: money(60000), spendBudget: money(1000) },
+    );
     expect(summary).toEqual({
       level: 'institution',
-      subject: { id: 't1', name: 'Agri Board', budget: { allocated: 900, spent: 100 } },
+      subject: { id: 't1', name: 'Agri Board', budget: { allocated: 100000, spent: 1250 } },
       lineTotal: 3,
-      statusCounts: null,
+      apiStatusCounts: null,
     });
+  });
+
+  it('has no budget when the institution has none, even if its applications do', () => {
+    const summary = institutionSummary(
+      't1',
+      'Agri Board',
+      { budget: { limit: 0, spent: 0 } },
+      { totalApplications: 2, allocatedBudget: money(500), spendBudget: money(0) },
+    );
+    expect(summary.subject.budget).toEqual({ allocated: 0, spent: 0 });
   });
 
   it('maps applications with string ids and their spend in the period', () => {
@@ -199,7 +197,7 @@ describe('application level', () => {
       level: 'application',
       subject: { id: '7', name: 'Chatbot', budget: { allocated: 500, spent: 60 } },
       lineTotal: 2,
-      statusCounts: null,
+      apiStatusCounts: null,
     });
   });
 
