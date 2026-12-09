@@ -1,10 +1,10 @@
 """Application-level usage routes for the Usage Dashboard's Applications tab:
 budget and spend next to requests, active applications and API keys.
 
-/usage-applications-summary and /usage-applications cover one institution
-or, with no tenant_id, all of them (Admin only); /usage-application one
-application of an institution (the drill-down). The Applications with
-Requests and Request Activity charts come from /metering/overview.
+Every route covers one institution (tenant_id); the all-institutions view
+is /usage-tenants. /usage-application is one application of the
+institution (the drill-down). The Applications with Requests and Request
+Activity charts come from /metering/overview.
 """
 from __future__ import annotations
 
@@ -14,9 +14,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_auth_db_optional, get_db
-from app.core.exceptions import InsufficientPermissionsError
 from app.core.permissions import authorize_own_tenant_or_admin as _authorize_tenant
-from app.core.permissions import is_admin, require_usage_access
 from app.repositories.pay_per_use.application_usage_repository import (
     ApplicationUsageRepository,
 )
@@ -44,24 +42,6 @@ from app.utils.usage_period import (
 
 router = APIRouter(prefix="/pay-per-use", tags=["Usage"])
 
-SCOPE_TENANT_DESCRIPTION = "Institution (tenant) ID. Omit for all institutions (Admin only)."
-
-
-def _authorize_scope(request: Request, tenant_id: Optional[str]) -> None:
-    """One institution: _authorize_tenant (an Institution Admin only their
-    own). All institutions (no tenant_id): Admin only."""
-    if tenant_id is not None:
-        _authorize_tenant(request, tenant_id)
-        return
-    require_usage_access(request)
-    if not is_admin(request):
-        raise InsufficientPermissionsError()
-
-
-def _scope_tenant(tenant_id: Optional[str]) -> Optional[str]:
-    """A blank tenant_id means all institutions."""
-    return (tenant_id or "").strip() or None
-
 
 def _service(db: AsyncSession) -> ApplicationUsageService:
     return ApplicationUsageService(
@@ -72,22 +52,20 @@ def _service(db: AsyncSession) -> ApplicationUsageService:
 @router.get(
     "/usage-applications-summary",
     response_model=ApplicationUsageSummaryResponse,
-    description="Applications totals for one institution, or all of them: spend in the "
-    "selected period (periodSpend) next to the all-time allocated, spent and remaining "
-    "budget (billingPeriod \"lifetime\"); and the request KPIs — institutionCount "
-    "(current) and activeApplications (with requests in the period).",
+    description="An institution's Applications totals: spend in the selected period "
+    "(periodSpend) next to the all-time allocated, spent and remaining budget "
+    "(billingPeriod \"lifetime\"); and activeApplications (with requests in the period).",
 )
 async def get_application_usage_summary(
     request: Request,
-    tenant_id: Optional[str] = Query(None, description=SCOPE_TENANT_DESCRIPTION),
+    tenant_id: str = Query(..., description="Institution (tenant) ID."),
     period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
     from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
     to: Optional[str] = Query(None, description=TO_DESCRIPTION),
     db: AsyncSession = Depends(get_db),
     auth_db: Optional[AsyncSession] = Depends(get_auth_db_optional),
 ):
-    tenant_id = _scope_tenant(tenant_id)
-    _authorize_scope(request, tenant_id)
+    _authorize_tenant(request, tenant_id)
     usage_period = period_from_request(request, period, from_, to)
     return await _service(db).get_summary(tenant_id, usage_period, auth_db)
 
@@ -95,20 +73,19 @@ async def get_application_usage_summary(
 @router.get(
     "/usage-applications",
     response_model=ApplicationUsageListResponse,
-    description="The Applications table for one institution, or all of them: each "
-    "application's spend in the selected period next to all-time figures, with its "
-    "requests (successful, failed, fallback). Searchable, filterable by "
+    description="An institution's Applications table: each application's spend in the "
+    "selected period next to all-time figures, with its requests (successful, failed, fallback). Searchable, filterable by "
     "Show, sortable; sorted by spend in the period unless sortBy says otherwise.",
 )
 async def get_application_usage_list(
     request: Request,
-    tenant_id: Optional[str] = Query(None, description=SCOPE_TENANT_DESCRIPTION),
+    tenant_id: str = Query(..., description="Institution (tenant) ID."),
     period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
     from_: Optional[str] = Query(None, alias="from", description=FROM_DESCRIPTION),
     to: Optional[str] = Query(None, description=TO_DESCRIPTION),
     search: Optional[str] = Query(
         None, max_length=200,
-        description="Application name contains (ignoring case); with no tenant_id, or institution name.",
+        description="Application name contains (ignoring case).",
     ),
     show: str = Query(
         "all", pattern=f"^({'|'.join(SHOW_FILTERS)})$",
@@ -116,7 +93,7 @@ async def get_application_usage_list(
     ),
     sort_by: str = Query(
         "periodSpend", alias="sortBy", pattern=f"^({'|'.join(SORT_KEYS)})$",
-        description="periodSpend | name | institution | requests | successRate | fallback | "
+        description="periodSpend | name | requests | successRate | fallback | "
         "fallbackRate. Rows without a rate sort last.",
     ),
     sort_order: str = Query("desc", alias="sortOrder", pattern="^(asc|desc)$"),
@@ -125,8 +102,7 @@ async def get_application_usage_list(
     db: AsyncSession = Depends(get_db),
     auth_db: Optional[AsyncSession] = Depends(get_auth_db_optional),
 ):
-    tenant_id = _scope_tenant(tenant_id)
-    _authorize_scope(request, tenant_id)
+    _authorize_tenant(request, tenant_id)
     usage_period = period_from_request(request, period, from_, to)
     query = ApplicationListQuery(
         search=search, show=show, sort_by=sort_by, sort_order=sort_order, limit=limit, offset=offset,
