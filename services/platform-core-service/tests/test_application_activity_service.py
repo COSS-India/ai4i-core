@@ -74,7 +74,8 @@ async def test_summary_institutions_and_active_applications():
     assert result.institution_count == 3
     assert result.active_applications.model_dump() == {"count": 2, "outOf": 4, "percentage": 50.0}
     call = usage.aggregate.await_args
-    assert call.args == (_PERIOD.start, _PERIOD.end, ("application_id",)) and call.kwargs["tenant_id"] is None
+    assert call.args == (_PERIOD.start, _PERIOD.end, ("application_id",))
+    assert call.kwargs["tenant_id"] is None
 
 
 @pytest.mark.asyncio
@@ -114,15 +115,18 @@ async def test_summary_for_one_institution_counts_that_tenant():
     _, auth_db = await _summary(usage, tenant_id="10")
     apps_call, keys_call, tenants_call = auth_db.execute.await_args_list
     assert "WHERE a.tenant_id = :tenant_id AND k.is_active" in str(keys_call.args[0])
-    assert "WHERE a.tenant_id = :tenant_id" in str(apps_call.args[0]) and apps_call.args[1] == {"tenant_id": 10}
-    assert "WHERE id = :tenant_id" in str(tenants_call.args[0]) and tenants_call.args[1] == {"tenant_id": 10}
+    assert "WHERE a.tenant_id = :tenant_id" in str(apps_call.args[0])
+    assert apps_call.args[1] == {"tenant_id": 10}
+    assert "WHERE id = :tenant_id" in str(tenants_call.args[0])
+    assert tenants_call.args[1] == {"tenant_id": 10}
     assert usage.aggregate.await_args.kwargs["tenant_id"] == 10
 
 
 @pytest.mark.asyncio
 async def test_summary_with_no_auth_db_is_zero():
     result = await ApplicationActivityService(_usage({})).summary("10", _PERIOD, None)
-    assert result.institution_count == 0 and result.active_applications.count == 0
+    assert result.institution_count == 0
+    assert result.active_applications.count == 0
 
 
 # ── Table rows ────────────────────────────────────────────────────────────────
@@ -150,7 +154,8 @@ async def test_application_rows_add_up_percentages():
     assert (app1.successful.count, app1.successful.percentage) == (6, 75.0)
     assert (app1.fallback.count, app1.fallback.rate) == (2, 25.0)
     assert (rows.by_app[2].successful.count, rows.by_app[2].failed.percentage) == (0, 100.0)
-    assert rows.by_app[3].requests.count == 0 and not rows.by_app[3].createdAfterPeriod
+    assert rows.by_app[3].requests.count == 0
+    assert not rows.by_app[3].createdAfterPeriod
     assert usage.aggregate.await_args.args[2] == ("application_id",)
 
 
@@ -189,12 +194,15 @@ async def test_chart_today_is_hourly_with_applications_and_keys_per_bar():
     graph = await ApplicationActivityService(usage).activity_chart(None, period, _auth_db(*_inventory_results()))
 
     apps, keys = graph.series
-    assert graph.step == "1h" and (apps.key, keys.key) == ("applications", "api_keys")
+    assert graph.step == "1h"
+    assert (apps.key, keys.key) == ("applications", "api_keys")
     assert len(apps.points) == 15
     assert apps.points[0].ts == int(period.start.timestamp())
     assert apps.points[1].ts - apps.points[0].ts == 3600
-    assert [p.value for p in apps.points][:2] == [1.0, 0.0] and apps.points[14].value == 1.0
-    assert keys.points[0].value == 2.0 and keys.points[14].value == 0.0
+    assert [p.value for p in apps.points][:2] == [1.0, 0.0]
+    assert apps.points[14].value == 1.0
+    assert keys.points[0].value == 2.0
+    assert keys.points[14].value == 0.0
 
 
 @pytest.mark.asyncio
@@ -230,7 +238,8 @@ async def test_chart_seven_days_is_daily():
     period = resolve_period("custom", "2026-08-01", "2026-08-07", now=_NOW)
     service = ApplicationActivityService(_span_usage({}))
     graph = await service.activity_chart(None, period, _auth_db(*_inventory_results()))
-    assert graph.step == "1d" and len(graph.series[0].points) == 7
+    assert graph.step == "1d"
+    assert len(graph.series[0].points) == 7
 
 
 @pytest.mark.asyncio
@@ -288,14 +297,16 @@ async def test_all_institutions_summary_carries_request_kpis_next_to_budget():
     assert result.activeApplications.model_dump() == {"count": 2, "outOf": 4, "percentage": 50.0}
     sqls = [str(c.args[0]) for c in auth_db.execute.await_args_list]
     assert "SUM(allocated_budget) FROM tenants" in sqls[0]
-    assert "LEFT JOIN tenants" in sqls[1] and "WHERE" not in sqls[1]
+    assert "LEFT JOIN tenants" in sqls[1]
+    assert "WHERE" not in sqls[1]
 
 
 @pytest.mark.asyncio
 async def test_summary_without_activity_service_keeps_defaults():
     auth_db = _auth_db(SimpleNamespace(first=lambda: (Decimal("1000"),)), _mapping_rows(), _mapping_rows())
     result = await ApplicationUsageService(_budget_repo()).get_summary("10", _PERIOD, auth_db)
-    assert result.institutionCount == 0 and result.activeApplications.count == 0
+    assert result.institutionCount == 0
+    assert result.activeApplications.count == 0
 
 
 # ── Applications table, merged into ApplicationUsageService ───────────────────
