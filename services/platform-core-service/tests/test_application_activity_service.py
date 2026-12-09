@@ -125,6 +125,51 @@ async def test_summary_with_no_auth_db_is_zero():
     assert result.active_applications.count == 0
 
 
+# ── All institutions (/usage-tenants) ─────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_institution_figures_per_institution_and_over_all():
+    usage = MagicMock()
+    usage.aggregate = AsyncMock(return_value={
+        (10, 1): _agg(8, failed=2, fallback=1),
+        (10, 9): _agg(2),                          # deleted app 9: counts in tenant 10's requests
+        (20, 3): _agg(10, failed=5),
+        (30, None): _agg(5),                       # an institution with no current application
+    })
+    auth_db = _auth_db(*_inventory_results(), SimpleNamespace(scalar_one=lambda: 3))
+    figures = await ApplicationActivityService(usage).institution_figures(_PERIOD, auth_db, type_ids=[4])
+
+    ten = figures.by_tenant[10]
+    assert ten.totalApplications == 2
+    assert ten.activeApplications.model_dump() == {"count": 1, "outOf": 2, "percentage": 50.0}
+    assert ten.requests.model_dump() == {"count": 10, "percentage": 40.0}     # of all 25
+    assert (ten.successful.percentage, ten.failed.percentage, ten.fallback.rate) == (80.0, 20.0, 10.0)
+    assert figures.by_tenant[20].failed.model_dump() == {"count": 5, "percentage": 50.0}
+    assert figures.by_tenant[30].totalApplications == 0
+    assert figures.by_tenant[30].requests.count == 5
+
+    overall = figures.overall
+    assert overall.totalApplications == 4
+    assert overall.activeApplications.model_dump() == {"count": 2, "outOf": 4, "percentage": 50.0}
+    assert overall.requests.model_dump() == {"count": 25, "percentage": 100.0}
+    assert (overall.failed.count, overall.fallback.count) == (7, 1)
+    assert (overall.institutionCount, overall.institutionsWithApplications) == (3, 2)
+    call = usage.aggregate.await_args
+    assert call.args[2] == ("tenant_id", "application_id")
+    assert call.kwargs == {"type_ids": [4]}
+
+
+@pytest.mark.asyncio
+async def test_institution_figures_without_auth_db_still_count_requests():
+    usage = MagicMock()
+    usage.aggregate = AsyncMock(return_value={(10, 1): _agg(4)})
+    figures = await ApplicationActivityService(usage).institution_figures(_PERIOD, None)
+    assert figures.by_tenant[10].requests.count == 4
+    assert figures.by_tenant[10].totalApplications == 0
+    assert (figures.overall.institutionCount, figures.overall.totalApplications) == (0, 0)
+
+
 # ── Table rows ────────────────────────────────────────────────────────────────
 
 

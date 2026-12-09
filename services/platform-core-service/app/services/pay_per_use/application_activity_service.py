@@ -45,10 +45,12 @@ from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository,
 from app.schemas.metering import Graph, GraphPoint, GraphSeries
 from app.schemas.pay_per_use.application_usage import (
     ActiveCount,
+    AllInstitutionsApplications,
     ApplicationRequestPerformance,
     ApplicationRequests,
     CountPercent,
     FallbackCount,
+    InstitutionApplications,
 )
 from app.utils.metering_promql_builder import AbsoluteRange, step_for_duration
 from app.utils.usage_period import IST, UsagePeriod, ist_midnight
@@ -108,6 +110,13 @@ class _Inventory:
 @dataclass
 class SummaryFigures:
     active_applications: ActiveCount
+
+
+@dataclass
+class InstitutionFigures:
+    """Applications and requests per institution (tenant id) and over all."""
+    by_tenant: dict[int, InstitutionApplications]
+    overall: AllInstitutionsApplications
 
 
 @dataclass
@@ -188,6 +197,79 @@ class ApplicationActivityService:
         return SummaryFigures(
             active_applications=ActiveCount(
                 count=len(active), outOf=len(eligible), percentage=_pct(len(active), len(eligible)),
+            ),
+        )
+
+    # ── All institutions (/usage-tenants) ─────────────────────────────────────
+
+    @staticmethod
+    async def _institution_count(auth_db: Optional[AsyncSession]) -> int:
+        """Every institution, with or without applications."""
+        if auth_db is None:
+            return 0
+        return int((await auth_db.execute(text("SELECT COUNT(*) FROM tenants"))).scalar_one())
+
+    @staticmethod
+    def _institution_applications(
+        apps: set[int], active: set[int], eligible: set[int], agg: UsageAgg, all_requests: int,
+    ) -> InstitutionApplications:
+        return InstitutionApplications(
+            totalApplications=len(apps),
+            activeApplications=ActiveCount(
+                count=len(active), outOf=len(eligible), percentage=_pct(len(active), len(eligible)),
+            ),
+            requests=CountPercent(count=agg.requests, percentage=_pct(agg.requests, all_requests)),
+            successful=CountPercent(count=agg.successful, percentage=_pct(agg.successful, agg.requests)),
+            failed=CountPercent(count=agg.failed, percentage=_pct(agg.failed, agg.requests)),
+            fallback=FallbackCount(count=agg.fallback, rate=_pct(agg.fallback, agg.requests)),
+        )
+
+    async def institution_figures(
+        self, period: UsagePeriod, auth_db: Optional[AsyncSession], type_ids: Optional[list[int]] = None,
+    ) -> InstitutionFigures:
+        """Every institution's applications and requests in the period, for
+        /usage-tenants. An institution's requests include its deleted
+        applications', as /usage-applications' totalRequests does; type_ids
+        narrows the requests (and so which applications are active)."""
+        inventory = await self._inventory(None, auth_db)
+        rows = await self._usage.aggregate(period.start, period.end, ("tenant_id", "application_id"), type_ids=type_ids)
+
+        agg_by_tenant: dict[int, UsageAgg] = {}
+        active_apps: set[int] = set()
+        for (tenant, app_id), agg in rows.items():
+            if tenant is None:
+                continue
+            total = agg_by_tenant.setdefault(int(tenant), UsageAgg())
+            total.requests += agg.requests
+            total.failed += agg.failed
+            total.fallback += agg.fallback
+            if agg.requests > 0 and app_id in inventory.tenant_by_app:
+                active_apps.add(app_id)
+        # An application with requests counts even if its clock says it's newer.
+        eligible_apps = inventory.created_before(_created_cutoff(period)) | active_apps
+
+        apps_by_tenant: dict[int, set[int]] = {}
+        for app_id, tenant in inventory.tenant_by_app.items():
+            apps_by_tenant.setdefault(int(tenant), set()).add(app_id)
+        everything = self._total(agg_by_tenant)
+        all_requests = everything.requests
+
+        by_tenant = {}
+        for tenant in apps_by_tenant.keys() | agg_by_tenant.keys():
+            apps = apps_by_tenant.get(tenant, set())
+            by_tenant[tenant] = self._institution_applications(
+                apps, apps & active_apps, apps & eligible_apps, agg_by_tenant.get(tenant, UsageAgg()), all_requests,
+            )
+
+        overall = self._institution_applications(
+            set(inventory.tenant_by_app), active_apps, eligible_apps, everything, all_requests,
+        )
+        return InstitutionFigures(
+            by_tenant=by_tenant,
+            overall=AllInstitutionsApplications(
+                **overall.model_dump(),
+                institutionCount=await self._institution_count(auth_db),
+                institutionsWithApplications=len(apps_by_tenant),
             ),
         )
 
