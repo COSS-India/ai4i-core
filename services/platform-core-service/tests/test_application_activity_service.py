@@ -1,8 +1,9 @@
 """Unit tests for ApplicationActivityService: the summary KPIs (the
 Applications tab's institutions and active applications), the Applications
 table's request figures, how ApplicationUsageService puts them next to budget
-and spend (with the table's search, Show filter and sorting), and the
-Applications with Requests chart. The usage repository and auth_db are
+and spend (with the table's search, Show filter and sorting), the
+Applications with Requests chart, and the application drill-down's Request
+Performance and per-key figures. The usage repository and auth_db are
 mocked."""
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from app.services.pay_per_use.application_usage_service import (
     ApplicationListQuery,
     ApplicationUsageService,
 )
+from app.services.pay_per_use.budget_status import BudgetStatus
 from app.utils.usage_period import IST, resolve_period
 
 _NOW = datetime(2026, 10, 9, 8, 50, tzinfo=timezone.utc)
@@ -235,6 +237,7 @@ def _budget_repo() -> MagicMock:
     repo.get_spend_by_api_key_ids = AsyncMock(return_value={})
     repo.get_period_spend_by_api_key_ids = AsyncMock(return_value={})
     repo.get_usage_data_from = AsyncMock(return_value=datetime(2020, 1, 1, tzinfo=timezone.utc))
+    repo.get_nearing_exhaustion_pct = AsyncMock(return_value=80)
     return repo
 
 
@@ -332,3 +335,70 @@ async def test_list_filters_sorts_and_pages(query, ids):
 async def test_list_default_sort_is_still_spend_in_the_period():
     result, _ = await _list(ApplicationListQuery())
     assert [i.applicationId for i in result.data] == [4, 3, 2, 1]    # all 0 spend: id desc, as before
+
+
+# ── Application drill-down ────────────────────────────────────────────────────
+
+
+def _drill_usage(by_group: dict) -> MagicMock:
+    """by_group: {(group_by, application_id): {group key: UsageAgg}}."""
+    usage = MagicMock()
+
+    async def aggregate(start, end, group_by, tenant_id=None, application_id=None):
+        return by_group.get((group_by, application_id), {})
+
+    usage.aggregate = AsyncMock(side_effect=aggregate)
+    return usage
+
+
+@pytest.mark.asyncio
+async def test_application_performance_kpis_and_keys():
+    usage = _drill_usage({
+        (("api_key_id",), 1): {(100,): _agg(8, failed=2, fallback=1), (101,): _agg(2), (999,): _agg(3)},
+        ((), None): {(): _agg(40)},
+    })
+    performance, keys = await ApplicationActivityService(usage).application_performance(
+        "10", 1, {100, 101}, _PERIOD,
+    )
+
+    assert performance.institutionRequests == 40
+    assert performance.totalRequests.model_dump() == {"count": 13, "percentage": 32.5}
+    assert performance.successful.model_dump() == {"count": 11, "percentage": 11 / 13 * 100}
+    assert performance.failed.model_dump() == {"count": 2, "percentage": 2 / 13 * 100}
+    # key 999 isn't current: its requests count, but it isn't an active key
+    assert performance.activeApiKeys.model_dump() == {"count": 2, "outOf": 2, "percentage": 100.0}
+    assert performance.fallback.model_dump() == {"count": 1, "rate": 1 / 13 * 100}
+    assert (keys[100].requests.count, keys[100].successful.percentage, keys[100].failed.count) == (8, 75.0, 2)
+    for call in usage.aggregate.await_args_list:
+        assert call.kwargs["tenant_id"] == 10
+
+
+@pytest.mark.asyncio
+async def test_detail_adds_request_performance_and_key_budget_status():
+    future = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    auth_db = _auth_db(
+        SimpleNamespace(first=lambda: (Decimal("1000"),)),
+        _mapping_rows(_APP_DETAILS[0]),
+        _mapping_rows(
+            {"id": 100, "application_id": 1, "key_name": "prod", "api_key": "xxxxa1b2", "allocated_percentage": None,
+             "allocated_budget": Decimal("100"), "is_active": True, "expires_at": future},
+            {"id": 101, "application_id": 1, "key_name": "old", "api_key": "yyyyc3d4", "allocated_percentage": None,
+             "allocated_budget": None, "is_active": False, "expires_at": None},
+        ),
+    )
+    repo = _budget_repo()
+    repo.get_spend_by_api_key_ids = AsyncMock(return_value={100: Decimal("85")})
+    usage = _drill_usage({
+        (("api_key_id",), 1): {(100,): _agg(8, failed=2), (101,): _agg(2)},
+        ((), None): {(): _agg(20)},
+    })
+    result = await ApplicationUsageService(repo, ApplicationActivityService(usage)).get_application_detail(
+        1, "10", _PERIOD, auth_db,
+    )
+
+    assert result.requestPerformance.totalRequests.percentage == 50.0
+    assert result.requestPerformance.activeApiKeys.outOf == 1          # the revoked key isn't current
+    prod, old = result.apiKeys
+    assert (prod.isCurrent, prod.budgetStatus) == (True, BudgetStatus.NEARING_EXHAUSTION)
+    assert (prod.requests.count, prod.requests.percentage, prod.failed.count) == (8, 80.0, 2)
+    assert (old.isCurrent, old.budgetStatus) == (False, BudgetStatus.NO_BUDGET)

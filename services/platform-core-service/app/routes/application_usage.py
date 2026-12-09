@@ -137,8 +137,10 @@ async def get_application_usage_list(
 @router.get(
     "/usage-application",
     response_model=ApplicationUsageDetailResponse,
-    description="One application's spend in the selected period, per API key and "
-    "in total, next to all-time figures.",
+    description="One application's drill-down: spend in the selected period per API key "
+    "and in total, next to all-time figures; requestPerformance (requests as % of the "
+    "institution's, successful, active API keys and fallback); and per API key its "
+    "requests, request health and budget status.",
 )
 async def get_application_usage_detail(
     request: Request,

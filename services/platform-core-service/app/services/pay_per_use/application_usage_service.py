@@ -14,6 +14,7 @@ here via the auth_db cross-DB session — same pattern as
 UsageService._resolve_tenant_names.
 """
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -38,6 +39,7 @@ from app.services.pay_per_use.application_activity_service import (
     SORT_KEYS,
     ApplicationActivityService,
 )
+from app.services.pay_per_use.budget_status import classify_budget
 from app.utils.usage_period import UsagePeriod
 
 
@@ -66,6 +68,12 @@ class ApplicationListQuery:
     sort_order: str = "desc"
     limit: int = 100
     offset: int = 0
+
+
+def _is_current(key: dict) -> bool:
+    """Neither revoked nor expired."""
+    expires = key.get("expires_at")
+    return bool(key["is_active"]) and (expires is None or expires > datetime.now(timezone.utc))
 
 
 def _to_tenant_pk(tenant_id: str) -> Optional[int]:
@@ -135,7 +143,7 @@ class ApplicationUsageService:
         result = await auth_db.execute(
             text(
                 "SELECT id, application_id, key_name, api_key, allocated_percentage, "
-                "allocated_budget, is_active FROM api_key WHERE application_id = ANY(:app_ids)"
+                "allocated_budget, is_active, expires_at FROM api_key WHERE application_id = ANY(:app_ids)"
             ),
             {"app_ids": application_ids},
         )
@@ -288,18 +296,29 @@ class ApplicationUsageService:
         spend_amount = spend_by_app.get(application_id, Decimal("0"))
         remaining_amount = allocated_amount - spend_amount
         period_spend = period_spend_by_app.get(application_id, Decimal("0"))
+        keys = keys_by_app.get(application_id, [])
+        nearing_pct = await self._repo.get_nearing_exhaustion_pct()
+        performance, key_requests = None, {}
+        if self._activity is not None:
+            performance, key_requests = await self._activity.application_performance(
+                tenant_id, application_id, {k["id"] for k in keys if _is_current(k)}, period,
+            )
 
         api_key_items = []
-        for key in keys_by_app.get(application_id, []):
+        for key in keys:
             key_allocated = key["allocated_budget"] or Decimal("0")
             key_spend = key["_spend"]
             key_remaining = key_allocated - key_spend
+            requests = key_requests.get(key["id"])
             api_key_items.append(
                 ApiKeyUsageItem(
+                    **(vars(requests) if requests else {}),
                     keyId=key["id"],
                     keyName=key["key_name"],
                     maskedKey=_mask_key(key["api_key"]),
                     isActive=key["is_active"],
+                    isCurrent=_is_current(key),
+                    budgetStatus=classify_budget(key_spend, key["allocated_budget"], nearing_pct),
                     # % of the parent application's total budget assigned to this key,
                     # not the institution's — matches api_key.allocated_percentage
                     # (api_key_service.py:547: allocated_budget = application.allocated_budget
@@ -327,4 +346,5 @@ class ApplicationUsageService:
                 remainingBudget=float(remaining_amount),
                 periodSpend=float(period_spend),
             ),
+            requestPerformance=performance,
         )
