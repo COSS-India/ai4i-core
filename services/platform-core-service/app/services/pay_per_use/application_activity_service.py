@@ -98,10 +98,11 @@ class _Inventory:
     """Current applications and API keys in scope."""
     tenant_by_app: dict[int, int]       # application id -> tenant id
     app_by_key: dict[int, int]          # current API key id -> application id
-    created_by_app: dict[int, datetime] = field(default_factory=dict)    # application id -> created_at
+    created_by_app: dict[int, Optional[datetime]] = field(default_factory=dict)    # application id -> created_at
 
     def created_before(self, cutoff: datetime) -> set[int]:
-        return {app for app, created in self.created_by_app.items() if created < cutoff}
+        """An application without a created_at counts as created before."""
+        return {app for app, created in self.created_by_app.items() if created is None or created < cutoff}
 
 
 @dataclass
@@ -295,24 +296,24 @@ class ApplicationActivityService:
     # ── Applications with Requests chart ──────────────────────────────────────
 
     async def _sub_day_buckets(
-        self, window: AbsoluteRange, step_secs: int, n_buckets: int, pk: Optional[int],
+        self, window: AbsoluteRange, step_secs: int, n_buckets: int, pk: Optional[int], filters: dict,
     ) -> list[set[tuple[int, Optional[int]]]]:
         """(application, API key) pairs with requests per hourly bar, from usage_events."""
         buckets: list[set[tuple[int, Optional[int]]]] = [set() for _ in range(n_buckets)]
-        found = await self._usage.activity_buckets(window.start, window.end, step_secs, tenant_id=pk)
+        found = await self._usage.activity_buckets(window.start, window.end, step_secs, tenant_id=pk, **filters)
         for index, pairs in found.items():
             if 0 <= index < n_buckets:
                 buckets[index] |= pairs
         return buckets
 
     async def _day_buckets(
-        self, window: AbsoluteRange, step_secs: int, n_buckets: int, pk: Optional[int],
+        self, window: AbsoluteRange, step_secs: int, n_buckets: int, pk: Optional[int], filters: dict,
     ) -> list[set[tuple[int, Optional[int]]]]:
         """The same per daily or weekly bar, from IST days: each day goes to
         the bar holding its IST midnight."""
         buckets: list[set[tuple[int, Optional[int]]]] = [set() for _ in range(n_buckets)]
         by_day = await self._usage.aggregate(
-            window.start, window.end, ("day", "application_id", "api_key_id"), tenant_id=pk,
+            window.start, window.end, ("day", "application_id", "api_key_id"), tenant_id=pk, **filters,
         )
         for (day, app_id, key_id), agg in by_day.items():
             if agg.requests > 0 and app_id is not None:
@@ -321,24 +322,31 @@ class ApplicationActivityService:
         return buckets
 
     async def activity_chart(
-        self, tenant_id: Optional[str], period: UsagePeriod, auth_db: Optional[AsyncSession],
+        self,
+        tenant_id: Optional[str],
+        period: UsagePeriod,
+        auth_db: Optional[AsyncSession],
+        type_ids: Optional[list[int]] = None,
+        application_id: Optional[int] = None,
     ) -> Graph:
         """Applications and current API keys with at least one request per
         bar: by hour for a range of up to a day, by day up to a week, by
         week beyond; each point at its bar's start, the last bar partial when
-        the range isn't whole steps. Empty bars are 0."""
+        the range isn't whole steps. Empty bars are 0. type_ids and
+        application_id narrow it as they narrow the rest of the overview."""
         pk = tenant_pk(tenant_id)
         window = period.absolute_range
         step, step_secs, n_full, tail = _activity_buckets(window)
         n_buckets = n_full + (1 if tail else 0)
 
+        filters = {"type_ids": type_ids, "application_id": application_id}
         inventory = await self._inventory(tenant_id, auth_db)
         if not inventory.tenant_by_app:
             pairs_by_bucket: list[set[tuple[int, Optional[int]]]] = [set() for _ in range(n_buckets)]
         elif step_secs < _DAY_SECONDS:
-            pairs_by_bucket = await self._sub_day_buckets(window, step_secs, n_buckets, pk)
+            pairs_by_bucket = await self._sub_day_buckets(window, step_secs, n_buckets, pk, filters)
         else:
-            pairs_by_bucket = await self._day_buckets(window, step_secs, n_buckets, pk)
+            pairs_by_bucket = await self._day_buckets(window, step_secs, n_buckets, pk, filters)
 
         start_ts = int(window.start.timestamp())
         stamps = [start_ts + i * step_secs for i in range(n_buckets)]

@@ -667,11 +667,14 @@ async def _scope_to_application(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="application_id needs tenant_id: the application's institution.",
         )
-    owner = None
-    if auth_db is not None:
-        owner = (await auth_db.execute(
-            text("SELECT tenant_id FROM applications WHERE id = :id"), {"id": application_id},
-        )).scalar_one_or_none()
+    if auth_db is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="application_id needs the auth database to check the application's institution.",
+        )
+    owner = (await auth_db.execute(
+        text("SELECT tenant_id FROM applications WHERE id = :id"), {"id": application_id},
+    )).scalar_one_or_none()
     if owner is None or str(owner) != str(scope_tenant):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -812,8 +815,11 @@ async def get_overview(
     # Also after it: the core-DB and auth-DB sessions are shared.
     activity_chart = None
     if application_activity:
+        type_ids = (
+            await svc.type_ids_for(task_type_filter) if isinstance(svc, UsageEventsMeteringService) else None
+        )
         activity_chart = await ApplicationActivityService(MeteringUsageRepository(db)).activity_chart(
-            scope_tenant, usage_period, auth_db,
+            scope_tenant, usage_period, auth_db, type_ids=type_ids, application_id=application_id,
         )
 
     response = OverviewResponse(
