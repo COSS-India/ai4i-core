@@ -137,9 +137,10 @@ export interface SpendActivity {
   total: number;
   /** Spend in the previous period of the same length. */
   previousTotal: number;
-  averagePerBucket: number;
-  /** null only when there are no buckets. */
-  highestBucket: SpendBucket | null;
+  /** total ÷ calendar days in the period, whatever the granularity. */
+  averagePerDay: number;
+  /** The calendar day with the most spend, whatever the granularity; null only when there are no days. */
+  highestDay: SpendBucket | null;
   /** Lines in scope for the whole period — the tooltip's "N of <linesTotal>". */
   linesTotal: number;
   /** Every bucket of the period, zero-filled, oldest first. */

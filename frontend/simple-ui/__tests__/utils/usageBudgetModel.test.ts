@@ -228,8 +228,8 @@ describe('spendStats', () => {
     granularity: 'day',
     total: 300,
     previousTotal: 200,
-    averagePerBucket: 100,
-    highestBucket: bucket(25, 200, 2),
+    averagePerDay: 100,
+    highestDay: bucket(25, 200, 2),
     linesTotal: 6,
     buckets: [bucket(24, 0, 0), bucket(25, 200, 2), bucket(26, 100)],
     ...overrides,
@@ -261,17 +261,17 @@ describe('spendStats', () => {
       average: 100,
       previousTotal: 200,
       changePct: 50,
-      highest: a.highestBucket,
+      highest: a.highestDay,
       buckets: a.buckets,
       linesTotal: 6,
     });
   });
 
-  it('has no highest bucket when nothing was spent', () => {
+  it('has no highest day when nothing was spent', () => {
     const stats = spendStats({
       period: period('2026-11-24', '2026-11-26'),
       periodTotal: 0,
-      activity: activity({ total: 0, highestBucket: bucket(24, 0, 0) }),
+      activity: activity({ total: 0, highestDay: bucket(24, 0, 0) }),
     });
     expect(stats.highest).toBeNull();
   });

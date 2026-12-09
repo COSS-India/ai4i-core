@@ -14,7 +14,6 @@ import {
   tenantBudgetResponseSchema,
   tenantUsagePageSchema,
   usageSummaryBudgetResponseSchema,
-  type SpendActivityDto,
 } from "./dto/schemas/usageBudget";
 import { getViewTenant } from "./tenantService";
 import {
@@ -53,24 +52,24 @@ async function get<S extends z.ZodTypeAny>(url: string, params: Record<string, s
   return response.data as z.infer<S>;
 }
 
-interface Page<T> {
+interface Page<T, A> {
   period: MeteringPeriodEcho;
   total: number;
   data: T[];
-  spendActivity?: SpendActivityDto | null;
+  spendActivity?: A | null;
 }
 
-interface AllPages<T> {
+interface AllPages<T, A> {
   period: MeteringPeriodEcho;
   data: T[];
-  spendActivity: SpendActivityDto | null;
+  spendActivity: A | null;
 }
 
 /**
  * Every row of a paginated list endpoint, with the first page's period and
  * spend activity (both the same on every page).
  */
-async function fetchAllPages<T>(fetchPage: (offset: number) => Promise<Page<T>>): Promise<AllPages<T>> {
+async function fetchAllPages<T, A>(fetchPage: (offset: number) => Promise<Page<T, A>>): Promise<AllPages<T, A>> {
   const first = await fetchPage(0);
   const data = [...first.data];
   for (let page = 1; page < MAX_PAGES && data.length < first.total; page++) {

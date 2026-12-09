@@ -15,10 +15,12 @@ import type {
   SpendBucket,
 } from "../types/usageBudget";
 import type {
+  ApiKeySpendActivityDto,
+  ApplicationSpendActivityDto,
   ApplicationUsageDetailDto,
   ApplicationUsagePageItem,
   ApplicationUsageSummaryDto,
-  SpendActivityDto,
+  InstitutionSpendActivityDto,
   TenantBudgetResponse,
   TenantUsagePageItem,
   UsageSummaryBudgetResponse,
@@ -31,22 +33,52 @@ const sum = (values: readonly number[]): number => values.reduce((total, v) => t
 
 // ---------------------------------------------------------------- spend activity
 
-function spendBucket(dto: SpendActivityDto["buckets"][number]): SpendBucket {
-  return { start: dto.start, end: dto.end, spend: dto.spend, linesSpending: dto.entitiesSpending };
+/** The fields every scope's spend activity shares; only the line counts are named per scope. */
+interface SpendBucketDto {
+  start: string;
+  end: string;
+  spend: number;
 }
 
-/** The API's spend-over-time block; null when the response has none. */
-export function spendActivity(dto: SpendActivityDto | null | undefined): SpendActivity | null {
-  if (!dto) return null;
+interface SpendActivityDtoOf<B extends SpendBucketDto> {
+  granularity: SpendActivity["granularity"];
+  total: number;
+  previousTotal: number;
+  averagePerDay: number;
+  highestDay?: B | null;
+  buckets: B[];
+}
+
+function toSpendActivity<B extends SpendBucketDto>(
+  dto: SpendActivityDtoOf<B>,
+  linesTotal: number,
+  linesSpending: (bucket: B) => number,
+): SpendActivity {
+  const bucket = (b: B): SpendBucket => ({ start: b.start, end: b.end, spend: b.spend, linesSpending: linesSpending(b) });
   return {
     granularity: dto.granularity,
     total: dto.total,
     previousTotal: dto.previousTotal,
-    averagePerBucket: dto.averagePerBucket,
-    highestBucket: dto.highestBucket ? spendBucket(dto.highestBucket) : null,
-    linesTotal: dto.entitiesTotal,
-    buckets: dto.buckets.map(spendBucket),
+    averagePerDay: dto.averagePerDay,
+    highestDay: dto.highestDay ? bucket(dto.highestDay) : null,
+    linesTotal,
+    buckets: dto.buckets.map(bucket),
   };
+}
+
+/** /usage-tenants' spend activity, institutions as lines; null when the response has none. */
+export function institutionSpendActivity(dto: InstitutionSpendActivityDto | null | undefined): SpendActivity | null {
+  return dto ? toSpendActivity(dto, dto.institutionTotal, (b) => b.institutionSpending) : null;
+}
+
+/** /usage-applications' spend activity, applications as lines; null when the response has none. */
+export function applicationSpendActivity(dto: ApplicationSpendActivityDto | null | undefined): SpendActivity | null {
+  return dto ? toSpendActivity(dto, dto.applicationTotal, (b) => b.applicationSpending) : null;
+}
+
+/** /usage-application's spend activity, API Keys as lines; null when the response has none. */
+export function apiKeySpendActivity(dto: ApiKeySpendActivityDto | null | undefined): SpendActivity | null {
+  return dto ? toSpendActivity(dto, dto.apiKeyTotal, (b) => b.apiKeySpending) : null;
 }
 
 // ---------------------------------------------------------------- platform
@@ -86,7 +118,7 @@ function institutionPeriodSpend(item: TenantUsagePageItem): LinePeriodSpend {
 export function institutionLines(
   items: readonly TenantUsagePageItem[],
   period: MeteringPeriodEcho,
-  activity: SpendActivityDto | null | undefined = null,
+  activity: InstitutionSpendActivityDto | null | undefined = null,
 ): BudgetLines<InstitutionBudgetLine> {
   const byLine: Record<string, LinePeriodSpend> = {};
   const lines = items.map<InstitutionBudgetLine>((item) => {
@@ -105,7 +137,7 @@ export function institutionLines(
     lines,
     byLine,
     periodTotal: sum(items.map((i) => i.periodSpend)),
-    activity: spendActivity(activity),
+    activity: institutionSpendActivity(activity),
   };
 }
 
@@ -139,7 +171,7 @@ export function institutionSummary(
 export function applicationLines(
   items: readonly ApplicationUsagePageItem[],
   period: MeteringPeriodEcho,
-  activity: SpendActivityDto | null | undefined = null,
+  activity: ApplicationSpendActivityDto | null | undefined = null,
 ): BudgetLines<ApplicationBudgetLine> {
   const byLine: Record<string, LinePeriodSpend> = {};
   const lines = items.map<ApplicationBudgetLine>((item) => {
@@ -158,7 +190,7 @@ export function applicationLines(
     lines,
     byLine,
     periodTotal: sum(items.map((i) => i.periodSpend.amount)),
-    activity: spendActivity(activity),
+    activity: applicationSpendActivity(activity),
   };
 }
 
@@ -197,6 +229,6 @@ export function apiKeyLines(response: ApplicationUsageDetailDto): BudgetLines<Ap
     lines,
     byLine,
     periodTotal: sum(response.apiKeys.map((k) => k.periodSpend.amount)),
-    activity: spendActivity(response.spendActivity),
+    activity: apiKeySpendActivity(response.spendActivity),
   };
 }

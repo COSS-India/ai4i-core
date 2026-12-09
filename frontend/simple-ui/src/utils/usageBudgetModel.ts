@@ -283,11 +283,11 @@ export function spendStats(data: Pick<BudgetLines, "period" | "periodTotal" | "a
       linesTotal: null,
     };
   }
-  const highest = activity.highestBucket;
+  const highest = activity.highestDay;
   return {
     total: activity.total,
     granularity: activity.granularity,
-    average: activity.averagePerBucket,
+    average: activity.averagePerDay,
     previousTotal: activity.previousTotal,
     changePct: spendChangePct(activity.total, activity.previousTotal),
     highest: highest && highest.spend > 0 ? highest : null,
