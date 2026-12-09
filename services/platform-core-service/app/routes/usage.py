@@ -14,6 +14,7 @@ from app.core.permissions import (
     authorize_own_tenant_or_admin as _authorize_tenant,
     permission_ids as _permission_ids,
 )
+from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository
 from app.repositories.pay_per_use.usage_repository import UsageRepository
 from app.services.pay_per_use import inference_type_cache
 from app.schemas.pay_per_use.usage import (
@@ -21,6 +22,7 @@ from app.schemas.pay_per_use.usage import (
     TenantUsageDetailResponse,
     UsageSummaryResponse,
 )
+from app.services.pay_per_use.application_activity_service import ApplicationActivityService
 from app.services.pay_per_use.usage_service import UsageService
 from app.utils.usage_period import (
     FROM_DESCRIPTION,
@@ -114,7 +116,13 @@ async def get_usage_summary(
     )
 
 
-@router.get("/usage-tenants", response_model=TenantHierarchicalListResponse)
+@router.get(
+    "/usage-tenants",
+    response_model=TenantHierarchicalListResponse,
+    description="Institutions with usage in the period, sorted by spend in it. Each row also "
+    "carries its applications and requests (applications); the response carries every "
+    "institution's (applications), for the Applications tab's All Institutions view.",
+)
 async def get_tenant_usage_list(
     request: Request,
     period: Optional[str] = Query(None, description=PERIOD_DESCRIPTION),
@@ -132,7 +140,7 @@ async def get_tenant_usage_list(
     _require_admin(request)
     usage_period = period_from_request(request, period, from_, to)
     tier_id = _validate_tier_id(tier_id)
-    svc = UsageService(UsageRepository(db))
+    svc = UsageService(UsageRepository(db), ApplicationActivityService(MeteringUsageRepository(db)))
     # Resolved to an id here, at the edge. A name that is not in the catalogue
     # stays lenient (None = no narrowing), which is the behaviour this parameter
     # has always had — unlike task_types, it never validated.

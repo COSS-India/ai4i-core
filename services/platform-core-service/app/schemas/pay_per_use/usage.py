@@ -4,6 +4,10 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel
 
+from app.schemas.pay_per_use.application_usage import (
+    AllInstitutionsApplications,
+    InstitutionApplications,
+)
 from app.schemas.period import Period
 
 
@@ -143,12 +147,18 @@ class TenantHierarchicalItem(BaseModel):
     budget: TenantBudget
     usage: TenantUsageCount
     tierBreakdown: list[TierUsageBreakdown]
+    # The institution's applications and requests in the period (the
+    # Applications tab's All Institutions table).
+    applications: InstitutionApplications = InstitutionApplications()
 
 
 class TenantHierarchicalListResponse(BaseModel):
     period: Period
     data: list[TenantHierarchicalItem]
     total: int
+    # Every institution's applications and requests, not just this page's or
+    # the listed ones' (the Applications tab's All Institutions KPI cards).
+    applications: AllInstitutionsApplications = AllInstitutionsApplications()
 
 
 class TenantBudgetDetail(TenantBudget):

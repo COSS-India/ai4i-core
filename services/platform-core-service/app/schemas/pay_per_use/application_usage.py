@@ -40,6 +40,30 @@ class FallbackCount(BaseModel):
     rate: float
 
 
+class InstitutionApplications(BaseModel):
+    """An institution's applications and requests in the period, for
+    /usage-tenants (the Applications tab's All Institutions view).
+    totalApplications: current applications, whatever the period.
+    activeApplications: those with requests in the period, out of those
+    created before its end. requests.percentage: % of every institution's
+    requests; successful/failed/fallback: % of this institution's own."""
+    totalApplications: int = 0
+    activeApplications: ActiveCount = ActiveCount(count=0, outOf=0, percentage=0.0)
+    requests: CountPercent = CountPercent(count=0, percentage=0.0)
+    successful: CountPercent = CountPercent(count=0, percentage=0.0)
+    failed: CountPercent = CountPercent(count=0, percentage=0.0)
+    fallback: FallbackCount = FallbackCount(count=0, rate=0.0)
+
+
+class AllInstitutionsApplications(InstitutionApplications):
+    """InstitutionApplications summed over every institution, listed or
+    not, for the All Institutions KPI cards. institutionCount: every
+    institution, with or without applications; institutionsWithApplications:
+    those with at least one."""
+    institutionCount: int = 0
+    institutionsWithApplications: int = 0
+
+
 class ApplicationUsageSummaryResponse(BaseModel):
     """One institution. activeApplications: its applications with requests
     in the period."""

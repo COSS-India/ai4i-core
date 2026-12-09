@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import EntityNotFoundError
 from app.repositories.pay_per_use.usage_repository import UsageRepository
+from app.services.pay_per_use.application_activity_service import ApplicationActivityService
 from app.utils.billing_month import current_billing_month
 from app.schemas.pay_per_use.usage import (
     CostShare,
@@ -336,8 +337,10 @@ async def _resolve_tenant_names(
 
 
 class UsageService:
-    def __init__(self, repo: UsageRepository) -> None:
+    def __init__(self, repo: UsageRepository, activity: Optional[ApplicationActivityService] = None) -> None:
         self._repo = repo
+        # Applications and requests per institution, for get_tenant_list.
+        self._activity = activity
 
     async def _tenant_assignments_and_usage(
         self, billing_month: str | None, tier_id: str | None, task_type_ids: list[int] | None = None
@@ -488,6 +491,10 @@ class UsageService:
         covers, so an empty page can read as "no data" rather than "no usage"
         (see period_usage.usage_data_from).
 
+        With an ApplicationActivityService, each row also carries the
+        institution's applications and requests, and the response every
+        institution's (applications: listed or not, whatever the page).
+
         Only the page's institutions get the all-time balance, this month's
         quota, names and tier names. Queries run one after another: the
         budget lookup reads the core-DB session too, and an AsyncSession
@@ -512,9 +519,14 @@ class UsageService:
 
         candidates.sort(reverse=(sort_order != "asc"))
         page_ids = [tid for _, _, tid in candidates[offset : offset + limit]]
+        figures = (
+            await self._activity.institution_figures(period, auth_db, task_type_ids)
+            if self._activity else None
+        )
+        totals = {"applications": figures.overall} if figures else {}
         if not page_ids:
             return TenantHierarchicalListResponse(
-                period=period_block, data=[], total=len(candidates),
+                period=period_block, data=[], total=len(candidates), **totals,
             )
 
         billing_month = current_billing_month()
@@ -536,8 +548,12 @@ class UsageService:
             )
             for tid in page_ids
         ]
+        if figures:
+            for item in items:
+                if int(item.tenantId) in figures.by_tenant:
+                    item.applications = figures.by_tenant[int(item.tenantId)]
         return TenantHierarchicalListResponse(
-            period=period_block, data=items, total=len(candidates),
+            period=period_block, data=items, total=len(candidates), **totals,
         )
 
     async def get_tenant_detail(
