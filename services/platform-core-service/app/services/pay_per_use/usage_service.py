@@ -215,6 +215,40 @@ def _period_spend(period_rows) -> Decimal:
     return sum((_to_decimal(r.cost) for r in period_rows), Decimal("0"))
 
 
+def _tenant_matches_filters(
+    tenant_rows, current_tier_id, model_task_type_id: int | None, wanted_tier: str | None,
+) -> bool:
+    """Whether a tenant passes get_tenant_list's task-type and tier filters:
+    model_task_type_id requires usage of that task type in the period (no
+    fallback); wanted_tier checks the tenant's most recent tier in the period,
+    falling back to current_tier_id when it has no usage there."""
+    if model_task_type_id is not None and not any(
+        r.inference_type_id == model_task_type_id for r in tenant_rows
+    ):
+        return False
+    if wanted_tier is None:
+        return True
+    effective_tier = _tier_key(_latest_tier(tenant_rows)) if tenant_rows else _tier_key(current_tier_id)
+    return effective_tier == wanted_tier
+
+
+def _select_tenant_candidates(
+    tenant_ids,
+    by_tenant: dict[str, list],
+    current_tier_by_tenant: dict,
+    model_task_type_id: int | None,
+    wanted_tier: str | None,
+) -> list[tuple]:
+    candidates = []
+    for tid in tenant_ids:
+        tenant_rows = by_tenant.get(tid, [])
+        if _tenant_matches_filters(
+            tenant_rows, current_tier_by_tenant.get(tid), model_task_type_id, wanted_tier
+        ):
+            candidates.append((_period_spend(tenant_rows), int(tid), tid))
+    return candidates
+
+
 def _group_tenant_cells(period_rows, quota_rows) -> dict[tuple[str, object], dict]:
     """Period usage and quota rows of a tenant, grouped into one cell per
     (tier, task type) — the unit _build_period_item's tier/task-type
@@ -275,12 +309,17 @@ def _build_tier_breakdown(ordered_tiers, tier_names: dict, billing_month: str) -
     ]
 
 
-def _current_tier(period_rows, budget_row) -> Optional[str]:
-    """Tier of the most recent usage in the period, or the institution's
-    current tier (tenants.tier_id) without any."""
+def _current_tier(period_rows, budget_row, current_tier_id: Optional[str] = None) -> Optional[str]:
+    """Tier of the most recent usage in the period, else the institution's
+    current tier (tenants.tier_id) — from budget_row when there is one,
+    else from current_tier_id (get_active_tenants' roster, read straight
+    off tenants independent of budget_usage), so an institution with no
+    budget on file still shows its real tier instead of "Unassigned"."""
     if period_rows:
         return _latest_tier(period_rows)
-    return budget_row.tier_id if budget_row is not None else None
+    if budget_row is not None:
+        return budget_row.tier_id
+    return current_tier_id
 
 
 def _tenant_budget_block(tenant_id: str, budgets_by_tenant: dict) -> TenantBudget:
@@ -304,6 +343,7 @@ def _build_period_item(
     budgets_by_tenant: dict,
     tier_names: dict,
     billing_month: str,
+    current_tier_id: Optional[str] = None,
 ) -> TenantHierarchicalItem:
     """One institution's Budget-tab item for the period.
 
@@ -313,14 +353,14 @@ def _build_period_item(
     period; tiers known only from this month's quota come last. Each task
     type pairs its period usage with the quota row of the same tier and
     type. tier/tierId is the tier of the most recent usage in the period, or
-    the institution's current tier (tenants.tier_id) without any.
+    the institution's current tier without any (see _current_tier).
     """
     cells = _group_tenant_cells(period_rows, quota_rows)
     ordered_tiers = _order_tiers_by_first_activity(cells)
     tier_breakdown = _build_tier_breakdown(ordered_tiers, tier_names, billing_month)
 
     budget_row = budgets_by_tenant.get(tenant_id)
-    current_tier = _current_tier(period_rows, budget_row)
+    current_tier = _current_tier(period_rows, budget_row, current_tier_id)
     return TenantHierarchicalItem(
         tenantId=tenant_id,
         tenantName=tenant_name,
@@ -517,13 +557,24 @@ class UsageService:
         offset: int = 0,
         task_type_ids: list[int] | None = None,
     ) -> TenantHierarchicalListResponse:
-        """Institutions with usage in ``period`` (see period_usage.period_sources),
-        sorted by spend in the period (tenant id as the tie-break, so pages
-        stay stable) and paginated; ``total`` is the count before limit/offset.
+        """Every active institution (DEACTIVATED excluded) plus any DEACTIVATED
+        one that still has usage in ``period`` (get_spend_buckets totals
+        across every tenant regardless of status, so a row must exist here
+        for that spend to be attributable), sorted by spend in ``period``
+        (tenant id as the tie-break, so pages stay stable) and paginated;
+        ``total`` is the count before limit/offset. An institution with no
+        usage in ``period`` still appears — with periodSpend 0, an empty
+        tierBreakdown and usage.taskTypeCount 0 — matching how applications'/
+        API keys' own lists always show their whole roster, period only
+        narrowing the spend figures shown, not which rows appear.
 
         tier_id keeps institutions whose most recent tier in the period is
-        that tier; model_task_type_id keeps those that used that task type in
-        the period. task_type_ids narrows every figure to those task types.
+        that tier, falling back to the institution's current tier
+        (tenants.tier_id, via get_active_tenants) for one with no usage in
+        the period to check; model_task_type_id keeps those that used that
+        task type in the period — an institution with no usage in the period
+        never matches (there is no "current task type" fallback, unlike
+        tier). task_type_ids narrows every figure to those task types.
         period.dataFrom/partial say how much of the period the usage data
         covers, so an empty page can read as "no data" rather than "no usage"
         (see period_usage.usage_data_from).
@@ -539,28 +590,27 @@ class UsageService:
             by_tenant.setdefault(str(row.tenant_id), []).append(row)
         period_block = period.to_schema(await self._repo.get_usage_data_from(period))
 
-        wanted_tier = str(uuid.UUID(tier_id)) if tier_id else None
-        candidates = []
-        for tid, tenant_rows in by_tenant.items():
-            if model_task_type_id is not None and not any(
-                r.inference_type_id == model_task_type_id for r in tenant_rows
-            ):
-                continue
-            if wanted_tier is not None and _tier_key(_latest_tier(tenant_rows)) != wanted_tier:
-                continue
-            candidates.append((_period_spend(tenant_rows), int(tid), tid))
+        active_tenants = await self._repo.get_active_tenants(auth_db)
+        current_tier_by_tenant = dict(active_tenants)
 
+        wanted_tier = str(uuid.UUID(tier_id)) if tier_id else None
+        candidates = _select_tenant_candidates(
+            current_tier_by_tenant.keys() | by_tenant.keys(),
+            by_tenant, current_tier_by_tenant, model_task_type_id, wanted_tier,
+        )
         candidates.sort(reverse=(sort_order != "asc"))
         page_ids = [tid for _, _, tid in candidates[offset : offset + limit]]
         # institutionTotal (the chart's "N of <institutionTotal>" denominator)
-        # is every active institution, not just the ones with usage in period
-        # — matching applications'/API keys' totalApplications/totalApiKeys,
-        # which count their whole roster the same way. Spend Activity ("Total
-        # Spend in Period: spend across all institutions") is deliberately
-        # not narrowed by tier_id/model_task_type_id: those filter the table
-        # below, not this card, so institutionTotal and the chart stay in
-        # agreement with each other regardless of the table's filters.
-        entities_total = await self._repo.count_active_tenants(auth_db)
+        # is every active institution — len(active_tenants), not
+        # len(candidates): candidates also includes any DEACTIVATED tenant
+        # with usage in the period (so its spend has a row), but that tenant
+        # isn't part of the active roster this denominator counts. Spend
+        # Activity ("Total Spend in Period: spend across all institutions")
+        # is deliberately not narrowed by tier_id/model_task_type_id: those
+        # filter the table below, not this card, so institutionTotal and the
+        # chart stay in agreement with each other regardless of the table's
+        # filters.
+        entities_total = len(active_tenants)
         granularity = period.granularity
         buckets = await self._repo.get_spend_buckets(period, granularity)
         previous_buckets = await self._repo.get_spend_buckets(period.previous_period(), granularity)
@@ -588,8 +638,8 @@ class UsageService:
 
         items = [
             _build_period_item(
-                tid, org_map.get(tid, tid), by_tenant[tid], quota_by_tenant.get(tid, []),
-                budgets, tier_names, billing_month,
+                tid, org_map.get(tid, tid), by_tenant.get(tid, []), quota_by_tenant.get(tid, []),
+                budgets, tier_names, billing_month, current_tier_by_tenant.get(tid),
             )
             for tid in page_ids
         ]
@@ -624,10 +674,12 @@ class UsageService:
         )
         tier_names = await self._repo.get_tier_names()
         budgets = await self._repo.get_tenant_budgets([tenant_id], auth_db)
+        active_tenants = await self._repo.get_active_tenants(auth_db, tenant_ids=[tenant_id])
+        current_tier_id = dict(active_tenants).get(tenant_id)
 
         item = _build_period_item(
             tenant_id, org_map.get(tenant_id, tenant_id), period_rows, quota_rows,
-            budgets, tier_names, billing_month,
+            budgets, tier_names, billing_month, current_tier_id,
         )
         budget_row = budgets.get(tenant_id)
         return TenantUsageDetailResponse(
