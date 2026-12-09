@@ -1,7 +1,8 @@
 """Requests by application and API key for the Usage Dashboard's
-Applications tab, for one institution or, with no tenant id, all of them:
-the request figures that ApplicationUsageService puts next to budget and
-spend, and the Applications with Requests chart for /metering/overview.
+Applications tab: the request figures that ApplicationUsageService puts
+next to budget and spend (one institution), and the Applications with
+Requests chart for /metering/overview (one institution or, for an admin
+with no tenant id, all of them).
 
 Applications and API keys are current figures from auth-service's tables,
 read via the auth_db cross-DB session, whatever the period:
@@ -106,7 +107,6 @@ class _Inventory:
 
 @dataclass
 class SummaryFigures:
-    institution_count: int
     active_applications: ActiveCount
 
 
@@ -168,21 +168,6 @@ class ApplicationActivityService:
             created_by_app={row.id: row.created_at for row in app_rows},
         )
 
-    @staticmethod
-    async def _institution_count(tenant_id: Optional[str], auth_db: Optional[AsyncSession]) -> int:
-        """Institutions in scope, with or without applications, as the
-        Overview counts them."""
-        pk = tenant_pk(tenant_id)
-        if auth_db is None or (tenant_id is not None and pk is None):
-            return 0
-        if pk is None:
-            result = await auth_db.execute(text("SELECT COUNT(*) FROM tenants"))
-        else:
-            result = await auth_db.execute(
-                text("SELECT COUNT(*) FROM tenants WHERE id = :tenant_id"), {"tenant_id": pk},
-            )
-        return int(result.scalar_one())
-
     # ── Summary ───────────────────────────────────────────────────────────────
 
     async def _active_apps(self, period: UsagePeriod, pk: Optional[int], inventory: _Inventory) -> set[int]:
@@ -201,7 +186,6 @@ class ApplicationActivityService:
         # An application with requests counts even if its clock says it's newer.
         eligible = inventory.created_before(_created_cutoff(period)) | active
         return SummaryFigures(
-            institution_count=await self._institution_count(tenant_id, auth_db),
             active_applications=ActiveCount(
                 count=len(active), outOf=len(eligible), percentage=_pct(len(active), len(eligible)),
             ),
@@ -370,7 +354,6 @@ class ApplicationActivityService:
 SORT_KEYS: dict[str, Callable[[Any], Any]] = {
     "periodSpend": lambda item: item.periodSpend.amount,
     "name": lambda item: item.name.lower(),
-    "institution": lambda item: (item.institutionName or "").lower(),
     "requests": lambda item: item.requests.count,
     "successRate": lambda item: item.successful.percentage if item.requests.count else None,
     "fallback": lambda item: item.fallback.count,

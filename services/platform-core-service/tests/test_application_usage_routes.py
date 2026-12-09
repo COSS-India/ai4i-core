@@ -133,23 +133,11 @@ class TestNoBillingPeriodParam:
             )
 
 
-class TestAllInstitutionsScope:
-    """/usage-applications-summary and /usage-applications without a
-    tenant_id cover every institution: Admin only."""
+class TestTenantIdRequired:
+    """/usage-applications-summary and /usage-applications always cover one
+    institution; the all-institutions view is /usage-tenants."""
 
-    _authorize_scope = staticmethod(_application_usage_route_mod._authorize_scope)
-
-    def test_admin_may_omit_tenant_id(self):
-        self._authorize_scope(_make_request(permission_ids=str(ROLE_ADMIN)), None)
-
-    def test_tenant_admin_may_not_omit_tenant_id(self):
-        request = _make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="7")
-        with pytest.raises((HTTPException, InsufficientPermissionsError)):
-            self._authorize_scope(request, None)
-
-    def test_tenant_admin_with_their_own_tenant_id_passes(self):
-        self._authorize_scope(_make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="7"), "7")
-
-    def test_blank_tenant_id_means_all_institutions(self):
-        assert _application_usage_route_mod._scope_tenant("  ") is None
-        assert _application_usage_route_mod._scope_tenant(" 7 ") == "7"
+    @pytest.mark.parametrize("route", ["get_application_usage_summary", "get_application_usage_list"])
+    def test_tenant_id_is_required(self, route):
+        param = inspect.signature(getattr(_application_usage_route_mod, route)).parameters["tenant_id"]
+        assert param.default.is_required()

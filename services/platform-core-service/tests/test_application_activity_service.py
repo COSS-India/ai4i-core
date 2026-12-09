@@ -62,16 +62,15 @@ def _usage(by_app: dict) -> MagicMock:
     return usage
 
 
-async def _summary(usage, tenant_id=None, apps=APPS, tenants=3):
-    auth_db = _auth_db(*_inventory_results(apps), SimpleNamespace(scalar_one=lambda: tenants))
+async def _summary(usage, tenant_id=None, apps=APPS):
+    auth_db = _auth_db(*_inventory_results(apps))
     return await ApplicationActivityService(usage).summary(tenant_id, _PERIOD, auth_db), auth_db
 
 
 @pytest.mark.asyncio
-async def test_summary_institutions_and_active_applications():
+async def test_summary_active_applications():
     usage = _usage({1: 7, 2: 1, 3: 0})
     result, _ = await _summary(usage)
-    assert result.institution_count == 3
     assert result.active_applications.model_dump() == {"count": 2, "outOf": 4, "percentage": 50.0}
     call = usage.aggregate.await_args
     assert call.args == (_PERIOD.start, _PERIOD.end, ("application_id",))
@@ -87,7 +86,7 @@ async def test_summary_ignores_deleted_apps():
 @pytest.mark.asyncio
 async def test_summary_institution_without_applications_is_zero_and_skips_usage():
     usage = _usage({})
-    result, _ = await _summary(usage, tenant_id="30", apps=[], tenants=1)
+    result, _ = await _summary(usage, tenant_id="30", apps=[])
     assert result.active_applications.model_dump() == {"count": 0, "outOf": 0, "percentage": 0.0}
     usage.aggregate.assert_not_awaited()
 
@@ -96,7 +95,7 @@ async def test_summary_institution_without_applications_is_zero_and_skips_usage(
 async def test_summary_active_pct_leaves_out_applications_created_after_the_period():
     period = resolve_period("yesterday", None, None, now=_NOW)
     apps = [(1, 10), (2, 10, _NOW)]                       # app 2 created today
-    auth_db = _auth_db(*_inventory_results(apps, []), SimpleNamespace(scalar_one=lambda: 1))
+    auth_db = _auth_db(*_inventory_results(apps, []))
     result = await ApplicationActivityService(_usage({1: 1})).summary(None, period, auth_db)
     assert (result.active_applications.count, result.active_applications.outOf) == (1, 1)
 
@@ -104,7 +103,7 @@ async def test_summary_active_pct_leaves_out_applications_created_after_the_peri
 @pytest.mark.asyncio
 async def test_summary_counts_an_application_without_created_at_as_existing():
     apps = [(1, 10), (2, 10, None)]                       # legacy row: created_at NULL
-    auth_db = _auth_db(*_inventory_results(apps, []), SimpleNamespace(scalar_one=lambda: 1))
+    auth_db = _auth_db(*_inventory_results(apps, []))
     result = await ApplicationActivityService(_usage({1: 1})).summary(None, _PERIOD, auth_db)
     assert (result.active_applications.count, result.active_applications.outOf) == (1, 2)
 
@@ -113,19 +112,16 @@ async def test_summary_counts_an_application_without_created_at_as_existing():
 async def test_summary_for_one_institution_counts_that_tenant():
     usage = _usage({})
     _, auth_db = await _summary(usage, tenant_id="10")
-    apps_call, keys_call, tenants_call = auth_db.execute.await_args_list
+    apps_call, keys_call = auth_db.execute.await_args_list
     assert "WHERE a.tenant_id = :tenant_id AND k.is_active" in str(keys_call.args[0])
     assert "WHERE a.tenant_id = :tenant_id" in str(apps_call.args[0])
     assert apps_call.args[1] == {"tenant_id": 10}
-    assert "WHERE id = :tenant_id" in str(tenants_call.args[0])
-    assert tenants_call.args[1] == {"tenant_id": 10}
     assert usage.aggregate.await_args.kwargs["tenant_id"] == 10
 
 
 @pytest.mark.asyncio
 async def test_summary_with_no_auth_db_is_zero():
     result = await ApplicationActivityService(_usage({})).summary("10", _PERIOD, None)
-    assert result.institution_count == 0
     assert result.active_applications.count == 0
 
 
@@ -294,38 +290,34 @@ def _budget_repo() -> MagicMock:
 
 _APP_DETAILS = [
     {"id": a, "name": f"App {a}", "domain": None, "allocated_percentage": None, "allocated_budget": Decimal("100"),
-     "status": "ACTIVE", "tenant_id": t, "organisation": f"Org {t}"}
-    for a, t in APPS
+     "status": "ACTIVE"}
+    for a, _ in APPS
 ]
 
 
 @pytest.mark.asyncio
-async def test_all_institutions_summary_carries_request_kpis_next_to_budget():
+async def test_summary_carries_active_applications_next_to_budget():
     auth_db = _auth_db(
-        SimpleNamespace(first=lambda: (Decimal("1000"),)),      # every institution's budget
+        SimpleNamespace(first=lambda: (Decimal("1000"),)),      # the institution's budget
         _mapping_rows(*_APP_DETAILS),                           # applications
         _mapping_rows(),                                        # their API keys (budget)
         *_inventory_results(),                                  # request KPIs: applications, keys
-        SimpleNamespace(scalar_one=lambda: 3),                  # institutions
     )
     svc = ApplicationUsageService(_budget_repo(), ApplicationActivityService(_usage({1: 5, 3: 2})))
-    result = await svc.get_summary(None, _PERIOD, auth_db)
+    result = await svc.get_summary("10", _PERIOD, auth_db)
 
     assert result.totalApplications == 4
     assert (result.allocatedBudget.amount, result.allocatedBudget.percentage) == (400.0, 40.0)
-    assert result.institutionCount == 3
     assert result.activeApplications.model_dump() == {"count": 2, "outOf": 4, "percentage": 50.0}
     sqls = [str(c.args[0]) for c in auth_db.execute.await_args_list]
-    assert "SUM(allocated_budget) FROM tenants" in sqls[0]
-    assert "LEFT JOIN tenants" in sqls[1]
-    assert "WHERE" not in sqls[1]
+    assert "FROM tenants WHERE id = :tenant_id" in sqls[0]
+    assert "FROM applications WHERE tenant_id = :tenant_id" in sqls[1]
 
 
 @pytest.mark.asyncio
 async def test_summary_without_activity_service_keeps_defaults():
     auth_db = _auth_db(SimpleNamespace(first=lambda: (Decimal("1000"),)), _mapping_rows(), _mapping_rows())
     result = await ApplicationUsageService(_budget_repo()).get_summary("10", _PERIOD, auth_db)
-    assert result.institutionCount == 0
     assert result.activeApplications.count == 0
 
 
@@ -334,19 +326,19 @@ async def test_summary_without_activity_service_keeps_defaults():
 
 _LIST_APPS = [
     {"id": 1, "name": "Alpha", "domain": "Health", "allocated_percentage": None, "allocated_budget": Decimal("100"),
-     "status": "ACTIVE", "tenant_id": 10, "organisation": "Org Ten"},
+     "status": "ACTIVE"},
     {"id": 2, "name": "beta", "domain": "health", "allocated_percentage": None, "allocated_budget": Decimal("50"),
-     "status": "ACTIVE", "tenant_id": 10, "organisation": "Org Ten"},
+     "status": "ACTIVE"},
     {"id": 3, "name": "Gamma", "domain": "Edu", "allocated_percentage": None, "allocated_budget": None,
-     "status": "ACTIVE", "tenant_id": 20, "organisation": "Org Twenty"},
+     "status": "ACTIVE"},
     {"id": 4, "name": "Delta", "domain": None, "allocated_percentage": None, "allocated_budget": None,
-     "status": "ACTIVE", "tenant_id": 20, "organisation": "Org Twenty"},
+     "status": "ACTIVE"},
 ]
 
 
-async def _list(query: ApplicationListQuery, tenant_id=None):
+async def _list(query: ApplicationListQuery, tenant_id="10"):
     auth_db = _auth_db(
-        SimpleNamespace(first=lambda: (Decimal("1000"),)),      # institutions' budget
+        SimpleNamespace(first=lambda: (Decimal("1000"),)),      # the institution's budget
         _mapping_rows(*_LIST_APPS),                             # applications
         _mapping_rows(),                                        # their API keys (budget)
         *_inventory_results(),                                  # request figures
@@ -361,11 +353,11 @@ async def test_list_items_carry_requests_next_to_spend():
     result, auth_db = await _list(ApplicationListQuery(sort_by="requests"))
     assert [i.applicationId for i in result.data] == [1, 2, 4, 3]     # ties in name order
     alpha = result.data[0]
-    assert (alpha.name, alpha.institutionName, alpha.tenantId) == ("Alpha", "Org Ten", 10)
+    assert alpha.name == "Alpha"
     assert (alpha.requests.count, alpha.successful.count, alpha.fallback.count) == (8, 7, 2)
     assert alpha.allocatedBudget.amount == 100.0
     assert (result.total, result.totalRequests) == (4, 10)
-    assert "SUM(allocated_budget) FROM tenants" in str(auth_db.execute.await_args_list[0].args[0])
+    assert "FROM tenants WHERE id = :tenant_id" in str(auth_db.execute.await_args_list[0].args[0])
 
 
 # Default order: spend in the period (all 0 here), then application id, descending.
@@ -373,7 +365,7 @@ async def test_list_items_carry_requests_next_to_spend():
     (ApplicationListQuery(show="with_requests"), [2, 1]),
     (ApplicationListQuery(show="without_requests"), [4, 3]),
     (ApplicationListQuery(show="only_failed"), [2]),
-    (ApplicationListQuery(search="twenty"), [4, 3]),                 # institution name, all institutions
+    (ApplicationListQuery(search="twenty"), []),                     # not the institution's name
     (ApplicationListQuery(search="ALP"), [1]),                       # application name, ignoring case
     (ApplicationListQuery(sort_by="successRate", sort_order="asc"), [2, 1, 4, 3]),
     (ApplicationListQuery(sort_by="name", sort_order="asc", limit=2, offset=1), [2, 4]),

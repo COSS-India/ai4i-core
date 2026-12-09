@@ -1,8 +1,7 @@
 """Application-level usage for the Usage Dashboard's Applications tab.
 
 Budget and spend, next to requests (ApplicationActivityService) when the
-route passes one. One institution, or with no tenant id (Admin only) all of
-them: the institution budget is then every institution's.
+route passes one, for one institution.
 
 Two kinds of spend, side by side:
 - all-time (spendBudget/remainingBudget): budget_usage, keyed by api_key_id
@@ -59,9 +58,8 @@ def _mask_key(api_key: str) -> str:
 
 @dataclass(frozen=True)
 class ApplicationListQuery:
-    """The Applications table's search, filters, sorting and page. Search
-    matches the application's name, and across all institutions its
-    institution's too."""
+    """The Applications table's search (the application's name), filters,
+    sorting and page."""
     search: Optional[str] = None
     show: str = "all"
     sort_by: str = "periodSpend"
@@ -99,10 +97,6 @@ class ApplicationUsageService:
         # name to an ID — harmless), swallowing this would silently turn real
         # money into a false zero. Let it propagate; the global exception handler
         # turns it into a proper 500 instead of a misleading 200/404.
-        if auth_db and tenant_id is None:
-            result = await auth_db.execute(text("SELECT SUM(allocated_budget) FROM tenants"))
-            row = result.first()
-            return row[0] if row and row[0] is not None else Decimal("0")
         tenant_pk = _to_tenant_pk(tenant_id)
         if not auth_db or tenant_pk is None:
             return Decimal("0")
@@ -119,17 +113,16 @@ class ApplicationUsageService:
     ) -> list[dict]:
         # See _load_tenant_budget: only "not configured" degrades gracefully here;
         # a real query failure must propagate, not be reported as "zero applications".
-        columns = (
-            "SELECT a.id, a.name, a.domain, a.allocated_percentage, a.allocated_budget, a.status, "
-            "a.tenant_id, t.organisation FROM applications a LEFT JOIN tenants t ON t.id = a.tenant_id"
-        )
-        if auth_db and tenant_id is None:
-            result = await auth_db.execute(text(columns))
-            return [dict(row._mapping) for row in result.all()]
         tenant_pk = _to_tenant_pk(tenant_id)
         if not auth_db or tenant_pk is None:
             return []
-        result = await auth_db.execute(text(f"{columns} WHERE a.tenant_id = :tenant_id"), {"tenant_id": tenant_pk})
+        result = await auth_db.execute(
+            text(
+                "SELECT id, name, domain, allocated_percentage, allocated_budget, status "
+                "FROM applications WHERE tenant_id = :tenant_id"
+            ),
+            {"tenant_id": tenant_pk},
+        )
         return [dict(row._mapping) for row in result.all()]
 
     @staticmethod
@@ -191,10 +184,7 @@ class ApplicationUsageService:
         requests = {}
         if self._activity is not None:
             figures = await self._activity.summary(tenant_id, period, auth_db)
-            requests = {
-                "institutionCount": figures.institution_count,
-                "activeApplications": figures.active_applications,
-            }
+            requests = {"activeApplications": figures.active_applications}
         return ApplicationUsageSummaryResponse(
             period=period.to_schema(await self._repo.get_usage_data_from(period)),
             totalApplications=len(applications),
@@ -207,13 +197,9 @@ class ApplicationUsageService:
         )
 
     @staticmethod
-    def _matches(item: ApplicationUsageListItem, query: ApplicationListQuery, by_institution: bool) -> bool:
-        if not SHOW_FILTERS[query.show](item):
-            return False
+    def _matches(item: ApplicationUsageListItem, query: ApplicationListQuery) -> bool:
         search = (query.search or "").strip().lower()
-        if not search or search in item.name.lower():
-            return True
-        return by_institution and search in (item.institutionName or "").lower()
+        return SHOW_FILTERS[query.show](item) and search in item.name.lower()
 
     @staticmethod
     def _sorted(items: list[ApplicationUsageListItem], query: ApplicationListQuery) -> list[ApplicationUsageListItem]:
@@ -231,7 +217,7 @@ class ApplicationUsageService:
 
     async def get_application_list(
         self,
-        tenant_id: Optional[str],
+        tenant_id: str,
         period: UsagePeriod,
         auth_db: Optional[AsyncSession],
         query: Optional[ApplicationListQuery] = None,
@@ -257,8 +243,6 @@ class ApplicationUsageService:
                     applicationId=app["id"],
                     name=app["name"],
                     domain=app["domain"],
-                    tenantId=app.get("tenant_id"),
-                    institutionName=app.get("organisation"),
                     allocatedBudget=_money_percent(allocated_amount, tenant_budget),
                     spendBudget=_money_percent(spend_amount, allocated_amount),
                     remainingBudget=_money_percent(remaining_amount, allocated_amount),
@@ -268,7 +252,7 @@ class ApplicationUsageService:
                 )
             )
 
-        matching = self._sorted([i for i in items if self._matches(i, query, tenant_id is None)], query)
+        matching = self._sorted([i for i in items if self._matches(i, query)], query)
         return ApplicationUsageListResponse(
             period=period.to_schema(await self._repo.get_usage_data_from(period)),
             data=matching[query.offset : query.offset + query.limit],

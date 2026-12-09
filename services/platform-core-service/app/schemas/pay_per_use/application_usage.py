@@ -41,10 +41,8 @@ class FallbackCount(BaseModel):
 
 
 class ApplicationUsageSummaryResponse(BaseModel):
-    """One institution, or all of them when no tenant_id is given. Requests
-    KPIs: institutionCount (every institution in scope, with or without
-    applications, whatever the period) and activeApplications (those with
-    requests in it)."""
+    """One institution. activeApplications: its applications with requests
+    in the period."""
     period: Period
     totalApplications: int
     allocatedBudget: MoneyPercent
@@ -57,14 +55,12 @@ class ApplicationUsageSummaryResponse(BaseModel):
     # "lifetime", since they come from budget_usage, which has no time
     # dimension. periodSpend is the period-scoped figure.
     billingPeriod: str = "lifetime"
-    institutionCount: int = 0
     activeApplications: ActiveCount = ActiveCount(count=0, outOf=0, percentage=0.0)
 
 
 class ApplicationRequests(BaseModel):
     """An application's requests in the period. requests.percentage is % of the
-    institution's requests (every institution's with no tenant_id), deleted
-    applications' included, as the drill-down's totalRequests;
+    institution's requests, deleted applications' included, as the drill-down's totalRequests;
     successful/failed/fallback are % of the application's own requests.
     createdAfterPeriod marks an application created after the period, so it
     couldn't have had requests in it."""
@@ -79,8 +75,6 @@ class ApplicationUsageListItem(ApplicationRequests):
     applicationId: int
     name: str
     domain: str | None = None
-    tenantId: int | None = None
-    institutionName: str | None = None
     # allocatedBudget.percentage is % of the institution's total budget.
     # spendBudget/remainingBudget (all-time) and periodSpend (the selected
     # period) percentages are % of this application's OWN allocation.
@@ -92,8 +86,8 @@ class ApplicationUsageListItem(ApplicationRequests):
 
 class ApplicationUsageListResponse(BaseModel):
     """A page of the Applications table. total counts the rows that match the
-    search and filters; totalRequests is the institution's requests (every
-    institution's with no tenant_id), deleted applications' included."""
+    search and filters; totalRequests is the institution's requests, deleted
+    applications' included."""
     period: Period
     data: list[ApplicationUsageListItem]
     total: int
