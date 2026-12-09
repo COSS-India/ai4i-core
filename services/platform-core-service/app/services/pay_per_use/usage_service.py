@@ -560,9 +560,7 @@ class UsageService:
         # not narrowed by tier_id/model_task_type_id: those filter the table
         # below, not this card, so entitiesTotal and the chart stay in
         # agreement with each other regardless of the table's filters.
-        budgeted = await self._repo.get_budgeted_tenant_budgets(auth_db)
-        no_budget = await self._repo.count_unbudgeted_tenants(auth_db)
-        entities_total = len(budgeted) + no_budget
+        entities_total = await self._repo.count_active_tenants(auth_db)
         granularity = period.granularity
         buckets = await self._repo.get_spend_buckets(period, granularity)
         previous_buckets = await self._repo.get_spend_buckets(period.previous_period(), granularity)

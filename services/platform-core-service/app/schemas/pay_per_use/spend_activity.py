@@ -21,10 +21,10 @@ class SpendActivity(BaseModel):
     granularity: Literal["hour", "day", "week"]
     total: float
     previousTotal: float
-    averagePerBucket: float
+    averagePerDay: float
     # None only when the period has no buckets at all (period.days == 0,
     # which resolve_period never produces — effectively always set).
-    highestBucket: Optional[SpendBucket] = None
+    highestDay: Optional[SpendBucket] = None
     # Institutions/applications/API keys in scope for the whole period (not
     # just the ones with spend) — the hover tooltip's "N of <entitiesTotal>"
     # denominator. For applications/API keys this is reused from the count

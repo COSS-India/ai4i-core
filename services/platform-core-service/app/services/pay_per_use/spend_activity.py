@@ -34,8 +34,8 @@ def build_spend_activity(
         granularity=granularity,
         total=float(total),
         previousTotal=float(previous_total),
-        averagePerBucket=float(total / period_days) if period_days else 0.0,
-        highestBucket=_to_bucket(highest_day) if highest_day is not None else None,
+        averagePerDay=float(total / period_days) if period_days else 0.0,
+        highestDay=_to_bucket(highest_day) if highest_day is not None else None,
         entitiesTotal=entities_total,
         buckets=[_to_bucket(b) for b in buckets],
     )

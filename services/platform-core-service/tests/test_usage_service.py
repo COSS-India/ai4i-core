@@ -63,6 +63,7 @@ def _make_repo(**method_returns) -> MagicMock:
     method_returns.setdefault("get_tenant_budgets", {})
     method_returns.setdefault("get_budgeted_tenant_budgets", {})
     method_returns.setdefault("count_unbudgeted_tenants", 0)
+    method_returns.setdefault("count_active_tenants", 0)
     method_returns.setdefault("get_tenants_with_usage_tier", [])
     method_returns.setdefault("get_tenant_tier_usage_breakdown", [])
     method_returns.setdefault("get_usage_data_from", _DATA_SINCE)
@@ -605,10 +606,9 @@ class TestGetTenantList:
         repo = _make_repo(
             get_period_usage=[_period_row(tenant_id=1)], get_tenant_tier_usage_breakdown=[],
             get_spend_buckets=_Seq([current, previous, day]),
-            # 2 institutions with a budget on file, 1 without — entitiesTotal
-            # must count all 3, not just the 1 with usage in the period.
-            get_budgeted_tenant_budgets={"1": object(), "2": object()},
-            count_unbudgeted_tenants=1,
+            # entitiesTotal must count all active institutions (3), not just
+            # the 1 with usage in the period.
+            count_active_tenants=3,
         )
 
         result = await UsageService(repo).get_tenant_list(_TODAY, None, None, None)
@@ -619,9 +619,9 @@ class TestGetTenantList:
         assert activity.previousTotal == 4.0
         # Per day, not per hour-bucket: total (40) / period.days (1), not
         # total / len(buckets) (2) — the KPI definition, not the chart grain.
-        assert activity.averagePerBucket == 40.0
+        assert activity.averagePerDay == 40.0
         # From the day-grain query, not the busiest hour bucket.
-        assert (activity.highestBucket.spend, activity.highestBucket.entitiesSpending) == (40.0, 6)
+        assert (activity.highestDay.spend, activity.highestDay.entitiesSpending) == (40.0, 6)
         assert [b.spend for b in activity.buckets] == [10.0, 30.0]
         # result.total is institutions WITH usage (pagination count: 1);
         # entitiesTotal is every active institution (3) — deliberately not
@@ -636,7 +636,7 @@ class TestGetTenantList:
         repo = _make_repo(get_period_usage=[], get_spend_buckets=[])
         result = await UsageService(repo).get_tenant_list(_TODAY, None, None, None)
         assert result.spendActivity.total == 0.0
-        assert result.spendActivity.highestBucket is None
+        assert result.spendActivity.highestDay is None
         assert result.spendActivity.entitiesTotal == 0
 
 
