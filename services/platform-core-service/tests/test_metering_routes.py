@@ -1099,29 +1099,29 @@ class TestOverviewApplicationScope:
         svc.scope_to_application.assert_called_once_with(42)
 
     async def test_another_institutions_application_is_404(self):
-        svc = _usage_events_svc()
+        svc, request, auth_db = _usage_events_svc(), _tenant_admin_request(), _owner_auth_db(8)
         with pytest.raises(HTTPException) as exc:
-            await _call_overview(svc, request=_tenant_admin_request(), application_id=42, auth_db=_owner_auth_db(8))
+            await _call_overview(svc, request=request, application_id=42, auth_db=auth_db)
         assert exc.value.status_code == 404
         svc.scope_to_application.assert_not_called()
 
     async def test_without_the_auth_db_is_503_not_404(self):
-        svc = _usage_events_svc()
+        svc, request = _usage_events_svc(), _tenant_admin_request()
         with pytest.raises(HTTPException) as exc:
-            await _call_overview(svc, request=_tenant_admin_request(), application_id=42, auth_db=None)
+            await _call_overview(svc, request=request, application_id=42, auth_db=None)
         assert exc.value.status_code == 503
         svc.scope_to_application.assert_not_called()
 
     async def test_platform_wide_admin_must_name_the_tenant(self):
+        svc, auth_db = _usage_events_svc(), _owner_auth_db(7)
         with pytest.raises(HTTPException) as exc:
-            await _call_overview(_usage_events_svc(), application_id=42, auth_db=_owner_auth_db(7))
+            await _call_overview(svc, application_id=42, auth_db=auth_db)
         assert exc.value.status_code == 422
 
     async def test_other_metering_sources_are_rejected(self):
+        svc, request, auth_db = _overview_svc(), _tenant_admin_request(), _owner_auth_db(7)
         with pytest.raises(HTTPException) as exc:
-            await _call_overview(
-                _overview_svc(), request=_tenant_admin_request(), application_id=42, auth_db=_owner_auth_db(7),
-            )
+            await _call_overview(svc, request=request, application_id=42, auth_db=auth_db)
         assert exc.value.status_code == 422
 
     async def test_cache_key_names_the_application(self):

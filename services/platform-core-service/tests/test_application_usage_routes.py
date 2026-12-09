@@ -143,8 +143,9 @@ class TestAllInstitutionsScope:
         self._authorize_scope(_make_request(permission_ids=str(ROLE_ADMIN)), None)
 
     def test_tenant_admin_may_not_omit_tenant_id(self):
+        request = _make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="7")
         with pytest.raises((HTTPException, InsufficientPermissionsError)):
-            self._authorize_scope(_make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="7"), None)
+            self._authorize_scope(request, None)
 
     def test_tenant_admin_with_their_own_tenant_id_passes(self):
         self._authorize_scope(_make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="7"), "7")
