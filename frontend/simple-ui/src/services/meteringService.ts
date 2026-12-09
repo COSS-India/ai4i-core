@@ -90,6 +90,36 @@ export async function fetchMeteringOverview(
   return data;
 }
 
+export interface ApplicationsOverviewOptions {
+  /** Narrows the KPIs and request-volume chart to one application (needs tenantId). */
+  applicationId?: number | null;
+  /** Adds `application_activity`, the Applications with Requests chart. */
+  applicationActivity?: boolean;
+}
+
+/**
+ * GET /api/v1/metering/overview for the Applications tab: the Applications
+ * with Requests chart, or one application's KPIs and Request Activity chart.
+ * No task_types: the applications APIs it sits next to do not filter by task
+ * type, and the same period and tenant_id keep the figures in step.
+ */
+export async function fetchApplicationsOverview(
+  period: MeteringPeriod,
+  tenantId: string | null,
+  options: ApplicationsOverviewOptions,
+): Promise<OverviewResponse> {
+  const params = new URLSearchParams(buildPeriodParams(period));
+  const scopedTenantId = tenantId?.trim();
+  if (scopedTenantId) params.set("tenant_id", scopedTenantId);
+  if (options.applicationId != null) params.set("application_id", String(options.applicationId));
+  if (options.applicationActivity) params.set("application_activity", "true");
+  const { data } = await apiService.get<OverviewResponse>(
+    withQuery(apiEndpoints.metering.overview, params),
+    { responseSchema: overviewResponseSchema },
+  );
+  return data;
+}
+
 /** GET /api/v1/metering/model-consumption — scoped via frontend enabled task types. */
 export async function fetchMeteringModelConsumption(
   period: MeteringPeriod,

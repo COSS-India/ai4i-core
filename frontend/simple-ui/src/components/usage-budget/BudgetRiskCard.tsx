@@ -6,10 +6,7 @@ import { formatCount } from "../../utils/usageBudgetFormat";
 import type { BudgetStatusCounts } from "../../utils/usageBudgetModel";
 import { BudgetSection, NUM } from "./BudgetPrimitives";
 
-const { COLORS, COPY, STATUS_LABELS, STATUS_DESCRIPTIONS, STATUS_ORDER, TABLE_STATUSES } = USAGE_BUDGET;
-
-/** Statuses whose tile opens the table: the ones the table lists. */
-const inTable = (status: BudgetStatus): boolean => (TABLE_STATUSES as readonly BudgetStatus[]).includes(status);
+const { COLORS, COPY, STATUS_LABELS, STATUS_DESCRIPTIONS, STATUS_ORDER } = USAGE_BUDGET;
 
 interface BudgetRiskCardProps {
   copy: BudgetLevelCopy;
@@ -65,8 +62,8 @@ const BudgetRiskCard: React.FC<BudgetRiskCardProps> = ({
             {STATUS_ORDER.map((status) => {
               const n = counts[status];
               const isZero = n === 0;
-              // A count only (no link) when there's nothing to show or the table doesn't list this status.
-              const canOpen = !isZero && inTable(status);
+              // A count only (no link) when there's nothing to show.
+              const canOpen = !isZero;
               const isActive = activeStatus === status;
               const tile = COLORS.TILE[status];
               return (

@@ -107,7 +107,6 @@ const UsageDashboard: React.FC<UsageDashboardProps> = (props) => {
           modelQuery={modelQuery}
           parseQueryError={parseQueryError}
           tenantId={effectiveTenantId}
-          organisationLabel={organisationLabel}
           refreshNonce={refreshNonce}
         />
       ) : null}

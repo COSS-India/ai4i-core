@@ -1,15 +1,15 @@
-import { Box, Flex, Skeleton, Text } from "@chakra-ui/react";
+import { Box, Flex, Skeleton, Stack, Text, visuallyHiddenStyle } from "@chakra-ui/react";
 import React from "react";
 import { USAGE_BUDGET, type BudgetLevelCopy } from "../../config/usageBudgetConstants";
-import { formatBucketRange, formatInr, formatInrFull, formatSignedPct } from "../../utils/usageBudgetFormat";
+import { formatBucketRange, formatBucketTick, formatInr, formatInrFull, formatPct } from "../../utils/usageBudgetFormat";
 import type { SpendStats } from "../../utils/usageBudgetModel";
 import { Amount, BudgetSection, NUM } from "./BudgetPrimitives";
 import SpendActivityChart from "./SpendActivityChart";
 
 const { COPY } = USAGE_BUDGET;
 
-/** Arrow per sign of the change; none when unchanged. */
-const CHANGE_ARROW: Record<number, string> = { 1: "▲", [-1]: "▼" };
+/** Width of the figures column beside the chart, from lg up. */
+const FIGURES_WIDTH = { lg: "260px", xl: "320px" };
 
 interface SpendingActivityCardProps {
   stats: SpendStats | null;
@@ -18,9 +18,9 @@ interface SpendingActivityCardProps {
 }
 
 /**
- * Change against the previous period of the same length. Neutral ink: more
- * spend is neither good nor bad on its own. The arrow is decoration; the sign
- * carries the direction.
+ * Change against the previous period of the same length: "↑ 25% · Prev ₹32,000".
+ * Neutral ink: more spend is neither good nor bad on its own. The arrow carries
+ * the direction on screen; screen readers hear "Up" / "Down" instead.
  */
 const SpendChange: React.FC<{ stats: SpendStats }> = ({ stats }) => {
   if (stats.previousTotal == null) return null;
@@ -31,48 +31,62 @@ const SpendChange: React.FC<{ stats: SpendStats }> = ({ stats }) => {
       </Text>
     );
   }
-  const arrow = CHANGE_ARROW[Math.sign(stats.changePct)] ?? "";
+  const direction = Math.sign(stats.changePct);
   return (
-    <Text mt={1} fontSize="sm" color="gray.600" title={COPY.SPEND_PREVIOUS_TIP(formatInrFull(stats.previousTotal))}>
-      {arrow ? (
-        <Text as="span" aria-hidden mr={1} fontSize="xs">
-          {arrow}
-        </Text>
+    <Text mt={1} fontSize="sm" color="gray.600" sx={NUM} title={COPY.SPEND_PREVIOUS_TIP(formatInrFull(stats.previousTotal))}>
+      {direction !== 0 ? (
+        <>
+          <Text as="span" aria-hidden mr={1} color="gray.800" fontWeight="semibold">
+            {direction > 0 ? "↑" : "↓"}
+          </Text>
+          <Text as="span" sx={visuallyHiddenStyle}>
+            {direction > 0 ? COPY.SPEND_UP : COPY.SPEND_DOWN}{" "}
+          </Text>
+        </>
       ) : null}
-      <Text as="span" fontWeight="semibold" color="gray.800" sx={NUM}>
-        {formatSignedPct(stats.changePct)}
-      </Text>{" "}
-      {COPY.SPEND_VS_PREVIOUS}
+      <Text as="span" fontWeight="semibold" color="gray.800">
+        {formatPct(Math.abs(stats.changePct))}
+      </Text>
+      {" · "}
+      {COPY.SPEND_PREV(formatInr(stats.previousTotal))}
     </Text>
   );
 };
 
-const SpendFigure: React.FC<{ label: string; value: string; title?: string; note?: string }> = ({ label, value, title, note }) => (
-  <Box pb={1}>
-    <Text fontSize="xs" color="gray.500">
+const SpendFigure: React.FC<{ label: string; value: string; title?: string; note?: string; noteTitle?: string }> = ({
+  label,
+  value,
+  title,
+  note,
+  noteTitle,
+}) => (
+  <Box>
+    <Text fontSize="sm" color="gray.600">
       {label}
     </Text>
-    <Text fontSize="md" fontWeight="semibold" color="gray.800" sx={NUM} title={title}>
-      {value}
-    </Text>
-    {note ? (
-      <Text fontSize="xs" color="gray.500">
-        {note}
+    <Text mt={0.5} fontSize="lg" fontWeight="semibold" color="gray.900" sx={NUM}>
+      <Text as="span" title={title}>
+        {value}
       </Text>
-    ) : null}
+      {note ? (
+        <Text as="span" ml={2} fontSize="sm" fontWeight="normal" color="gray.500" title={noteTitle}>
+          {note}
+        </Text>
+      ) : null}
+    </Text>
   </Box>
 );
 
 /**
- * Spend in the period: the total and its change against the previous period,
- * the average per day and the highest day, and spend over time by hour, day or week. Without the
- * API's spend activity, only the total and the average per day.
+ * Spend in the period. Figures on the left: the total and its change against
+ * the previous period, then the average per day and the highest day. The chart
+ * on the right: spend by hour, day or week. Stacks on narrow screens.
  */
 const SpendingActivityCard: React.FC<SpendingActivityCardProps> = ({ stats, isLoading, copy }) => {
   if (isLoading || !stats) {
     return (
       <BudgetSection id="budget-spend" title={COPY.SPEND_TITLE}>
-        <Skeleton h="72px" mt={4} borderRadius="md" />
+        <Skeleton h="220px" mt={4} borderRadius="md" />
       </BudgetSection>
     );
   }
@@ -82,41 +96,49 @@ const SpendingActivityCard: React.FC<SpendingActivityCardProps> = ({ stats, isLo
 
   return (
     <BudgetSection id="budget-spend" title={COPY.SPEND_TITLE}>
-      <Flex mt={4} gap={10} wrap="wrap" align="flex-end">
-        <Box>
+      <Flex mt={4} gap={{ base: 6, lg: 10 }} direction={{ base: "column", lg: "row" }}>
+        <Box w={{ base: "full", ...FIGURES_WIDTH }} flexShrink={0}>
           <Text fontSize="sm" color="gray.600">
             {COPY.SPEND_TOTAL}
           </Text>
-          <Amount value={stats.total} fontSize="3xl" fontWeight="bold" color="gray.900" lineHeight="1.2" />
+          <Amount value={stats.total} fontSize="4xl" fontWeight="bold" color="gray.900" lineHeight="1.2" />
           <SpendChange stats={stats} />
+
+          <Box borderTopWidth="1px" borderColor="gray.100" my={5} />
+
+          <Stack spacing={4}>
+            <SpendFigure label={COPY.SPEND_AVERAGE} value={formatInr(stats.average)} title={formatInrFull(stats.average)} />
+            {highest ? (
+              <SpendFigure
+                label={COPY.SPEND_HIGHEST}
+                value={formatInr(highest.spend)}
+                title={formatInrFull(highest.spend)}
+                note={COPY.SPEND_HIGHEST_ON(formatBucketTick(highest.start, "day"))}
+                noteTitle={formatBucketRange(highest, "day")}
+              />
+            ) : null}
+          </Stack>
         </Box>
-        <SpendFigure
-          label={COPY.SPEND_AVERAGE}
-          value={formatInr(stats.average)}
-          title={formatInrFull(stats.average)}
-        />
-        {highest ? (
-          <SpendFigure
-            label={COPY.SPEND_HIGHEST}
-            value={formatInr(highest.spend)}
-            title={formatInrFull(highest.spend)}
-            note={formatBucketRange(highest, "day")}
-          />
+
+        {/* With spend but without the API's spend activity: figures only, no chart. */}
+        {hasSpend && stats.buckets.length > 0 ? (
+          <Box flex="1" minW={0}>
+            <SpendActivityChart
+              buckets={stats.buckets}
+              granularity={granularity}
+              linesTotal={stats.linesTotal}
+              lineMany={copy.lineMany}
+            />
+          </Box>
         ) : null}
+        {hasSpend ? null : (
+          <Flex flex="1" minH="120px" align="center" justify="center" borderRadius="md" bg="gray.50">
+            <Text fontSize="sm" color="gray.500">
+              {COPY.SPEND_EMPTY}
+            </Text>
+          </Flex>
+        )}
       </Flex>
-      {hasSpend && stats.buckets.length > 0 ? (
-        <SpendActivityChart
-          buckets={stats.buckets}
-          granularity={granularity}
-          linesTotal={stats.linesTotal}
-          lineMany={copy.lineMany}
-        />
-      ) : null}
-      {hasSpend ? null : (
-        <Text mt={3} fontSize="sm" color="gray.500">
-          {COPY.SPEND_EMPTY}
-        </Text>
-      )}
     </BudgetSection>
   );
 };

@@ -8,7 +8,7 @@ import {
   formatBucketRange,
   formatBucketTick,
   formatCount,
-  formatInr,
+  formatInrAxis,
   formatInrFull,
 } from "../../utils/usageBudgetFormat";
 import MeteringChartPanel from "../metering/MeteringChartPanel";
@@ -16,7 +16,16 @@ import { NUM } from "./BudgetPrimitives";
 
 const { COLORS, COPY } = USAGE_BUDGET;
 
-const CHART_HEIGHT = 220;
+const CHART_HEIGHT = 260;
+const Y_AXIS_WIDTH = 48;
+/** Room each x-axis label needs; labels are spaced evenly to fit. */
+const X_TICK_SPACING = 72;
+
+/** Show every nth bucket's label (Recharts' interval is n - 1) so labels are evenly spaced and never collide. */
+function xTickInterval(bucketCount: number, chartWidth: number): number {
+  const maxTicks = Math.max(2, Math.floor((chartWidth - Y_AXIS_WIDTH) / X_TICK_SPACING));
+  return Math.max(0, Math.ceil(bucketCount / maxTicks) - 1);
+}
 
 interface SpendActivityChartProps {
   buckets: SpendBucket[];
@@ -71,7 +80,7 @@ const SpendActivityChart: React.FC<SpendActivityChartProps> = ({ buckets, granul
   const label = COPY.SPEND_CHART_LABEL(granularity);
 
   return (
-    <Box mt={5}>
+    <Box>
       <Box role="img" aria-label={label}>
         <MeteringChartPanel height={CHART_HEIGHT} minWidth={280}>
           {(size) => (
@@ -80,30 +89,30 @@ const SpendActivityChart: React.FC<SpendActivityChartProps> = ({ buckets, granul
               height={size.height}
               data={buckets}
               margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
-              barCategoryGap="20%"
+              barCategoryGap="6%"
             >
-              <CartesianGrid stroke={colors.grid} vertical={false} />
+              <CartesianGrid stroke={colors.grid} strokeDasharray="4 4" vertical={false} />
               <XAxis
                 dataKey="start"
                 tickFormatter={(start: string) => formatBucketTick(start, granularity)}
                 tick={{ fontSize: 11, fill: colors.axis }}
                 tickLine={false}
                 axisLine={{ stroke: colors.grid }}
-                interval="preserveStartEnd"
-                minTickGap={16}
+                interval={xTickInterval(buckets.length, size.width)}
               />
               <YAxis
-                tickFormatter={(value: number) => formatInr(value)}
+                tickFormatter={formatInrAxis}
                 tick={{ fontSize: 11, fill: colors.axis }}
                 tickLine={false}
                 axisLine={false}
-                width={64}
+                width={Y_AXIS_WIDTH}
+                tickCount={5}
               />
               <Tooltip
                 cursor={{ fill: "rgba(148, 163, 184, 0.15)" }}
                 content={<SpendTooltip granularity={granularity} linesTotal={linesTotal} lineMany={lineMany} />}
               />
-              <Bar dataKey="spend" fill={COLORS.SPENT} radius={[4, 4, 0, 0]} maxBarSize={24} isAnimationActive={false} />
+              <Bar dataKey="spend" fill={COLORS.SPENT} radius={[4, 4, 0, 0]} maxBarSize={56} isAnimationActive={false} />
             </BarChart>
           )}
         </MeteringChartPanel>
