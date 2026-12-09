@@ -44,6 +44,7 @@ from app.repositories.pay_per_use.metering_usage import MeteringUsageRepository,
 from app.schemas.metering import Graph, GraphPoint, GraphSeries
 from app.schemas.pay_per_use.application_usage import (
     ActiveCount,
+    ApplicationRequestPerformance,
     ApplicationRequests,
     CountPercent,
     FallbackCount,
@@ -115,6 +116,14 @@ class ApplicationRows:
     by_app: dict[int, ApplicationRequests]
     tenant_by_app: dict[int, int]
     total_requests: int
+
+
+@dataclass
+class KeyRequests:
+    """One API key's requests in the period."""
+    requests: CountPercent
+    successful: CountPercent
+    failed: CountPercent
 
 
 # The Applications table's Show filter: which applications to list.
@@ -225,6 +234,63 @@ class ApplicationActivityService:
                 createdAfterPeriod=app_id not in created_before and agg.requests == 0,
             )
         return ApplicationRows(by_app=result, tenant_by_app=inventory.tenant_by_app, total_requests=total_requests)
+
+    # ── Application drill-down ────────────────────────────────────────────────
+
+    async def _by_key(
+        self, span: tuple[datetime, datetime], pk: Optional[int], application_id: int,
+    ) -> dict[Optional[int], UsageAgg]:
+        rows = await self._usage.aggregate(*span, ("api_key_id",), tenant_id=pk, application_id=application_id)
+        return {key: agg for (key,), agg in rows.items()}
+
+    async def _institution_requests(self, span: tuple[datetime, datetime], pk: Optional[int]) -> int:
+        rows = await self._usage.aggregate(*span, (), tenant_id=pk)
+        return rows.get((), UsageAgg()).requests
+
+    @staticmethod
+    def _total(by_key: dict[Optional[int], UsageAgg]) -> UsageAgg:
+        total = UsageAgg()
+        for agg in by_key.values():
+            total.requests += agg.requests
+            total.failed += agg.failed
+            total.fallback += agg.fallback
+        return total
+
+    async def application_performance(
+        self,
+        tenant_id: str,
+        application_id: int,
+        current_keys: set[int],
+        period: UsagePeriod,
+    ) -> tuple[ApplicationRequestPerformance, dict[int, KeyRequests]]:
+        """(the drill-down's Request Performance KPIs, requests per API key)
+        for one application of the institution. current_keys: the
+        application's current API keys, for Active API Keys."""
+        pk = tenant_pk(tenant_id)
+        whole = (period.start, period.end)
+        by_key = await self._by_key(whole, pk, application_id)
+        cur = self._total(by_key)
+        active = {key for key, agg in by_key.items() if agg.requests > 0 and key in current_keys}
+        institution = await self._institution_requests(whole, pk)
+        performance = ApplicationRequestPerformance(
+            institutionRequests=institution,
+            totalRequests=CountPercent(count=cur.requests, percentage=_pct(cur.requests, institution)),
+            successful=CountPercent(count=cur.successful, percentage=_pct(cur.successful, cur.requests)),
+            failed=CountPercent(count=cur.failed, percentage=_pct(cur.failed, cur.requests)),
+            activeApiKeys=ActiveCount(
+                count=len(active), outOf=len(current_keys), percentage=_pct(len(active), len(current_keys)),
+            ),
+            fallback=FallbackCount(count=cur.fallback, rate=_pct(cur.fallback, cur.requests)),
+        )
+        keys = {
+            key: KeyRequests(
+                requests=CountPercent(count=agg.requests, percentage=_pct(agg.requests, cur.requests)),
+                successful=CountPercent(count=agg.successful, percentage=_pct(agg.successful, agg.requests)),
+                failed=CountPercent(count=agg.failed, percentage=_pct(agg.failed, agg.requests)),
+            )
+            for key, agg in by_key.items() if key is not None
+        }
+        return performance, keys
 
     # ── Applications with Requests chart ──────────────────────────────────────
 

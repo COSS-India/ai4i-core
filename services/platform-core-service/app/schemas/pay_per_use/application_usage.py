@@ -6,9 +6,12 @@ in usage_events, daily_usage for whole past days). Applications and API keys
 are current figures from auth-service, whatever the period: an application
 counts while its row exists, an API key while it is neither revoked nor
 expired."""
+from typing import Optional
+
 from pydantic import BaseModel
 
 from app.schemas.period import Period
+from app.services.pay_per_use.budget_status import BudgetStatus
 
 
 class MoneyPercent(BaseModel):
@@ -23,7 +26,8 @@ class CountPercent(BaseModel):
 
 class ActiveCount(BaseModel):
     """How many had at least one request in the period, as a % of outOf:
-    every current application created before the period's end."""
+    every current API key, or every current application created before the
+    period's end."""
     count: int
     outOf: int
     percentage: float
@@ -40,7 +44,7 @@ class ApplicationUsageSummaryResponse(BaseModel):
     """One institution, or all of them when no tenant_id is given. Requests
     KPIs: institutionCount (every institution in scope, with or without
     applications, whatever the period) and activeApplications (those with
-    requests in it, counted as the Overview tab counts requests)."""
+    requests in it)."""
     period: Period
     totalApplications: int
     allocatedBudget: MoneyPercent
@@ -96,10 +100,21 @@ class ApplicationUsageListResponse(BaseModel):
 
 
 class ApiKeyUsageItem(BaseModel):
+    """isCurrent: neither revoked (isActive) nor expired — API Key
+    Performance lists current keys only. requests.percentage is % of the
+    application's requests; successful/failed % of the key's own. budgetStatus
+    classifies all-time spend against the key's allocation, with the
+    configured Nearing Exhaustion threshold (budgetUsedPct is
+    spendBudget.percentage)."""
     keyId: int
     keyName: str
     maskedKey: str
     isActive: bool
+    isCurrent: bool = True
+    requests: CountPercent = CountPercent(count=0, percentage=0.0)
+    successful: CountPercent = CountPercent(count=0, percentage=0.0)
+    failed: CountPercent = CountPercent(count=0, percentage=0.0)
+    budgetStatus: BudgetStatus = BudgetStatus.NO_BUDGET
     # allocatedBudget.percentage is % of the parent application's budget,
     # computed from the amount (see application_usage_service.py's
     # get_application_detail).
@@ -118,6 +133,19 @@ class ApplicationUsageTotals(BaseModel):
     periodSpend: float
 
 
+class ApplicationRequestPerformance(BaseModel):
+    """The drill-down's Request Performance KPIs: totalRequests as % of the
+    institution's requests (institutionRequests), successful as % of the
+    application's, activeApiKeys out of its current keys, and fallback with
+    its rate."""
+    institutionRequests: int
+    totalRequests: CountPercent
+    successful: CountPercent
+    failed: CountPercent
+    activeApiKeys: ActiveCount
+    fallback: FallbackCount
+
+
 class ApplicationUsageDetailResponse(BaseModel):
     period: Period
     applicationId: int
@@ -129,3 +157,4 @@ class ApplicationUsageDetailResponse(BaseModel):
     periodSpend: MoneyPercent
     apiKeys: list[ApiKeyUsageItem]
     totals: ApplicationUsageTotals
+    requestPerformance: Optional[ApplicationRequestPerformance] = None
