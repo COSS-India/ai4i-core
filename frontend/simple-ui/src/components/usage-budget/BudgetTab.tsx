@@ -43,17 +43,19 @@ interface Drilldown {
  * selecting an application drills into its API Keys. The drill-down belongs
  * to one institution, so changing the filter closes it.
  */
-const BudgetTab: React.FC<BudgetTabProps> = (props) =>
-  props.isInstitutionAdmin && !props.tenantId ? (
+const BudgetTab: React.FC<BudgetTabProps> = ({ isInstitutionAdmin = false, ...contentProps }) =>
+  isInstitutionAdmin && !contentProps.tenantId ? (
     <Alert status="warning" borderRadius="md">
       <AlertIcon />
       <AlertDescription fontSize="sm">{COPY.NO_INSTITUTION}</AlertDescription>
     </Alert>
   ) : (
-    <BudgetTabContent {...props} />
+    <BudgetTabContent {...contentProps} />
   );
 
-const BudgetTabContent: React.FC<BudgetTabProps> = ({ period, tenantId, onTenantChange, refreshNonce = 0 }) => {
+type BudgetTabContentProps = Omit<BudgetTabProps, "isInstitutionAdmin">;
+
+const BudgetTabContent: React.FC<BudgetTabContentProps> = ({ period, tenantId, onTenantChange, refreshNonce = 0 }) => {
   const [drill, setDrill] = useState<Drilldown | null>(null);
   const activeDrill = drill && drill.tenantId === tenantId ? drill : null;
   const scope = budgetScopeFor(tenantId, activeDrill?.applicationId);
