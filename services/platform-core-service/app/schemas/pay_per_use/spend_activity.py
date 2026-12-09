@@ -1,38 +1,71 @@
-"""Spend Activity — the Usage Dashboard's spend-over-time chart, shared by
-/usage-tenants (scope: every institution), /usage-applications (scope: one
-institution's applications) and /usage-application (scope: one application's
-API keys)."""
+"""Spend Activity — the Usage Dashboard's spend-over-time chart. The math is
+shared by /usage-tenants (scope: every institution), /usage-applications
+(scope: one institution's applications) and /usage-application (scope: one
+application's API keys), but each scope gets its own schema so the entity
+count/bucket fields read as institutionTotal/applicationTotal/apikeyTotal
+rather than a generic, scope-ambiguous "entitiesTotal"."""
 from datetime import datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel
 
 
-class SpendBucket(BaseModel):
+class _SpendBucketBase(BaseModel):
     start: datetime
     end: datetime
     spend: float
-    # Distinct institutions/applications/API keys (matching the endpoint's
-    # scope) that spent in this bucket — the hover tooltip's second line.
-    entitiesSpending: int
 
 
-class SpendActivity(BaseModel):
+class _SpendActivityBase(BaseModel):
     granularity: Literal["hour", "day", "week"]
     total: float
     previousTotal: float
     averagePerDay: float
+
+
+class InstitutionSpendBucket(_SpendBucketBase):
+    # Distinct institutions that spent in this bucket — the hover tooltip's
+    # second line.
+    institutionSpending: int
+
+
+class InstitutionSpendActivity(_SpendActivityBase):
     # None only when the period has no buckets at all (period.days == 0,
     # which resolve_period never produces — effectively always set).
-    highestDay: Optional[SpendBucket] = None
-    # Institutions/applications/API keys in scope for the whole period (not
-    # just the ones with spend) — the hover tooltip's "N of <entitiesTotal>"
-    # denominator. For applications/API keys this is reused from the count
-    # the endpoint already computes for its list (totalApplications,
-    # totalApiKeys — their whole roster, not a separate query); institutions
-    # has no such period-independent roster already in hand
-    # (TenantHierarchicalListResponse.total is institutions WITH usage, the
-    # list's own pagination count), so get_tenant_list queries every active
-    # institution separately for this field.
-    entitiesTotal: int
-    buckets: list[SpendBucket]
+    highestDay: Optional[InstitutionSpendBucket] = None
+    # Institutions in scope for the whole period (not just the ones with
+    # spend) — the hover tooltip's "N of <institutionTotal>" denominator.
+    # get_tenant_list queries every active institution for this field.
+    institutionTotal: int
+    buckets: list[InstitutionSpendBucket]
+
+
+class ApplicationSpendBucket(_SpendBucketBase):
+    # Distinct applications that spent in this bucket — the hover tooltip's
+    # second line.
+    applicationSpending: int
+
+
+class ApplicationSpendActivity(_SpendActivityBase):
+    highestDay: Optional[ApplicationSpendBucket] = None
+    # Applications in scope for the whole period (not just the ones with
+    # spend) — the hover tooltip's "N of <applicationTotal>" denominator.
+    # Reused from the endpoint's own roster count (totalApplications), not a
+    # separate query.
+    applicationTotal: int
+    buckets: list[ApplicationSpendBucket]
+
+
+class ApiKeySpendBucket(_SpendBucketBase):
+    # Distinct API keys that spent in this bucket — the hover tooltip's
+    # second line.
+    apikeySpending: int
+
+
+class ApiKeySpendActivity(_SpendActivityBase):
+    highestDay: Optional[ApiKeySpendBucket] = None
+    # API keys in scope for the whole period (not just the ones with spend)
+    # — the hover tooltip's "N of <apikeyTotal>" denominator. Reused from the
+    # endpoint's own roster count (totalApiKeys), not a separate query.
+    apikeyTotal: int
+    buckets: list[ApiKeySpendBucket]

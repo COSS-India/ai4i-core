@@ -288,7 +288,8 @@ class ApplicationUsageService:
         else:
             buckets, previous_buckets, day_buckets = [], [], []
         spend_activity = build_spend_activity(
-            buckets, previous_buckets, day_buckets, granularity, total, period.days,
+            buckets, previous_buckets, day_buckets, granularity, len(applications), period.days,
+            scope="application",
         )
         return ApplicationUsageListResponse(
             period=period.to_schema(await self._repo.get_usage_data_from(period)),
@@ -371,6 +372,7 @@ class ApplicationUsageService:
             buckets, previous_buckets, day_buckets = [], [], []
         spend_activity = build_spend_activity(
             buckets, previous_buckets, day_buckets, granularity, len(app_keys), period.days,
+            scope="api_key",
         )
 
         return ApplicationUsageDetailResponse(

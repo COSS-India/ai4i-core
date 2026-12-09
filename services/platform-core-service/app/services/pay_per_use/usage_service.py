@@ -552,13 +552,13 @@ class UsageService:
 
         candidates.sort(reverse=(sort_order != "asc"))
         page_ids = [tid for _, _, tid in candidates[offset : offset + limit]]
-        # entitiesTotal (the chart's "N of <entitiesTotal>" denominator) is
-        # every active institution, not just the ones with usage in period —
-        # matching applications'/API keys' totalApplications/totalApiKeys,
+        # institutionTotal (the chart's "N of <institutionTotal>" denominator)
+        # is every active institution, not just the ones with usage in period
+        # — matching applications'/API keys' totalApplications/totalApiKeys,
         # which count their whole roster the same way. Spend Activity ("Total
         # Spend in Period: spend across all institutions") is deliberately
         # not narrowed by tier_id/model_task_type_id: those filter the table
-        # below, not this card, so entitiesTotal and the chart stay in
+        # below, not this card, so institutionTotal and the chart stay in
         # agreement with each other regardless of the table's filters.
         entities_total = await self._repo.count_active_tenants(auth_db)
         granularity = period.granularity
@@ -567,6 +567,7 @@ class UsageService:
         day_buckets = buckets if granularity == "day" else await self._repo.get_spend_buckets(period, "day")
         spend_activity = build_spend_activity(
             buckets, previous_buckets, day_buckets, granularity, entities_total, period.days,
+            scope="institution",
         )
         if not page_ids:
             return TenantHierarchicalListResponse(

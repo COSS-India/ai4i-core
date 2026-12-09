@@ -196,7 +196,7 @@ class UsageRepository:
         return (await auth_db.execute(text(sql), params)).scalar_one()
 
     async def count_active_tenants(self, auth_db: Optional[AsyncSession]) -> int:
-        """How many institutions are not DEACTIVATED — entitiesTotal's
+        """How many institutions are not DEACTIVATED — institutionTotal's
         denominator, in one COUNT query. Cheaper than summing
         get_budgeted_tenant_budgets + count_unbudgeted_tenants, which pulls
         every budgeted tenant's applications/keys/budget_usage just to take

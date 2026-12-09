@@ -5,7 +5,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel
 
 from app.schemas.period import Period
-from app.schemas.pay_per_use.spend_activity import SpendActivity
+from app.schemas.pay_per_use.spend_activity import InstitutionSpendActivity
 
 
 class QuotaUsageItem(BaseModel):
@@ -157,8 +157,8 @@ class TenantHierarchicalListResponse(BaseModel):
     data: list[TenantHierarchicalItem]
     total: int
     # Spend-over-time chart across every institution in scope (scope:
-    # "all_institutions"); entitiesTotal is this response's own ``total``.
-    spendActivity: SpendActivity
+    # "all_institutions"); institutionTotal is this response's own ``total``.
+    spendActivity: InstitutionSpendActivity
 
 
 class TenantBudgetDetail(TenantBudget):

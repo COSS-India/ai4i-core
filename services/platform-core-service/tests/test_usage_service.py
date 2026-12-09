@@ -606,8 +606,8 @@ class TestGetTenantList:
         repo = _make_repo(
             get_period_usage=[_period_row(tenant_id=1)], get_tenant_tier_usage_breakdown=[],
             get_spend_buckets=_Seq([current, previous, day]),
-            # entitiesTotal must count all active institutions (3), not just
-            # the 1 with usage in the period.
+            # institutionTotal must count all active institutions (3), not
+            # just the 1 with usage in the period.
             count_active_tenants=3,
         )
 
@@ -621,13 +621,13 @@ class TestGetTenantList:
         # total / len(buckets) (2) — the KPI definition, not the chart grain.
         assert activity.averagePerDay == 40.0
         # From the day-grain query, not the busiest hour bucket.
-        assert (activity.highestDay.spend, activity.highestDay.entitiesSpending) == (40.0, 6)
+        assert (activity.highestDay.spend, activity.highestDay.institutionSpending) == (40.0, 6)
         assert [b.spend for b in activity.buckets] == [10.0, 30.0]
         # result.total is institutions WITH usage (pagination count: 1);
-        # entitiesTotal is every active institution (3) — deliberately not
+        # institutionTotal is every active institution (3) — deliberately not
         # equal, unlike before this fix.
         assert result.total == 1
-        assert activity.entitiesTotal == 3
+        assert activity.institutionTotal == 3
         calls = repo.get_spend_buckets.await_args_list
         assert [c.args[0] for c in calls] == [_TODAY, _TODAY.previous_period(), _TODAY]
         assert [c.args[1] for c in calls] == ["hour", "hour", "day"]
@@ -637,7 +637,7 @@ class TestGetTenantList:
         result = await UsageService(repo).get_tenant_list(_TODAY, None, None, None)
         assert result.spendActivity.total == 0.0
         assert result.spendActivity.highestDay is None
-        assert result.spendActivity.entitiesTotal == 0
+        assert result.spendActivity.institutionTotal == 0
 
 
 @pytest.mark.asyncio

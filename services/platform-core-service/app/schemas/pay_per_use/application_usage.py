@@ -11,7 +11,7 @@ from typing import Optional
 from pydantic import BaseModel
 
 from app.schemas.period import Period
-from app.schemas.pay_per_use.spend_activity import SpendActivity
+from app.schemas.pay_per_use.spend_activity import ApiKeySpendActivity, ApplicationSpendActivity
 from app.services.pay_per_use.budget_status import BudgetStatus
 
 
@@ -102,8 +102,8 @@ class ApplicationUsageListResponse(BaseModel):
     data: list[ApplicationUsageListItem]
     total: int
     # Spend-over-time chart across this institution's applications (scope:
-    # "application"); entitiesTotal is this response's own ``total``.
-    spendActivity: SpendActivity
+    # "application"); applicationTotal is this response's own ``total``.
+    spendActivity: ApplicationSpendActivity
     totalRequests: int = 0
 
 
@@ -170,6 +170,6 @@ class ApplicationUsageDetailResponse(BaseModel):
     noBudgetApiKeys: int
     totals: ApplicationUsageTotals
     # Spend-over-time chart across this application's API keys (scope:
-    # "api_key"); entitiesTotal is this response's own totalApiKeys.
-    spendActivity: SpendActivity
+    # "api_key"); apikeyTotal is this response's own totalApiKeys.
+    spendActivity: ApiKeySpendActivity
     requestPerformance: Optional[ApplicationRequestPerformance] = None
