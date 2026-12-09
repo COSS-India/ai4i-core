@@ -121,8 +121,6 @@ export const USAGE_BUDGET = {
     SPEND_EMPTY: "No spend in this period.",
     VIEW_IN_TABLE: "View in table ›",
     SHOWING_STATUS: "Showing in table",
-    /** Institution table filtered to No Budget: it lists only institutions with usage in the period. */
-    NO_BUDGET_PERIOD_NOTE: `Only ${institutions} with usage in the selected period are listed. ${INSTITUTIONS} with no budget usually have no usage, so most of them don't appear here.`,
     COUNT_OF: (count: string, total: string, noun: string) => `${count} of ${total} ${noun}`,
     COL_TIER: "Tier",
     COL_ALLOCATED: "Allocated",

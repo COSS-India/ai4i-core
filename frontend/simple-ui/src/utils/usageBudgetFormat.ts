@@ -53,13 +53,6 @@ export function formatCount(n: number): string {
   return grouped(n);
 }
 
-/** "+12.3%" / "-4%" / "0%": a signed change, one decimal, no trailing .0. */
-export function formatSignedPct(n: number): string {
-  let sign = "";
-  if (n > 0) sign = "+";
-  else if (n < 0) sign = "-";
-  return `${sign}${formatPct(Math.abs(n))}`;
-}
 
 // ---------------------------------------------------------------- spend buckets (IST)
 

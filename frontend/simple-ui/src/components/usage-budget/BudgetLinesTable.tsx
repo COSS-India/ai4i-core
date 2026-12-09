@@ -162,11 +162,6 @@ const BudgetLinesTable = forwardRef<HTMLDivElement, BudgetLinesTableProps>(funct
             {copy.tableTitle}
           </Heading>
           {assignment ? <AssignmentSummary assignment={assignment} /> : null}
-          {level === "platform" && statusFilter === "none" ? (
-            <Text mt={1} fontSize="sm" color="gray.600">
-              {COPY.NO_BUDGET_PERIOD_NOTE}
-            </Text>
-          ) : null}
         </Box>
         {level === "application" ? (
           <Text fontSize="xs" color="gray.500">
