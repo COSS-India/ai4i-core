@@ -69,6 +69,9 @@ const ApplicationsTabContent: React.FC<ApplicationsTabContentProps> = ({
   const overviewScope = activeDrill ? activeDrill.origin : scope;
   const viewKey = activeDrill ? `app:${activeDrill.tenantId}:${activeDrill.applicationId}` : `scope:${scope}`;
 
+  // Moving the Institution filter off the drill-down closes it, so returning to that institution shows its overview.
+  if (drill && drill.scope !== scope) setDrill(null);
+
   // Bring the new view's top into sight when it changes (not on first render).
   const topRef = useRef<HTMLDivElement>(null);
   const lastViewKey = useRef(viewKey);
