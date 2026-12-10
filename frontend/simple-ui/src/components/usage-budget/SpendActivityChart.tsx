@@ -1,4 +1,4 @@
-import { Box, HStack, Text, visuallyHiddenStyle } from "@chakra-ui/react";
+import { Box, Text, visuallyHiddenStyle } from "@chakra-ui/react";
 import React from "react";
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
 import { USAGE_BUDGET } from "../../config/usageBudgetConstants";
@@ -58,12 +58,9 @@ const SpendTooltip: React.FC<SpendTooltipProps> = ({ active, payload, granularit
   const bucket = payload[0].payload;
   return (
     <Box bg="white" border="1px solid" borderColor="gray.200" borderRadius="lg" px={3} py={2.5} shadow="md" fontSize="sm" minW="180px">
-      <HStack spacing={2} align="center">
-        <Box w="10px" h="2px" bg={COLORS.SPENT} flex="none" aria-hidden />
-        <Text fontWeight="semibold" color="gray.900" sx={NUM}>
-          {formatInrFull(bucket.spend)}
-        </Text>
-      </HStack>
+      <Text fontWeight="semibold" color="gray.900" sx={NUM}>
+        {formatInrFull(bucket.spend)}
+      </Text>
       <Text mt={1} color="gray.600">
         {formatBucketRange(bucket, granularity)}
       </Text>
