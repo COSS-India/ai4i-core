@@ -17,8 +17,6 @@ interface ApplicationsOverviewViewProps {
   period: MeteringPeriod;
   refreshNonce: number;
   onOpenApplication: (row: ApplicationUsageListItem) => void;
-  /** Adopter Admin, All Institutions: opens an institution's view. */
-  onOpenInstitution?: (row: ApplicationUsageListItem) => void;
 }
 
 const LoadError: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => (
@@ -44,7 +42,6 @@ const ApplicationsOverviewView: React.FC<ApplicationsOverviewViewProps> = ({
   period,
   refreshNonce,
   onOpenApplication,
-  onOpenInstitution,
 }) => {
   const isAllInstitutions = !tenantId;
   const overview = useApplicationsOverview({ tenantId, period, refreshNonce });
@@ -87,7 +84,6 @@ const ApplicationsOverviewView: React.FC<ApplicationsOverviewViewProps> = ({
           isAllInstitutions={isAllInstitutions}
           unfilteredCount={overview.summary?.totalApplications}
           onOpen={onOpenApplication}
-          onOpenInstitution={isAllInstitutions ? onOpenInstitution : undefined}
         />
       )}
     </VStack>

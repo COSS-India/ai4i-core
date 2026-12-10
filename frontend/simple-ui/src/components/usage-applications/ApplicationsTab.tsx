@@ -17,8 +17,8 @@ export interface ApplicationsTabProps {
    */
   tenantId: string | null;
   /**
-   * Adopter Admin only: sets the Institution filter — an institution's name
-   * opens its view. Omitted for an Institution Admin.
+   * Adopter Admin only: sets the Institution filter — the drill-down's
+   * institution breadcrumb opens its view. Omitted for an Institution Admin.
    */
   onTenantChange?: (tenantId: string) => void;
   /** Institution Admin: never falls back to All Institutions without a tenantId. */
@@ -90,13 +90,6 @@ const ApplicationsTabContent: React.FC<ApplicationsTabContentProps> = ({
     [scope],
   );
 
-  const openInstitution = useCallback(
-    (row: ApplicationUsageListItem) => {
-      if (row.tenantId != null) onTenantChange?.(String(row.tenantId));
-    },
-    [onTenantChange],
-  );
-
   const closeDrill = useCallback(() => setDrill(null), []);
 
   let drillView: React.ReactNode = null;
@@ -135,7 +128,6 @@ const ApplicationsTabContent: React.FC<ApplicationsTabContentProps> = ({
           period={period}
           refreshNonce={refreshNonce}
           onOpenApplication={openApplication}
-          onOpenInstitution={onTenantChange ? openInstitution : undefined}
         />
       </Box>
     </Box>

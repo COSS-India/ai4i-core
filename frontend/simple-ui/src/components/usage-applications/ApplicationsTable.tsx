@@ -1,4 +1,4 @@
-import { Box, Button, Flex, Heading, Text } from "@chakra-ui/react";
+import { Box, Flex, Heading, Text } from "@chakra-ui/react";
 import React, { useMemo } from "react";
 import { USAGE_APPLICATIONS } from "../../config/usageApplicationsConstants";
 import type { useApplicationsTable } from "../../hooks/useApplicationsTab";
@@ -20,18 +20,13 @@ interface ApplicationsTableProps {
   /** Applications in scope, whatever the filters (empty vs no-match message). */
   unfilteredCount: number | undefined;
   onOpen: (row: ApplicationUsageListItem) => void;
-  /** Adopter Admin: opens the institution's own view. */
-  onOpenInstitution?: (row: ApplicationUsageListItem) => void;
 }
 
 const isShowFilter = (v: string): v is ApplicationShowFilter => SHOW_OPTIONS.some((o) => o.value === v);
 
 const rowKey = (r: ApplicationUsageListItem) => `${r.tenantId ?? "-"}:${r.applicationId}`;
 
-function buildColumns(
-  isAllInstitutions: boolean,
-  onOpenInstitution: ApplicationsTableProps["onOpenInstitution"],
-): DataTableColumn<ApplicationUsageListItem>[] {
+function buildColumns(isAllInstitutions: boolean): DataTableColumn<ApplicationUsageListItem>[] {
   const columns: DataTableColumn<ApplicationUsageListItem>[] = [
     {
       id: "name",
@@ -65,34 +60,12 @@ function buildColumns(
       header: COPY.COL_INSTITUTION,
       sortable: true,
       width: "16%",
-      cell: (r) => {
-        const name = r.institutionName ?? "—";
-        if (!onOpenInstitution || r.tenantId == null || !r.institutionName) {
-          return (
-            <Text fontSize="sm" color="gray.700">
-              {name}
-            </Text>
-          );
-        }
-        return (
-          <Button
-            variant="link"
-            size="sm"
-            colorScheme="blue"
-            fontWeight="medium"
-            whiteSpace="normal"
-            textAlign="left"
-            aria-label={COPY.OPEN_INSTITUTION(name)}
-            onClick={(e) => {
-              // The row opens the application; this link opens the institution.
-              e.stopPropagation();
-              onOpenInstitution(r);
-            }}
-          >
-            {name}
-          </Button>
-        );
-      },
+      // Plain text: the whole row opens the application, so nothing here may look like a separate link.
+      cell: (r) => (
+        <Text fontSize="sm" color="gray.700" noOfLines={1} title={r.institutionName ?? undefined}>
+          {r.institutionName ?? "—"}
+        </Text>
+      ),
     });
   }
 
@@ -156,9 +129,8 @@ const ApplicationsTable: React.FC<ApplicationsTableProps> = ({
   isAllInstitutions,
   unfilteredCount,
   onOpen,
-  onOpenInstitution,
 }) => {
-  const columns = useMemo(() => buildColumns(isAllInstitutions, onOpenInstitution), [isAllInstitutions, onOpenInstitution]);
+  const columns = useMemo(() => buildColumns(isAllInstitutions), [isAllInstitutions]);
 
   const { show, changeShow } = table;
   const filterDefs = useMemo<DataTableFilterDef[]>(
