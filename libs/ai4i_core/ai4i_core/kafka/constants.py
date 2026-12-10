@@ -170,6 +170,7 @@ class Operation(str, Enum):
     LEDGER_CLAIM_STATE = "ledger_claim_state"
     LEDGER_CLAIM_STATE_BULK = "ledger_claim_state_bulk"
     LEDGER_REREAD = "ledger_reread"
+    LEDGER_RELEASE = "ledger_release"
     DETAILS_LOOKUP = "details_lookup"
     TENANT_LOOKUP = "tenant_lookup"
     RECIPIENTS_LOOKUP = "recipients_lookup"

@@ -1,5 +1,11 @@
 """The shared producer pipeline: validate, settings, gate, evaluate, details,
-claim, recipients, publish.
+recipients, claim, publish.
+
+Recipients are resolved before the ledger claim, and a claim whose event was
+not handed to Kafka is released (AI4IDS-3903): a ledger row means the event
+was sent. An occurrence with nobody to send it to is a NO_RECIPIENTS failure
+row and is not claimed, so it is sent once someone is assigned; one whose
+publish failed is claimed again on the next run.
 
 * emit_state — one STATE event (admin actions: tier and budget).
 * emit_state_bulk — a STATE fan-out claimed in one statement (QUOTA_LIMIT_UPDATED).
@@ -18,7 +24,7 @@ and logs it. A Redis error inside them is still a failure-log row
 import inspect
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
@@ -37,8 +43,17 @@ from .constants import (
     Severity,
 )
 from .keys import InvalidSubject, state_hash, utc_now, validate_subject
-from .ledger import StateClaim, claim_band, claim_state, claim_state_bulk, decide, reread, reset_band
-from .models import Band, LedgerRef, LedgerState, Measurement, Recipient, SettingsRow, TenantSubscriptions
+from .ledger import (
+    StateClaim,
+    claim_band,
+    claim_state,
+    claim_state_bulk,
+    decide,
+    release_claims,
+    reread,
+    reset_band,
+)
+from .models import NO_LEDGER_ROW, Band, LedgerRef, LedgerState, Measurement, Recipient, SettingsRow, TenantSubscriptions
 from .publisher import Envelope
 from .runtime import NotificationRuntime, get_runtime
 from .settings import load_settings_snapshot, load_subscriptions_many
@@ -140,18 +155,11 @@ def _someone_assigned(row: SettingsRow, subs: Optional[TenantSubscriptions]) -> 
     it's subscribed. Either way there is always someone in principle, so
     this returns True unconditionally for NOTIFICATION/ALERT rows — the
     one true "nobody left" case (e.g. a tenant with zero active Tenant
-    Admins and no extras) is caught downstream by _deliver()'s own
-    NO_RECIPIENTS failure once the live query comes back empty, not here.
-
-    Consequence worth knowing: an INSTITUTION row that's subscribed but has
-    neither an active Tenant Admin nor any extra recipient now still claims
-    the ledger row (claim_state/claim_band) before settling to
-    NO_RECIPIENTS, instead of being skipped before the claim. Because a
-    claim only re-fires on a changed state_hash (STATE) or an unreset band
-    (BAND), that one occurrence is not retried — an admin added to the
-    tenant afterwards does not receive it retroactively; only the next
-    genuinely new occurrence does. MONITORING is the one type still gated
-    on a role flag (its users are resolved by role at send time, Q-R3)."""
+    Admins and no extras) is caught by the live recipient query that runs
+    before the claim: it is a NO_RECIPIENTS failure row and the ledger row
+    is not written, so the occurrence is sent on a later run once someone is
+    assigned (AI4IDS-3903). MONITORING is the one type still gated on a role
+    flag (its users are resolved by role at send time, Q-R3)."""
     if row.type is NotificationType.MONITORING:
         return row.any_role_enabled()
     return True
@@ -176,6 +184,51 @@ async def _details(
             tenant_id=tenant_id, subject=subject, operation=Operation.DETAILS_LOOKUP, error=exc,
         )
         return list(fallback)
+
+
+async def _lookup_recipients(
+    rt: NotificationRuntime, row: SettingsRow, tenant_id: str, extra_user_ids: Sequence[str] = ()
+) -> Tuple[List[Recipient], Optional[str]]:
+    """The live recipients of one event and the institution name (None for
+    MONITORING). Raises when the auth DB lookup fails."""
+    async with rt.auth_session_factory() as session:
+        if row.type is NotificationType.MONITORING:
+            return await rt.recipients.for_roles(session, row.enabled_roles()), None
+        return await rt.recipients.for_tenant(session, tenant_id, row.recipient_roles, extra_user_ids)
+
+
+async def _no_recipients(rt: NotificationRuntime, row: SettingsRow, *, tenant_id: str, subject, **fields) -> None:
+    """An occurrence nobody would receive: a NO_RECIPIENTS failure row, and
+    no ledger claim, so it is sent once someone is assigned."""
+    _decision(row.name, Decision.SKIP)
+    await rt.failures.record(
+        FailureStage.RECIPIENTS, FailureCode.NO_RECIPIENTS, notification_name=row.name, notification_id=row.id,
+        tenant_id=tenant_id, subject=subject, operation=Operation.RECIPIENTS_LOOKUP,
+        message="no active user matches the selected recipients; the ledger row is not written", **fields,
+    )
+
+
+async def _release(
+    rt: NotificationRuntime, row: SettingsRow, claims: Sequence[Tuple[str, Mapping[str, str], uuid.UUID]]
+) -> bool:
+    """Q-L10: release the claims of events that were not handed to Kafka, so
+    the next run claims and sends them again. A failure is recorded per
+    claim; returns whether the release was committed."""
+    if not claims:
+        return True
+    try:
+        async with rt.core_session_factory() as session:
+            await release_claims(session, row.id, claims)
+            await session.commit()
+        return True
+    except Exception as exc:
+        for tenant_id, subject, event_id in claims:
+            await rt.failures.record(
+                FailureStage.LEDGER, FailureCode.LEDGER_WRITE_FAILED, notification_name=row.name,
+                notification_id=row.id, tenant_id=tenant_id, subject=subject, event_id=event_id,
+                operation=Operation.LEDGER_RELEASE, error=exc,
+            )
+        return False
 
 
 async def _deliver(
@@ -211,14 +264,8 @@ async def _deliver(
 
     if recipients is None:
         try:
-            async with rt.auth_session_factory() as session:
-                if row.type is NotificationType.MONITORING:
-                    recipients = await rt.recipients.for_roles(session, row.enabled_roles())
-                else:
-                    recipients, resolved_name = await rt.recipients.for_tenant(
-                        session, tenant_id, row.recipient_roles, extra_user_ids
-                    )
-                    tenant_name = tenant_name or resolved_name
+            recipients, resolved_name = await _lookup_recipients(rt, row, tenant_id, extra_user_ids)
+            tenant_name = tenant_name or resolved_name
         except Exception as exc:
             await record(
                 FailureStage.RECIPIENTS, FailureCode.RECIPIENTS_LOOKUP_FAILED,
@@ -335,6 +382,18 @@ async def emit_state(
         rt, details, None, fallback_details, name=spec.name, row_id=row.id, tenant_id=tenant_id, subject=subject
     )
     try:
+        recipients, tenant_name = await _lookup_recipients(rt, row, tenant_id, subs.entry(spec.name).recipients)
+    except Exception as exc:
+        await rt.failures.record(
+            FailureStage.RECIPIENTS, FailureCode.RECIPIENTS_LOOKUP_FAILED, notification_name=spec.name,
+            notification_id=row.id, tenant_id=tenant_id, subject=subject, operation=Operation.RECIPIENTS_LOOKUP,
+            error=exc, state_hash=fingerprint,
+        )
+        return None
+    if not recipients:
+        await _no_recipients(rt, row, tenant_id=tenant_id, subject=subject, state_hash=fingerprint)
+        return None
+    try:
         async with rt.core_session_factory() as session:
             won = await claim_state(session, row.id, tenant_id, subject, fingerprint, event_id)
             await session.commit()
@@ -349,11 +408,14 @@ async def emit_state(
         _decision(spec.name, Decision.DUPLICATE)
         return None
     _decision(spec.name, Decision.FIRE)
-    return await _deliver(
+    sent = await _deliver(
         rt, row, tenant_id=tenant_id, subject=subject, event_id=event_id, occurred_at=occurred_at,
-        details=values, severity=Severity.INFO, extra_user_ids=subs.entry(spec.name).recipients,
-        state_hash_value=fingerprint,
+        details=values, severity=Severity.INFO, state_hash_value=fingerprint,
+        recipients=recipients, tenant_name=tenant_name,
     )
+    if sent is None:
+        await _release(rt, row, [(tenant_id, subject, event_id)])
+    return sent
 
 
 def _with_admins(recipients: Sequence[Recipient], admins: Sequence[Recipient]) -> List[Recipient]:
@@ -409,19 +471,19 @@ async def _claim_states(rt, spec, row, claims: List[StateClaim], summary: str) -
     return won
 
 
-async def _state_recipients(rt, spec, row, read, won: List[StateClaim]):
-    """Recipients of the fired tenants (Q-R2): (by_tenant, admins), or None
-    when the lookup failed (recorded per won claim)."""
-    fired_tenants = list(dict.fromkeys(claim.tenant_id for claim in won))
+async def _state_recipients(rt, spec, row, read, claims: List[StateClaim]):
+    """Recipients of the claims' tenants (Q-R2): (by_tenant, admins), or
+    None when the lookup failed (recorded per claim)."""
+    tenants = list(dict.fromkeys(claim.tenant_id for claim in claims))
     extras = {
         tenant: read.subscriptions[tenant].entry(spec.name).recipients
-        for tenant in fired_tenants if tenant in read.subscriptions
+        for tenant in tenants if tenant in read.subscriptions
     }
     try:
         async with rt.auth_session_factory() as session:
-            return await rt.recipients.for_tenants(session, fired_tenants, row.recipient_roles, extras)
+            return await rt.recipients.for_tenants(session, tenants, row.recipient_roles, extras)
     except Exception as exc:
-        for claim in won:
+        for claim in claims:
             await rt.failures.record(
                 FailureStage.RECIPIENTS, FailureCode.RECIPIENTS_LOOKUP_FAILED, notification_name=spec.name,
                 notification_id=row.id, tenant_id=claim.tenant_id, subject=claim.subject,
@@ -434,10 +496,11 @@ async def _state_recipients(rt, spec, row, read, won: List[StateClaim]):
 async def _deliver_state_events(
     rt, row, won: List[StateClaim], by_event: Dict[uuid.UUID, StateItem],
     by_tenant, admins: Sequence[Recipient], occurred_at,
-) -> List[uuid.UUID]:
+) -> Dict[uuid.UUID, Optional[uuid.UUID]]:
     """One event per won claim, to its tenant's recipients (plus the
-    platform ADMIN users when given)."""
-    sent: List[uuid.UUID] = []
+    platform ADMIN users when given). {claim event_id: sent event_id or
+    None}."""
+    sent: Dict[uuid.UUID, Optional[uuid.UUID]] = {}
     for claim in won:
         item = by_event[claim.event_id]
         recipients = by_tenant.get(claim.tenant_id, [])
@@ -449,8 +512,7 @@ async def _deliver_state_events(
             state_hash_value=claim.state_hash, recipients=recipients,
             tenant_name=item.tenant_name,
         )
-        if event_id is not None:
-            sent.append(event_id)
+        sent[claim.event_id] = event_id
     return sent
 
 
@@ -519,22 +581,44 @@ async def emit_state_bulk(name, items: Sequence[StateItem], *, summary: str = ""
     if not claims:
         return []
 
-    occurred_at = utc_now()
-    won = await _claim_states(rt, spec, row, claims, summary)
-    if not won:
-        return []
-
-    found = await _state_recipients(rt, spec, row, read, won)
+    # Recipients before the claim: an item nobody would receive (its tenant
+    # has no recipient and no platform ADMIN copy goes out) is not claimed.
+    found = await _state_recipients(rt, spec, row, read, claims)
     if found is None:
         return []
     by_tenant, admins = found
+    reachable: List[StateClaim] = []
+    for claim in claims:
+        if by_tenant.get(claim.tenant_id) or admins:
+            reachable.append(claim)
+        else:
+            await _no_recipients(
+                rt, row, tenant_id=claim.tenant_id, subject=claim.subject, state_hash=claim.state_hash
+            )
+    if not reachable:
+        return []
+
+    occurred_at = utc_now()
+    won = await _claim_states(rt, spec, row, reachable, summary)
+    if not won:
+        return []
 
     consolidated = spec.name in _CONSOLIDATED_ADMIN_COPY
-    sent = await _deliver_state_events(
+    per_claim = await _deliver_state_events(
         rt, row, won, by_event, by_tenant, [] if consolidated else admins, occurred_at
     )
+    sent = [event_id for event_id in per_claim.values() if event_id is not None]
+    admin_copy: List[uuid.UUID] = []
     if admins and consolidated:
-        sent += await _deliver_consolidated_admin_copy(rt, row, won, by_event, admins, occurred_at)
+        admin_copy = await _deliver_consolidated_admin_copy(rt, row, won, by_event, admins, occurred_at)
+        sent += admin_copy
+    # A claim stays when its own event was sent, or the consolidated ADMIN
+    # copy that names it was; the rest are released to be sent next run.
+    unsent = [
+        (claim.tenant_id, claim.subject, claim.event_id)
+        for claim in won if per_claim.get(claim.event_id) is None and not admin_copy
+    ]
+    await _release(rt, row, unsent)
     return sent
 
 
@@ -552,6 +636,45 @@ class _Evaluation:
     decision: Decision = Decision.SKIP
     event_id: Optional[uuid.UUID] = None
     details: Details = ()
+    recipients: List[Recipient] = field(default_factory=list)
+    tenant_name: Optional[str] = None
+
+
+async def _band_recipients(rt: NotificationRuntime, active: List[_Evaluation]) -> List[_Evaluation]:
+    """Resolve the recipients of every FIRE before its claim: one lookup per
+    (notification, tenant, extras) in this call. A FIRE nobody would receive,
+    or whose lookup failed, is dropped unclaimed (a failure row each); a
+    RESET needs no recipients and is kept."""
+    found: Dict[Tuple[int, str, Tuple[str, ...]], Tuple[List[Recipient], Optional[str]]] = {}
+    failed: Dict[Tuple[int, str, Tuple[str, ...]], BaseException] = {}
+    kept: List[_Evaluation] = []
+    for e in active:
+        if e.decision is not Decision.FIRE:
+            kept.append(e)
+            continue
+        extras = tuple(e.subs.entry(e.spec.name).recipients) if e.subs is not None else ()
+        key = (e.row.id, e.ref.tenant_id, extras)
+        if key not in found and key not in failed:
+            try:
+                found[key] = await _lookup_recipients(rt, e.row, e.ref.tenant_id, extras)
+            except Exception as exc:
+                failed[key] = exc
+        fields = dict(
+            observed=e.item.observed.to_json(), band=e.band.value_unit() if e.band else None,
+        )
+        if key in failed:
+            await rt.failures.record(
+                FailureStage.RECIPIENTS, FailureCode.RECIPIENTS_LOOKUP_FAILED, notification_name=e.spec.name,
+                notification_id=e.row.id, tenant_id=e.ref.tenant_id, subject=e.ref.subject_dict,
+                operation=Operation.RECIPIENTS_LOOKUP, error=failed[key], **fields,
+            )
+            continue
+        e.recipients, e.tenant_name = found[key]
+        if not e.recipients:
+            await _no_recipients(rt, e.row, tenant_id=e.ref.tenant_id, subject=e.ref.subject_dict, **fields)
+            continue
+        kept.append(e)
+    return kept
 
 
 async def emit_band_batch(items: Sequence[BandItem]) -> List[uuid.UUID]:
@@ -669,6 +792,10 @@ async def emit_band_batch(items: Sequence[BandItem]) -> List[uuid.UUID]:
         if not active:
             return []
 
+    active = await _band_recipients(rt, active)
+    if not active:
+        return []
+
     group_event_ids: Dict[Tuple[NotificationName, str], uuid.UUID] = {}
     for e in active:
         if e.decision is Decision.FIRE:
@@ -740,6 +867,7 @@ async def emit_band_batch(items: Sequence[BandItem]) -> List[uuid.UUID]:
     for e in fired:
         groups.setdefault(e.event_id, []).append(e)
     sent: List[uuid.UUID] = []
+    unsent: List[_Evaluation] = []
     for members in groups.values():
         if len(members) == 1:
             e, subject, details = members[0], members[0].ref.subject_dict, members[0].details
@@ -754,13 +882,34 @@ async def emit_band_batch(items: Sequence[BandItem]) -> List[uuid.UUID]:
         event_id = await _deliver(
             rt, e.row, tenant_id=e.ref.tenant_id, subject=subject, event_id=e.event_id,
             occurred_at=now, details=details, severity=e.band.severity, band=e.band,
-            observed=e.item.observed,
-            extra_user_ids=e.subs.entry(e.spec.name).recipients if e.subs is not None else (),
+            observed=e.item.observed, recipients=e.recipients, tenant_name=e.tenant_name,
             subjects=subjects,
         )
         if event_id is not None:
             sent.append(event_id)
+        else:
+            unsent.extend(members)
+    await _release_bands(rt, unsent)
     return sent
+
+
+async def _release_bands(rt: NotificationRuntime, unsent: List[_Evaluation]) -> None:
+    """Release the claims of BAND events that were not handed to Kafka, per
+    notification, and mark their ledger keys absent in the cache so the next
+    evaluation fires them again."""
+    by_row: Dict[int, List[_Evaluation]] = {}
+    for e in unsent:
+        by_row.setdefault(e.row.id, []).append(e)
+    released: Dict[str, LedgerState] = {}
+    names: List[str] = []
+    for members in by_row.values():
+        row = members[0].row
+        claims = [(m.ref.tenant_id, m.ref.subject_dict, m.event_id) for m in members]
+        if await _release(rt, row, claims):
+            released.update({m.ref.key: NO_LEDGER_ROW for m in members})
+            names.append(row.name.value)
+    if released:
+        await rt.cache.write_ledger(released, {}, names)
 
 
 async def _group_details(rt: NotificationRuntime, head: _Evaluation, members: List[_Evaluation]) -> List[Any]:

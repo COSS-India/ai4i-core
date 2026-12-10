@@ -135,6 +135,22 @@ _REREAD_SQL = text(
     """
 )
 
+# Q-L10 — release claims whose event was never handed to Kafka (AI4IDS-3903),
+# so the next run claims and sends them again. Guarded on last_event_id: a
+# row another caller has re-claimed since is left alone.
+_RELEASE_SQL = text(
+    """
+    DELETE FROM ledger_notification_alert l
+     USING unnest(CAST(:tenant_ids AS varchar[]),
+                  CAST(:subjects   AS jsonb[]),
+                  CAST(:event_ids  AS uuid[])) AS k(tenant_id, subject, event_id)
+     WHERE l.notification_id = :notification_id
+       AND l.tenant_id       = k.tenant_id
+       AND l.subject         = k.subject
+       AND l.last_event_id   = k.event_id
+    """
+)
+
 # Q-L8 — quota ledger rows of past months
 _PURGE_QUOTA_SQL = text(
     """
@@ -308,6 +324,25 @@ async def reread(session, notification_id: int, ref: LedgerRef) -> LedgerState:
     )
     row = result.mappings().first()
     return _state(row) if row is not None else NO_LEDGER_ROW
+
+
+async def release_claims(
+    session, notification_id: int, claims: Sequence[Tuple[str, Mapping[str, str], uuid.UUID]]
+) -> int:
+    """Q-L10: delete the ledger rows of (tenant_id, subject, event_id) claims
+    whose event was not sent. Returns the number of rows deleted."""
+    if not claims:
+        return 0
+    result = await session.execute(
+        _RELEASE_SQL,
+        {
+            "notification_id": notification_id,
+            "tenant_ids": [str(tenant_id) for tenant_id, _, _ in claims],
+            "subjects": [subject_json(subject) for _, subject, _ in claims],
+            "event_ids": [event_id for _, _, event_id in claims],
+        },
+    )
+    return result.rowcount or 0
 
 
 async def purge_old_quota_rows(session, months: int = c.QUOTA_LEDGER_RETENTION_MONTHS) -> int:
