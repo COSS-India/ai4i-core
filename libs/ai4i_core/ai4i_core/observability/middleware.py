@@ -376,7 +376,7 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
         # contains ASR's "/speech", and the first match wins.
         if any(p in path_lower for p in ("/tts", "/synthesize", "/audio/speech")):
             return "tts"
-        if any(p in path_lower for p in ("/asr", "/transcribe", "/speech")):
+        if any(p in path_lower for p in ("/asr", "/transcribe", "/transcription", "/speech")):
             return "asr"
         if any(p in path_lower for p in ("/ocr", "/text-recognition")):
             return "ocr"

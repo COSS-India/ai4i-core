@@ -4,7 +4,7 @@ Handles all inference requests regardless of task type.
 Integrates orchestration, factory, and telemetry.
 """
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ai4i_core.context import (
     get_llm_usage_cached_input_tokens,
@@ -806,60 +806,93 @@ _AUDIO_RESPONSES: Dict[int | str, Dict[str, Any]] = {
 }
 
 
+def _seed_audio_request_attrs(req_attrs: dict, request: Request, task_type: str) -> None:
+    """The audio-upload "request" span's own attributes — same contract as
+    _seed_llm_request_attrs, so /audio/* requests get a request/failure count
+    on the Usage Dashboard and a service label on Prometheus, like every
+    other inference route."""
+    req_attrs["url"] = request.url.path
+    req_attrs["method"] = request.method
+    req_attrs.update(get_context_attributes())
+    req_attrs["service_id"] = getattr(request.state, "service_id", "") or ""
+    req_attrs["task_type"] = task_type.lower()
+    _apply_llm_fallback_attrs(req_attrs, request)
+
+
 async def _proxy_audio_upload(
     request: Request,
     file: UploadFile,
     data: Dict[str, Any],
     upstream_path: str,
+    task_type: str = "LLM",
 ) -> Response:
     """Edge cap + multipart forwarding + response shaping. Each route owns
     its own form-field set and supplies the ``data`` dict; this helper only
     handles the mechanics shared between transcriptions and translations.
 
+    ``task_type`` classifies this call's spans/billing (default "LLM",
+    unchanged for routes that don't pass it) — transcriptions passes "ASR"
+    so its traces and billed units line up with the native ASR pipeline.
+
     httpx emits each list value in ``data`` as a repeated form field, which
     is how OpenAI's array form fields (`timestamp_granularities[]`,
     `include[]`, etc.) are serialised on the wire."""
-    file_bytes = await file.read()
-    if len(file_bytes) > _AUDIO_MAX_BYTES:
-        # This returns before OpenAIProxyService().proxy_multipart() is ever
-        # called — the only place in this flow that creates any span — so
-        # without emitting one here, an oversized upload produces zero trace
-        # rows at all (not even a mismarked one). service_id comes straight
-        # off the form data, same field proxy_multipart() itself reads it
-        # from; no "request" span is opened here, matching proxy_multipart's
-        # own rejection branches, which have never had one either.
-        with traced_span("model") as model_attrs:
-            OpenAIProxyService._seed_model_attrs(
-                model_attrs, data.get("model", "") or "", failure_status_code=413,
+    # Set before anything can fail, same as _run_llm_chat: the client's
+    # `model` form field is the service ID used for MMS resolution and PPU
+    # billing, and ObservabilityMiddleware reads it off request.state.
+    request.state.service_id = data.get("model", "") or ""
+
+    with traced_span("request", root=True, classify_status=True) as req_attrs:
+        _seed_audio_request_attrs(req_attrs, request, task_type)
+
+        file_bytes = await file.read()
+        if len(file_bytes) > _AUDIO_MAX_BYTES:
+            with traced_span("model") as model_attrs:
+                OpenAIProxyService._seed_model_attrs(
+                    model_attrs, data.get("model", "") or "", failure_status_code=413,
+                )
+            req_attrs["status"] = "failure"
+            req_attrs["status_code"] = 413
+            response: Response = _openai_error(
+                413,
+                message=(
+                    f"File exceeds the 25 MB limit "
+                    f"(received {len(file_bytes)} bytes)."
+                ),
+                param="file",
+                code="file_too_large",
             )
-        return _openai_error(
-            413,
-            message=(
-                f"File exceeds the 25 MB limit "
-                f"(received {len(file_bytes)} bytes)."
-            ),
-            param="file",
-            code="file_too_large",
-        )
+        else:
+            files = {
+                "file": (
+                    file.filename,
+                    file_bytes,
+                    file.content_type or "application/octet-stream",
+                )
+            }
 
-    files = {
-        "file": (
-            file.filename,
-            file_bytes,
-            file.content_type or "application/octet-stream",
-        )
-    }
+            status_code, body = await OpenAIProxyService().proxy_multipart(
+                path=upstream_path, files=files, data=data, request=request, task_type=task_type,
+            )
+            # A configured fallback may have answered (request.state.service_id
+            # is updated by proxy_multipart): the request span names the
+            # service that actually served it, like the JSON chat route.
+            req_attrs["service_id"] = getattr(request.state, "service_id", "") or req_attrs["service_id"]
+            _apply_llm_fallback_attrs(req_attrs, request)
+            _bridge_llm_usage_to_request(request)
+            if status_code >= 400:
+                req_attrs["status"] = "failure"
+                req_attrs["status_code"] = status_code
 
-    status_code, body = await OpenAIProxyService().proxy_multipart(
-        path=upstream_path, files=files, data=data, request=request,
-    )
+            # Body shape decides response type: dict → JSON, str → text/plain.
+            # Preserves both response_format=json and =text behaviours without
+            # peeking at the form field ourselves.
+            if isinstance(body, dict):
+                response = JSONResponse(status_code=status_code, content=body)
+            else:
+                response = PlainTextResponse(status_code=status_code, content=body or "")
 
-    # Body shape decides response type: dict → JSON, str → text/plain.
-    # Preserves both response_format=json and =text behaviours without
-    # peeking at the form field ourselves.
-    if isinstance(body, dict):
-        return JSONResponse(status_code=status_code, content=body)
-    return PlainTextResponse(status_code=status_code, content=body or "")
+    return response
 
 
 def _build_form_data(**fields: Any) -> Dict[str, Any]:
@@ -911,6 +944,13 @@ async def audio_transcriptions(
     temperature: Optional[float] = Form(
         0.0, ge=0.0, le=1.0, description="Sampling temperature, 0.0–1.0.",
     ),
+    timestamp_granularities: Optional[List[str]] = Form(
+        None, alias="timestamp_granularities[]",
+        description="word/segment; only honoured when response_format=verbose_json.",
+    ),
+    stream: Optional[bool] = Form(
+        None, description="SSE streaming of partial results (model-dependent).",
+    ),
 ) -> Response:
     data = _build_form_data(
         model=model,
@@ -918,8 +958,11 @@ async def audio_transcriptions(
         prompt=prompt,
         response_format=response_format,
         temperature=temperature,
+        stream=stream,
     )
-    return await _proxy_audio_upload(request, file, data, "/audio/transcriptions")
+    if timestamp_granularities:
+        data["timestamp_granularities[]"] = timestamp_granularities
+    return await _proxy_audio_upload(request, file, data, "/audio/transcriptions", task_type="ASR")
 
 
 @router.post(

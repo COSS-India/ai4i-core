@@ -17,8 +17,9 @@ export interface ApplicationsTabProps {
    */
   tenantId: string | null;
   /**
-   * Adopter Admin only: sets the Institution filter — an institution's name
-   * opens its view. Omitted for an Institution Admin.
+   * Adopter Admin only: sets the Institution filter. Opening an application
+   * moves it to the application's institution; Back restores it. Omitted for
+   * an Institution Admin.
    */
   onTenantChange?: (tenantId: string) => void;
   /** Institution Admin: never falls back to All Institutions without a tenantId. */
@@ -27,8 +28,10 @@ export interface ApplicationsTabProps {
 }
 
 interface Drilldown {
-  /** The Institution filter when it opened; changing the filter closes it. */
+  /** The Institution filter the drill-down is shown under; changing the filter closes it. */
   scope: string;
+  /** The Institution filter when it opened: Back returns to it. */
+  origin: string;
   /** The application's institution: the drill-down always sends it. */
   tenantId: string;
   applicationId: number;
@@ -62,7 +65,12 @@ const ApplicationsTabContent: React.FC<ApplicationsTabContentProps> = ({
   const scope = tenantId?.trim() ?? "";
   const [drill, setDrill] = useState<Drilldown | null>(null);
   const activeDrill = drill?.scope === scope ? drill : null;
+  // Under a drill-down the overview keeps the scope it was opened from, so Back finds it as it was.
+  const overviewScope = activeDrill ? activeDrill.origin : scope;
   const viewKey = activeDrill ? `app:${activeDrill.tenantId}:${activeDrill.applicationId}` : `scope:${scope}`;
+
+  // Moving the Institution filter off the drill-down closes it, so returning to that institution shows its overview.
+  if (drill && drill.scope !== scope) setDrill(null);
 
   // Bring the new view's top into sight when it changes (not on first render).
   const topRef = useRef<HTMLDivElement>(null);
@@ -79,36 +87,36 @@ const ApplicationsTabContent: React.FC<ApplicationsTabContentProps> = ({
     (row: ApplicationUsageListItem) => {
       const appTenant = row.tenantId != null ? String(row.tenantId) : scope;
       if (!appTenant) return;
+      // The Adopter Admin's Institution filter follows the application to its institution.
+      const followsFilter = Boolean(onTenantChange) && appTenant !== scope;
       setDrill({
-        scope,
+        scope: followsFilter ? appTenant : scope,
+        origin: scope,
         tenantId: appTenant,
         applicationId: row.applicationId,
         applicationName: row.name,
         institutionName: row.institutionName,
       });
+      if (followsFilter) onTenantChange?.(appTenant);
     },
-    [scope],
+    [scope, onTenantChange],
   );
 
-  const openInstitution = useCallback(
-    (row: ApplicationUsageListItem) => {
-      if (row.tenantId != null) onTenantChange?.(String(row.tenantId));
-    },
-    [onTenantChange],
-  );
+  /** Back: closes the drill-down and puts the Institution filter back where it was. */
+  const closeDrill = useCallback(() => {
+    if (activeDrill && activeDrill.origin !== scope) onTenantChange?.(activeDrill.origin);
+    setDrill(null);
+  }, [activeDrill, scope, onTenantChange]);
 
-  const closeDrill = useCallback(() => setDrill(null), []);
+  /** The institution breadcrumb: that institution's overview, which the filter already shows. */
+  const openInstitution = useCallback(() => setDrill(null), []);
 
   let drillView: React.ReactNode = null;
   if (activeDrill) {
     const crumbs: BudgetCrumb[] = [{ label: COPY.BREADCRUMB_ROOT, onClick: closeDrill }];
     // The Adopter Admin can step up to the application's institution.
     if (onTenantChange && activeDrill.institutionName) {
-      const institutionTenant = activeDrill.tenantId;
-      crumbs.push({
-        label: activeDrill.institutionName,
-        onClick: scope === institutionTenant ? closeDrill : () => onTenantChange(institutionTenant),
-      });
+      crumbs.push({ label: activeDrill.institutionName, onClick: openInstitution });
     }
     crumbs.push({ label: activeDrill.applicationName });
     drillView = (
@@ -130,12 +138,11 @@ const ApplicationsTabContent: React.FC<ApplicationsTabContentProps> = ({
       {/* Stays mounted under a drill-down, so Back returns to the same search, filters and page. */}
       <Box display={activeDrill ? "none" : "block"}>
         <ApplicationsOverviewView
-          key={`scope:${scope}`}
-          tenantId={scope || null}
+          key={`scope:${overviewScope}`}
+          tenantId={overviewScope || null}
           period={period}
           refreshNonce={refreshNonce}
           onOpenApplication={openApplication}
-          onOpenInstitution={onTenantChange ? openInstitution : undefined}
         />
       </Box>
     </Box>

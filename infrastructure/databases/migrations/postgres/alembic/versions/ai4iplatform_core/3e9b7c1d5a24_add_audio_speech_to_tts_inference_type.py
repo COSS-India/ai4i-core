@@ -8,7 +8,7 @@ exhausted. Billing does not depend on this (it reads the service's
 task_type); the canonical endpoint_patterns[0] is unchanged.
 
 Revision ID: 3e9b7c1d5a24
-Revises: 13907a354b43
+Revises: d4e8b2f6a1c9
 Create Date: 2026-12-11
 
 """
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "3e9b7c1d5a24"
-down_revision: Union[str, None] = "13907a354b43"
+down_revision: Union[str, None] = "d4e8b2f6a1c9"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

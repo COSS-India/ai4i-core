@@ -124,7 +124,6 @@ export const USAGE_APPLICATIONS = {
     TAG_CREATED_AFTER: "Created after period",
     TAG_ONLY_FAILED: "Only failed requests",
     OPEN_APPLICATION: (name: string) => `Open ${name}`,
-    OPEN_INSTITUTION: (name: string) => `Open ${name}'s view`,
     EMPTY_ONE: `This ${institution} has no applications yet.`,
     EMPTY_ALL: "No applications have been registered yet.",
     NO_MATCH: "No applications match these filters. Try a different search term or filter.",
