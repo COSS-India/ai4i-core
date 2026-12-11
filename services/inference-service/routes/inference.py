@@ -4,7 +4,7 @@ Handles all inference requests regardless of task type.
 Integrates orchestration, factory, and telemetry.
 """
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ai4i_core.context import (
     get_llm_usage_cached_input_tokens,
@@ -799,10 +799,15 @@ async def _proxy_audio_upload(
     file: UploadFile,
     data: Dict[str, Any],
     upstream_path: str,
+    task_type: str = "LLM",
 ) -> Response:
     """Edge cap + multipart forwarding + response shaping. Each route owns
     its own form-field set and supplies the ``data`` dict; this helper only
     handles the mechanics shared between transcriptions and translations.
+
+    ``task_type`` classifies this call's spans/billing (default "LLM",
+    unchanged for routes that don't pass it) — transcriptions passes "ASR"
+    so its traces and billed units line up with the native ASR pipeline.
 
     httpx emits each list value in ``data`` as a repeated form field, which
     is how OpenAI's array form fields (`timestamp_granularities[]`,
@@ -839,7 +844,7 @@ async def _proxy_audio_upload(
     }
 
     status_code, body = await OpenAIProxyService().proxy_multipart(
-        path=upstream_path, files=files, data=data, request=request,
+        path=upstream_path, files=files, data=data, request=request, task_type=task_type,
     )
 
     # Body shape decides response type: dict → JSON, str → text/plain.
@@ -899,6 +904,13 @@ async def audio_transcriptions(
     temperature: Optional[float] = Form(
         0.0, ge=0.0, le=1.0, description="Sampling temperature, 0.0–1.0.",
     ),
+    timestamp_granularities: Optional[List[str]] = Form(
+        None, alias="timestamp_granularities[]",
+        description="word/segment; only honoured when response_format=verbose_json.",
+    ),
+    stream: Optional[bool] = Form(
+        None, description="SSE streaming of partial results (model-dependent).",
+    ),
 ) -> Response:
     data = _build_form_data(
         model=model,
@@ -906,8 +918,11 @@ async def audio_transcriptions(
         prompt=prompt,
         response_format=response_format,
         temperature=temperature,
+        stream=stream,
     )
-    return await _proxy_audio_upload(request, file, data, "/audio/transcriptions")
+    if timestamp_granularities:
+        data["timestamp_granularities[]"] = timestamp_granularities
+    return await _proxy_audio_upload(request, file, data, "/audio/transcriptions", task_type="ASR")
 
 
 @router.post(

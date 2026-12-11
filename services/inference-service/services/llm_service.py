@@ -1,6 +1,7 @@
 """OpenAI-compatible LLM proxy service."""
 
 import asyncio
+import io
 import json
 import logging
 import time
@@ -63,6 +64,26 @@ def _all_unavailable(service_id: str) -> Dict[str, Any]:
             "type": "all_services_unavailable",
         }
     }
+
+
+def _multipart_audio_minutes(files: Dict[str, Any]) -> float:
+    """Billed audio_minutes for a multipart upload, read from the file's own
+    header — same approach as the pass-through ASR services' billing (see
+    trace/span_attributes.py's _decode_audio_duration_seconds), just on raw
+    bytes instead of base64 since the multipart path never base64-encodes."""
+    file_tuple = files.get("file")
+    if not file_tuple:
+        return 0.0
+    try:
+        import soundfile as sf
+        _, file_bytes, _ = file_tuple
+        info = sf.info(io.BytesIO(file_bytes))
+        return info.frames / float(info.samplerate) / 60.0 if info.samplerate else 0.0
+    except Exception as e:
+        logger.error(
+            "Audio duration decode failed for multipart upload — request will bill 0 units: %s", e
+        )
+        return 0.0
 
 # This service only ever proxies OpenAI-compatible LLM calls — task_type is
 # never derived per-request (unlike Orchestrator's task services, which read
@@ -292,16 +313,17 @@ class OpenAIProxyService:
         service_id: str,
         model_name: Optional[str] = None,
         *,
+        task_type: str = _TASK_TYPE_LLM,
         failure_status_code: Optional[int] = None,
         is_fallback: bool = False,
     ) -> None:
         """
         Stamp the attrs every "model" span carries, regardless of outcome.
 
-        task_type is fixed for this proxy (see _TASK_TYPE_LLM) — every
-        caller, success or rejected, funnels through this one place instead
-        of repeating the literal, so there's exactly one spot that decides
-        how an LLM request's model span is classified.
+        task_type defaults to _TASK_TYPE_LLM (every JSON chat-completions call
+        site omits the param, so it is unaffected), but the multipart audio
+        routes pass their own ("ASR") so those spans are classified correctly
+        instead of being lumped in with LLM traffic.
 
         ``failure_status_code`` marks a rejection span as failed, mirroring
         ``req_attrs["status"] = "failure"`` in routes/inference.py's request
@@ -318,7 +340,7 @@ class OpenAIProxyService:
         same span name, so without this a trace with more than one "model"
         span (because a fallback ran) is ambiguous in the Logs Dashboard.
         """
-        model_attrs["task_type"] = _TASK_TYPE_LLM
+        model_attrs["task_type"] = task_type
         model_attrs["model_name"] = model_name or "unknown"
         model_attrs["model_version"] = "unknown"
         model_attrs.update(get_context_attributes())
@@ -997,6 +1019,7 @@ class OpenAIProxyService:
         files: Dict[str, Any],
         data: Optional[Dict[str, Any]] = None,
         request: Optional[Any] = None,
+        task_type: str = _TASK_TYPE_LLM,
     ) -> Tuple[int, Any]:
         """
         Forward a ``multipart/form-data`` POST. Used by the /audio/*
@@ -1007,6 +1030,11 @@ class OpenAIProxyService:
         dict that ``httpx.AsyncClient.post`` expects. ``data`` carries the
         non-file form fields (e.g. ``language``, …).
 
+        ``task_type`` classifies the spans this call opens (default "LLM",
+        unchanged for callers that don't pass it) — e.g. "ASR" for
+        /audio/transcriptions, so its traces and billed units line up with
+        the native ASR pipeline instead of being lumped in as LLM traffic.
+
         Endpoint resolution uses MMS via the `model` form field — the OpenAI
         service identifier (same as JSON routes). The real upstream model name
         is injected from adapter_config before forwarding. If that upstream is
@@ -1016,7 +1044,7 @@ class OpenAIProxyService:
         data = dict(data or {})
         service_id = data.get("model", "") or ""
 
-        url, service_info, err = await self._resolve_multipart_service(service_id, path)
+        url, service_info, err = await self._resolve_multipart_service(service_id, path, task_type=task_type)
         if err is not None:
             return err
 
@@ -1026,22 +1054,20 @@ class OpenAIProxyService:
         # mirrors _prepare_request's ordering for the JSON entry points).
         model_name = (service_info.get("adapter_config") or {}).get("model_name", "")
 
-        tier_err = self._check_multipart_tier(service_id, model_name, service_info, request)
+        tier_err = self._check_multipart_tier(service_id, model_name, service_info, request, task_type=task_type)
         if tier_err is not None:
             return tier_err
 
         if model_name:
             data["model"] = model_name
-        model = data.get("model", "")
-
-        with traced_span("model") as model_attrs:
-            self._seed_model_attrs(model_attrs, service_id, model)
 
         logger.info("LLM proxy (multipart) -> %s (service_id=%s)", url, service_id)
-        return await self._multipart_with_fallbacks(path, url, files, data, service_id, service_info, request)
+        return await self._multipart_with_fallbacks(
+            path, url, files, data, service_id, service_info, request, task_type=task_type
+        )
 
     async def _resolve_multipart_service(
-        self, service_id: str, path: str
+        self, service_id: str, path: str, *, task_type: str = _TASK_TYPE_LLM
     ) -> Tuple[Optional[str], Optional[Dict[str, Any]], Optional[Tuple[int, Any]]]:
         """Resolve service URL from MMS. Returns (url, service_info, error_or_none)."""
         try:
@@ -1054,12 +1080,12 @@ class OpenAIProxyService:
             # a failure marking here, the whole request is untraceable as
             # failed anywhere in the pipeline.
             with traced_span("model") as model_attrs:
-                self._seed_model_attrs(model_attrs, service_id, failure_status_code=404)
+                self._seed_model_attrs(model_attrs, service_id, task_type=task_type, failure_status_code=404)
             return None, None, (404, {"error": {"message": f"Service '{service_id}' not found", "type": "not_found"}})
         except (ConnectionError, ValueError):
             logger.error("LLM audio proxy unavailable for service: %s", service_id)
             with traced_span("model") as model_attrs:
-                self._seed_model_attrs(model_attrs, service_id, failure_status_code=503)
+                self._seed_model_attrs(model_attrs, service_id, task_type=task_type, failure_status_code=503)
             return None, None, (503, {"error": {"message": "Service unavailable", "type": "api_error"}})
 
     def _check_multipart_tier(
@@ -1068,6 +1094,8 @@ class OpenAIProxyService:
         model_name: str,
         service_info: Dict[str, Any],
         request: Optional[Any],
+        *,
+        task_type: str = _TASK_TYPE_LLM,
     ) -> Optional[Tuple[int, Any]]:
         """Check tier entitlement for multipart uploads. Returns error tuple or None."""
         if request is None:
@@ -1078,12 +1106,52 @@ class OpenAIProxyService:
         allowed_tiers = [str(t) for t in service_info.get("tier_ids", [])]
         if allowed_tiers and tier_id not in allowed_tiers:
             with traced_span("model") as model_attrs:
-                self._seed_model_attrs(model_attrs, service_id, model_name, failure_status_code=403)
+                self._seed_model_attrs(
+                    model_attrs, service_id, model_name, task_type=task_type, failure_status_code=403
+                )
             return 403, {"error": {
                 "message": f"Service '{service_id}' is not available for your quota",
                 "type": "permission_error",
             }}
         return None
+
+    async def _forward_multipart_traced(
+        self,
+        path: str,
+        url: str,
+        files: Dict[str, Any],
+        data: Dict[str, Any],
+        service_id: str,
+        model_name: str,
+        service_info: Dict[str, Any],
+        task_type: str,
+        *,
+        is_fallback: bool = False,
+    ) -> Tuple[int, Any]:
+        """One multipart upload inside its own model + ai-inference spans, so a
+        fallback attempt is traced (and billed) exactly like the requested
+        service — multipart counterpart of _forward_traced. Billed input_tokens
+        is the uploaded file's real duration in minutes (audio_minutes unit),
+        same basis the native ASR pipeline bills on."""
+        with traced_span("model") as model_attrs:
+            self._seed_model_attrs(model_attrs, service_id, model_name, task_type=task_type, is_fallback=is_fallback)
+
+            async with traced_inference({}, task_type, logger) as infer_attrs:
+                # service_id, tenantId and model_name must be set explicitly:
+                # the PPU Kafka consumer reads only the ai-inference span.
+                infer_attrs["service_id"] = service_id
+                infer_attrs["tenantId"] = model_attrs.get("tenantId", "")
+                infer_attrs["model_name"] = model_attrs["model_name"]
+                infer_attrs["is_fallback"] = is_fallback
+                infer_attrs["input_tokens"] = _multipart_audio_minutes(files)
+                infer_attrs["output_type"] = "text"
+
+                status_code, body = await self._post_multipart(path, url, files, data, service_info)
+                if status_code >= 400:
+                    infer_attrs["status"] = "failure"
+                    infer_attrs["status_code"] = status_code
+
+        return status_code, body
 
     async def _multipart_with_fallbacks(
         self,
@@ -1094,9 +1162,14 @@ class OpenAIProxyService:
         service_id: str,
         service_info: Dict[str, Any],
         request: Optional[Any],
+        *,
+        task_type: str = _TASK_TYPE_LLM,
     ) -> Tuple[int, Any]:
         """Post multipart upload with automatic failover on 5xx."""
-        status_code, body = await self._post_multipart(path, url, files, data, service_info)
+        model_name = data.get("model", "")
+        status_code, body = await self._forward_multipart_traced(
+            path, url, files, data, service_id, model_name, service_info, task_type,
+        )
         if status_code < 500:
             return status_code, body
 
@@ -1111,9 +1184,9 @@ class OpenAIProxyService:
             log_failover(service_id, fb_id, reason)
             tried.append(fb_id)
             mark_sent_to_fallback(request, service_id)
-            with traced_span("model") as fb_model_attrs:
-                self._seed_model_attrs(fb_model_attrs, fb_id, fb_model, is_fallback=True)
-                status_code, body = await self._post_multipart(path, fb_url, files, fb_data, fb_info)
+            status_code, body = await self._forward_multipart_traced(
+                path, fb_url, files, fb_data, fb_id, fb_model, fb_info, task_type, is_fallback=True,
+            )
             if status_code < 500:
                 mark_served_by_fallback(request, service_id, fb_id)
                 break
