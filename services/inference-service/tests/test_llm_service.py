@@ -2,6 +2,7 @@
 
 import sys
 import os
+import tempfile
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import io
@@ -945,20 +946,45 @@ def test_record_stream_usage_records_cached_input_tokens(llm_service):
 from services.llm_service import _multipart_audio_minutes  # noqa: E402
 
 
-def test_multipart_audio_minutes_computes_real_duration_from_wav_bytes():
+@pytest.mark.asyncio
+async def test_multipart_audio_minutes_computes_real_duration_from_wav_bytes():
     files = {"file": ("clip.wav", _wav_bytes(6, sample_rate=8000), "audio/wav")}
-    assert _multipart_audio_minutes(files) == pytest.approx(6 / 60)
+    assert await _multipart_audio_minutes(files) == pytest.approx(6 / 60)
 
 
-def test_multipart_audio_minutes_zero_when_file_key_missing():
-    assert _multipart_audio_minutes({}) == 0.0
+@pytest.mark.asyncio
+async def test_multipart_audio_minutes_zero_when_file_key_missing():
+    assert await _multipart_audio_minutes({}) == 0.0
 
 
-def test_multipart_audio_minutes_zero_on_undecodable_bytes():
-    """A corrupt/non-audio upload must not raise — it degrades to a 0-unit
-    bill (logged) rather than 500ing or crashing the response."""
+@pytest.mark.asyncio
+async def test_multipart_audio_minutes_zero_on_undecodable_bytes():
+    """A corrupt/non-audio, non-ffprobe-parseable upload must not raise — it
+    degrades to a 0-unit bill (logged) rather than 500ing or crashing the
+    response."""
     files = {"file": ("clip.wav", b"not actually audio", "audio/wav")}
-    assert _multipart_audio_minutes(files) == 0.0
+    assert await _multipart_audio_minutes(files) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_multipart_audio_minutes_falls_back_to_ffprobe_for_m4a():
+    """soundfile can't parse mp4-family containers — m4a must still bill a
+    real duration via the ffprobe fallback, not silently bill 0 units."""
+    import subprocess
+
+    wav_bytes = _wav_bytes(3, sample_rate=8000)
+    with tempfile.NamedTemporaryFile(suffix=".wav") as wav_f, \
+         tempfile.NamedTemporaryFile(suffix=".m4a") as m4a_f:
+        wav_f.write(wav_bytes)
+        wav_f.flush()
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", wav_f.name, "-c:a", "aac", m4a_f.name],
+            check=True, capture_output=True,
+        )
+        m4a_bytes = m4a_f.read()
+
+    files = {"file": ("clip.m4a", m4a_bytes, "audio/m4a")}
+    assert await _multipart_audio_minutes(files) == pytest.approx(3 / 60, abs=0.01)
 
 
 # ── proxy_multipart(task_type=...) — ASR classification threads through ──────
@@ -1051,6 +1077,9 @@ async def test_forward_multipart_traced_marks_ai_inference_span_failed_on_5xx(
     infer_attrs, _ = _capture_ai_inference_attrs(capture_finalize_span)
     assert infer_attrs["status"] == "failure"
     assert infer_attrs["status_code"] == 500
+    # A failed upstream call must never be billed — the PPU consumer only
+    # gates on total_tokens, not on status/status_code.
+    assert infer_attrs["input_tokens"] == 0
 
 
 @pytest.mark.asyncio
@@ -1109,6 +1138,10 @@ async def test_multipart_with_fallbacks_retries_and_bills_the_fallback(
     assert len(ai_spans) == 2
     assert ai_spans[0]["is_fallback"] is False
     assert ai_spans[0]["status"] == "failure"
+    # The failed primary attempt must bill 0 units — only the fallback that
+    # actually transcribed the clip should be billed, not both.
+    assert ai_spans[0]["input_tokens"] == 0
     assert ai_spans[1]["is_fallback"] is True
     assert ai_spans[1]["service_id"] == "fb-svc"
     assert ai_spans[1]["task_type"] == "asr"  # ai-inference span lowercases task_type
+    assert ai_spans[1]["input_tokens"] == pytest.approx(1 / 60)

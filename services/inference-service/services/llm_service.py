@@ -4,6 +4,8 @@ import asyncio
 import io
 import json
 import logging
+import os
+import tempfile
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
@@ -66,24 +68,54 @@ def _all_unavailable(service_id: str) -> Dict[str, Any]:
     }
 
 
-def _multipart_audio_minutes(files: Dict[str, Any]) -> float:
-    """Billed audio_minutes for a multipart upload, read from the file's own
-    header — same approach as the pass-through ASR services' billing (see
-    trace/span_attributes.py's _decode_audio_duration_seconds), just on raw
-    bytes instead of base64 since the multipart path never base64-encodes."""
+async def _multipart_audio_minutes(files: Dict[str, Any]) -> float:
+    """Billed audio_minutes for a multipart upload.
+
+    Tries soundfile first — a metadata-only header read, same approach as the
+    pass-through ASR services' billing (see trace/span_attributes.py's
+    _decode_audio_duration_seconds) — but soundfile/libsndfile can't parse
+    mp4-family containers (m4a/mp4) or webm, three of the formats these
+    /audio/* routes advertise as supported. For those, fall back to ffprobe
+    (bundled in the runtime image, see Dockerfile), which reads any container
+    ffmpeg demuxes. ffprobe needs a seekable file — mp4's moov atom can sit at
+    the end of the stream — so this spools to a temp file rather than piping.
+    """
     file_tuple = files.get("file")
     if not file_tuple:
         return 0.0
+    _, file_bytes, _ = file_tuple
     try:
         import soundfile as sf
-        _, file_bytes, _ = file_tuple
         info = sf.info(io.BytesIO(file_bytes))
         return info.frames / float(info.samplerate) / 60.0 if info.samplerate else 0.0
+    except Exception:
+        pass
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False) as tmp:
+            tmp.write(file_bytes)
+            tmp_path = tmp.name
+        proc = await asyncio.create_subprocess_exec(
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", tmp_path,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
+        if proc.returncode != 0:
+            raise RuntimeError(stderr.decode(errors="replace").strip())
+        return float(stdout.decode().strip()) / 60.0
     except Exception:
         logger.exception(
             "Audio duration decode failed for multipart upload — request will bill 0 units"
         )
         return 0.0
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 # This service only ever proxies OpenAI-compatible LLM calls — task_type is
 # never derived per-request (unlike Orchestrator's task services, which read
@@ -1048,6 +1080,11 @@ class OpenAIProxyService:
         if err is not None:
             return err
 
+        # Registry identity, same context-var bridge _prepare_request uses for
+        # the JSON routes — read by the route's "request" span / Prometheus
+        # metrics via _bridge_llm_usage_to_request().
+        set_llm_usage_model_id(service_info.get("model_id") or "")
+
         # The real upstream model name from MMS adapter_config — resolved
         # here, before the tier gate, so a 403 rejection's model span still
         # carries it instead of "unknown" (service_info already has it;
@@ -1143,13 +1180,21 @@ class OpenAIProxyService:
                 infer_attrs["tenantId"] = model_attrs.get("tenantId", "")
                 infer_attrs["model_name"] = model_attrs["model_name"]
                 infer_attrs["is_fallback"] = is_fallback
-                infer_attrs["input_tokens"] = _multipart_audio_minutes(files)
                 infer_attrs["output_type"] = "text"
 
                 status_code, body = await self._post_multipart(path, url, files, data, service_info)
                 if status_code >= 400:
                     infer_attrs["status"] = "failure"
                     infer_attrs["status_code"] = status_code
+                else:
+                    infer_attrs["input_tokens"] = await _multipart_audio_minutes(files)
+
+                # Published for the route's "request" span / Prometheus metrics
+                # (_bridge_llm_usage_to_request) — a fallback attempt runs this
+                # again, so the context var ends up holding whichever attempt
+                # actually served the response, same as the JSON routes.
+                set_llm_usage_input_tokens(infer_attrs["input_tokens"])
+                set_llm_usage_model_name(infer_attrs["model_name"])
 
         return status_code, body
 
