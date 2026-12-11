@@ -70,7 +70,7 @@ def _all_unavailable(service_id: str) -> Dict[str, Any]:
 # running rather than a value to compute. _seed_model_attrs() below is the
 # single place that stamps it, so success and every rejection path get it
 # the same way instead of repeating the literal at each call site.
-# OpenAI error types the /audio/* multipart routes answer with, by status.
+# OpenAI error types for /audio/speech errors, by status.
 _OPENAI_ERROR_TYPES = {403: "permission_error", 404: "not_found", 503: "api_error"}
 
 
@@ -78,14 +78,6 @@ def _openai_error_type(status_code: int) -> str:
     if status_code in _OPENAI_ERROR_TYPES:
         return _OPENAI_ERROR_TYPES[status_code]
     return "api_error" if status_code >= 500 else "invalid_request_error"
-
-
-def _multipart_error_body(exc: "LLMProxyError") -> Dict[str, Any]:
-    """An LLMProxyError from _prepare_request as an OpenAI error body."""
-    detail = exc.body.get("detail") if isinstance(exc.body, dict) else None
-    message = "Service unavailable" if exc.status_code == 503 else (detail or "Request rejected")
-    error_type = _OPENAI_ERROR_TYPES.get(exc.status_code, "invalid_request_error")
-    return {"error": {"message": str(message), "type": error_type}}
 
 
 _UPSTREAM_ERROR = "Upstream LLM error"
@@ -1197,22 +1189,25 @@ class OpenAIProxyService:
         unreachable (transport error / 5xx) the upload moves to the
         Application's fallbacks for the service, like the JSON routes.
         """
-        # Same resolution, Tier gate and model name swap as the JSON routes
-        # (the form fields are a dict like a JSON payload); only the error
-        # body differs, these routes answer in OpenAI's {"error": ...} shape.
-        try:
-            url, service_id, _, data, service_info = await self._prepare_request(
-                path=path, payload=dict(data or {}), request=request,
-            )
-        except LLMProxyError as exc:
-            # proxy_multipart never opens a "request" span (see the routes
-            # calling it), so this model span is the ONLY span in the trace —
-            # without the failure marking, the request is untraceable as failed.
-            with traced_span("model") as model_attrs:
-                self._seed_model_attrs(
-                    model_attrs, exc.service_id, exc.model_name, failure_status_code=exc.status_code,
-                )
-            return exc.status_code, _multipart_error_body(exc)
+        data = dict(data or {})
+        service_id = data.get("model", "") or ""
+
+        url, service_info, err = await self._resolve_multipart_service(service_id, path)
+        if err is not None:
+            return err
+
+        # The real upstream model name from MMS adapter_config — resolved
+        # here, before the tier gate, so a 403 rejection's model span still
+        # carries it instead of "unknown" (service_info already has it;
+        # mirrors _prepare_request's ordering for the JSON entry points).
+        model_name = (service_info.get("adapter_config") or {}).get("model_name", "")
+
+        tier_err = self._check_multipart_tier(service_id, model_name, service_info, request)
+        if tier_err is not None:
+            return tier_err
+
+        if model_name:
+            data["model"] = model_name
         model = data.get("model", "")
 
         with traced_span("model") as model_attrs:
@@ -1220,6 +1215,51 @@ class OpenAIProxyService:
 
         logger.info("LLM proxy (multipart) -> %s (service_id=%s)", url, service_id)
         return await self._multipart_with_fallbacks(path, url, files, data, service_id, service_info, request)
+
+    async def _resolve_multipart_service(
+        self, service_id: str, path: str
+    ) -> Tuple[Optional[str], Optional[Dict[str, Any]], Optional[Tuple[int, Any]]]:
+        """Resolve service URL from MMS. Returns (url, service_info, error_or_none)."""
+        try:
+            url, service_info = await self.resolve_upstream_url(service_id=service_id, path=path)
+            return url, service_info, None
+        except LookupError:
+            logger.error("LLM audio service not found: %s", service_id)
+            # proxy_multipart never opens a "request" span (see routes calling
+            # it), so this model span is the ONLY span in the trace — without
+            # a failure marking here, the whole request is untraceable as
+            # failed anywhere in the pipeline.
+            with traced_span("model") as model_attrs:
+                self._seed_model_attrs(model_attrs, service_id, failure_status_code=404)
+            return None, None, (404, {"error": {"message": f"Service '{service_id}' not found", "type": "not_found"}})
+        except (ConnectionError, ValueError):
+            logger.error("LLM audio proxy unavailable for service: %s", service_id)
+            with traced_span("model") as model_attrs:
+                self._seed_model_attrs(model_attrs, service_id, failure_status_code=503)
+            return None, None, (503, {"error": {"message": "Service unavailable", "type": "api_error"}})
+
+    def _check_multipart_tier(
+        self,
+        service_id: str,
+        model_name: str,
+        service_info: Dict[str, Any],
+        request: Optional[Any],
+    ) -> Optional[Tuple[int, Any]]:
+        """Check tier entitlement for multipart uploads. Returns error tuple or None."""
+        if request is None:
+            return None
+        tier_id = request.headers.get("X-Tier-ID", "")
+        if not tier_id:
+            return None
+        allowed_tiers = [str(t) for t in service_info.get("tier_ids", [])]
+        if allowed_tiers and tier_id not in allowed_tiers:
+            with traced_span("model") as model_attrs:
+                self._seed_model_attrs(model_attrs, service_id, model_name, failure_status_code=403)
+            return 403, {"error": {
+                "message": f"Service '{service_id}' is not available for your quota",
+                "type": "permission_error",
+            }}
+        return None
 
     async def _multipart_with_fallbacks(
         self,
