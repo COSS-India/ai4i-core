@@ -68,6 +68,14 @@ def _all_unavailable(service_id: str) -> Dict[str, Any]:
     }
 
 
+def _write_temp_file(data: bytes) -> str:
+    """Spool ``data`` to a new temp file and return its path. Run via
+    ``asyncio.to_thread`` — plain sync I/O would block the event loop."""
+    with tempfile.NamedTemporaryFile(delete=False) as tmp:
+        tmp.write(data)
+        return tmp.name
+
+
 async def _multipart_audio_minutes(files: Dict[str, Any]) -> float:
     """Billed audio_minutes for a multipart upload.
 
@@ -93,9 +101,7 @@ async def _multipart_audio_minutes(files: Dict[str, Any]) -> float:
 
     tmp_path = None
     try:
-        with tempfile.NamedTemporaryFile(delete=False) as tmp:
-            tmp.write(file_bytes)
-            tmp_path = tmp.name
+        tmp_path = await asyncio.to_thread(_write_temp_file, file_bytes)
         return await _ffprobe_duration_seconds(tmp_path) / 60.0
     except Exception:
         logger.exception(
