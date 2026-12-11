@@ -258,6 +258,11 @@ class InferenceServerResolver:
             return {
                 "name": data.get("serviceName") or data.get("name"),
                 "endpoint": endpoint,
+                # The host as registered, without the Triton
+                # /v2/models/.../infer suffix: OpenAI-compatible routes
+                # (e.g. /audio/speech for a tts service) append their own path.
+                "base_endpoint": base_endpoint,
+                "task_type": task_type,
                 "api_key": data.get("apiKey") or data.get("api_key"),
                 # Never log this — see llm_service.py's _build_headers().
                 "llm_auth_token": (data.get("inferenceEndPoint") or {}).get("authenticationToken"),
