@@ -98,7 +98,7 @@ export interface ApiKeyUsageItem {
   /** The key's last 4 characters; shown as ak_••••945d (formatMaskedKey). */
   maskedKey: string;
   isActive: boolean;
-  /** Neither revoked nor expired: API Key Performance lists these only. */
+  /** Neither revoked nor expired. API Key Performance also lists non-current keys used in the period. */
   isCurrent: boolean;
   /** `percentage`: % of the application's requests. */
   requests: CountPercent;

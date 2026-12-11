@@ -139,7 +139,7 @@ export const USAGE_BUDGET = {
     TIER_FILTER: "Tier",
     TIER_FILTER_ALL: "All Tiers",
     NO_MATCH_HINT: "Try a different search term or filter.",
-    KEY_INACTIVE: "Inactive",
+    KEY_LIFECYCLE: { revoked: "Revoked", expired: "Expired" },
     KEY_SECRETS_NOTE: "Key secrets are never displayed",
     KEYS_ASSIGNED: (assigned: string, allocated: string, unassigned: string) =>
       `${assigned} of ${allocated} assigned to API Keys · ${unassigned} not yet assigned`,

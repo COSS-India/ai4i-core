@@ -220,6 +220,7 @@ export function apiKeyLines(response: ApplicationUsageDetailDto): BudgetLines<Ap
       name: key.keyName,
       maskedKey: key.maskedKey,
       isActive: key.isActive,
+      isCurrent: key.isCurrent ?? key.isActive,
       budget: { allocated: key.allocatedBudget.amount, spent: key.spendBudget.amount },
     };
   });
