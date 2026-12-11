@@ -156,8 +156,15 @@ export const USAGE_APPLICATIONS = {
 
     // API Key Performance
     KEYS_TITLE: "API Key Performance",
-    KEYS_USED: (count: string, outOf: string) => `${count} of ${outOf} API Keys recorded requests in the selected period.`,
+    KEYS_USED: (count: string, outOf: string) => `${count} of ${outOf} current API Keys recorded requests in the selected period.`,
     KEYS_NONE: "This application has no current API Keys.",
+    /** Revoked or expired keys listed because they were used in the period. */
+    KEYS_NON_CURRENT: (count: number, kind: "revoked" | "expired" | "mixed") => {
+      const what = kind === "mixed" ? "revoked or expired" : kind;
+      return count === 1
+        ? `1 ${what} API Key with requests or spend in the selected period is listed below.`
+        : `${count} ${what} API Keys with requests or spend in the selected period are listed below.`;
+    },
     KEYS_SEARCH: "Search API Keys",
     KEYS_ACTIVITY_FILTER: "Request Activity",
     KEYS_STATUS_FILTER: "Budget Status",

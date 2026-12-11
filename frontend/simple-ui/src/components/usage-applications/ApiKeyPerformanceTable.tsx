@@ -1,4 +1,4 @@
-import { Box, Flex, Heading, Text } from "@chakra-ui/react";
+import { Box, Flex, HStack, Heading, Text } from "@chakra-ui/react";
 import React, { useMemo, useState } from "react";
 import { USAGE_BUDGET } from "../../config/usageBudgetConstants";
 import { USAGE_APPLICATIONS, type ApiKeyActivityFilter } from "../../config/usageApplicationsConstants";
@@ -8,12 +8,14 @@ import { useTableSort } from "../../utils/tableSort";
 import {
   API_KEY_SORT_ACCESSORS,
   apiKeyBudgetStatus,
+  apiKeyLifecycle,
   filterApiKeys,
   formatMaskedKey,
+  nonCurrentKeys,
 } from "../../utils/usageApplicationsModel";
 import { formatCount, formatInr, formatInrFull, formatPct } from "../../utils/usageBudgetFormat";
 import DataTable, { type DataTableColumn, type DataTableFilterDef } from "../common/table";
-import { NUM, StatusMarker } from "../usage-budget/BudgetPrimitives";
+import { ApiKeyLifecycleBadge, NUM, StatusMarker } from "../usage-budget/BudgetPrimitives";
 import { CountShareCell, RequestHealthCell } from "./ApplicationsPrimitives";
 
 const { COPY, KEY_ACTIVITY_OPTIONS } = USAGE_APPLICATIONS;
@@ -63,9 +65,12 @@ const COLUMNS: DataTableColumn<ApiKeyUsageItem>[] = [
     width: "26%",
     cell: (k) => (
       <Box minW={0}>
-        <Text fontSize="sm" fontWeight="semibold" color="gray.800" noOfLines={1} title={k.keyName}>
-          {k.keyName}
-        </Text>
+        <HStack spacing={2} minW={0}>
+          <Text fontSize="sm" fontWeight="semibold" color="gray.800" noOfLines={1} title={k.keyName}>
+            {k.keyName}
+          </Text>
+          <ApiKeyLifecycleBadge apiKey={k} />
+        </HStack>
         <Text fontSize="xs" color="gray.500" sx={NUM}>
           {formatMaskedKey(k.maskedKey)}
         </Text>
@@ -100,13 +105,13 @@ const COLUMNS: DataTableColumn<ApiKeyUsageItem>[] = [
 ];
 
 interface ApiKeyPerformanceTableProps {
-  /** Current keys only (not revoked or expired). */
+  /** Current keys, plus revoked or expired keys used in the period (performanceApiKeys). */
   apiKeys: ApiKeyUsageItem[];
   activeApiKeys: ActiveCount | null;
   isLoading: boolean;
 }
 
-/** One application's current API Keys: requests, request health and budget status. */
+/** One application's API Keys: requests, request health and budget status. Revoked or expired keys carry a badge. */
 const ApiKeyPerformanceTable: React.FC<ApiKeyPerformanceTableProps> = ({ apiKeys, activeApiKeys, isLoading }) => {
   const [search, setSearch] = useState("");
   const [activity, setActivity] = useState<ApiKeyActivityFilter>("all");
@@ -149,7 +154,12 @@ const ApiKeyPerformanceTable: React.FC<ApiKeyPerformanceTableProps> = ({ apiKeys
     setStatus(null);
   };
 
-  const used = activeApiKeys ?? { count: apiKeys.filter((k) => k.requests.count > 0).length, outOf: apiKeys.length, percentage: 0 };
+  const used = useMemo(() => {
+    if (activeApiKeys) return activeApiKeys;
+    const current = apiKeys.filter((k) => apiKeyLifecycle(k) === "current");
+    return { count: current.filter((k) => k.requests.count > 0).length, outOf: current.length, percentage: 0 };
+  }, [activeApiKeys, apiKeys]);
+  const nonCurrent = useMemo(() => nonCurrentKeys(apiKeys), [apiKeys]);
 
   return (
     <Box as="section" aria-labelledby="api-key-performance">
@@ -159,6 +169,7 @@ const ApiKeyPerformanceTable: React.FC<ApiKeyPerformanceTableProps> = ({ apiKeys
         </Heading>
         <Text fontSize="sm" color="gray.500" sx={NUM}>
           {used.outOf > 0 ? COPY.KEYS_USED(formatCount(used.count), formatCount(used.outOf)) : COPY.KEYS_NONE}
+          {nonCurrent ? ` ${COPY.KEYS_NON_CURRENT(nonCurrent.count, nonCurrent.kind)}` : null}
         </Text>
       </Box>
       <DataTable<ApiKeyUsageItem>
