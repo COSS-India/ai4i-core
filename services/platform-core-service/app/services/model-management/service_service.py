@@ -61,7 +61,6 @@ from .serializers import (
     service_to_dict,
 )
 from app.utils.endpoint_validator import ValidationStatus, validate_endpoint
-from app.utils.probe_payloads import is_openai_speech_request
 from app.utils.security import sanitize_url_for_log
 
 logger = logging.getLogger(__name__)
@@ -163,40 +162,6 @@ def _extract_validation_params(model_inference_endpoint: Dict[str, Any]) -> Dict
         # is the durable source going forward, not a fallback.
         "model_name": adapter_config.get("model_name"),
     }
-
-
-def _schema_request_for_task(
-    schema: Optional[List[Any]], task_type: Optional[str]
-) -> Optional[Dict[str, Any]]:
-    """The request sample of the *schema* entry for *task_type*, if any.
-
-    *schema* is the service's ``inferenceEndPoint.schema``: plain dicts on
-    create and from the database, ``ServiceSchemaEntry`` models on update.
-    """
-    wanted = (task_type or "").lower()
-    for entry in jsonable_encoder(schema or []):
-        if isinstance(entry, dict) and str(entry.get("taskType") or "").lower() == wanted:
-            request = entry.get("request")
-            return request if isinstance(request, dict) else None
-    return None
-
-
-def _use_service_speech_sample(
-    params: Dict[str, Any], service_schema: Optional[List[Any]], task_type: Optional[str]
-) -> None:
-    """Probe an OpenAI-compatible TTS service with its own request sample.
-
-    Its model card usually has no schema, so only the service's ``schema``
-    shows that the server speaks OpenAI's /v1/audio/speech (a string
-    ``input``). When it does, that sample replaces the model card's, and
-    there is no Triton payload. validate_endpoint then adds the path.
-    """
-    if task_type != "tts":
-        return
-    sample = _schema_request_for_task(service_schema, task_type)
-    if is_openai_speech_request(sample):
-        params["request_schema"] = sample
-        params["triton_schema"] = None
 
 
 # ServiceUpdateRequest key -> mm_services column, copied as sent when present.
@@ -406,7 +371,6 @@ class ServiceService:
             model_inference_endpoint=model.inference_endpoint or {},
             task_type=(model.task or {}).get("type"),
             expected_response_schema=payload.expectedResponseSchema,
-            service_schema=payload.inferenceEndPoint.endpoint_schema,
         )
 
         # 3. Duplicate name check
@@ -597,18 +561,12 @@ class ServiceService:
             if payload.expectedResponseSchema is not None
             else instance.expected_response_schema
         )
-        service_schema = (
-            payload.inferenceEndPoint.endpoint_schema
-            if payload.inferenceEndPoint and payload.inferenceEndPoint.endpoint_schema is not None
-            else instance.inference_schema
-        )
         await self._validate_endpoint_for_model(
             endpoint=payload.endpoint or instance.endpoint,
             api_key=api_key,
             model_inference_endpoint=model.inference_endpoint or {},
             task_type=(model.task or {}).get("type"),
             expected_response_schema=expected_response_schema,
-            service_schema=service_schema,
         )
 
     async def _build_update_data(
@@ -1042,10 +1000,8 @@ class ServiceService:
         model_inference_endpoint: Dict[str, Any],
         task_type: Optional[str],
         expected_response_schema: Optional[Dict[str, Any]],
-        service_schema: Optional[List[Any]] = None,
     ) -> None:
         params = _extract_validation_params(model_inference_endpoint)
-        _use_service_speech_sample(params, service_schema, task_type)
         safe_endpoint = sanitize_url_for_log(endpoint)
         result = await validate_endpoint(
             endpoint=endpoint,

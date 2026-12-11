@@ -30,7 +30,7 @@ def _service(**overrides: Any) -> Dict[str, Any]:
     info = {
         "name": "indic-tts",
         "endpoint": "http://tts-host:8000/v2/models/indic-tts/infer",
-        "base_endpoint": "http://tts-host:8000",
+        "base_endpoint": "http://tts-host:8000/v1",
         "task_type": "tts",
         "is_published": True,
         "tier_ids": [],
@@ -329,7 +329,7 @@ def test_upstream_transport_error_502(harness, exc):
 def test_fallback_serves_when_primary_down(harness):
     services = {
         "indic-tts": _service(),
-        "backup-tts": _service(base_endpoint="http://backup:8000", adapter_config={"model_name": "backup"}),
+        "backup-tts": _service(base_endpoint="http://backup:8000/v1", adapter_config={"model_name": "backup"}),
     }
 
     def handler(req):

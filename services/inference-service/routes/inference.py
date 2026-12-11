@@ -970,7 +970,8 @@ async def audio_translations(
 # OpenAI-compatible text-to-speech — JSON in, raw audio bytes out.
 #
 # The model's service must be a tts service whose upstream serves OpenAI's
-# /v1/audio/speech. The request body is forwarded unchanged (bar `model`,
+# /v1/audio/speech, registered with its /v1 base like the /audio/transcriptions
+# services (e.g. http://host:8010/v1); /audio/speech is appended to it. The request body is forwarded unchanged (bar `model`,
 # swapped for the upstream model name), and the audio bytes and headers
 # (Content-Type, X-Sample-Rate, ...) come back unchanged. Billed per input
 # character under the tts inference type, like /tts/inference.
@@ -1049,7 +1050,7 @@ async def audio_speech(
 
     # The chat flow with task_type TTS, as /audio/transcriptions runs the
     # multipart flow with ASR.
-    return await _run_llm_chat_consolidated(request, payload, "/v1/audio/speech", task_type="TTS")
+    return await _run_llm_chat_consolidated(request, payload, "/audio/speech", task_type="TTS")
 
 
 @router.get(

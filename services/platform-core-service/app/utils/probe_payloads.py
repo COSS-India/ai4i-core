@@ -296,22 +296,34 @@ def build_ulca_payload(
     ``deployment``/``engine``/... — any of ``_PRESERVE_VERBATIM_KEYS``) is
     only a sample the admin typed in and has repeatedly been found
     stale/wrong in practice (AI4IDS-1844 follow-up); *model_name* always
-    wins for ``task_type == "llm"``, and for an OpenAI speech TTS sample
-    (see ``is_openai_speech_request``), when supplied. Whichever
+    wins for ``task_type == "llm"`` when supplied. Whichever
     identifier-like key the sample actually used gets overwritten in place
     (never both an old spelling AND a new literal ``"model"`` key); a
     sample with no such key at all — including no ``request_schema``,
     where the built-in dummy for "llm" also has none — gets ``"model"``
     added fresh.
     """
-    payload = _payload_from_sample(request_schema)
+    payload: Dict[str, Any] = {}
+    if request_schema:
+        for key, value in request_schema.items():
+            if isinstance(value, str):
+                if _normalize_key(key) in _PRESERVE_VERBATIM_KEYS:
+                    payload[key] = value
+                else:
+                    payload[key] = "test"
+            elif isinstance(value, dict):
+                payload[key] = value
+            elif isinstance(value, list):
+                payload[key] = value if value else ["test"]
+            else:
+                payload[key] = value
 
     if not payload:
         # dict(...) copies the module-level template so the model_name
         # injection below never mutates a shared _ULCA_DUMMY_PAYLOADS entry.
         payload = dict(_ULCA_DUMMY_PAYLOADS.get(task_type, {"input": [{"source": "test"}]}))
 
-    if model_name and _takes_model_name(task_type, request_schema):
+    if task_type == "llm" and model_name:
         model_key = next(
             (k for k in payload if _normalize_key(k) in _PRESERVE_VERBATIM_KEYS),
             "model",
@@ -319,29 +331,6 @@ def build_ulca_payload(
         payload[model_key] = model_name
 
     return payload
-
-
-def _sample_value(key: str, value: Any) -> Any:
-    """The probe value for one field of a request sample: free text becomes
-    "test", identifiers (see _PRESERVE_VERBATIM_KEYS) and structures are
-    kept, and an empty list gets one placeholder item."""
-    if isinstance(value, str):
-        return value if _normalize_key(key) in _PRESERVE_VERBATIM_KEYS else "test"
-    if isinstance(value, list) and not value:
-        return ["test"]
-    return value
-
-
-def _payload_from_sample(request_schema: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    return {key: _sample_value(key, value) for key, value in (request_schema or {}).items()}
-
-
-def _takes_model_name(task_type: str, request_schema: Optional[Dict[str, Any]]) -> bool:
-    """Whether adapterConfig.model_name is the real model id to send: for
-    OpenAI-compatible servers, i.e. llm and OpenAI speech tts."""
-    if task_type == "llm":
-        return True
-    return task_type == "tts" and is_openai_speech_request(request_schema)
 
 
 def build_probe_payload(
@@ -355,16 +344,3 @@ def build_probe_payload(
     if triton_payload:
         return triton_payload, "triton_v2"
     return build_ulca_payload(task_type, request_schema, model_name), "ulca"
-
-
-# ── OpenAI-compatible text-to-speech (/v1/audio/speech) ──
-
-def is_openai_speech_request(request_schema: Optional[Dict[str, Any]]) -> bool:
-    """True when a TTS request sample is OpenAI speech-shaped.
-
-    OpenAI's ``/v1/audio/speech`` takes the text as a plain string
-    (``{"model", "input": "...", "voice"}``); ULCA TTS takes a list
-    (``{"input": [{"source": "..."}], "config": ...}``).
-    """
-    return isinstance(request_schema, dict) and isinstance(request_schema.get("input"), str)
-

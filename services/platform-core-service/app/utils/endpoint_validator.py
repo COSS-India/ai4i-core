@@ -25,11 +25,7 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import BaseModel
 
-from app.utils.probe_payloads import (
-    build_probe_payload,
-    get_expected_response_shape,
-    is_openai_speech_request,
-)
+from app.utils.probe_payloads import build_probe_payload, get_expected_response_shape
 from app.utils.security import (
     is_safe_host,
     json_body_for_log,
@@ -163,32 +159,8 @@ async def _check_host_is_safe(url: str, *, label: str) -> List[ValidationDetail]
 # validate green and only fail later in production.
 _LLM_CHAT_COMPLETIONS_PATH = "/v1/chat/completions"
 
-# OpenAI-compatible TTS gets the same treatment: the admin supplies
-# host:port and inference-service's /v1/audio/speech route calls
-# base + "/v1/audio/speech". "Openai speech" is decided by the caller from
-# the service's request schema (see validate_endpoint), not by task type
-# alone, because ULCA and Triton TTS endpoints are full URLs used as given.
-_OPENAI_SPEECH_PATH = "/v1/audio/speech"
 
-
-def _auto_path(task_type: Optional[str], openai_speech: bool) -> Optional[str]:
-    """The inference path attached to a host:port endpoint, if any."""
-    if task_type == "llm":
-        return _LLM_CHAT_COMPLETIONS_PATH
-    if openai_speech:
-        return _OPENAI_SPEECH_PATH
-    return None
-
-
-def _is_openai_speech(task_type: Optional[str], request_schema: Optional[Dict[str, Any]]) -> bool:
-    """A tts service that speaks OpenAI's /v1/audio/speech (see
-    ``is_openai_speech_request``), rather than ULCA or Triton."""
-    return task_type == "tts" and is_openai_speech_request(request_schema)
-
-
-def _llm_endpoint_has_extra_path(
-    endpoint: str, task_type: Optional[str], *, openai_speech: bool = False
-) -> Optional[ValidationDetail]:
+def _llm_endpoint_has_extra_path(endpoint: str, task_type: Optional[str]) -> Optional[ValidationDetail]:
     """Reject an LLM endpoint that already carries the inference path.
 
     For task_type == "llm" the admin must supply host:port only; the path
@@ -199,17 +171,15 @@ def _llm_endpoint_has_extra_path(
     ignoring it (which would validate green and defer the failure to
     production). Returns None when there's nothing to reject.
     """
-    path = _auto_path(task_type, openai_speech)
-    if path is None:
+    if task_type != "llm":
         return None
-    if endpoint.rstrip("/").endswith(path):
-        kind = "LLM" if task_type == "llm" else "OpenAI-compatible TTS"
+    if endpoint.rstrip("/").endswith(_LLM_CHAT_COMPLETIONS_PATH):
         return ValidationDetail(
             level=ValidationLevel.URL_FORMAT,
             status=ValidationStatus.FAILED,
             message=(
-                f"For {kind} services, endpoint must be host:port only, with no "
-                f"path — '{path}' is attached "
+                "For LLM services, endpoint must be host:port only, with no "
+                f"path — '{_LLM_CHAT_COMPLETIONS_PATH}' is attached "
                 f"automatically. Got: '{endpoint}', which already includes "
                 "the path and would be double-appended at inference time."
             ),
@@ -217,9 +187,7 @@ def _llm_endpoint_has_extra_path(
     return None
 
 
-def _resolve_probe_endpoint(
-    endpoint: str, task_type: Optional[str], *, openai_speech: bool = False
-) -> str:
+def _resolve_probe_endpoint(endpoint: str, task_type: Optional[str]) -> str:
     """Return the URL the live probe should actually POST to.
 
     Mirrors inference-service's LlmService.resolve_upstream_url exactly —
@@ -228,10 +196,9 @@ def _resolve_probe_endpoint(
     first to reject that misconfiguration explicitly, rather than relying on
     this to silently correct or double-append it.
     """
-    path = _auto_path(task_type, openai_speech)
-    if path is None:
+    if task_type != "llm":
         return endpoint
-    return endpoint.rstrip("/") + path
+    return endpoint.rstrip("/") + _LLM_CHAT_COMPLETIONS_PATH
 
 
 # ── Level 2 — Response shape matching ──
@@ -571,28 +538,6 @@ async def test_inference_async(
         ) + (payload_kind,)
 
 
-def _expected_response_shape(
-    task_type: Optional[str],
-    payload_kind: str,
-    expected_response_schema: Optional[Dict[str, Any]],
-    *,
-    openai_speech: bool,
-) -> Optional[Dict[str, Any]]:
-    """The JSON shape the probe's answer is checked against, if any.
-
-    An explicit *expected_response_schema* wins; otherwise the task type's
-    built-in ULCA default, but only for a ULCA payload (see
-    ``validate_endpoint``). An OpenAI speech answer is audio: no shape.
-    """
-    if openai_speech:
-        return None
-    if expected_response_schema:
-        return expected_response_schema
-    if payload_kind != "ulca":
-        return None
-    return get_expected_response_shape(task_type)
-
-
 def _log_if_passed(detail: ValidationDetail, message: str, *args: Any) -> None:
     """Log *message* only when *detail* passed.
 
@@ -663,29 +608,20 @@ async def validate_endpoint(
     carries that path is rejected outright (see
     ``_llm_endpoint_has_extra_path``) rather than silently accepted — that
     exact stored value would double-append and 404 at real inference time.
-
-    A ``tts`` service whose *request_schema* is OpenAI speech-shaped (a
-    string ``input``, see ``is_openai_speech_request``) is handled the same
-    way: host:port only and probed at ``/v1/audio/speech``. Its answer is
-    audio, not JSON, so it has no response-shape check, like the task types
-    with no default shape.
     """
     details: List[ValidationDetail] = []
-    openai_speech = _is_openai_speech(task_type, request_schema)
 
     endpoint_checks = await _check_host_is_safe(endpoint, label="Endpoint")
     details.extend(endpoint_checks)
     if any(d.status == ValidationStatus.FAILED for d in endpoint_checks):
         return EndpointValidationResult(is_valid=False, endpoint=endpoint, details=details)
 
-    extra_path_check = _llm_endpoint_has_extra_path(
-        endpoint, task_type, openai_speech=openai_speech
-    )
+    extra_path_check = _llm_endpoint_has_extra_path(endpoint, task_type)
     if extra_path_check:
         details.append(extra_path_check)
         return EndpointValidationResult(is_valid=False, endpoint=endpoint, details=details)
 
-    probe_endpoint = _resolve_probe_endpoint(endpoint, task_type, openai_speech=openai_speech)
+    probe_endpoint = _resolve_probe_endpoint(endpoint, task_type)
 
     if run_inference_test and task_type:
         use_async = is_sync_api is False and bool(polling_url)
@@ -739,9 +675,8 @@ async def validate_endpoint(
             inference_result.message,
         )
 
-        effective_expected_schema = _expected_response_shape(
-            task_type, payload_kind, expected_response_schema, openai_speech=openai_speech
-        )
+        default_shape = get_expected_response_shape(task_type) if payload_kind == "ulca" else None
+        effective_expected_schema = expected_response_schema or default_shape
         if inference_result.status == ValidationStatus.PASSED and effective_expected_schema:
             shape_result = validate_response_shape(response_body, effective_expected_schema)
             details.append(shape_result)
