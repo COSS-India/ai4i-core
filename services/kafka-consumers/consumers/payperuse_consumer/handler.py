@@ -694,9 +694,9 @@ def _usage_event(
 
 # The endpoints the Usage Dashboard counts requests for — the same paths
 # Prometheus' INFERENCE_ENDPOINT_REGEX matched (every /inference route, the
-# LLM chat routes, and the OpenAI-compatible ASR transcriptions route); not
-# try-it, audio translations or health routes.
-_COUNTED_PATH = re.compile(r"(.*/inference|/api/v1/chat(/completions)?|/api/v1/audio/transcriptions)")
+# LLM chat routes, the OpenAI-compatible ASR transcriptions route and OpenAI
+# text-to-speech); not try-it, audio translations or health routes.
+_COUNTED_PATH = re.compile(r"(.*/inference|/api/v1/chat(/completions)?|/api/v1/audio/transcriptions|/api/v1/audio/speech)")
 
 
 async def _record_request(data: dict, msg: Message) -> None:

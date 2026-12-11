@@ -70,6 +70,71 @@ def _is_older(access: Dict[str, Any], service_info: Dict[str, Any]) -> bool:
         return False
 
 
+def _mms_task_type(data: Dict[str, Any], model_block: Dict[str, Any]) -> str:
+    # data.taskType is unset on some legacy service records; fall back
+    # to the nested model.task.type, which is always populated.
+    task_type = data.get("taskType") or (model_block.get("task") or {}).get("type") or ""
+    return task_type.strip().lower()
+
+
+def _mms_endpoint(base_endpoint: str, model_name: str, task_type: str) -> str:
+    # LLM services are OpenAI-compatible — the caller appends a path
+    # like /v1/chat/completions, so the base must stay bare here.
+    # Only Triton-native task types get the /v2/models/.../infer template.
+    if model_name and task_type != "llm":
+        return f"{base_endpoint}/v2/models/{model_name}/infer"
+    return base_endpoint
+
+
+def _mms_adapter_config(data: Dict[str, Any], model_block: Dict[str, Any], service_id: str) -> Any:
+    # adapter_config can be at data level or at model top-level
+    adapter_config = (
+        data.get("adapter_config")
+        or model_block.get("adapterConfig")
+        or model_block.get("adapter_config")
+    )
+    if not adapter_config:
+        logger.warning(
+            "Service %s: adapter_config missing from MMS response — "
+            "model class must supply a default or this request will fail.",
+            service_id,
+        )
+    return adapter_config
+
+
+def _normalize_mms_data(data: Dict[str, Any], service_id: str) -> Dict[str, Any]:
+    """The ``data`` of a real MMS response as internal service info."""
+    model_block = data.get("model") or {}
+    schema = model_block.get("schema") or {}
+    base_endpoint = data.get("endpoint", "").rstrip("/")
+    task_type = _mms_task_type(data, model_block)
+    submitter = model_block.get("submitter") or {}
+    return {
+        "name": data.get("serviceName") or data.get("name"),
+        "endpoint": _mms_endpoint(base_endpoint, schema.get("model_name", ""), task_type),
+        # The host as registered, without the Triton
+        # /v2/models/.../infer suffix: OpenAI-compatible routes
+        # (e.g. /audio/speech for a tts service) append their own path.
+        "base_endpoint": base_endpoint,
+        "task_type": task_type,
+        "api_key": data.get("apiKey") or data.get("api_key"),
+        # Never log this — see llm_service.py's _build_headers().
+        "llm_auth_token": (data.get("inferenceEndPoint") or {}).get("authenticationToken"),
+        "adapter_config": _mms_adapter_config(data, model_block, service_id),
+        "class_instance": model_block.get("classInstance"),
+        "is_published": bool(data.get("isPublished", False)),
+        "tier_ids": data.get("tierIds") or [],
+        "updated_at": data.get("updatedAt"),
+        # Model identity metadata — surfaced in the inference response
+        # (models/common.py ModelMetadata) so clients can echo
+        # modelProvider/modelVersion into the Feedback API.
+        "model_id": model_block.get("modelId") or data.get("modelId"),
+        "model_version": model_block.get("version") or data.get("modelVersion"),
+        "model_provider": submitter.get("name") if isinstance(submitter, dict) else None,
+        "language": model_block.get("languages") or [],
+    }
+
+
 class InferenceServerResolver:
     """
     Resolver for finding Triton inference endpoints and model information.
@@ -220,60 +285,7 @@ class InferenceServerResolver:
         """
         # Real MMS shape: {"success": true, "data": {...}}
         if "success" in raw and "data" in raw:
-            data = raw["data"]
-            model_block = data.get("model") or {}
-            schema = model_block.get("schema") or {}
-
-            base_endpoint = data.get("endpoint", "").rstrip("/")
-
-            model_name = schema.get("model_name", "")
-            # data.taskType is unset on some legacy service records; fall back
-            # to the nested model.task.type, which is always populated.
-            task_type = (
-                data.get("taskType")
-                or (model_block.get("task") or {}).get("type")
-                or ""
-            ).strip().lower()
-            # LLM services are OpenAI-compatible — the caller appends a path
-            # like /v1/chat/completions, so the base must stay bare here.
-            # Only Triton-native task types get the /v2/models/.../infer template.
-            if model_name and task_type != "llm":
-                endpoint = f"{base_endpoint}/v2/models/{model_name}/infer"
-            else:
-                endpoint = base_endpoint
-
-            # adapter_config can be at data level or at model top-level
-            adapter_config = (
-                data.get("adapter_config")
-                or model_block.get("adapterConfig")
-                or model_block.get("adapter_config")
-            )
-            if not adapter_config:
-                logger.warning(
-                    "Service %s: adapter_config missing from MMS response — "
-                    "model class must supply a default or this request will fail.",
-                    service_id,
-                )
-            submitter = model_block.get("submitter") or {}
-            return {
-                "name": data.get("serviceName") or data.get("name"),
-                "endpoint": endpoint,
-                "api_key": data.get("apiKey") or data.get("api_key"),
-                # Never log this — see llm_service.py's _build_headers().
-                "llm_auth_token": (data.get("inferenceEndPoint") or {}).get("authenticationToken"),
-                "adapter_config": adapter_config,
-                "class_instance": model_block.get("classInstance"),
-                "is_published": bool(data.get("isPublished", False)),
-                "tier_ids": data.get("tierIds") or [],
-                "updated_at": data.get("updatedAt"),
-                # Model identity metadata — surfaced in the inference response
-                # (models/common.py ModelMetadata) so clients can echo
-                # modelProvider/modelVersion into the Feedback API.
-                "model_id": model_block.get("modelId") or data.get("modelId"),
-                "model_version": model_block.get("version") or data.get("modelVersion"),
-                "model_provider": submitter.get("name") if isinstance(submitter, dict) else None,
-                "language": model_block.get("languages") or [],
-            }
+            return _normalize_mms_data(raw["data"], service_id)
 
         # Flat shape (legacy/fallback): pass through as-is, but ensure
         # is_published and tier_ids are always present so the orchestrator

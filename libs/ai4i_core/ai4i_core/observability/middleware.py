@@ -372,10 +372,12 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
         path_lower = path.lower()
         if any(p in path_lower for p in ("/translation", "/nmt", "/translate")):
             return "translation"
+        # Before ASR: OpenAI's /audio/speech is text-to-speech, but it also
+        # contains ASR's "/speech", and the first match wins.
+        if any(p in path_lower for p in ("/tts", "/synthesize", "/audio/speech")):
+            return "tts"
         if any(p in path_lower for p in ("/asr", "/transcribe", "/transcription", "/speech")):
             return "asr"
-        if any(p in path_lower for p in ("/tts", "/synthesize")):
-            return "tts"
         if any(p in path_lower for p in ("/ocr", "/text-recognition")):
             return "ocr"
         if any(p in path_lower for p in ("/transliteration", "/xlit", "/transliterate")):

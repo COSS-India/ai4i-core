@@ -58,9 +58,10 @@ THROUGHPUT_BUCKET_CONFIG: dict = {
     "30d": {"count": 30, "bucket_window": "1d", "offset_unit": "d", "offset_factor": 1,  "label_prefix": "D"},
 }
 
-# Matches endpoints ending in /inference (excludes /inference/health) plus LLM chat paths.
+# Matches endpoints ending in /inference (excludes /inference/health) plus LLM chat
+# paths, OpenAI transcriptions and OpenAI text-to-speech.
 # Anchored in Prometheus =~ so /api/v1/chat(/completions)? matches both label forms.
-INFERENCE_ENDPOINT_REGEX = r"(.*/inference|/api/v1/chat(/completions)?|/api/v1/audio/transcriptions)"
+INFERENCE_ENDPOINT_REGEX = r"(.*/inference|/api/v1/chat(/completions)?|/api/v1/audio/transcriptions|/api/v1/audio/speech)"
 
 # LLM chat paths only — narrower than INFERENCE_ENDPOINT_REGEX, which also
 # matches non-LLM /inference endpoints. Used by the model-consumption tab,
@@ -68,13 +69,18 @@ INFERENCE_ENDPOINT_REGEX = r"(.*/inference|/api/v1/chat(/completions)?|/api/v1/a
 LLM_CHAT_ENDPOINT_REGEX = r"/api/v1/chat(/completions)?"
 
 # Regex for service-breakdown queries — same coverage as INFERENCE_ENDPOINT_REGEX.
-SERVICE_BREAKDOWN_ENDPOINT_REGEX = r"/api/v1/(.+/inference|chat(/completions)?|audio/transcriptions)"
+SERVICE_BREAKDOWN_ENDPOINT_REGEX = r"/api/v1/(.+/inference|chat(/completions)?|audio/transcriptions|audio/speech)"
 
 # Maps Prometheus endpoint label values to SERVICE_BREAKDOWN_CONFIG task keys
 # for services whose endpoint doesn't follow the /api/v1/{task}/inference pattern.
 ENDPOINT_TO_TASK: dict = {
     "/api/v1/chat": "llm",
     "/api/v1/chat/completions": "llm",
+    # OpenAI text-to-speech is metered as tts. Listing /audio/speech makes tts
+    # a literal-endpoint task, so its standard path must be listed too or
+    # tts task filters would lose /api/v1/tts/inference.
+    "/api/v1/tts/inference": "tts",
+    "/api/v1/audio/speech": "tts",
     # inference-service abbreviates this route to "audio-lang-detection" —
     # doesn't match the "audio_language_detection" config key via hyphenation.
     "/api/v1/audio-lang-detection/inference": "audio_language_detection",

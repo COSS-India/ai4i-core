@@ -69,6 +69,7 @@
     { "endpoint": "POST:/api/v1/audio/transcriptions",                     "permissionRequired": 61, "description": "OpenAI-compatible audio transcription (asr.inference)" },
     { "endpoint": "GET:/api/v1/asr/models",                                "permissionRequired": 81, "description": "List ASR models (asr.read)" },
     { "endpoint": "POST:/api/v1/tts/inference",                            "permissionRequired": 62, "description": "TTS inference (tts.inference)" },
+    { "endpoint": "POST:/api/v1/audio/speech",                             "permissionRequired": 62, "description": "OpenAI-compatible text-to-speech (tts.inference)" },
     { "endpoint": "GET:/api/v1/tts/voices",                                "permissionRequired": 82, "description": "List TTS voices (tts.read)" },
     { "endpoint": "GET:/api/v1/tts/voices/{voice_id}",                     "permissionRequired": 82, "description": "Get TTS voice (tts.read)" },
     { "endpoint": "GET:/api/v1/tts/voices/language/{language}",            "permissionRequired": 82, "description": "List TTS voices by language (tts.read)" },

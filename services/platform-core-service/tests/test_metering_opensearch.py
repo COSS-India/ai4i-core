@@ -154,6 +154,9 @@ class TestTaskTypePaths:
     def test_standard_task_builds_inference_path(self):
         assert _task_type_paths(["nmt"]) == ["/api/v1/nmt/inference"]
 
+    def test_tts_covers_inference_and_openai_speech_paths(self):
+        assert _task_type_paths(["tts"]) == ["/api/v1/tts/inference", "/api/v1/audio/speech"]
+
     def test_hyphenated_task_underscore_to_hyphen(self):
         assert _task_type_paths(["speaker_diarization"]) == ["/api/v1/speaker-diarization/inference"]
 

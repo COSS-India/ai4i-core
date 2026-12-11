@@ -8,6 +8,7 @@ import os
 import tempfile
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 import httpx
 
@@ -168,8 +169,77 @@ async def _ffprobe_duration_seconds(tmp_path: str) -> float:
 # running rather than a value to compute. _seed_model_attrs() below is the
 # single place that stamps it, so success and every rejection path get it
 # the same way instead of repeating the literal at each call site.
+# OpenAI error types for /audio/speech errors, by status.
+_OPENAI_ERROR_TYPES = {403: "permission_error", 404: "not_found", 503: "api_error"}
+
+
+def _openai_error_type(status_code: int) -> str:
+    if status_code in _OPENAI_ERROR_TYPES:
+        return _OPENAI_ERROR_TYPES[status_code]
+    return "api_error" if status_code >= 500 else "invalid_request_error"
+
+
+_UPSTREAM_ERROR = "Upstream LLM error"
+
+
+def upstream_error_message(body: Dict[str, Any]) -> Any:
+    """The message of an upstream error body: ``detail``, ``error`` (an
+    OpenAI object or a plain string) or ``message``."""
+    error = body.get("error")
+    if isinstance(error, dict):
+        error = error.get("message")
+    return body.get("detail") or error or body.get("message") or _UPSTREAM_ERROR
+
+
+def openai_error_body(status_code: int, body: Any) -> Dict[str, Any]:
+    """*body* as an OpenAI error, ``{"error": {"message", "type", ...}}``.
+    An upstream OpenAI error is returned unchanged, keeping ``param`` and
+    ``code``."""
+    if isinstance(body, dict) and isinstance(body.get("error"), dict):
+        return body
+    message = upstream_error_message(body) if isinstance(body, dict) else _UPSTREAM_ERROR
+    return {"error": {"message": str(message), "type": _openai_error_type(status_code)}}
+
+
+def _is_json_content_type(content_type: Optional[str]) -> bool:
+    media_type = (content_type or "").split(";")[0].strip().lower()
+    return media_type == _JSON_CONTENT_TYPE or media_type.endswith("+json")
+
+
 _TASK_TYPE_LLM = "LLM"
 _SSE_DATA_PREFIX = "data:"
+
+# /audio/speech passes task_type TTS through the chat flow (as
+# /audio/transcriptions passes ASR through the multipart one): spans stamped
+# TTS, the audio returned untouched, billed per input character like the
+# Triton TTS path (mm_services.task_type decides the PPU unit).
+_TASK_TYPE_TTS = "TTS"
+_JSON_CONTENT_TYPE = "application/json"
+# Upstream response headers not copied onto ours: hop-by-hop, or set by our
+# own server/ASGI stack. Everything else (Content-Type, X-Sample-Rate, ...) is
+# passed through unchanged.
+_SPEECH_DROP_HEADERS = frozenset({
+    "connection", "keep-alive", "transfer-encoding", "content-length",
+    "content-encoding", "server", "date", "set-cookie",
+})
+
+
+def speech_characters(payload: Any) -> int:
+    """The billed size of a /audio/speech request: its input's characters."""
+    text = payload.get("input") if isinstance(payload, dict) else None
+    return len(text) if isinstance(text, str) else 0
+
+
+class SpeechAudio:
+    """A successful /audio/speech reply: the upstream audio bytes and the
+    headers to send on with them. Stands in for the JSON body ``forward``
+    returns, so the chat proxy's (status_code, body) plumbing carries it."""
+
+    __slots__ = ("content", "headers")
+
+    def __init__(self, content: bytes, headers: Dict[str, str]):
+        self.content = content
+        self.headers = headers
 
 
 class LLMProxyError(Exception):
@@ -242,7 +312,9 @@ class OpenAIProxyService:
                 f"Service '{service_id}' is not published and cannot be used for inference"
             )
 
-        base = service_info.get("endpoint", "").strip()
+        # base_endpoint is the bare host for every task type; endpoint carries
+        # the Triton suffix for non-llm services. Identical for llm services.
+        base = (service_info.get("base_endpoint") or service_info.get("endpoint", "")).strip()
         if not base:
             raise ValueError(
                 f"No endpoint configured in MMS for service '{service_id}'"
@@ -276,7 +348,7 @@ class OpenAIProxyService:
         Body is parsed as JSON when possible, otherwise returned as
         ``{"raw": <text>}``.
         """
-        headers = self._build_headers(service_info, content_type="application/json")
+        headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.post(
                 upstream_url,
@@ -289,6 +361,43 @@ class OpenAIProxyService:
         except Exception:
             body = {"raw": response.text}
 
+        return response.status_code, body
+
+    @staticmethod
+    def _json_instead_of_audio(response: httpx.Response) -> Dict[str, Any]:
+        try:
+            body = response.json()
+        except Exception:
+            body = None
+        detail = upstream_error_message(body) if isinstance(body, dict) else None
+        message = "Upstream returned JSON instead of audio"
+        if detail and detail != _UPSTREAM_ERROR:
+            message = f"{message}: {detail}"
+        return {"error": {"message": message, "type": "api_error"}}
+
+    async def forward_audio(
+        self, upstream_url: str, payload: Any, service_info: Dict[str, Any]
+    ) -> Tuple[int, Any]:
+        """``forward`` for /audio/speech: a success body is the audio itself
+        (SpeechAudio, bytes and headers untouched), an error body is parsed
+        like ``forward`` does."""
+        headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            response = await client.post(upstream_url, json=payload, headers=headers)
+
+        if response.status_code < 400 and _is_json_content_type(response.headers.get("content-type")):
+            # An error reply sent with a success status: not audio, so it is
+            # neither returned as a success nor billed.
+            return 502, self._json_instead_of_audio(response)
+        if response.status_code < 400:
+            out_headers = {
+                k: v for k, v in response.headers.items() if k.lower() not in _SPEECH_DROP_HEADERS
+            }
+            return response.status_code, SpeechAudio(response.content, out_headers)
+        try:
+            body = response.json()
+        except Exception:
+            body = {"raw": response.text}
         return response.status_code, body
 
     @staticmethod
@@ -325,6 +434,8 @@ class OpenAIProxyService:
         path: str,
         payload: Any,
         request: Optional[Any] = None,
+        *,
+        task_type: str = _TASK_TYPE_LLM,
     ) -> Tuple[str, str, str, Any, Dict[str, Any]]:
         """
         Shared pre-flight for both the buffered and the streaming proxy:
@@ -367,6 +478,9 @@ class OpenAIProxyService:
         # can itself raise — so a 403 rejection still carries the real model
         # name on its LLMProxyError instead of losing it to "unknown".
         model_name = (service_info.get("adapter_config") or {}).get("model_name", "") if isinstance(payload, dict) else ""
+
+        if task_type == _TASK_TYPE_TTS:
+            self._check_speech_service(service_id, service_info, model_name)
 
         # Runs before creating billing spans so a 403 produces no ai-inference span.
         self._enforce_tier_gate(service_id, service_info, request, model_name=model_name)
@@ -432,9 +546,16 @@ class OpenAIProxyService:
         path: str,
         payload: Any,
         request: Optional[Any] = None,
+        *,
+        task_type: str = _TASK_TYPE_LLM,
     ) -> Tuple[int, Any]:
         """
         Full LLM proxy with MMS resolution, tier gate, and OTel spans.
+
+        ``task_type`` classifies the spans and billing (default "LLM",
+        unchanged for the chat routes). /audio/speech passes "TTS": the reply
+        is the audio itself (SpeechAudio) and the PII guardrail, which works
+        on chat ``messages``, is not applied.
 
         Order matches the Orchestrator + BaseTaskService pattern: steps 1-4
         run in ``_prepare_request`` (shared with the streaming path), then
@@ -442,7 +563,7 @@ class OpenAIProxyService:
         """
         try:
             url, service_id, model_name, payload, service_info = await self._prepare_request(
-                path=path, payload=payload, request=request,
+                path=path, payload=payload, request=request, task_type=task_type,
             )
         except LLMProxyError as exc:
             # A rejection here (404/403/503) means resolution never reached
@@ -456,9 +577,18 @@ class OpenAIProxyService:
             # rather than re-deriving service_id from payload a second time.
             with traced_span("model") as model_attrs:
                 self._seed_model_attrs(
-                    model_attrs, exc.service_id, exc.model_name, failure_status_code=exc.status_code,
+                    model_attrs, exc.service_id, exc.model_name,
+                    task_type=task_type, failure_status_code=exc.status_code,
                 )
             return exc.status_code, exc.body
+
+        if task_type != _TASK_TYPE_LLM:
+            status_code, body = await self._forward_traced(
+                path, url, service_id, model_name, payload, service_info, task_type=task_type,
+            )
+            return await self._run_fallback_chain_llm(
+                path, payload, service_id, service_info, request, status_code, body, task_type=task_type,
+            )
 
         app_id = get_application_id()
         guardrail_ctx, payload, err = await self._apply_guardrail_input(app_id, payload)
@@ -511,6 +641,8 @@ class OpenAIProxyService:
         request: Optional[Any],
         status_code: int,
         body: Any,
+        *,
+        task_type: str = _TASK_TYPE_LLM,
     ) -> Tuple[int, Any]:
         """Run the Application's fallback chain if the primary service returned 5xx."""
         if status_code < 500:
@@ -518,13 +650,13 @@ class OpenAIProxyService:
         fallbacks = await get_fallbacks(service_id)
         reason, tried = self._failure_reason or "upstream_5xx", [service_id]
         async for fb_id, fb_url, fb_model, fb_payload, fb_info in self._fallbacks_for(
-            path, payload, service_id, request, fallbacks
+            path, payload, service_id, request, fallbacks, task_type=task_type,
         ):
             log_failover(service_id, fb_id, reason)
             tried.append(fb_id)
             mark_sent_to_fallback(request, service_id)
             status_code, body = await self._forward_traced(
-                path, fb_url, fb_id, fb_model, fb_payload, fb_info, is_fallback=True
+                path, fb_url, fb_id, fb_model, fb_payload, fb_info, is_fallback=True, task_type=task_type,
             )
             if status_code < 500:
                 mark_served_by_fallback(request, service_id, fb_id)
@@ -577,6 +709,35 @@ class OpenAIProxyService:
         )
         return body, None
 
+    @staticmethod
+    def _check_speech_service(service_id: str, service_info: Dict[str, Any], model_name: str) -> None:
+        """/audio/speech reaches only an OpenAI-compatible tts service.
+
+        A non-tts service would be billed in the wrong unit. OpenAI-compatible
+        services are registered with their /v1 base (like /audio/transcriptions
+        services); a Triton one is registered as host:port and does not serve
+        /v1/audio/speech, so it is rejected before any call. The endpoint is
+        used rather than inferenceServerType, which defaults to "triton" for
+        every service the UI registers.
+        """
+        reason = None
+        service_task = str(service_info.get("task_type") or "").lower()
+        base = service_info.get("base_endpoint") or service_info.get("endpoint") or ""
+        if service_task and service_task != "tts":
+            reason = f"Service '{service_id}' is not a text-to-speech service"
+        elif not urlparse(base).path.rstrip("/").endswith("/v1"):
+            reason = (
+                f"Service '{service_id}' is not an OpenAI-compatible text-to-speech "
+                "service: its endpoint must end in /v1 (e.g. http://host:port/v1). "
+                "Triton TTS services are served by /tts/inference"
+            )
+        if reason:
+            raise LLMProxyError(
+                400,
+                {"error": {"message": reason, "type": "invalid_request_error", "param": "model"}},
+                service_id=service_id, model_name=model_name,
+            )
+
     async def _forward_traced(
         self,
         path: str,
@@ -587,25 +748,39 @@ class OpenAIProxyService:
         service_info: Dict[str, Any],
         *,
         is_fallback: bool = False,
+        task_type: str = _TASK_TYPE_LLM,
     ) -> Tuple[int, Any]:
         """One upstream call inside its own model + ai-inference spans, so a
         fallback attempt is traced (and billed) exactly like the requested
         service. ``is_fallback`` marks both spans so the fallback attempt can
-        be told apart from the originally requested one in a trace."""
-        with traced_span("model") as model_attrs:
-            self._seed_model_attrs(model_attrs, service_id, model_name, is_fallback=is_fallback)
+        be told apart from the originally requested one in a trace.
 
-            async with traced_inference(payload, _TASK_TYPE_LLM, logger) as infer_attrs:
+        With task_type TTS (/audio/speech) the audio is passed back
+        untouched and billed per input character instead of from a ``usage``
+        block."""
+        speech = task_type == _TASK_TYPE_TTS
+        with traced_span("model") as model_attrs:
+            self._seed_model_attrs(
+                model_attrs, service_id, model_name, is_fallback=is_fallback, task_type=task_type,
+            )
+
+            async with traced_inference(payload, task_type, logger) as infer_attrs:
                 # service_id, tenantId and model_name must be set explicitly:
                 # the PPU Kafka consumer reads only the ai-inference span.
                 infer_attrs["service_id"] = service_id
                 infer_attrs["tenantId"] = model_attrs.get("tenantId", "")
                 infer_attrs["model_name"] = model_attrs["model_name"]
                 infer_attrs["is_fallback"] = is_fallback
+                if speech:
+                    # Same span shape as the Triton TTS path.
+                    infer_attrs.pop("input_type", None)
+                    infer_attrs.pop("output_type", None)
+                    infer_attrs["unit_type"] = "characters"
 
                 logger.info("LLM proxy -> %s (service_id=%s)", url, service_id)
                 try:
-                    status_code, body = await self.forward(url, payload, service_info)
+                    send = self.forward_audio if speech else self.forward
+                    status_code, body = await send(url, payload, service_info)
                 except httpx.RequestError as exc:
                     logger.warning(_UPSTREAM_FAILED_LOG, path, exc)
                     # traced_span only marks the span "failure" when an
@@ -625,16 +800,21 @@ class OpenAIProxyService:
                     # it silently reports success to the metering/logs pipeline.
                     infer_attrs["status"] = "failure"
                     infer_attrs["status_code"] = status_code
-                    if isinstance(body, dict):
-                        message = (
-                            body.get("detail")
-                            or (body.get("error") or {}).get("message")
-                            or body.get("message")
-                            or "Upstream LLM error"
-                        )
-                        body = {"detail": message}
+                    # Speech keeps the upstream body; the route returns it
+                    # as an OpenAI error (see openai_error_body).
+                    if isinstance(body, dict) and not speech:
+                        body = {"detail": upstream_error_message(body)}
 
-                if isinstance(body, dict):
+                if isinstance(body, SpeechAudio):
+                    # Billed only when audio came back; the PPU consumer bills
+                    # input_tokens for a tts service. Published through the
+                    # same context vars as chat tokens, so the route's
+                    # _bridge_llm_usage_to_request bills it unchanged.
+                    characters = speech_characters(payload)
+                    infer_attrs["input_tokens"] = characters
+                    set_llm_usage_input_tokens(characters)
+                    set_llm_usage_model_name(model_attrs["model_name"])
+                elif isinstance(body, dict) and not speech:
                     input_tokens, output_tokens = get_llm_usage(body)
                     infer_attrs["input_tokens"] = input_tokens
                     infer_attrs["output_tokens"] = output_tokens
@@ -658,7 +838,8 @@ class OpenAIProxyService:
         return status_code, body
 
     async def _fallbacks_for(
-        self, path: str, payload: Any, service_id: str, request: Optional[Any], fallbacks: List[str]
+        self, path: str, payload: Any, service_id: str, request: Optional[Any], fallbacks: List[str],
+        *, task_type: str = _TASK_TYPE_LLM,
     ):
         """Those of ``fallbacks`` that still resolve and pass the Tier gate, each
         prepared like the requested service (same messages, ``model`` = the
@@ -668,9 +849,9 @@ class OpenAIProxyService:
         for fallback_id in fallbacks:
             try:
                 url, _, model_name, fb_payload, service_info = await self._prepare_request(
-                    path=path, payload={**payload, "model": fallback_id}, request=request,
+                    path=path, payload={**payload, "model": fallback_id}, request=request, task_type=task_type,
                 )
-            except LLMProxyError as exc:  # unknown, unpublished or out of Tier
+            except LLMProxyError as exc:  # unknown, unpublished, out of Tier or wrong task
                 log_fallback_skipped(service_id, fallback_id, f"http_{exc.status_code}")
                 continue
             yield fallback_id, url, model_name, fb_payload, service_info
@@ -698,7 +879,7 @@ class OpenAIProxyService:
         client = httpx.AsyncClient(
             timeout=httpx.Timeout(connect=self.timeout, read=None, write=self.timeout, pool=self.timeout)
         )
-        headers = self._build_headers(service_info, content_type="application/json")
+        headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
         request = client.build_request(
             "POST", upstream_url, json=payload,
             headers=headers,
