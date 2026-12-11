@@ -61,6 +61,7 @@ from .serializers import (
     service_to_dict,
 )
 from app.utils.endpoint_validator import ValidationStatus, validate_endpoint
+from app.utils.probe_payloads import is_openai_speech_request
 from app.utils.security import sanitize_url_for_log
 
 logger = logging.getLogger(__name__)
@@ -178,6 +179,24 @@ def _schema_request_for_task(
             request = entry.get("request")
             return request if isinstance(request, dict) else None
     return None
+
+
+def _use_service_speech_sample(
+    params: Dict[str, Any], service_schema: Optional[List[Any]], task_type: Optional[str]
+) -> None:
+    """Probe an OpenAI-compatible TTS service with its own request sample.
+
+    Its model card usually has no schema, so only the service's ``schema``
+    shows that the server speaks OpenAI's /v1/audio/speech (a string
+    ``input``). When it does, that sample replaces the model card's, and
+    there is no Triton payload. validate_endpoint then adds the path.
+    """
+    if task_type != "tts":
+        return
+    sample = _schema_request_for_task(service_schema, task_type)
+    if is_openai_speech_request(sample):
+        params["request_schema"] = sample
+        params["triton_schema"] = None
 
 
 # ServiceUpdateRequest key -> mm_services column, copied as sent when present.
@@ -1026,6 +1045,7 @@ class ServiceService:
         service_schema: Optional[List[Any]] = None,
     ) -> None:
         params = _extract_validation_params(model_inference_endpoint)
+        _use_service_speech_sample(params, service_schema, task_type)
         safe_endpoint = sanitize_url_for_log(endpoint)
         result = await validate_endpoint(
             endpoint=endpoint,
@@ -1044,7 +1064,6 @@ class ServiceService:
             max_poll_attempts=settings.endpoint_validation_max_poll_attempts,
             max_poll_wait_seconds=settings.endpoint_validation_max_poll_wait_seconds,
             model_name=params["model_name"],
-            service_request_schema=_schema_request_for_task(service_schema, task_type),
         )
         if not result.is_valid:
             failed_messages = [

@@ -90,6 +90,7 @@ _SSE_DATA_PREFIX = "data:"
 # TTS, the audio returned untouched, billed per input character like the
 # Triton TTS path (mm_services.task_type decides the PPU unit).
 _TASK_TYPE_TTS = "TTS"
+_JSON_CONTENT_TYPE = "application/json"
 # Upstream response headers not copied onto ours: hop-by-hop, or set by our
 # own server/ASGI stack. Everything else (Content-Type, X-Sample-Rate, ...) is
 # passed through unchanged.
@@ -223,7 +224,7 @@ class OpenAIProxyService:
         Body is parsed as JSON when possible, otherwise returned as
         ``{"raw": <text>}``.
         """
-        headers = self._build_headers(service_info, content_type="application/json")
+        headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.post(
                 upstream_url,
@@ -244,7 +245,7 @@ class OpenAIProxyService:
         """``forward`` for /audio/speech: a success body is the audio itself
         (SpeechAudio, bytes and headers untouched), an error body is parsed
         like ``forward`` does."""
-        headers = self._build_headers(service_info, content_type="application/json")
+        headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.post(upstream_url, json=payload, headers=headers)
 
@@ -718,7 +719,7 @@ class OpenAIProxyService:
         client = httpx.AsyncClient(
             timeout=httpx.Timeout(connect=self.timeout, read=None, write=self.timeout, pool=self.timeout)
         )
-        headers = self._build_headers(service_info, content_type="application/json")
+        headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
         request = client.build_request(
             "POST", upstream_url, json=payload,
             headers=headers,

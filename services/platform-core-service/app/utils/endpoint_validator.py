@@ -180,6 +180,12 @@ def _auto_path(task_type: Optional[str], openai_speech: bool) -> Optional[str]:
     return None
 
 
+def _is_openai_speech(task_type: Optional[str], request_schema: Optional[Dict[str, Any]]) -> bool:
+    """A tts service that speaks OpenAI's /v1/audio/speech (see
+    ``is_openai_speech_request``), rather than ULCA or Triton."""
+    return task_type == "tts" and is_openai_speech_request(request_schema)
+
+
 def _llm_endpoint_has_extra_path(
     endpoint: str, task_type: Optional[str], *, openai_speech: bool = False
 ) -> Optional[ValidationDetail]:
@@ -565,6 +571,28 @@ async def test_inference_async(
         ) + (payload_kind,)
 
 
+def _expected_response_shape(
+    task_type: Optional[str],
+    payload_kind: str,
+    expected_response_schema: Optional[Dict[str, Any]],
+    *,
+    openai_speech: bool,
+) -> Optional[Dict[str, Any]]:
+    """The JSON shape the probe's answer is checked against, if any.
+
+    An explicit *expected_response_schema* wins; otherwise the task type's
+    built-in ULCA default, but only for a ULCA payload (see
+    ``validate_endpoint``). An OpenAI speech answer is audio: no shape.
+    """
+    if openai_speech:
+        return None
+    if expected_response_schema:
+        return expected_response_schema
+    if payload_kind != "ulca":
+        return None
+    return get_expected_response_shape(task_type)
+
+
 def _log_if_passed(detail: ValidationDetail, message: str, *args: Any) -> None:
     """Log *message* only when *detail* passed.
 
@@ -596,7 +624,6 @@ async def validate_endpoint(
     max_poll_attempts: int = 10,
     max_poll_wait_seconds: float = 60.0,
     model_name: Optional[str] = None,
-    service_request_schema: Optional[Dict[str, Any]] = None,
 ) -> EndpointValidationResult:
     """Run all validation levels against an inference endpoint.
 
@@ -637,18 +664,14 @@ async def validate_endpoint(
     ``_llm_endpoint_has_extra_path``) rather than silently accepted — that
     exact stored value would double-append and 404 at real inference time.
 
-    A ``tts`` service whose request sample is OpenAI speech-shaped (a
+    A ``tts`` service whose *request_schema* is OpenAI speech-shaped (a
     string ``input``, see ``is_openai_speech_request``) is handled the same
     way: host:port only and probed at ``/v1/audio/speech``. Its answer is
     audio, not JSON, so it has no response-shape check, like the task types
     with no default shape.
-    *service_request_schema* is the service's own ``schema`` request sample
-    and wins over the model card's *request_schema*, which an
-    OpenAI-compatible TTS model usually doesn't carry.
     """
     details: List[ValidationDetail] = []
-    speech_request = service_request_schema or request_schema
-    openai_speech = task_type == "tts" and is_openai_speech_request(speech_request)
+    openai_speech = _is_openai_speech(task_type, request_schema)
 
     endpoint_checks = await _check_host_is_safe(endpoint, label="Endpoint")
     details.extend(endpoint_checks)
@@ -663,10 +686,6 @@ async def validate_endpoint(
         return EndpointValidationResult(is_valid=False, endpoint=endpoint, details=details)
 
     probe_endpoint = _resolve_probe_endpoint(endpoint, task_type, openai_speech=openai_speech)
-
-    if openai_speech:
-        # The request sample is OpenAI's, not the model card's ULCA/Triton one.
-        request_schema, triton_schema = speech_request, None
 
     if run_inference_test and task_type:
         use_async = is_sync_api is False and bool(polling_url)
@@ -720,11 +739,9 @@ async def validate_endpoint(
             inference_result.message,
         )
 
-        default_shape = get_expected_response_shape(task_type) if payload_kind == "ulca" else None
-        effective_expected_schema = expected_response_schema or default_shape
-        # The answer is audio: there is no JSON shape to check.
-        if openai_speech:
-            effective_expected_schema = None
+        effective_expected_schema = _expected_response_shape(
+            task_type, payload_kind, expected_response_schema, openai_speech=openai_speech
+        )
         if inference_result.status == ValidationStatus.PASSED and effective_expected_schema:
             shape_result = validate_response_shape(response_body, effective_expected_schema)
             details.append(shape_result)

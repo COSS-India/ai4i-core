@@ -952,7 +952,7 @@ class TestOpenAISpeechProbe:
         result = await validate_endpoint(
             endpoint="http://tts.example.com:8010",
             task_type="tts",
-            service_request_schema=_SPEECH_SAMPLE,
+            request_schema=_SPEECH_SAMPLE,
             model_name="indic-parler-tts",
         )
 
@@ -973,7 +973,7 @@ class TestOpenAISpeechProbe:
         result = await validate_endpoint(
             endpoint="http://tts.example.com:8010",
             task_type="tts",
-            service_request_schema=_SPEECH_SAMPLE,
+            request_schema=_SPEECH_SAMPLE,
             expected_response_schema={"audio": [{"audioContent": "x"}]},
         )
 
@@ -988,26 +988,11 @@ class TestOpenAISpeechProbe:
         result = await validate_endpoint(
             endpoint="http://tts.example.com:8010",
             task_type="tts",
-            service_request_schema=_SPEECH_SAMPLE,
+            request_schema=_SPEECH_SAMPLE,
         )
 
         assert result.is_valid is False
         assert any("HTTP 500" in d.message for d in result.details)
-
-    @pytest.mark.asyncio
-    async def test_model_card_request_schema_is_used_when_service_has_none(self, monkeypatch):
-        monkeypatch.setattr(ev, "is_safe_host", _async_true)
-        client = _FakeAsyncClient([_audio_response()])
-        _patch_client(monkeypatch, client)
-
-        result = await validate_endpoint(
-            endpoint="http://tts.example.com:8010",
-            task_type="tts",
-            request_schema=_SPEECH_SAMPLE,
-        )
-
-        assert result.is_valid is True, result.details
-        assert client.post_calls == ["http://tts.example.com:8010/v1/audio/speech"]
 
     @pytest.mark.asyncio
     async def test_ulca_tts_is_unchanged(self, monkeypatch):
@@ -1022,7 +1007,7 @@ class TestOpenAISpeechProbe:
         result = await validate_endpoint(
             endpoint="http://tts.example.com:8010/services/inference/tts",
             task_type="tts",
-            service_request_schema=_ULCA_TTS_SAMPLE,
+            request_schema=_ULCA_TTS_SAMPLE,
         )
 
         assert result.is_valid is True, result.details
@@ -1039,7 +1024,7 @@ class TestOpenAISpeechProbe:
         await validate_endpoint(
             endpoint="http://asr.example.com:8010",
             task_type="asr",
-            service_request_schema=_SPEECH_SAMPLE,
+            request_schema=_SPEECH_SAMPLE,
         )
 
         assert client.post_calls == ["http://asr.example.com:8010"]
@@ -1052,13 +1037,13 @@ class TestOpenAISpeechProbe:
         ok = await validate_endpoint(
             endpoint="http://tts.example.com:8010",
             task_type="tts",
-            service_request_schema=_SPEECH_SAMPLE,
+            request_schema=_SPEECH_SAMPLE,
             run_inference_test=False,
         )
         bad = await validate_endpoint(
             endpoint="http://tts.example.com:8010/v1/audio/speech",
             task_type="tts",
-            service_request_schema=_SPEECH_SAMPLE,
+            request_schema=_SPEECH_SAMPLE,
             run_inference_test=False,
         )
 
