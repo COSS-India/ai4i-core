@@ -88,13 +88,16 @@ def _multipart_error_body(exc: "LLMProxyError") -> Dict[str, Any]:
     return {"error": {"message": str(message), "type": error_type}}
 
 
+_UPSTREAM_ERROR = "Upstream LLM error"
+
+
 def upstream_error_message(body: Dict[str, Any]) -> Any:
     """The message of an upstream error body: ``detail``, ``error`` (an
     OpenAI object or a plain string) or ``message``."""
     error = body.get("error")
     if isinstance(error, dict):
         error = error.get("message")
-    return body.get("detail") or error or body.get("message") or "Upstream LLM error"
+    return body.get("detail") or error or body.get("message") or _UPSTREAM_ERROR
 
 
 def openai_error_body(status_code: int, body: Any) -> Dict[str, Any]:
@@ -103,7 +106,7 @@ def openai_error_body(status_code: int, body: Any) -> Dict[str, Any]:
     ``code``."""
     if isinstance(body, dict) and isinstance(body.get("error"), dict):
         return body
-    message = upstream_error_message(body) if isinstance(body, dict) else "Upstream LLM error"
+    message = upstream_error_message(body) if isinstance(body, dict) else _UPSTREAM_ERROR
     return {"error": {"message": str(message), "type": _openai_error_type(status_code)}}
 
 
@@ -277,7 +280,7 @@ class OpenAIProxyService:
             body = None
         detail = upstream_error_message(body) if isinstance(body, dict) else None
         message = "Upstream returned JSON instead of audio"
-        if detail and detail != "Upstream LLM error":
+        if detail and detail != _UPSTREAM_ERROR:
             message = f"{message}: {detail}"
         return {"error": {"message": message, "type": "api_error"}}
 
