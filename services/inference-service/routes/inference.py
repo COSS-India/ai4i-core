@@ -23,7 +23,7 @@ from ai4i_core.observability import set_billed_state, set_metric_labels
 
 from models.common import ChatCompletionResponse, GenericInferenceResponse
 from orchestrator import Orchestrator
-from services.llm_service import OpenAIProxyService, SpeechAudio
+from services.llm_service import OpenAIProxyService, SpeechAudio, openai_error_body
 from services.service_fallback import fallback_span_attrs
 from trace.request_span import traced_span, get_context_attributes
 from utils.failover import AllServicesUnavailableError
@@ -553,6 +553,8 @@ def _llm_error_description(status_code: int, body: Any) -> str:
         error = body.get("error")
         if isinstance(error, dict) and error.get("message"):
             return str(error["message"])
+        if isinstance(error, str) and error:
+            return error
         detail = body.get("detail")
         if detail:
             if isinstance(detail, dict) and detail.get("message"):
@@ -591,6 +593,9 @@ async def _run_llm_chat_consolidated(
 
     if isinstance(body, SpeechAudio):
         return Response(content=body.content, status_code=status_code, headers=body.headers)
+    if task_type == "TTS" and status_code >= 400:
+        # /audio/speech follows OpenAI: errors are {"error": {...}}.
+        body = openai_error_body(status_code, body)
     return JSONResponse(status_code=status_code, content=body)
 
 
@@ -994,16 +999,16 @@ _SPEECH_RESPONSES: Dict[int | str, Dict[str, Any]] = {
 }
 
 
-def _speech_request_error(payload: Dict[str, Any]) -> Optional[str]:
-    """Why the request must not reach the model, else None."""
+def _speech_request_error(payload: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """``(param, message)`` when the request must not reach the model, else None."""
     model = payload.get("model")
     if not isinstance(model, str) or not model.strip():
-        return "'model' is required."
+        return "model", "'model' is required."
     text = payload.get("input")
     if not isinstance(text, str):
-        return "'input' must be a string."
+        return "input", "'input' must be a string."
     if not text.strip():
-        return "'input' must not be empty."
+        return "input", "'input' must not be empty."
     return None
 
 
@@ -1029,17 +1034,18 @@ async def audio_speech(
     # routes' tag rejection it still emits request + model spans.
     invalid = _speech_request_error(payload)
     if invalid is not None:
+        param, message = invalid
         with traced_span("request", root=True, classify_status=True) as req_attrs:
             _seed_llm_request_attrs(req_attrs, request, task_type="tts")
             req_attrs["status"] = "failure"
             req_attrs["status_code"] = 400
-            req_attrs["_error_description"] = invalid
+            req_attrs["_error_description"] = message
             with traced_span("model") as model_attrs:
                 OpenAIProxyService._seed_model_attrs(
                     model_attrs, request.state.service_id, task_type="TTS", failure_status_code=400,
                 )
         set_billed_state(request, billed_input=0)
-        return JSONResponse(status_code=400, content={"detail": invalid})
+        return _openai_error(400, message=message, param=param)
 
     # The chat flow with task_type TTS, as /audio/transcriptions runs the
     # multipart flow with ASR.

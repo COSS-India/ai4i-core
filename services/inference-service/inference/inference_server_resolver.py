@@ -263,6 +263,8 @@ class InferenceServerResolver:
                 # (e.g. /audio/speech for a tts service) append their own path.
                 "base_endpoint": base_endpoint,
                 "task_type": task_type,
+                # "triton", "custom" or "http": /audio/speech rejects Triton.
+                "inference_server_type": str(data.get("inferenceServerType") or "").lower(),
                 "api_key": data.get("apiKey") or data.get("api_key"),
                 # Never log this — see llm_service.py's _build_headers().
                 "llm_auth_token": (data.get("inferenceEndPoint") or {}).get("authenticationToken"),

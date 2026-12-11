@@ -172,7 +172,7 @@ def test_failed_upstream_call_is_not_billed(harness):
 
 
 # ── AC-7: request validation, model never called ─────────────────────────────
-# Errors come back in the chat proxy's shape: {"detail": "..."}.
+# Errors follow OpenAI: {"error": {"message", "type", "param"}}.
 
 @pytest.mark.parametrize("body, field", [
     ({"model": "indic-tts", "input": ""}, "input"),
@@ -186,7 +186,10 @@ def test_invalid_request_rejected_before_upstream(harness, body, field):
     client, upstream, _ = harness({"indic-tts": _service()}, _audio(_MP3, "audio/mpeg"))
     resp = client.post("/api/v1/audio/speech", json=body)
     assert resp.status_code == 400
-    assert f"'{field}'" in resp.json()["detail"]
+    error = resp.json()["error"]
+    assert f"'{field}'" in error["message"]
+    assert error["param"] == field
+    assert error["type"] == "invalid_request_error"
     assert upstream.requests == []
 
 
@@ -196,15 +199,41 @@ def test_non_tts_model_rejected(harness):
     client, upstream, _ = harness({"gemma": _service(task_type="llm")}, _audio(_MP3, "audio/mpeg"))
     resp = client.post("/api/v1/audio/speech", json={"model": "gemma", "input": "hello"})
     assert resp.status_code == 400
-    assert "not a text-to-speech service" in resp.json()["detail"]
+    error = resp.json()["error"]
+    assert "not a text-to-speech service" in error["message"]
+    assert error["param"] == "model"
     assert upstream.requests == []
+
+
+def test_triton_tts_service_rejected_without_calling_it(harness):
+    """Triton does not serve /v1/audio/speech: a clear 400, not a 404 from
+    a call that could never work."""
+    client, upstream, spans = harness(
+        {"triton-tts": _service(inference_server_type="triton")}, _audio(_MP3, "audio/mpeg"),
+    )
+    resp = client.post("/api/v1/audio/speech", json={"model": "triton-tts", "input": "hello"})
+    assert resp.status_code == 400
+    error = resp.json()["error"]
+    assert "Triton" in error["message"]
+    assert error["param"] == "model"
+    assert upstream.requests == []
+    assert spans == []
+
+
+@pytest.mark.parametrize("server_type", ["custom", "http", "", None])
+def test_non_triton_tts_service_allowed(harness, server_type):
+    client, _, _ = harness(
+        {"indic-tts": _service(inference_server_type=server_type)}, _audio(_MP3, "audio/mpeg"),
+    )
+    resp = client.post("/api/v1/audio/speech", json={"model": "indic-tts", "input": "hello"})
+    assert resp.status_code == 200
 
 
 def test_unknown_model_404(harness):
     client, upstream, _ = harness({}, _audio(_MP3, "audio/mpeg"))
     resp = client.post("/api/v1/audio/speech", json={"model": "nope", "input": "hello"})
     assert resp.status_code == 404
-    assert resp.json() == {"detail": "Service 'nope' not found"}
+    assert resp.json() == {"error": {"message": "Service 'nope' not found", "type": "not_found"}}
     assert upstream.requests == []
 
 
@@ -221,7 +250,9 @@ def test_tier_not_entitled_403(harness):
         "/api/v1/audio/speech", json={"model": "indic-tts", "input": "hello"}, headers={"X-Tier-ID": "1"},
     )
     assert resp.status_code == 403
-    assert "not available for your quota" in resp.json()["detail"]
+    error = resp.json()["error"]
+    assert "not available for your quota" in error["message"]
+    assert error["type"] == "permission_error"
     assert upstream.requests == []
 
 
@@ -233,14 +264,21 @@ def test_tier_entitled_allowed(harness):
     assert resp.status_code == 200
 
 
-# ── AC-8: upstream errors, handled as on the chat proxy ──────────────────────
+# ── AC-8: upstream errors, OpenAI-shaped ─────────────────────────────────────
 
-def test_upstream_openai_error_message_kept(harness):
-    upstream_err = {"error": {"message": "voice 'x' unknown", "type": "invalid_request_error", "param": "voice"}}
+def test_upstream_openai_error_returned_unchanged(harness):
+    upstream_err = {"error": {"message": "voice 'x' unknown", "type": "invalid_request_error", "param": "voice", "code": None}}
     client, _, _ = harness({"indic-tts": _service()}, lambda _r: httpx.Response(400, json=upstream_err))
     resp = client.post("/api/v1/audio/speech", json={"model": "indic-tts", "input": "hi", "voice": "x"})
     assert resp.status_code == 400
-    assert resp.json() == {"detail": "voice 'x' unknown"}
+    assert resp.json() == upstream_err
+
+
+def test_upstream_string_error_is_not_a_500(harness):
+    client, _, _ = harness({"indic-tts": _service()}, lambda _r: httpx.Response(400, json={"error": "bad voice"}))
+    resp = client.post("/api/v1/audio/speech", json={"model": "indic-tts", "input": "hi"})
+    assert resp.status_code == 400
+    assert resp.json() == {"error": {"message": "bad voice", "type": "invalid_request_error"}}
 
 
 def test_upstream_non_json_error(harness):
@@ -249,16 +287,31 @@ def test_upstream_non_json_error(harness):
     )
     resp = client.post("/api/v1/audio/speech", json={"model": "indic-tts", "input": "hi"})
     assert resp.status_code == 500
-    assert "detail" in resp.json()
+    assert resp.json()["error"]["type"] == "api_error"
 
 
-def test_upstream_detail_error_kept(harness):
+def test_upstream_detail_error_wrapped(harness):
     client, _, _ = harness(
         {"indic-tts": _service()}, lambda _r: httpx.Response(422, json={"detail": "speed out of range"}),
     )
     resp = client.post("/api/v1/audio/speech", json={"model": "indic-tts", "input": "hi", "speed": 9})
     assert resp.status_code == 422
-    assert resp.json() == {"detail": "speed out of range"}
+    assert resp.json() == {"error": {"message": "speed out of range", "type": "invalid_request_error"}}
+
+
+@pytest.mark.parametrize("content_type", ["application/json", "application/json; charset=utf-8", "application/problem+json"])
+def test_json_reply_with_200_is_an_error_and_not_billed(harness, content_type):
+    client, _, spans = harness(
+        {"indic-tts": _service()},
+        lambda _r: httpx.Response(200, content=b'{"error": "oops"}', headers={"Content-Type": content_type}),
+    )
+    resp = client.post("/api/v1/audio/speech", json={"model": "indic-tts", "input": "hello"})
+    assert resp.status_code == 502
+    error = resp.json()["error"]
+    assert error["type"] == "api_error"
+    assert "oops" in error["message"]
+    assert spans[0]["input_tokens"] == 0
+    assert spans[0]["status"] == "failure"
 
 
 @pytest.mark.parametrize("exc", [httpx.ReadTimeout, httpx.ConnectError])
@@ -268,7 +321,7 @@ def test_upstream_transport_error_502(harness, exc):
     client, _, _ = harness({"indic-tts": _service()}, fail)
     resp = client.post("/api/v1/audio/speech", json={"model": "indic-tts", "input": "hi"})
     assert resp.status_code == 502
-    assert resp.json() == {"detail": "Upstream LLM request failed"}
+    assert resp.json() == {"error": {"message": "Upstream LLM request failed", "type": "api_error"}}
 
 
 # ── Application fallbacks ────────────────────────────────────────────────────
@@ -311,3 +364,39 @@ def test_resolver_exposes_base_endpoint_and_task_type():
     assert info["endpoint"] == "http://tts-host:8000/v2/models/indic-tts/infer"  # Triton path unchanged
     assert info["base_endpoint"] == "http://tts-host:8000"
     assert info["task_type"] == "tts"
+    assert info["inference_server_type"] == ""
+
+
+def test_resolver_exposes_inference_server_type():
+    raw = {"success": True, "data": {
+        "serviceName": "t", "endpoint": "http://h:8000", "taskType": "tts", "inferenceServerType": "Triton",
+        "isPublished": True, "model": {}, "adapter_config": {"model_name": "x"},
+    }}
+    assert InferenceServerResolver()._normalize_mms_response(raw, "t")["inference_server_type"] == "triton"
+
+
+# ── Chat shares the upstream-error parsing: a string `error` is not a 500 ────
+
+@pytest.mark.parametrize("body, message", [
+    ({"error": "bad request"}, "bad request"),
+    ({"error": {"message": "context too long"}}, "context too long"),
+    ({"detail": "nope"}, "nope"),
+    ({"message": "plain"}, "plain"),
+    ({}, "Upstream LLM error"),
+])
+def test_upstream_error_message(body, message):
+    assert llm_service.upstream_error_message(body) == message
+
+
+def test_chat_upstream_string_error_is_not_a_500(harness):
+    client, _, _ = harness(
+        {"gemma": _service(task_type="llm")}, lambda _r: httpx.Response(400, json={"error": "bad request"}),
+    )
+    no_guardrail = patch.object(
+        llm_service.OpenAIProxyService, "_apply_guardrail_input",
+        new=AsyncMock(side_effect=lambda _app, payload: (llm_service.GuardrailContext(), payload, None)),
+    )
+    with no_guardrail:
+        resp = client.post("/api/v1/chat/completions", json={"model": "gemma", "messages": [{"role": "user", "content": "hi"}]})
+    assert resp.status_code == 400
+    assert resp.json() == {"detail": "bad request"}  # chat keeps its own error shape

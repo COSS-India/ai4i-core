@@ -71,15 +71,45 @@ def _all_unavailable(service_id: str) -> Dict[str, Any]:
 # single place that stamps it, so success and every rejection path get it
 # the same way instead of repeating the literal at each call site.
 # OpenAI error types the /audio/* multipart routes answer with, by status.
-_MULTIPART_ERROR_TYPES = {403: "permission_error", 404: "not_found", 503: "api_error"}
+_OPENAI_ERROR_TYPES = {403: "permission_error", 404: "not_found", 503: "api_error"}
+
+
+def _openai_error_type(status_code: int) -> str:
+    if status_code in _OPENAI_ERROR_TYPES:
+        return _OPENAI_ERROR_TYPES[status_code]
+    return "api_error" if status_code >= 500 else "invalid_request_error"
 
 
 def _multipart_error_body(exc: "LLMProxyError") -> Dict[str, Any]:
     """An LLMProxyError from _prepare_request as an OpenAI error body."""
     detail = exc.body.get("detail") if isinstance(exc.body, dict) else None
     message = "Service unavailable" if exc.status_code == 503 else (detail or "Request rejected")
-    error_type = _MULTIPART_ERROR_TYPES.get(exc.status_code, "invalid_request_error")
+    error_type = _OPENAI_ERROR_TYPES.get(exc.status_code, "invalid_request_error")
     return {"error": {"message": str(message), "type": error_type}}
+
+
+def upstream_error_message(body: Dict[str, Any]) -> Any:
+    """The message of an upstream error body: ``detail``, ``error`` (an
+    OpenAI object or a plain string) or ``message``."""
+    error = body.get("error")
+    if isinstance(error, dict):
+        error = error.get("message")
+    return body.get("detail") or error or body.get("message") or "Upstream LLM error"
+
+
+def openai_error_body(status_code: int, body: Any) -> Dict[str, Any]:
+    """*body* as an OpenAI error, ``{"error": {"message", "type", ...}}``.
+    An upstream OpenAI error is returned unchanged, keeping ``param`` and
+    ``code``."""
+    if isinstance(body, dict) and isinstance(body.get("error"), dict):
+        return body
+    message = upstream_error_message(body) if isinstance(body, dict) else "Upstream LLM error"
+    return {"error": {"message": str(message), "type": _openai_error_type(status_code)}}
+
+
+def _is_json_content_type(content_type: Optional[str]) -> bool:
+    media_type = (content_type or "").split(";")[0].strip().lower()
+    return media_type == _JSON_CONTENT_TYPE or media_type.endswith("+json")
 
 
 _TASK_TYPE_LLM = "LLM"
@@ -239,6 +269,18 @@ class OpenAIProxyService:
 
         return response.status_code, body
 
+    @staticmethod
+    def _json_instead_of_audio(response: httpx.Response) -> Dict[str, Any]:
+        try:
+            body = response.json()
+        except Exception:
+            body = None
+        detail = upstream_error_message(body) if isinstance(body, dict) else None
+        message = "Upstream returned JSON instead of audio"
+        if detail and detail != "Upstream LLM error":
+            message = f"{message}: {detail}"
+        return {"error": {"message": message, "type": "api_error"}}
+
     async def forward_audio(
         self, upstream_url: str, payload: Any, service_info: Dict[str, Any]
     ) -> Tuple[int, Any]:
@@ -249,6 +291,10 @@ class OpenAIProxyService:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.post(upstream_url, json=payload, headers=headers)
 
+        if response.status_code < 400 and _is_json_content_type(response.headers.get("content-type")):
+            # An error reply sent with a success status: not audio, so it is
+            # neither returned as a success nor billed.
+            return 502, self._json_instead_of_audio(response)
         if response.status_code < 400:
             out_headers = {
                 k: v for k, v in response.headers.items() if k.lower() not in _SPEECH_DROP_HEADERS
@@ -339,13 +385,8 @@ class OpenAIProxyService:
         # name on its LLMProxyError instead of losing it to "unknown".
         model_name = (service_info.get("adapter_config") or {}).get("model_name", "") if isinstance(payload, dict) else ""
 
-        # A TTS call only reaches a tts service (billed per character).
-        service_task = str(service_info.get("task_type") or "").lower()
-        if task_type == _TASK_TYPE_TTS and service_task and service_task != "tts":
-            raise LLMProxyError(
-                400, {"detail": f"Service '{service_id}' is not a text-to-speech service"},
-                service_id=service_id, model_name=model_name,
-            )
+        if task_type == _TASK_TYPE_TTS:
+            self._check_speech_service(service_id, service_info, model_name)
 
         # Runs before creating billing spans so a 403 produces no ai-inference span.
         self._enforce_tier_gate(service_id, service_info, request, model_name=model_name)
@@ -574,6 +615,30 @@ class OpenAIProxyService:
         )
         return body, None
 
+    @staticmethod
+    def _check_speech_service(service_id: str, service_info: Dict[str, Any], model_name: str) -> None:
+        """/audio/speech reaches only an OpenAI-compatible tts service.
+
+        A non-tts service would be billed in the wrong unit. A Triton-hosted
+        one does not serve /v1/audio/speech (converting the request to
+        Triton's is not supported yet), so it is rejected before any call.
+        """
+        reason = None
+        service_task = str(service_info.get("task_type") or "").lower()
+        if service_task and service_task != "tts":
+            reason = f"Service '{service_id}' is not a text-to-speech service"
+        elif str(service_info.get("inference_server_type") or "").lower() == "triton":
+            reason = (
+                f"Service '{service_id}' is hosted on Triton, which /audio/speech "
+                "does not support; use /tts/inference"
+            )
+        if reason:
+            raise LLMProxyError(
+                400,
+                {"error": {"message": reason, "type": "invalid_request_error", "param": "model"}},
+                service_id=service_id, model_name=model_name,
+            )
+
     async def _forward_traced(
         self,
         path: str,
@@ -636,14 +701,10 @@ class OpenAIProxyService:
                     # it silently reports success to the metering/logs pipeline.
                     infer_attrs["status"] = "failure"
                     infer_attrs["status_code"] = status_code
-                    if isinstance(body, dict):
-                        message = (
-                            body.get("detail")
-                            or (body.get("error") or {}).get("message")
-                            or body.get("message")
-                            or "Upstream LLM error"
-                        )
-                        body = {"detail": message}
+                    # Speech keeps the upstream body; the route returns it
+                    # as an OpenAI error (see openai_error_body).
+                    if isinstance(body, dict) and not speech:
+                        body = {"detail": upstream_error_message(body)}
 
                 if isinstance(body, SpeechAudio):
                     # Billed only when audio came back; the PPU consumer bills
