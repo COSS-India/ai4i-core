@@ -215,7 +215,8 @@ def test_tts_service_without_v1_base_rejected_without_calling_it(harness, base):
     resp = client.post("/api/v1/audio/speech", json={"model": "triton-tts", "input": "hello"})
     assert resp.status_code == 400
     error = resp.json()["error"]
-    assert "/v1" in error["message"] and "/tts/inference" in error["message"]
+    assert "/v1" in error["message"]
+    assert "/tts/inference" in error["message"]
     assert error["param"] == "model"
     assert upstream.requests == []
     assert spans == []
