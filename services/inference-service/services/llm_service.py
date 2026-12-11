@@ -79,9 +79,9 @@ def _multipart_audio_minutes(files: Dict[str, Any]) -> float:
         _, file_bytes, _ = file_tuple
         info = sf.info(io.BytesIO(file_bytes))
         return info.frames / float(info.samplerate) / 60.0 if info.samplerate else 0.0
-    except Exception as e:
-        logger.error(
-            "Audio duration decode failed for multipart upload — request will bill 0 units: %s", e
+    except Exception:
+        logger.exception(
+            "Audio duration decode failed for multipart upload — request will bill 0 units"
         )
         return 0.0
 
