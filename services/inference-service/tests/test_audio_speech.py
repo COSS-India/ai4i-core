@@ -205,28 +205,34 @@ def test_non_tts_model_rejected(harness):
     assert upstream.requests == []
 
 
-def test_triton_tts_service_rejected_without_calling_it(harness):
-    """Triton does not serve /v1/audio/speech: a clear 400, not a 404 from
-    a call that could never work."""
+@pytest.mark.parametrize("base", ["http://triton:8000", "http://triton:8000/", "http://h:8000/v2"])
+def test_tts_service_without_v1_base_rejected_without_calling_it(harness, base):
+    """A Triton service (registered as host:port) does not serve
+    /v1/audio/speech: a clear 400, not a 404 from a call that could never work."""
     client, upstream, spans = harness(
-        {"triton-tts": _service(inference_server_type="triton")}, _audio(_MP3, "audio/mpeg"),
+        {"triton-tts": _service(base_endpoint=base)}, _audio(_MP3, "audio/mpeg"),
     )
     resp = client.post("/api/v1/audio/speech", json={"model": "triton-tts", "input": "hello"})
     assert resp.status_code == 400
     error = resp.json()["error"]
-    assert "Triton" in error["message"]
+    assert "/v1" in error["message"] and "/tts/inference" in error["message"]
     assert error["param"] == "model"
     assert upstream.requests == []
     assert spans == []
 
 
-@pytest.mark.parametrize("server_type", ["custom", "http", "", None])
-def test_non_triton_tts_service_allowed(harness, server_type):
-    client, _, _ = harness(
-        {"indic-tts": _service(inference_server_type=server_type)}, _audio(_MP3, "audio/mpeg"),
+@pytest.mark.parametrize("server_type", ["triton", "custom", None])
+@pytest.mark.parametrize("base", ["http://tts-host:8000/v1", "http://tts-host:8000/v1/"])
+def test_v1_base_tts_service_allowed_whatever_its_server_type(harness, base, server_type):
+    """inferenceServerType defaults to "triton" for services the UI
+    registers, so it must not block an OpenAI-compatible one."""
+    client, upstream, _ = harness(
+        {"indic-tts": _service(base_endpoint=base, inference_server_type=server_type)},
+        _audio(_MP3, "audio/mpeg"),
     )
     resp = client.post("/api/v1/audio/speech", json={"model": "indic-tts", "input": "hello"})
     assert resp.status_code == 200
+    assert str(upstream.requests[0].url) == "http://tts-host:8000/v1/audio/speech"
 
 
 def test_unknown_model_404(harness):
@@ -364,15 +370,6 @@ def test_resolver_exposes_base_endpoint_and_task_type():
     assert info["endpoint"] == "http://tts-host:8000/v2/models/indic-tts/infer"  # Triton path unchanged
     assert info["base_endpoint"] == "http://tts-host:8000"
     assert info["task_type"] == "tts"
-    assert info["inference_server_type"] == ""
-
-
-def test_resolver_exposes_inference_server_type():
-    raw = {"success": True, "data": {
-        "serviceName": "t", "endpoint": "http://h:8000", "taskType": "tts", "inferenceServerType": "Triton",
-        "isPublished": True, "model": {}, "adapter_config": {"model_name": "x"},
-    }}
-    assert InferenceServerResolver()._normalize_mms_response(raw, "t")["inference_server_type"] == "triton"
 
 
 # ── Chat shares the upstream-error parsing: a string `error` is not a 500 ────

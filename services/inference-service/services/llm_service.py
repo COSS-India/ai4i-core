@@ -5,6 +5,7 @@ import json
 import logging
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 import httpx
 
@@ -614,18 +615,23 @@ class OpenAIProxyService:
     def _check_speech_service(service_id: str, service_info: Dict[str, Any], model_name: str) -> None:
         """/audio/speech reaches only an OpenAI-compatible tts service.
 
-        A non-tts service would be billed in the wrong unit. A Triton-hosted
-        one does not serve /v1/audio/speech (converting the request to
-        Triton's is not supported yet), so it is rejected before any call.
+        A non-tts service would be billed in the wrong unit. OpenAI-compatible
+        services are registered with their /v1 base (like /audio/transcriptions
+        services); a Triton one is registered as host:port and does not serve
+        /v1/audio/speech, so it is rejected before any call. The endpoint is
+        used rather than inferenceServerType, which defaults to "triton" for
+        every service the UI registers.
         """
         reason = None
         service_task = str(service_info.get("task_type") or "").lower()
+        base = service_info.get("base_endpoint") or service_info.get("endpoint") or ""
         if service_task and service_task != "tts":
             reason = f"Service '{service_id}' is not a text-to-speech service"
-        elif str(service_info.get("inference_server_type") or "").lower() == "triton":
+        elif not urlparse(base).path.rstrip("/").endswith("/v1"):
             reason = (
-                f"Service '{service_id}' is hosted on Triton, which /audio/speech "
-                "does not support; use /tts/inference"
+                f"Service '{service_id}' is not an OpenAI-compatible text-to-speech "
+                "service: its endpoint must end in /v1 (e.g. http://host:port/v1). "
+                "Triton TTS services are served by /tts/inference"
             )
         if reason:
             raise LLMProxyError(
