@@ -164,6 +164,22 @@ def _extract_validation_params(model_inference_endpoint: Dict[str, Any]) -> Dict
     }
 
 
+def _schema_request_for_task(
+    schema: Optional[List[Any]], task_type: Optional[str]
+) -> Optional[Dict[str, Any]]:
+    """The request sample of the *schema* entry for *task_type*, if any.
+
+    *schema* is the service's ``inferenceEndPoint.schema``: plain dicts on
+    create and from the database, ``ServiceSchemaEntry`` models on update.
+    """
+    wanted = (task_type or "").lower()
+    for entry in jsonable_encoder(schema or []):
+        if isinstance(entry, dict) and str(entry.get("taskType") or "").lower() == wanted:
+            request = entry.get("request")
+            return request if isinstance(request, dict) else None
+    return None
+
+
 # ServiceUpdateRequest key -> mm_services column, copied as sent when present.
 _COPIED_UPDATE_FIELDS = {
     "description": "service_description",
@@ -371,6 +387,7 @@ class ServiceService:
             model_inference_endpoint=model.inference_endpoint or {},
             task_type=(model.task or {}).get("type"),
             expected_response_schema=payload.expectedResponseSchema,
+            service_schema=payload.inferenceEndPoint.endpoint_schema,
         )
 
         # 3. Duplicate name check
@@ -561,12 +578,18 @@ class ServiceService:
             if payload.expectedResponseSchema is not None
             else instance.expected_response_schema
         )
+        service_schema = (
+            payload.inferenceEndPoint.endpoint_schema
+            if payload.inferenceEndPoint and payload.inferenceEndPoint.endpoint_schema is not None
+            else instance.inference_schema
+        )
         await self._validate_endpoint_for_model(
             endpoint=payload.endpoint or instance.endpoint,
             api_key=api_key,
             model_inference_endpoint=model.inference_endpoint or {},
             task_type=(model.task or {}).get("type"),
             expected_response_schema=expected_response_schema,
+            service_schema=service_schema,
         )
 
     async def _build_update_data(
@@ -1000,6 +1023,7 @@ class ServiceService:
         model_inference_endpoint: Dict[str, Any],
         task_type: Optional[str],
         expected_response_schema: Optional[Dict[str, Any]],
+        service_schema: Optional[List[Any]] = None,
     ) -> None:
         params = _extract_validation_params(model_inference_endpoint)
         safe_endpoint = sanitize_url_for_log(endpoint)
@@ -1020,6 +1044,7 @@ class ServiceService:
             max_poll_attempts=settings.endpoint_validation_max_poll_attempts,
             max_poll_wait_seconds=settings.endpoint_validation_max_poll_wait_seconds,
             model_name=params["model_name"],
+            service_request_schema=_schema_request_for_task(service_schema, task_type),
         )
         if not result.is_valid:
             failed_messages = [

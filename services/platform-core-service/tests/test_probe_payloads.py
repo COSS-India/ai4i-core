@@ -7,10 +7,13 @@ discovered against a real OpenAI-compatible vLLM deployment that 404s on
 an unrecognized "model" value (see AI4IDS-1844 follow-up).
 """
 
+import pytest
+
 from app.utils.probe_payloads import (
     build_probe_payload,
     build_ulca_payload,
     get_expected_response_shape,
+    is_openai_speech_request,
 )
 
 
@@ -234,3 +237,35 @@ class TestAdapterConfigModelNameOverride:
         )
         assert kind == "ulca"
         assert payload["model"] == "google/gemma-4-31B-it"
+
+
+# ── OpenAI-compatible text-to-speech ──
+
+
+class TestOpenAISpeechPayload:
+    def test_string_input_is_openai_speech(self):
+        assert is_openai_speech_request({"model": "m", "input": "hi", "voice": "alloy"})
+
+    @pytest.mark.parametrize(
+        "sample",
+        [None, {}, {"input": [{"source": "hi"}]}, {"text": "hi"}, "not a dict"],
+    )
+    def test_anything_else_is_not(self, sample):
+        assert not is_openai_speech_request(sample)
+
+    def test_model_name_wins_like_llm(self):
+        payload = build_ulca_payload(
+            "tts",
+            {"model": "acme/tts-svc", "input": "long text", "voice": "nova"},
+            model_name="indic-parler-tts",
+        )
+        assert payload == {"model": "indic-parler-tts", "input": "test", "voice": "test"}
+
+    def test_sample_model_is_kept_without_model_name(self):
+        assert build_ulca_payload("tts", {"model": "m", "input": "x"})["model"] == "m"
+
+    def test_ulca_tts_sample_does_not_get_model_name(self):
+        payload = build_ulca_payload(
+            "tts", {"input": [{"source": "hi"}], "config": {}}, model_name="indic-parler-tts"
+        )
+        assert "model" not in payload
