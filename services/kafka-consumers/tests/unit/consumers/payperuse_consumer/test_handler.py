@@ -939,9 +939,12 @@ class TestRecordRequest:
         assert self._run(monkeypatch, self._span(authType=None))["events"] == []
 
     def test_only_the_paths_the_dashboard_counts(self, monkeypatch):
-        for path in ("/api/v1/llm/try-it", "/api/v1/audio/transcriptions", "/api/v1/nmt/inference/health"):
+        for path in ("/api/v1/llm/try-it", "/api/v1/nmt/inference/health"):
             assert self._run(monkeypatch, self._span(url=path))["events"] == [], path
-        for path in ("/api/v1/chat", "/api/v1/chat/completions", "/api/v1/audio-lang-detection/inference"):
+        for path in (
+            "/api/v1/chat", "/api/v1/chat/completions",
+            "/api/v1/audio/transcriptions", "/api/v1/audio-lang-detection/inference",
+        ):
             assert len(self._run(monkeypatch, self._span(url=path))["events"]) == 1, path
 
     def test_no_status_or_tenant_means_no_row(self, monkeypatch):

@@ -96,15 +96,7 @@ async def _multipart_audio_minutes(files: Dict[str, Any]) -> float:
         with tempfile.NamedTemporaryFile(delete=False) as tmp:
             tmp.write(file_bytes)
             tmp_path = tmp.name
-        proc = await asyncio.create_subprocess_exec(
-            "ffprobe", "-v", "error", "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1", tmp_path,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
-        if proc.returncode != 0:
-            raise RuntimeError(stderr.decode(errors="replace").strip())
-        return float(stdout.decode().strip()) / 60.0
+        return await _ffprobe_duration_seconds(tmp_path) / 60.0
     except Exception:
         logger.exception(
             "Audio duration decode failed for multipart upload — request will bill 0 units"
@@ -116,6 +108,53 @@ async def _multipart_audio_minutes(files: Dict[str, Any]) -> float:
                 os.unlink(tmp_path)
             except OSError:
                 pass
+
+
+async def _run_ffprobe(*args: str) -> str:
+    """Run ffprobe with ``args`` and return its stripped stdout."""
+    proc = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "error", *args,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
+    except asyncio.TimeoutError:
+        # wait_for only cancels the await, not ffprobe itself — reap it
+        # here or a hung probe keeps running (and its fd on the already
+        # -unlinked temp file keeps the disk space held) indefinitely.
+        proc.kill()
+        await proc.wait()
+        raise
+    if proc.returncode != 0:
+        raise RuntimeError(stderr.decode(errors="replace").strip())
+    return stdout.decode().strip()
+
+
+async def _ffprobe_duration_seconds(tmp_path: str) -> float:
+    """
+    Duration in seconds via ffprobe, for containers soundfile can't parse.
+
+    Reads the container's ``format=duration`` header first. Live-recorded
+    WebM (e.g. browser MediaRecorder output, written to a non-seekable
+    stream rather than a finalized file) has no Duration element in its
+    Segment Info — ffprobe prints "N/A" for it even though the file is
+    complete — so ``float()`` on that would raise and the upload would
+    silently bill 0 units. Falling back to the last packet's timestamp
+    recovers the real duration in that case.
+    """
+    raw = await _run_ffprobe(
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", tmp_path,
+    )
+    if raw != "N/A":
+        return float(raw)
+
+    raw = await _run_ffprobe(
+        "-show_entries", "packet=pts_time",
+        "-of", "default=noprint_wrappers=1:nokey=1", tmp_path,
+    )
+    last_pts_time = [line for line in raw.splitlines() if line.strip()][-1]
+    return float(last_pts_time)
 
 # This service only ever proxies OpenAI-compatible LLM calls — task_type is
 # never derived per-request (unlike Orchestrator's task services, which read

@@ -987,6 +987,36 @@ async def test_multipart_audio_minutes_falls_back_to_ffprobe_for_m4a():
     assert await _multipart_audio_minutes(files) == pytest.approx(3 / 60, abs=0.01)
 
 
+@pytest.mark.asyncio
+async def test_multipart_audio_minutes_falls_back_to_last_packet_for_live_webm():
+    """A live-recorded WebM (e.g. browser MediaRecorder output, muxed to a
+    non-seekable stream) has no Duration element in its header — ffprobe
+    reports "N/A" for format=duration on such a file even though it is
+    complete. The real duration must still be recovered (via the last
+    packet's timestamp), not silently billed as 0 units."""
+    import subprocess
+
+    wav_bytes = _wav_bytes(6, sample_rate=8000)
+    with tempfile.NamedTemporaryFile(suffix=".wav") as wav_f:
+        wav_f.write(wav_bytes)
+        wav_f.flush()
+        result = subprocess.run(
+            ["ffmpeg", "-y", "-i", wav_f.name, "-c:a", "libopus", "-f", "webm", "pipe:1"],
+            check=True, capture_output=True,
+        )
+        webm_bytes = result.stdout
+
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", "-"],
+        input=webm_bytes, capture_output=True,
+    )
+    assert probe.stdout.decode().strip() == "N/A"
+
+    files = {"file": ("clip.webm", webm_bytes, "audio/webm")}
+    assert await _multipart_audio_minutes(files) == pytest.approx(6 / 60, abs=0.01)
+
+
 # ── proxy_multipart(task_type=...) — ASR classification threads through ──────
 
 @pytest.mark.asyncio

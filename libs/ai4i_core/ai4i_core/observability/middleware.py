@@ -372,7 +372,7 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
         path_lower = path.lower()
         if any(p in path_lower for p in ("/translation", "/nmt", "/translate")):
             return "translation"
-        if any(p in path_lower for p in ("/asr", "/transcribe", "/speech")):
+        if any(p in path_lower for p in ("/asr", "/transcribe", "/transcription", "/speech")):
             return "asr"
         if any(p in path_lower for p in ("/tts", "/synthesize")):
             return "tts"

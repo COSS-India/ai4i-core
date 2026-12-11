@@ -60,7 +60,7 @@ THROUGHPUT_BUCKET_CONFIG: dict = {
 
 # Matches endpoints ending in /inference (excludes /inference/health) plus LLM chat paths.
 # Anchored in Prometheus =~ so /api/v1/chat(/completions)? matches both label forms.
-INFERENCE_ENDPOINT_REGEX = r"(.*/inference|/api/v1/chat(/completions)?)"
+INFERENCE_ENDPOINT_REGEX = r"(.*/inference|/api/v1/chat(/completions)?|/api/v1/audio/transcriptions)"
 
 # LLM chat paths only — narrower than INFERENCE_ENDPOINT_REGEX, which also
 # matches non-LLM /inference endpoints. Used by the model-consumption tab,
@@ -68,7 +68,7 @@ INFERENCE_ENDPOINT_REGEX = r"(.*/inference|/api/v1/chat(/completions)?)"
 LLM_CHAT_ENDPOINT_REGEX = r"/api/v1/chat(/completions)?"
 
 # Regex for service-breakdown queries — same coverage as INFERENCE_ENDPOINT_REGEX.
-SERVICE_BREAKDOWN_ENDPOINT_REGEX = r"/api/v1/(.+/inference|chat(/completions)?)"
+SERVICE_BREAKDOWN_ENDPOINT_REGEX = r"/api/v1/(.+/inference|chat(/completions)?|audio/transcriptions)"
 
 # Maps Prometheus endpoint label values to SERVICE_BREAKDOWN_CONFIG task keys
 # for services whose endpoint doesn't follow the /api/v1/{task}/inference pattern.
@@ -78,6 +78,7 @@ ENDPOINT_TO_TASK: dict = {
     # inference-service abbreviates this route to "audio-lang-detection" —
     # doesn't match the "audio_language_detection" config key via hyphenation.
     "/api/v1/audio-lang-detection/inference": "audio_language_detection",
+    "/api/v1/audio/transcriptions": "asr",
 }
 
 # Bucket size for the Request Volume range chart — chosen so each window renders a
@@ -231,13 +232,15 @@ def comparison_window_offset(time_range: TimeRange) -> str:
 def build_task_type_selector(task_types: list[str] | None) -> str | None:
     """Build an extra label-selector fragment restricting queries to specific task types.
 
-    Reverses ENDPOINT_TO_TASK for tasks with a non-standard endpoint (e.g. "llm" ->
-    /api/v1/chat, /api/v1/chat/completions) and falls back to the standard
-    /api/v1/{task}/inference pattern (hyphenated, matching SERVICE_BREAKDOWN_CONFIG's
-    underscore-separated keys) for everything else. Callers are expected to have
-    already rejected unrecognized task types (see `_parse_task_types` in
-    routes/metering.py, which 422s on anything outside SERVICE_BREAKDOWN_CONFIG)
-    before reaching this helper.
+    Adds ENDPOINT_TO_TASK's literal endpoints for tasks that have one (e.g. "llm" ->
+    /api/v1/chat, /api/v1/chat/completions; "asr" also gets /api/v1/audio/transcriptions
+    on top of its standard endpoint) alongside the standard /api/v1/{task}/inference
+    pattern (hyphenated, matching SERVICE_BREAKDOWN_CONFIG's underscore-separated keys).
+    For tasks with no real traffic on the standard pattern (e.g. "llm"), that pattern is
+    a dead alternative in the regex — harmless, since Prometheus only matches labels that
+    actually exist. Callers are expected to have already rejected unrecognized task types
+    (see `_parse_task_types` in routes/metering.py, which 422s on anything outside
+    SERVICE_BREAKDOWN_CONFIG) before reaching this helper.
 
     Returns None when task_types is falsy, so callers can skip the selector entirely.
     """
@@ -248,11 +251,8 @@ def build_task_type_selector(task_types: list[str] | None) -> str | None:
         # No re.escape(): these are fixed, config-controlled endpoint strings (not
         # user input), and PromQL's regex dialect rejects Python's `\-` escape for
         # hyphens with a parse error, so escaping would break e.g. audio-lang-detection.
-        literal_endpoints = [ep for ep, t in ENDPOINT_TO_TASK.items() if t == task]
-        if literal_endpoints:
-            patterns.extend(literal_endpoints)
-        else:
-            patterns.append(f"/api/v1/{task.replace('_', '-')}/inference")
+        patterns.append(f"/api/v1/{task.replace('_', '-')}/inference")
+        patterns.extend(ep for ep, t in ENDPOINT_TO_TASK.items() if t == task)
     regex = "|".join(patterns)
     return f'{PROMETHEUS_API_PATH_LABEL}=~"{regex}"'
 
