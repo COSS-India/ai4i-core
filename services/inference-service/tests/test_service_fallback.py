@@ -400,13 +400,13 @@ def _proxy(upstreams: dict):
 
     proxy = OpenAIProxyService()
 
-    async def prepare(path, payload, request=None):
+    async def prepare(path, payload, request=None, **_kwargs):
         sid = payload["model"]
         if sid not in upstreams:
             raise LLMProxyError(404, {"detail": f"Service '{sid}' not found"}, service_id=sid)
         return f"http://{sid}/v1", sid, f"{sid}-model", {**payload, "model": f"{sid}-model"}, {"id": sid}
 
-    async def forward(path, url, service_id, model_name, payload, service_info, *, is_fallback: bool = False):
+    async def forward(path, url, service_id, model_name, payload, service_info, *, is_fallback: bool = False, **_kwargs):
         return upstreams[service_id]
 
     async def stream(path, payload, service_info):
@@ -688,7 +688,7 @@ def _multipart_proxy(upstreams: dict):
     async def resolve(service_id, path):
         return f"http://{service_id}/v1", {"id": service_id, "adapter_config": {"model_name": f"{service_id}-model"}}
 
-    async def prepare(path, payload, request=None):
+    async def prepare(path, payload, request=None, **_kwargs):
         sid = payload["model"]
         if sid not in upstreams:
             raise LLMProxyError(404, {"detail": "not found"}, service_id=sid)
