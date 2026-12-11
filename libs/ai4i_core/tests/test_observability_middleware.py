@@ -357,3 +357,13 @@ class TestLLMCachedInputMetric:
         )
         _, kwargs = mw.metrics_collector.track_llm_tokens.call_args
         assert kwargs["cached_input_tokens"] == 0
+
+
+@pytest.mark.parametrize("path, expected", [
+    # OpenAI text-to-speech: tts (characters), not asr despite "/speech".
+    ("/api/v1/audio/speech", "tts"),
+    ("/api/v1/tts/inference", "tts"),
+    ("/api/v1/asr/inference", "asr"),
+])
+def test_detect_service_type_audio_speech_is_tts(path, expected):
+    assert ObservabilityMiddleware._detect_service_type(path) == expected
