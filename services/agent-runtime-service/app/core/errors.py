@@ -1,0 +1,69 @@
+"""Error codes (design §12) and the exceptions that carry them."""
+
+from ai4i_core.exceptions import AppError
+
+AGENT_NOT_FOUND = "AGENT_NOT_FOUND"
+AGENT_SUSPENDED = "AGENT_SUSPENDED"
+AGENT_VERSION_NOT_PUBLISHED = "AGENT_VERSION_NOT_PUBLISHED"
+THREAD_BUSY = "THREAD_BUSY"
+TOOL_NOT_BOUND = "TOOL_NOT_BOUND"
+INVALID_ARGUMENTS = "INVALID_ARGUMENTS"
+UPSTREAM_ERROR = "UPSTREAM_ERROR"
+TOOL_RESULT_UNKNOWN = "TOOL_RESULT_UNKNOWN"
+LIMIT_MAX_STEPS = "LIMIT_MAX_STEPS"
+LIMIT_MAX_TOOL_CALLS = "LIMIT_MAX_TOOL_CALLS"
+LIMIT_TOKENS = "LIMIT_TOKENS"
+LIMIT_REPEAT = "LIMIT_REPEAT"
+RUN_EXPIRED = "RUN_EXPIRED"
+BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
+QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
+OUTPUT_SCHEMA = "OUTPUT_SCHEMA"
+RUN_NOT_ACTIVE = "RUN_NOT_ACTIVE"
+THREAD_AGENT_MISMATCH = "THREAD_AGENT_MISMATCH"
+IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT"
+USER_SESSION_REVOKED = "USER_SESSION_REVOKED"
+INVALID_CURSOR = "INVALID_CURSOR"
+INTERNAL_ERROR = "INTERNAL_ERROR"
+TOOL_GATEWAY_UNAVAILABLE = "TOOL_GATEWAY_UNAVAILABLE"
+
+
+class NotFound(AppError):
+    def __init__(self, what: str, code: str = "NOT_FOUND"):
+        super().__init__(message=f"{what} not found.", code=code, status_code=404)
+
+
+class InvalidParameter(AppError):
+    def __init__(self, message: str, code: str):
+        super().__init__(message=message, code=code, status_code=422)
+
+
+class Conflict(AppError):
+    def __init__(self, message: str, code: str):
+        super().__init__(message=message, code=code, status_code=409)
+
+
+class UpstreamUnavailable(AppError):
+    def __init__(self, message: str):
+        super().__init__(message=message, code="SERVICE_UNAVAILABLE", status_code=503)
+
+
+class RunTerminated(Exception):
+    """Raised inside the graph to end a run with a terminal status and code."""
+
+    def __init__(self, status: str, code: str, message: str):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+class RunCancelled(Exception):
+    """runs.status was set to cancelled by the API; the terminal event is already written."""
+
+
+class LeaseLost(Exception):
+    """Another worker owns the run; stop without writing anything."""
+
+
+class TransientError(Exception):
+    """A dependency is unreachable; leave the stream entry pending for redelivery."""
