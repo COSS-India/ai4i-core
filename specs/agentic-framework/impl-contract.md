@@ -1,0 +1,165 @@
+# Implementation contract — agentic framework, Phase 1 E2E
+
+The fixed interfaces between the four pieces. `design.md` is the behaviour spec. Where this file is more specific, this file wins.
+
+## Ports and env
+
+| Service | Port | Dir |
+|---|---|---|
+| auth-service | 8081 | `services/auth-service` |
+| inference-service | 8090 | `services/inference-service` |
+| platform-core-service | 8095 | `services/platform-core-service` |
+| agent-runtime-service (new) | 8096 | `services/agent-runtime-service` |
+| tool-gateway-service (new) | 8097 | `services/tool-gateway-service` |
+
+Shared secret for service-to-service internal calls: header `X-Internal-Service-Token`, compared with `secrets.compare_digest`. platform-core already reads it as `settings.internal_service_shared_secret`. New services read `INTERNAL_SERVICE_TOKEN`. auth-service adds the same setting (`INTERNAL_SERVICE_SHARED_SECRET`) for its new internal endpoints only.
+
+## Identity headers (set by forward-auth from `/api/v1/auth/validate`)
+
+`X-User-ID` (UUID), `X-Tenant-ID` / `X-Tenant-Id` (int), `X-Tenant-Name`, `X-Permission-IDS` (`[1,5]`), `X-Auth-Type` (`api_key`, `access`, … , `run`), `X-Application-ID` (int), `X-API-Key-ID` (int), `X-Tier-ID`. Run tokens add `X-Agent-ID`, `X-Agent-Version-ID`, `X-Run-ID`.
+
+platform-core role checks use `app/core/permissions.py` (`ROLE_ADMIN=1`, `ROLE_MODERATOR=2`, `ROLE_TENANT_ADMIN=5`, parsed from `X-Permission-IDS`).
+
+## 1. platform-core registry
+
+Public routes, under `/api/v1` (v1_router):
+
+| Method | Path | Who |
+|---|---|---|
+| POST/GET | `/tool-servers` | write: ADMIN or TENANT_ADMIN; read: any caller with `X-Tenant-ID` or ADMIN |
+| GET/PATCH | `/tool-servers/{id}` | as above |
+| POST | `/tool-servers/{id}/refresh` | write |
+| GET | `/tools/{tool_id}/versions` | read |
+| GET | `/tool-versions?status=` | read; own tenant + global versions with tool and server (binding picker) |
+| POST | `/tools/{tool_id}/versions/{version}/publish` | write |
+| POST | `/tools/{tool_id}/versions/{version}/deprecate`, `/retire` | write; `published→deprecated`, `deprecated→retired`, else 409 `INVALID_STATUS_TRANSITION` |
+| POST | `/tool-credentials` | write |
+| POST/GET | `/agents` | write / read |
+| GET/PATCH | `/agents/{id}` | read / write (`status` only) |
+| GET/PUT | `/agents/{id}/versions/{version}` | read / write (draft only) |
+| POST | `/agents/{id}/versions` | write; body `{from_version}` → new draft copy |
+| POST | `/agents/{id}/versions/{version}/publish` | write |
+| POST | `/agents/{id}/versions/{version}/deprecate`, `/retire` | write; as for tool versions. A retired version can't be resolved for a run |
+| PATCH | `/models/{model_id}/tool-capability` | ADMIN only; body `{supports_tools, supports_parallel_tool_calls, tool_call_parser}`; sets the one `mm_models` row of `model_id` (each model version has its own `model_id`) and drops its cached `GET /models` entries |
+
+- `GET /tool-servers` items add `tool_count` and `blocked_count`. `GET /agents` items add `latest_published_version` (int|null; the version a run without `version` uses) and its `model_service_id`.
+- `GET /models` and `GET /models/{model_id}` carry `supportsTools`, `supportsParallelToolCalls`, `toolCallParser`.
+- A failed agent publish is 422 with `detail.code` = the first problem's code and `detail.details.errors` = `[{code, message, field?}]`, one per problem; `field` is `model_service_id`, `spec.<path>`, `bindings.<exposed_name>` or `bindings`.
+- Tenant from `X-Tenant-ID`. Platform-global rows (`tenant_id NULL`) can be created only by ADMIN, by passing `"global": true`. Readers see their own tenant's rows plus global rows. A row from another tenant returns 404.
+- Tool-server create and refresh call the gateway's `POST /internal/v1/discover` (§3.2) to get definitions. platform-core never calls a tool upstream itself.
+- `tool_credentials.secret_enc` uses the existing `app/core/service_credentials_crypto.py` AES-GCM helper (add a context parameter if needed, keeping `llm_auth_token` behaviour byte-identical).
+
+Agent create body:
+```json
+{ "name": "usage-helper", "model_service_id": "…", "spec": { …design.md §5.5… },
+  "bindings": [ { "tool_version_id": "uuid", "exposed_name": "get_usage", "approval_mode": "never", "arg_constraints": {} } ] }
+```
+PUT on a draft version takes the same body minus `name`.
+
+Internal routes (prefix `/internal`, gated by `X-Internal-Service-Token`):
+
+**`GET /internal/agents/{agent_id}/resolved?tenant_id={int}&version={int?}`**, for agent-runtime. Omitting `version` means the highest published version. Returns 404 when the tenant doesn't match, the agent isn't found, or no published version exists. No secrets.
+```json
+{ "agent_id": "uuid", "tenant_id": 1, "name": "usage-helper", "status": "active",
+  "agent_version_id": "uuid", "version": 3, "spec": { }, "spec_hash": "…",
+  "model_service_id": "…", "supports_parallel_tool_calls": true,
+  "tools": [ { "exposed_name": "get_usage", "description": "…", "input_schema": { }, "side_effect": "read" } ] }
+```
+
+**`GET /internal/agent-versions/{agent_version_id}/tools/{exposed_name}?tenant_id={int}`**, for tool-gateway. Returns 404 if it isn't bound or the tenant doesn't match.
+```json
+{ "agent_id": "uuid", "agent_status": "active", "agent_version_status": "published",
+  "tool_version_id": "uuid", "tool_id": "uuid", "tool_status": "active", "tool_version_status": "published",
+  "upstream_name": "…", "input_schema": { }, "output_schema": null, "http_binding": null,
+  "side_effect": "read", "timeout_ms": 30000, "max_output_bytes": 32768,
+  "approval_mode": "never", "arg_constraints": { },
+  "server": { "id": "uuid", "status": "active", "source_type": "mcp_remote", "endpoint_url": "https://…", "protocol_version": "2025-11-25" },
+  "credential": null }
+```
+`credential`, when one is set, is `{ "kind": "api_key_header"|"bearer"|"basic", "header_name": "X-Api-Key"|null, "secret": "plaintext" }`.
+
+Migration: one file in `infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_core/`, revision `a9e1c0d2b3f4`, `down_revision = 'c7ddfad3eb71'`. It creates the registry tables and adds the `mm_models` columns.
+
+## 2. auth-service run tokens
+
+**`POST /internal/run-tokens`** (gated by `X-Internal-Service-Token`)
+```json
+{ "tenant_id": 1, "user_id": "uuid|null", "application_id": 7, "api_key_id": 12, "tier_id": "…|null",
+  "agent_id": "uuid", "agent_version_id": "uuid", "run_id": "uuid", "run_created_at": "<iso>", "ttl_seconds": 360 }
+```
+→ `200 {"token": "<jwt>", "expires_at": "<iso>"}`. RS256, signed with the existing signing key/kid. Claims:
+- `type: "run"`, `iss` as for access tokens, `sub: "agent:{agent_id}"`;
+- `tenant_id`, `user_id`, `application_id`, `api_key_id`, `tier_id`, `agent_id`, `agent_version_id`, `run_id`;
+- `permission_ids: []`, `jti`, `iat`, `exp`.
+
+`ttl_seconds` is capped at 900.
+
+**`POST /internal/runs/{run_id}/revoke`** sets Redis `run:revoked:{run_id}` (TTL 900 s).
+**`POST /internal/agents/{agent_id}/revoke`** sets `agent:revoked:{agent_id}` (no TTL). **`DELETE /internal/agents/{agent_id}/revoke`** removes it.
+
+`GET /api/v1/auth/validate` with `type == "run"`:
+- Reject with 401 `TOKEN_REVOKED` if either revoke key exists.
+- Allow only when `(X-Original-Method, X-Original-URI path)` matches the allowlist setting `RUN_TOKEN_ALLOWED_ROUTES`. Default: `POST /api/v1/chat/completions`, `POST /api/v1/inference/chat/completions`, `POST /internal/v1/tool-calls`. Anything else → 403 `INSUFFICIENT_PERMISSIONS`.
+- When `api_key_id` is present, apply the same budget/quota checks the API-key path applies for that key/tenant, reusing existing helpers. With no `api_key_id`, apply what the JWT path applies.
+- Response headers:
+  - `X-User-ID` (if present), the tenant headers via `_set_tenant_headers`;
+  - `X-Application-ID`, `X-API-Key-ID`, `X-Tier-ID` (if present);
+  - `X-Auth-Type: run`, `X-Permission-IDS: []`;
+  - `X-Agent-ID`, `X-Agent-Version-ID`, `X-Run-ID`;
+  - `X-Rate-Limit: {settings.run_rate_limit}` (default 120).
+
+## 3. tool-gateway-service
+
+### 3.1 `POST /internal/v1/tool-calls`
+Header `Authorization: Bearer <run token>`. The gateway calls auth-service `GET {AUTH_SERVICE_URL}/api/v1/auth/validate` with `Authorization`, `X-Original-Method: POST` and `X-Original-URI: /internal/v1/tool-calls`, and reads `X-Tenant-ID`, `X-Agent-Version-ID`, `X-Run-ID`, `X-Agent-ID` from the response headers. Validation is not cached: every call is checked, so a revoked run or agent, or an exhausted budget or quota, stops the next tool call. A 429 from validate (budget or quota) passes through, and agent-runtime ends the run with `BUDGET_EXHAUSTED` or `QUOTA_EXCEEDED`.
+
+Request: `{ "run_id": "uuid", "tool_call_id": "…", "exposed_name": "…", "arguments": { } }`. `run_id` must equal `X-Run-ID`, otherwise 403.
+
+Response 200 (always, once auth passes):
+```json
+{ "status": "ok"|"error", "content": "string", "truncated": false, "error_code": null|"…", "latency_ms": 12 }
+```
+Auth failure → 401/403 passthrough. Registry lookup failure (platform-core unreachable, non-200 other than 404, or a response that doesn't match this contract) → 503 `{error_code: "REGISTRY_UNAVAILABLE", message}`; nothing is called upstream. agent-runtime retries a 503 or connect failure up to `TOOL_GATEWAY_ATTEMPTS` times with exponential backoff, then fails the run with `TOOL_GATEWAY_UNAVAILABLE`.
+
+### 3.2 `POST /internal/v1/discover` (gated by `X-Internal-Service-Token`)
+Request: `{ "source_type": "mcp_remote"|"openapi", "endpoint_url": "…", "openapi_doc": {…}|null, "credential": {kind, header_name, secret}|null }`
+Response:
+```json
+{ "protocol_version": "2025-11-25"|null,
+  "tools": [ { "upstream_name": "…", "description": "…", "input_schema": {…}, "output_schema": {…}|null,
+               "http_binding": {…}|null, "side_effect": "read"|"write" } ] }
+```
+- MCP: `side_effect = "read"` only when `annotations.readOnlyHint == true`.
+- OpenAPI: `GET`/`HEAD` → `read`, anything else → `write`. `upstream_name` = `operationId`; operations without one are skipped.
+- `http_binding` = `{ "method": "GET", "base_url": "…", "path": "/x/{id}", "params": { "id": "path", "q": "query" }, "body": true|false }`.
+- `input_schema` merges the parameters, plus a `body` property for a JSON request body.
+
+Errors: 422 `{error_code: "DISCOVERY_FAILED"|"EGRESS_DENIED", message}`.
+
+### 3.3 Egress
+Egress is blocked for loopback, RFC 1918, link-local/metadata, CGNAT, ULA and multicast. It checks the resolved IP that is actually connected to, and every redirect (max 3). `EGRESS_ALLOW_HOSTS` (comma list of `host` or `host:port`) bypasses the IP check; it exists for local tests only and defaults to empty. Only https is allowed unless the host is in `EGRESS_ALLOW_HOSTS`.
+
+## 4. agent-runtime-service
+
+Public (behind forward-auth; reads the identity headers):
+- `GET /api/v1/runs?agent_id=&thread_id=&status=&limit=&cursor=`: the tenant's runs, newest first; `limit` 1–100 (default 20); `cursor` is the previous page's `next_cursor`. Response `{items: [{run_id, thread_id, agent_id, version, status, totals, error_code, created_at, ended_at}], next_cursor}`; no input or output text.
+- `POST /api/v1/runs`, `GET /api/v1/runs/{id}`, `GET /api/v1/runs/{id}/events`, `POST /api/v1/runs/{id}/cancel`, `GET /api/v1/threads/{id}/messages`. Bodies and events per `design.md` §6.2.
+- Visibility: an admin or tenant admin (`X-Permission-IDS` holds 1 or 5) sees every run and thread in the tenant. Any other caller sees only its own: an API-key caller the runs started with that key, a user the runs they started without a key. A thread is visible through its runs. Anything else is 404. An idempotency key already used by another caller returns 409 `IDEMPOTENCY_KEY_CONFLICT`.
+- Run identity: the run token carries `run_created_at`; a user's logout, demotion or deactivation at or after it refuses every later re-mint (401 → run `failed` with `USER_SESSION_REVOKED`) and every call with an already minted token. Runs started with an API key are not affected by the key creator's logout; they follow the key (rotation is followed by key id, revocation ends the run), and are billed to the key's current tier.
+
+Run flow:
+- Resolve the agent via platform-core `/internal/agents/{id}/resolved`.
+- Mint a run token via auth-service `/internal/run-tokens`.
+- LLM calls go to `POST {LLM_BASE_URL}/chat/completions` with the run token as Bearer and `model = model_service_id`.
+- Tool calls go to `POST {TOOL_GATEWAY_URL}/internal/v1/tool-calls`.
+- On cancel, call auth-service `/internal/runs/{run_id}/revoke`.
+
+DB: tables live in schema `agent_runtime` in the `ai4iplatform_core` database. Migration revision `b8f2d1e3c4a5`, `down_revision = 'a9e1c0d2b3f4'`, in the same versions folder. The LangGraph checkpointer tables are created by `AsyncPostgresSaver.setup()` in the same schema (connection `search_path=agent_runtime`).
+
+## Rules for all work
+- Do not run `git commit`, `git push` or branch operations.
+- Touch only your own directories plus the files named here.
+- Follow each service's existing patterns: route layout, schemas, repositories, error responses, settings, logging, tests.
+- Migration docstrings carry a one-line summary and the revision header only.
+- No backward-compat shims, no placeholder stubs, no TODO-only code.
+- Unit tests with pytest in the service's `tests/` directory. They must pass.
