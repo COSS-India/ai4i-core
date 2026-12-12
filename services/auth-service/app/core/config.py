@@ -169,6 +169,26 @@ class AuthSettings(BaseSettings):
     # Per-email rate limit for /auth/forgot-password
     reset_request_limit_per_hour: int = 3
 
+    # ── Agent run tokens ──
+    # X-Internal-Service-Token value for the run-token internal endpoints.
+    # Unset/empty ⇒ those endpoints reject every call.
+    internal_service_shared_secret: Optional[SecretStr] = None
+    # Comma-separated "METHOD /path" routes a run token may call via /auth/validate.
+    run_token_allowed_routes: str = (
+        "POST /api/v1/chat/completions,"
+        "POST /api/v1/inference/chat/completions,"
+        "POST /internal/v1/tool-calls"
+    )
+    run_rate_limit: int = 120
+
+    def get_run_token_allowed_routes(self) -> frozenset[tuple[str, str]]:
+        routes = set()
+        for entry in self.run_token_allowed_routes.split(","):
+            parts = entry.split()
+            if len(parts) == 2:
+                routes.add((parts[0].upper(), parts[1]))
+        return frozenset(routes)
+
     # ── External services ──
     platform_core_url: Optional[str] = None
     platform_core_db_name: Optional[str] = None

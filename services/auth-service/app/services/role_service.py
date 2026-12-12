@@ -13,7 +13,7 @@ from sqlalchemy import text
 from app.core.exceptions import AppError, EntityNotFoundError, ValidationError
 from app.models.role import Permission, Role
 from app.models.user import User
-from app.core.constants import RoleName
+from app.core.constants import API_KEY_EXTRA_PERMISSIONS, RoleName
 from app.utils.common import role_name_to_str
 from app.repositories.role_repository import RoleRepository
 from app.repositories.tenant_repository import TenantRepository
@@ -234,6 +234,13 @@ class RoleService:
         return await self._roles.list_inference_permissions(
             excluded_resources=self._expanded_excluded_resources_for_platform_inference(),
         )
+
+    async def list_api_key_permissions(self) -> list[Permission]:
+        """The API-key create catalog: inference permissions plus the non-inference
+        permissions a key may carry (API_KEY_EXTRA_PERMISSIONS)."""
+        inference = await self.list_inference_permissions()
+        extra = await self._roles.get_permissions_by_names(API_KEY_EXTRA_PERMISSIONS)
+        return inference + extra
 
     async def assign_guest_inference_services(
         self, services: list[str], *, created_by: Optional[UUID] = None

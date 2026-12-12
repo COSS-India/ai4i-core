@@ -192,6 +192,37 @@
     { "endpoint": "POST:/api/v1/config",                                  "permissionRequired": 1,  "description": "Create a config entry (admin sentinel — ADMIN only)" },
     { "endpoint": "GET:/api/v1/config/{config_id}",                       "permissionRequired": 1,  "description": "Get config entry by ID (admin sentinel — ADMIN only)" },
     { "endpoint": "PUT:/api/v1/config/{config_id}",                       "permissionRequired": 1,  "description": "Update a config entry (admin sentinel — ADMIN only)" },
-    { "endpoint": "DELETE:/api/v1/config/{config_id}",                    "permissionRequired": 1,  "description": "Delete a config entry (admin sentinel — ADMIN only)" }
+    { "endpoint": "DELETE:/api/v1/config/{config_id}",                    "permissionRequired": 1,  "description": "Delete a config entry (admin sentinel — ADMIN only)" },
+
+    { "endpoint": "GET:/api/v1/tool-servers",                             "permissionRequired": 150, "description": "List tool servers (tools.read)" },
+    { "endpoint": "POST:/api/v1/tool-servers",                            "permissionRequired": 151, "description": "Create tool server and discover its tools (tools.write)" },
+    { "endpoint": "GET:/api/v1/tool-servers/{server_id}",                 "permissionRequired": 150, "description": "Get tool server (tools.read)" },
+    { "endpoint": "PATCH:/api/v1/tool-servers/{server_id}",               "permissionRequired": 151, "description": "Update tool server status/credential (tools.write)" },
+    { "endpoint": "POST:/api/v1/tool-servers/{server_id}/refresh",        "permissionRequired": 151, "description": "Re-discover tool server tools (tools.write)" },
+    { "endpoint": "GET:/api/v1/tools/{tool_id}/versions",                 "permissionRequired": 150, "description": "List tool versions (tools.read)" },
+    { "endpoint": "POST:/api/v1/tools/{tool_id}/versions/{version}/publish", "permissionRequired": 152, "description": "Publish tool version (tools.publish)" },
+    { "endpoint": "POST:/api/v1/tools/{tool_id}/versions/{version}/deprecate", "permissionRequired": 152, "description": "Deprecate tool version (tools.publish)" },
+    { "endpoint": "POST:/api/v1/tools/{tool_id}/versions/{version}/retire", "permissionRequired": 152, "description": "Retire tool version (tools.publish)" },
+    { "endpoint": "GET:/api/v1/tool-versions",                            "permissionRequired": 150, "description": "List bindable tool versions (tools.read)" },
+    { "endpoint": "POST:/api/v1/tool-credentials",                        "permissionRequired": 151, "description": "Store tool credential (tools.write)" },
+    { "endpoint": "PATCH:/api/v1/models/{model_id}/tool-capability",      "permissionRequired": 56,  "description": "Set model tool-calling flags (model.update; platform-core also requires ADMIN)" },
+
+    { "endpoint": "GET:/api/v1/agents",                                   "permissionRequired": 153, "description": "List agents (agents.read)" },
+    { "endpoint": "POST:/api/v1/agents",                                  "permissionRequired": 154, "description": "Create agent (agents.write)" },
+    { "endpoint": "GET:/api/v1/agents/{agent_id}",                        "permissionRequired": 153, "description": "Get agent (agents.read)" },
+    { "endpoint": "PATCH:/api/v1/agents/{agent_id}",                      "permissionRequired": 154, "description": "Update agent status (agents.write)" },
+    { "endpoint": "POST:/api/v1/agents/{agent_id}/versions",              "permissionRequired": 154, "description": "Create draft agent version (agents.write)" },
+    { "endpoint": "GET:/api/v1/agents/{agent_id}/versions/{version}",     "permissionRequired": 153, "description": "Get agent version (agents.read)" },
+    { "endpoint": "PUT:/api/v1/agents/{agent_id}/versions/{version}",     "permissionRequired": 154, "description": "Edit draft agent version (agents.write)" },
+    { "endpoint": "POST:/api/v1/agents/{agent_id}/versions/{version}/publish", "permissionRequired": 155, "description": "Publish agent version (agents.publish)" },
+    { "endpoint": "POST:/api/v1/agents/{agent_id}/versions/{version}/deprecate", "permissionRequired": 155, "description": "Deprecate agent version (agents.publish)" },
+    { "endpoint": "POST:/api/v1/agents/{agent_id}/versions/{version}/retire", "permissionRequired": 155, "description": "Retire agent version (agents.publish)" },
+
+    { "endpoint": "GET:/api/v1/runs",                                     "permissionRequired": 156, "description": "List agent runs (agents.run)" },
+    { "endpoint": "POST:/api/v1/runs",                                    "permissionRequired": 156, "description": "Start agent run (agents.run)" },
+    { "endpoint": "GET:/api/v1/runs/{run_id}",                            "permissionRequired": 156, "description": "Get agent run (agents.run)" },
+    { "endpoint": "GET:/api/v1/runs/{run_id}/events",                     "permissionRequired": 156, "description": "Stream agent run events (agents.run)" },
+    { "endpoint": "POST:/api/v1/runs/{run_id}/cancel",                    "permissionRequired": 156, "description": "Cancel agent run (agents.run)" },
+    { "endpoint": "GET:/api/v1/threads/{thread_id}/messages",             "permissionRequired": 156, "description": "Get agent thread messages (agents.run)" }
   ]
 }

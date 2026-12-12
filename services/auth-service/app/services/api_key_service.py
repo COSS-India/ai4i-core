@@ -1151,6 +1151,25 @@ class APIKeyService:
                 raise InvalidAPIKeyError()
             return await self._rehydrate_cache_from_db(db_key, token)
 
+    async def run_api_key_value(self, run_id: str, api_key_id: int, ttl_seconds: int) -> Optional[str]:
+        """The API key a run was started from. Redis-first (set at mint); on a
+        miss (eviction, flush) the value is read from Postgres by the token's
+        api_key_id claim and re-cached for the token's remaining lifetime."""
+        value = await self._cache.get_run_api_key(run_id)
+        if value:
+            return value
+        return await self.refresh_run_api_key_value(run_id, api_key_id, ttl_seconds)
+
+    async def refresh_run_api_key_value(self, run_id: str, api_key_id: int, ttl_seconds: int) -> Optional[str]:
+        """Key ``api_key_id``'s current value from Postgres (it changes on
+        rotation), re-cached for the run; None when the key no longer exists."""
+        async with _open_db_session() as session:
+            db_key = await APIKeyRepository(session).get_by_id(api_key_id)
+        if db_key is None:
+            return None
+        await self._cache.set_run_api_key(run_id, db_key.api_key, ttl_seconds)
+        return db_key.api_key
+
     async def validate_api_key(self, token: str) -> dict:
         """
         Validate a hex API key. Redis-first: a cache hit is zero-DB. On a

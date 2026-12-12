@@ -6,6 +6,7 @@ Token contract:
 - Refresh tokens: sub, tenant_id, type=refresh — no roles, no token_id
 - API key tokens: sub, tenant_id, permission_ids, type=api_key, token_id (for revocation)
 - Setup tokens:   sub, email, type=setup (for email activation)
+- Run tokens:     sub=agent:{agent_id}, type=run, run identity claims, permission_ids=[]
 All tokens include: iss, iat, kid, alg=RS256
 """
 
@@ -159,6 +160,43 @@ class TokenService:
             default_delta=timedelta(hours=settings.setup_token_expire_hours),
             expires_delta=expires_delta,
         )
+
+    def create_run_token(
+        self,
+        *,
+        tenant_id: int,
+        user_id: Optional[str],
+        application_id: Optional[int],
+        api_key_id: Optional[int],
+        tier_id: Optional[str],
+        agent_id: str,
+        agent_version_id: str,
+        run_id: str,
+        run_created_at: datetime,
+        ttl_seconds: int,
+    ) -> tuple[str, datetime]:
+        """Agent run token. Returns the token and its expiry (the `exp` claim,
+        whole seconds)."""
+        expire = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=ttl_seconds)
+        payload = {
+            **self._base_claims(),
+            "sub": f"agent:{agent_id}",
+            "type": TokenType.RUN,
+            "exp": expire,
+            "tenant_id": tenant_id,
+            "user_id": user_id,
+            "application_id": application_id,
+            "api_key_id": api_key_id,
+            "tier_id": tier_id,
+            "agent_id": agent_id,
+            "agent_version_id": agent_version_id,
+            "run_id": run_id,
+            # Global logout is compared against this, not iat: a token re-minted
+            # after the user's logout (resume, redelivery) must still be refused.
+            "run_created_at": int(run_created_at.timestamp()),
+            "permission_ids": [],
+        }
+        return self._sign(payload), expire
 
     # ── Validation ──
 

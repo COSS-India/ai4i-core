@@ -14,6 +14,7 @@ from redis.exceptions import ResponseError
 from ai4i_core.bootstrap.cache import CacheService as _BaseCacheService
 
 from app.core.config import settings
+from app.core.constants import RUN_TOKEN_MAX_TTL_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,18 @@ REDIS_LOGOUT_PREFIX = "auth:logout:"
 # Same TTL as platform-core's write, so a stale value self-corrects from the DB.
 REDIS_TIER_PREFIX = "core:tier:"
 REDIS_TIER_TTL_SECONDS = 10 * 60
+
+# Run-token revocation markers, checked by /validate for every run-token call
+# (LLM calls via the gateway, tool calls via tool-gateway-service, which does
+# not cache validation). run:revoked:{run_id} (TTL = max run-token lifetime),
+# agent:revoked:{agent_id} (no TTL; removed on un-suspend).
+REDIS_RUN_REVOKED_PREFIX = "run:revoked:"
+REDIS_AGENT_REVOKED_PREFIX = "agent:revoked:"
+
+# Redis key pattern: auth:run:apikey:{run_id} -> the API key value the run
+# was started with. Written at run-token mint; lets /auth/validate read that
+# key's cached hash (budget/quota/tier flags) without a DB lookup.
+REDIS_RUN_API_KEY_PREFIX = "auth:run:apikey:"
 
 # HSET only when the field already exists on the hash — one atomic step, so
 # a hash evicted between the check and the write is never recreated as a
@@ -134,16 +147,38 @@ class CacheService(_BaseCacheService):
         await self._redis.setex(f"{REDIS_LOGOUT_PREFIX}{user_id}", ttl_seconds, str(int(time.time())))
 
     async def revoke_all_sessions(self, user_id: str) -> None:
-        """Reject any access token already issued for user_id, using the
-        access-token lifetime as TTL (see set_logout_timestamp)."""
+        """Reject any access or run token already issued for user_id. TTL is
+        the longer of the two lifetimes (see set_logout_timestamp)."""
         await self.set_logout_timestamp(
-            user_id, ttl_seconds=settings.access_token_expire_minutes * 60
+            user_id,
+            ttl_seconds=max(settings.access_token_expire_minutes * 60, RUN_TOKEN_MAX_TTL_SECONDS),
         )
 
     async def get_logout_timestamp(self, user_id: str) -> Optional[float]:
         """Return the unix timestamp of the user's last logout, or None if none/expired."""
         value = await self._redis.get(f"{REDIS_LOGOUT_PREFIX}{user_id}")
         return float(value) if value else None
+
+    async def revoke_run(self, run_id: str) -> None:
+        await self._redis.setex(f"{REDIS_RUN_REVOKED_PREFIX}{run_id}", RUN_TOKEN_MAX_TTL_SECONDS, "1")
+
+    async def revoke_agent(self, agent_id: str) -> None:
+        await self._redis.set(f"{REDIS_AGENT_REVOKED_PREFIX}{agent_id}", "1")
+
+    async def unrevoke_agent(self, agent_id: str) -> None:
+        await self._redis.delete(f"{REDIS_AGENT_REVOKED_PREFIX}{agent_id}")
+
+    async def is_run_revoked(self, run_id: str, agent_id: str) -> bool:
+        """True if the run or its agent carries a revoke marker."""
+        return await self._redis.exists(
+            f"{REDIS_RUN_REVOKED_PREFIX}{run_id}", f"{REDIS_AGENT_REVOKED_PREFIX}{agent_id}"
+        ) > 0
+
+    async def set_run_api_key(self, run_id: str, api_key: str, ttl_seconds: int) -> None:
+        await self._redis.setex(f"{REDIS_RUN_API_KEY_PREFIX}{run_id}", ttl_seconds, api_key)
+
+    async def get_run_api_key(self, run_id: str) -> Optional[str]:
+        return await self._redis.get(f"{REDIS_RUN_API_KEY_PREFIX}{run_id}")
 
     async def set_app_policy_ids(self, app_id: int, policy_ids: list) -> None:
         """Persist the application's policy_id list so inference-service can read it

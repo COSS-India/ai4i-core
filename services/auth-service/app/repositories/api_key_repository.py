@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, TEXT
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from app.core.constants import API_KEY_EXTRA_PERMISSIONS
 from app.models.api_key import APIKey
 from app.models.application import Application
 from app.models.role import Permission
@@ -204,8 +205,8 @@ class APIKeyRepository(BaseRepository):
 
     async def get_permission_ids_by_names(self, permission_names: list[str]) -> dict[str, int]:
         """Resolve permission names to ids — restricted to inference
-        permissions (``action == 'inference'``), the only kind an API key
-        may ever hold. Without this, nothing stopped an API key from being
+        permissions (``action == 'inference'``) plus API_KEY_EXTRA_PERMISSIONS
+        (``agents.run``), the only kinds an API key may ever hold. Without this, nothing stopped an API key from being
         created/updated with an admin permission like service.create —
         request headers carry no owning user for API-key traffic (no
         api_key.user_id any more), so any write that permission reached
@@ -219,7 +220,8 @@ class APIKeyRepository(BaseRepository):
             return {}
         result = await self._db.execute(
             select(Permission.name, Permission.id).where(
-                Permission.name.in_(permission_names), Permission.action == "inference"
+                Permission.name.in_(permission_names),
+                or_(Permission.action == "inference", Permission.name.in_(API_KEY_EXTRA_PERMISSIONS)),
             )
         )
         return {name: pid for name, pid in result.all()}

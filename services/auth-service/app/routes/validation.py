@@ -13,6 +13,7 @@ import base64
 import binascii
 import json
 import logging
+import time
 from datetime import datetime
 from urllib.parse import quote
 
@@ -22,8 +23,9 @@ from fastapi.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
 
-from app.core.constants import UNASSIGNED_TIER_ID
-from app.core.jwt_verifier import JWTExpiredError, JWTVerificationError
+from app.core.config import settings
+from app.core.constants import UNASSIGNED_TIER_ID, TokenType
+from app.core.jwt_verifier import AuthClaims, JWTExpiredError, JWTVerificationError
 from app.core.permission_checker import endpoint_permission_map_loaded, permission_checker
 from app.core.redis import get_redis
 from app.core.exceptions import AuthenticationRequiredError, InvalidAPIKeyError
@@ -215,6 +217,102 @@ def _validate_anonymous(request: Request) -> Response:
     raise AuthenticationRequiredError()
 
 
+async def _enforce_api_key_ppu(
+    result: dict,
+    request: Request,
+    cache_svc: CacheService,
+) -> tuple[JSONResponse | None, int | None, list[str]]:
+    """Tier / budget / quota gate for a validated API-key cache hash.
+
+    Returns (rejection, tier rate limit, exhausted service names); rejection
+    is None when the request may proceed. Shared by the API-key path and
+    run tokens started from an API key.
+    """
+    # ── Tier status check — runs before budget/quota ────────────────────────
+    # A paused tier outranks an exhausted quota: reporting "quota exceeded" for
+    # a suspended tenant sends them chasing the wrong thing. 403, not 429 —
+    # this is not a rate condition that clears on retry.
+    # API-key hashes only (API-key path and API-key-originated run tokens);
+    # JWT emits an empty tier_id and skips this block.
+    # Fails open: an unknown tier (cache not yet loaded) is treated as ACTIVE.
+    _tier_id = result.get("tier_id")
+    # Tier explicitly removed (DELETE /auth/tenants/{id}/tier). Must be
+    # rejected here: passing it through would emit X-Tier-ID="", which
+    # inference-service treats as "no tier restriction". An ABSENT tier_id
+    # (legacy pre-tier key) is not this case and keeps being served.
+    if "tier_id" in result and _tier_id == UNASSIGNED_TIER_ID:
+        return JSONResponse(
+            status_code=403,
+            content=ValidateTokenErrorResponse(
+                error="NO_ACTIVE_TIER",
+                message="Your institution has no tier assigned. Please contact your administrator.",
+            ).model_dump(),
+        ), None, []
+    # Redis, then the platform-core DB on a miss; still unknown ⇒ ACTIVE (fail open).
+    tier_status, rate_limit = await tier_lookup.get_tier(_tier_id, cache_svc) if _tier_id else (None, None)
+    if tier_status is not None and tier_status != "ACTIVE":
+        return JSONResponse(
+            status_code=403,
+            content=ValidateTokenErrorResponse(
+                error="TIER_DEACTIVATED",
+                message="Your tier has been deactivated. Please contact your administrator.",
+            ).model_dump(),
+        ), None, []
+
+    # ── PPU enforcement — decided HERE, not in APISIX ──────────────────────
+    # APISIX only forward-auths (and rate-limits); a 429 from this endpoint
+    # flows through the gateway to the client unchanged. The exhaustion flags
+    # are written onto the API-key record by the billing consumer.
+    exhausted_services = sorted(
+        k[len("quota-"):]
+        for k, v in result.items()
+        if k.startswith("quota-") and v == "1"
+    )
+    quota_header = {"X-Quota-Exhausted-Services": ",".join(exhausted_services)}
+
+    if _cached_budget_window_is_expired(result):
+        # Checked before budget-exhausted: a lapsed effective window is a
+        # harder stop than running out of budget within an otherwise-valid
+        # one — 403 (the request is outside what was ever authorized), not
+        # 429 (would imply "try again once the period resets", which isn't
+        # true here without an admin renewing the window via PATCH
+        # /auth/tenants/{id}/budget). Computed directly from budget_effective_to
+        # in the cached payload (see _cached_budget_window_is_expired) —
+        # deterministic on the very first request after the window lapses,
+        # unlike a flag someone else would have to have pushed first.
+        return JSONResponse(
+            status_code=403,
+            content=ValidateTokenErrorResponse(
+                error="BUDGET_EXPIRED",
+                message="Tenant's budget effective window has ended.",
+            ).model_dump(),
+        ), None, []
+
+    if result.get("budget-exhausted") == "1":
+        return JSONResponse(
+            status_code=429,
+            content=ValidateTokenQuotaErrorResponse(
+                error="BUDGET_EXHAUSTED",
+                message="Tenant budget is exhausted for the current billing period.",
+            ).model_dump(exclude_none=True),
+            headers=quota_header,
+        ), None, []
+
+    service = await _resolve_service(request.headers.get("X-Original-URI", ""))
+    if service and service["name"] in exhausted_services:
+        return JSONResponse(
+            status_code=429,
+            content=ValidateTokenQuotaErrorResponse(
+                error="QUOTA_EXCEEDED",
+                message=f"Quota exhausted for service '{service['name']}' in the current billing period.",
+                service=service["name"],
+            ).model_dump(),
+            headers=quota_header,
+        ), None, []
+
+    return None, rate_limit, exhausted_services
+
+
 async def _validate_api_key(
     token: str,
     request: Request,
@@ -249,86 +347,9 @@ async def _validate_api_key(
     api_key_id = result.get("id")
     tenant_id = result.get("tenant_id")
 
-    # ── Tier status check — runs before budget/quota ────────────────────────
-    # A paused tier outranks an exhausted quota: reporting "quota exceeded" for
-    # a suspended tenant sends them chasing the wrong thing. 403, not 429 —
-    # this is not a rate condition that clears on retry.
-    # API-key branch only; JWT emits an empty tier_id and skips this block.
-    # Fails open: an unknown tier (cache not yet loaded) is treated as ACTIVE.
-    _tier_id = result.get("tier_id")
-    # Tier explicitly removed (DELETE /auth/tenants/{id}/tier). Must be
-    # rejected here: passing it through would emit X-Tier-ID="", which
-    # inference-service treats as "no tier restriction". An ABSENT tier_id
-    # (legacy pre-tier key) is not this case and keeps being served.
-    if "tier_id" in result and _tier_id == UNASSIGNED_TIER_ID:
-        return JSONResponse(
-            status_code=403,
-            content=ValidateTokenErrorResponse(
-                error="NO_ACTIVE_TIER",
-                message="Your institution has no tier assigned. Please contact your administrator.",
-            ).model_dump(),
-        )
-    # Redis, then the platform-core DB on a miss; still unknown ⇒ ACTIVE (fail open).
-    tier_status, rate_limit = await tier_lookup.get_tier(_tier_id, cache_svc) if _tier_id else (None, None)
-    if tier_status is not None and tier_status != "ACTIVE":
-        return JSONResponse(
-            status_code=403,
-            content=ValidateTokenErrorResponse(
-                error="TIER_DEACTIVATED",
-                message="Your tier has been deactivated. Please contact your administrator.",
-            ).model_dump(),
-        )
-
-    # ── PPU enforcement — decided HERE, not in APISIX ──────────────────────
-    # APISIX only forward-auths (and rate-limits); a 429 from this endpoint
-    # flows through the gateway to the client unchanged. The exhaustion flags
-    # are written onto the API-key record by the billing consumer.
-    exhausted_services = sorted(
-        k[len("quota-"):]
-        for k, v in result.items()
-        if k.startswith("quota-") and v == "1"
-    )
-    quota_header = {"X-Quota-Exhausted-Services": ",".join(exhausted_services)}
-
-    if _cached_budget_window_is_expired(result):
-        # Checked before budget-exhausted: a lapsed effective window is a
-        # harder stop than running out of budget within an otherwise-valid
-        # one — 403 (the request is outside what was ever authorized), not
-        # 429 (would imply "try again once the period resets", which isn't
-        # true here without an admin renewing the window via PATCH
-        # /auth/tenants/{id}/budget). Computed directly from budget_effective_to
-        # in the cached payload (see _cached_budget_window_is_expired) —
-        # deterministic on the very first request after the window lapses,
-        # unlike a flag someone else would have to have pushed first.
-        return JSONResponse(
-            status_code=403,
-            content=ValidateTokenErrorResponse(
-                error="BUDGET_EXPIRED",
-                message="Tenant's budget effective window has ended.",
-            ).model_dump(),
-        )
-
-    if result.get("budget-exhausted") == "1":
-        return JSONResponse(
-            status_code=429,
-            content=ValidateTokenQuotaErrorResponse(
-                error="BUDGET_EXHAUSTED",
-                message="Tenant budget is exhausted for the current billing period.",
-            ).model_dump(exclude_none=True),
-            headers=quota_header,
-        )
-
-    service = await _resolve_service(request.headers.get("X-Original-URI", ""))
-    if service and service["name"] in exhausted_services:
-        return JSONResponse(
-            status_code=429,
-            content=ValidateTokenQuotaErrorResponse(
-                error="QUOTA_EXCEEDED",
-                message=f"Quota exhausted for service '{service['name']}' in the current billing period.",
-                service=service["name"],
-            ).model_dump(),
-            headers=quota_header,
-        )
+    rejection, rate_limit, exhausted_services = await _enforce_api_key_ppu(result, request, cache_svc)
+    if rejection is not None:
+        return rejection
 
     created_by = result.get("user_id")
     if created_by:
@@ -353,6 +374,123 @@ async def _validate_api_key(
     return ValidateAPIKeyResponse(valid=True, application_id=application_id, permission_ids=permission_ids, user_id=created_by)
 
 
+def _run_route_allowed(request: Request) -> bool:
+    """(X-Original-Method, X-Original-URI path) is in RUN_TOKEN_ALLOWED_ROUTES.
+    Missing headers never match."""
+    method = request.headers.get("X-Original-Method")
+    uri = request.headers.get("X-Original-URI")
+    if not (method and uri):
+        return False
+    return (method.upper(), uri.split("?", 1)[0]) in settings.get_run_token_allowed_routes()
+
+
+async def _validate_run(
+    claims: AuthClaims,
+    request: Request,
+    response: Response,
+    api_key_svc: APIKeyService,
+    cache_svc: CacheService,
+) -> Response:
+    """Agent run token — revocation, route allowlist, then the originating
+    API key's tier/budget/quota gate when the run was started from one."""
+    raw = claims.raw
+    run_id = raw.get("run_id")
+    agent_id = raw.get("agent_id")
+    if not (run_id and agent_id):
+        return _unauthenticated("TOKEN_INVALID")
+    if await cache_svc.is_run_revoked(run_id, agent_id):
+        return _unauthenticated("TOKEN_REVOKED")
+
+    # sub is agent:{id}; global logout keys off the originating user_id claim.
+    # A run started from an API key belongs to the key, not to the user who
+    # created it (that user_id is only the key's created_by): logout does not
+    # end it, exactly as it does not end the key's own requests.
+    user_id = raw.get("user_id")
+    api_key_id = raw.get("api_key_id")
+    if api_key_id is None and await check_token_revocation(
+        None, claims.token_type, cache_svc, user_id=user_id, issued_at=raw.get("run_created_at")
+    ):
+        return _unauthenticated("TOKEN_REVOKED")
+
+    if not _run_route_allowed(request):
+        return JSONResponse(
+            status_code=403,
+            content=ValidateTokenErrorResponse(
+                error="INSUFFICIENT_PERMISSIONS",
+                message="You do not have permission to access this endpoint.",
+            ).model_dump(),
+        )
+
+    exhausted_services = None
+    if api_key_id is not None:
+        api_key_value = await api_key_svc.run_api_key_value(
+            run_id, int(api_key_id), ttl_seconds=max(int(raw.get("exp", 0)) - int(time.time()), 1)
+        )
+        if not api_key_value:
+            return _unauthenticated("RUN_API_KEY_UNKNOWN")
+        try:
+            result = await api_key_svc.validate_api_key(api_key_value)
+        except InvalidAPIKeyError:
+            # The key may have been rotated since mint (the run holds key id K,
+            # not a value): re-read K's current value once before refusing.
+            api_key_value = await api_key_svc.refresh_run_api_key_value(
+                run_id, int(api_key_id), ttl_seconds=max(int(raw.get("exp", 0)) - int(time.time()), 1)
+            )
+            try:
+                result = await api_key_svc.validate_api_key(api_key_value) if api_key_value else None
+            except InvalidAPIKeyError:
+                result = None
+            if result is None:
+                return _unauthenticated("INVALID_API_KEY")
+        if result.get("valid") is False or str(result.get("id")) != str(api_key_id):
+            return _unauthenticated("INVALID_API_KEY")
+        # The run can reach no route the originating key itself could not.
+        if not _check_endpoint_permission(request, result.get("permissions") or result.get("permission_ids") or []):
+            return JSONResponse(
+                status_code=403,
+                content=ValidateTokenErrorResponse(
+                    error="INSUFFICIENT_PERMISSIONS",
+                    message="You do not have permission to access this endpoint.",
+                ).model_dump(),
+            )
+        rejection, _, exhausted_services = await _enforce_api_key_ppu(result, request, cache_svc)
+        if rejection is not None:
+            return rejection
+
+    if user_id:
+        response.headers["X-User-ID"] = str(user_id)
+    for header, claim in (
+        ("X-Application-ID", "application_id"),
+        ("X-API-Key-ID", "api_key_id"),
+        ("X-Tier-ID", "tier_id"),
+    ):
+        if raw.get(claim) is not None:
+            response.headers[header] = str(raw[claim])
+    if api_key_id is not None and result.get("tier_id"):
+        # The key's current tier, the one the tier gate above checked, so quota is
+        # charged to the same tier it was checked against even if it changed mid-run.
+        response.headers["X-Tier-ID"] = str(result["tier_id"])
+    if exhausted_services is not None:
+        response.headers["X-Quota-Exhausted-Services"] = ",".join(exhausted_services)
+    response.headers["X-Auth-Type"] = TokenType.RUN
+    response.headers["X-Permission-IDS"] = "[]"
+    response.headers["X-Agent-ID"] = str(agent_id)
+    response.headers["X-Agent-Version-ID"] = str(raw.get("agent_version_id") or "")
+    response.headers["X-Run-ID"] = str(run_id)
+    # The gateway's own run rate class, not the caller's tier limit.
+    response.headers["X-Rate-Limit"] = str(settings.run_rate_limit)
+    tenant_id = raw.get("tenant_id")
+    if tenant_id is not None:
+        _set_tenant_headers(response, tenant_id)
+    return TokenValidationResponse(
+        valid=True,
+        user_id=user_id,
+        tenant_id=str(tenant_id) if tenant_id is not None else None,
+        permission_ids=[],
+        token_type=TokenType.RUN,
+    )
+
+
 async def _validate_jwt(
     token: str,
     request: Request,
@@ -366,6 +504,9 @@ async def _validate_jwt(
         return _unauthenticated("TOKEN_EXPIRED")
     except JWTVerificationError:
         return _unauthenticated("TOKEN_INVALID")
+
+    if claims.token_type == TokenType.RUN:
+        return await _validate_run(claims, request, response, APIKeyService(None, cache_svc), cache_svc)
 
     # Not gated on claims.token_id: access tokens carry `jti`, not `token_id`
     # (only api_key tokens set token_id) — the global-logout check below keys
