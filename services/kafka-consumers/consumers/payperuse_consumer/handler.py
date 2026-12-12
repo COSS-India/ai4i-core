@@ -28,6 +28,8 @@ from consumers.payperuse_consumer._billing import (
     record_usage_event,
     AI_INFERENCE_SPAN,
     REQUEST_SPAN,
+    TOOL_CALL_SPAN,
+    TOOL_CALL_TYPE,
     _get_billing_data,
     _get_billed_key, _update_billing_on_cache,
 )
@@ -82,6 +84,41 @@ def _get_otel_attributes(attrs: dict):
     tier_id: Optional[str] = raw_tier or None
 
     return tenant_id, service_id, input_tokens, output_tokens, correlation_id, api_key_id, tier_id
+
+
+RUN_AUTH_TYPE = "run"
+
+# Span attribute -> usage_events.metadata key. Run attributes are set by
+# inference-service (trace/run_identity.py) and tool-gateway-service only for
+# run-token requests; the tool attributes only by the gateway's tool-call record.
+_RUN_METADATA = (
+    ("ai4i.run_id", "run_id"),
+    ("gen_ai.agent.id", "agent_id"),
+    ("ai4i.agent_version_id", "agent_version_id"),
+)
+_TOOL_CALL_METADATA = (
+    ("ai4i.tool_id", "tool_id"),
+    ("ai4i.tool_version_id", "tool_version_id"),
+    ("gen_ai.tool.name", "exposed_name"),
+    ("status", "status"),
+    ("error_code", "error_code"),
+)
+
+
+def _is_metered(auth_type: str, api_key_id: int) -> bool:
+    """API-key traffic, and agent-run traffic started from an API key: a run
+    is billed as its originating principal (design §7), so a run started by a
+    JWT user is not, like the JWT user's own requests."""
+    return auth_type == "api_key" or (auth_type == RUN_AUTH_TYPE and api_key_id > 0)
+
+
+def _event_metadata(attrs: dict, *, tool_call: bool = False) -> Optional[dict]:
+    """usage_events.metadata for a run-token span; None for any other."""
+    if str(attrs.get("authType", "")).strip() != RUN_AUTH_TYPE:
+        return None
+    pairs = _RUN_METADATA + (_TOOL_CALL_METADATA if tool_call else ())
+    metadata = {key: str(attrs[attr]) for attr, key in pairs if attrs.get(attr) not in (None, "")}
+    return metadata or None
 
 
 def _get_cached_input_tokens(attrs: dict) -> float:
@@ -184,6 +221,9 @@ class BillingContext:
     occurred_at: Optional[datetime] = None
     application_id: Optional[int] = None
     status_code: Optional[int] = None
+    # Set for tool-call records: priced from TOOL_CALL_UNIT_RATE, not mm_services.
+    tool_call: bool = False
+    metadata: Optional[dict] = None
 
 
 @dataclass
@@ -278,8 +318,9 @@ async def _fetch_tier_name(db, tier_id: Optional[str]) -> str:
 
 async def _prepare_billing_context(msg: Message, data: Optional[dict] = None) -> Optional[BillingContext]:
     data = data if data is not None else _get_billing_data(msg)
-    if not data or data.get("name") != AI_INFERENCE_SPAN:
+    if not data or data.get("name") not in (AI_INFERENCE_SPAN, TOOL_CALL_SPAN):
         return None
+    tool_call = data.get("name") == TOOL_CALL_SPAN
 
     span_id: str = (data.get("context", {})).get("span_id", "").strip()
 
@@ -309,10 +350,15 @@ async def _prepare_billing_context(msg: Message, data: Optional[dict] = None) ->
 
     # Skip billing for JWT / non-API-key requests. authType is set by RequestMiddleware
     # from the X-Auth-Type header injected by APISIX after token validation.
-    # Only "api_key" requests are subject to PPU billing. If authType is absent
-    # (older spans without this attribute), billing proceeds as before.
+    # Only "api_key" requests, and runs started from an API key, are subject to
+    # PPU billing. If authType is absent (older spans without this attribute),
+    # billing proceeds as before. Tool calls exist only in runs.
     auth_type: str = str(attrs.get("authType", "")).strip()
-    if auth_type and auth_type != "api_key":
+    if tool_call:
+        metered = auth_type == RUN_AUTH_TYPE and api_key_id > 0
+    else:
+        metered = not auth_type or _is_metered(auth_type, api_key_id)
+    if not metered:
         logger.debug(
             "Skipping billing for non-API-key request | auth_type=%r offset=%d span_id=%s",
             auth_type, msg.offset(), span_id,
@@ -327,7 +373,8 @@ async def _prepare_billing_context(msg: Message, data: Optional[dict] = None) ->
         msg.offset(), tenant_id, service_id, input_tokens, output_tokens, total_tokens, span_id,
     )
 
-    if not (tenant_id and service_id and total_tokens):
+    # A tool call has no mm_services row: its tool ids go to metadata.
+    if not (tenant_id and (service_id or tool_call) and total_tokens):
         logger.warning(
             "Missing required billing fields — skipping offset=%d"
             " (tenant_id=%r service_id=%r total_tokens=%s)",
@@ -370,6 +417,8 @@ async def _prepare_billing_context(msg: Message, data: Optional[dict] = None) ->
         application_id=_optional_int(attrs.get("app_id")),
         # status_code: set on every ai-inference span (classify_status).
         status_code=_optional_int(attrs.get("status_code")),
+        tool_call=tool_call,
+        metadata=_event_metadata(attrs, tool_call=tool_call),
     )
 
 
@@ -493,8 +542,19 @@ async def _publish_usage_crossing_events(
         await emit_band_batch(items)
 
 
+def _tool_call_pricing() -> ServicePricing:
+    return ServicePricing(
+        task_type=TOOL_CALL_TYPE,
+        unit_rate=cfg.get_settings().TOOL_CALL_UNIT_RATE,
+        cost_per_unit=None,
+        unit_size=None,
+    )
+
+
 async def _bill_usage(db, ctx: BillingContext) -> Optional[BillingOutcome]:
-    pricing: ServicePricing | None = await get_service_pricing(db, ctx.service_id)
+    pricing: ServicePricing | None = (
+        _tool_call_pricing() if ctx.tool_call else await get_service_pricing(db, ctx.service_id)
+    )
     if pricing is None:
         logger.warning(
             "No pricing found for service_id=%s — skipping billing for tenant=%s",
@@ -538,7 +598,9 @@ async def _bill_usage(db, ctx: BillingContext) -> Optional[BillingOutcome]:
         )
     else:
         cost = calculate_cost(billed_units, pricing)
-    if cost == 0:
+    # A tool call at the default price of 0 is still recorded and counted
+    # against quota; for a service, 0 means its pricing is not configured.
+    if cost == 0 and not ctx.tool_call:
         logger.warning(
             "Zero cost for service_id=%s — skipping billing for tenant=%s"
             " (unit_rate=%s cost_per_unit=%s unit_size=%s)",
@@ -593,7 +655,9 @@ async def _bill_usage(db, ctx: BillingContext) -> Optional[BillingOutcome]:
         # wallet) exhausted so quota_guard blocks further requests, the same
         # signal used for any other quota-exhausted case.
         wallet_exhausted = False
-        quota_exhausted = True
+        # Tool-call quota fails open: no tier grants tool_call quota until
+        # product prices it, and auth-service would 429 every tool call.
+        quota_exhausted = not ctx.tool_call
     else:
         logger.debug(
             "Balance deducted | tenant=%s tier_id=%s budget_used=%s exhausted=%s",
@@ -622,12 +686,13 @@ async def _bill_usage(db, ctx: BillingContext) -> Optional[BillingOutcome]:
             )
             quota_exhausted = write.quota_exhausted
         else:
+            # Not mapped to the tier: "not entitled", except tool_call (fails open, above).
+            quota_exhausted = write.quota_exhausted and not ctx.tool_call
             logger.debug(
                 "Quota check: tasktype not mapped to tier | tenant=%s tier_id=%s"
                 " inference=%s quota_exhausted=%s",
-                ctx.tenant_id, write.tier_id, pricing.task_type, write.quota_exhausted,
+                ctx.tenant_id, write.tier_id, pricing.task_type, quota_exhausted,
             )
-            quota_exhausted = write.quota_exhausted
 
     # Commit DB changes before any HTTP calls to avoid holding row locks
     # across slow or failing auth-service requests. A no-op (no rows touched)
@@ -689,6 +754,7 @@ def _usage_event(
         input_units_cost=costs[0],
         cached_input_units_cost=costs[1],
         output_units_cost=costs[2],
+        metadata=ctx.metadata,
     )
 
 
@@ -716,8 +782,8 @@ async def _record_request(data: dict, msg: Message) -> None:
     tenant_id = str(attrs.get("tenantId") or "").strip()
     path = str(attrs.get("url") or "")
     status_code = _optional_int(attrs.get("status_code"))
-    if str(attrs.get("authType", "")).strip() != "api_key":
-        return  # only API-key traffic is metered
+    if not _is_metered(str(attrs.get("authType", "")).strip(), _to_int(attrs.get("api_key_id"))):
+        return  # only API-key traffic (and runs started from an API key) is metered
     if not _COUNTED_PATH.fullmatch(path):
         return
     if not (correlation_id and tenant_id and status_code):
@@ -757,6 +823,7 @@ async def _record_request(data: dict, msg: Message) -> None:
             # fallback; the exporter may send it as a bool or a string.
             sent_to_fallback=str(attrs.get("sent_to_fallback", "")).lower() == "true",
             response_time_ms=_span_duration_ms(data.get("start_time"), data.get("end_time")),
+            metadata=_event_metadata(attrs),
         ))
         await db.commit()
     logger.debug(

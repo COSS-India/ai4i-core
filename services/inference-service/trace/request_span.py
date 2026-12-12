@@ -13,6 +13,7 @@ from opentelemetry import trace, context as otel_context
 from opentelemetry.trace import StatusCode
 
 from trace.request_tags import get_request_tag_attributes
+from trace.run_identity import get_run_identity_attributes, get_run_parent_context
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,10 @@ def get_context_attributes() -> dict:
     # Caller tags (enduser.id, metadata_kv) set by the LLM route; empty for every
     # other request. Their names can't collide with the keys above.
     attrs.update(get_request_tag_attributes())
+    # ai4i.run_id / gen_ai.agent.id / ai4i.agent_version_id for run-token
+    # requests only (trace/run_identity.py); the billing consumer copies them
+    # into usage_events.metadata.
+    attrs.update(get_run_identity_attributes())
     return attrs
 
 
@@ -127,7 +132,9 @@ def traced_span(
             streaming spans open once the stream's first line is in)
     """
     start_time = time.time() if start_time is None else start_time
-    context = otel_context.Context() if root else None
+    # A root span starts a new trace, except in an agent run, where it continues
+    # the runtime's trace (traceparent, trusted only with X-Auth-Type: run).
+    context = (get_run_parent_context() or otel_context.Context()) if root else None
     with tracer.start_as_current_span(
         span_name, context=context, start_time=int(start_time * 1_000_000_000)
     ) as span:

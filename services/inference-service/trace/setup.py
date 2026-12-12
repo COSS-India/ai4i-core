@@ -1,5 +1,6 @@
 import logging
 import json
+import time
 
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
@@ -18,10 +19,14 @@ class KafkaSpanExporter(SpanExporter):
 
     KAFKA_TOPIC = settings.KAFKA_TOPIC_OTEL_TRACE
     _NULL_TRACE_ID = "0x" + "0" * 32
+    # A failed producer init (e.g. Kafka not up yet at startup) is retried from
+    # export() at most this often; spans exported before it succeeds are dropped.
+    INIT_RETRY_INTERVAL_S = 30.0
 
     def __init__(self):
         self._producer = None
         self._kafka_enabled = False
+        self._next_init_at = 0.0
         if settings.KAFKA_ENABLED:
             self._init_kafka()
         else:
@@ -45,10 +50,17 @@ class KafkaSpanExporter(SpanExporter):
             self._kafka_enabled = True
             logger.info(f"✓ Kafka span exporter initialized: topic={self.KAFKA_TOPIC}, servers={bootstrap_servers}")
         except Exception as e:
-            logger.warning(f"Kafka producer init failed, traces will not be exported: {e}")
+            logger.warning(
+                f"Kafka producer init failed, retrying in {self.INIT_RETRY_INTERVAL_S:.0f}s; "
+                f"spans are dropped until then: {e}"
+            )
             self._kafka_enabled = False
+            self._next_init_at = time.monotonic() + self.INIT_RETRY_INTERVAL_S
 
     def export(self, spans):
+        # Runs on the BatchSpanProcessor worker thread, so a retry never blocks a request.
+        if settings.KAFKA_ENABLED and not self._kafka_enabled and time.monotonic() >= self._next_init_at:
+            self._init_kafka()
         for span in spans:
             try:
                 span_context = span.get_span_context()
