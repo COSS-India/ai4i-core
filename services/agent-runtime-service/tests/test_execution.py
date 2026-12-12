@@ -78,6 +78,9 @@ async def test_react_loop_with_parallel_tool_turn(harness):
     root = next(s for s in spans if s.name == f"invoke_agent {agent['name']}")
     chats = [s for s in spans if s.name == "chat test-model"]
     assert root.attributes["gen_ai.agent.invocation.root"] is True
+    # The platform attributes the Logs dashboard reads institution and application from.
+    assert root.attributes["tenantId"] == "1" and root.attributes["app_id"] == "7"
+    assert all(c.attributes["tenantId"] == "1" for c in chats)
     assert root.attributes["ai4i.run_id"] == run_id and root.attributes["ai4i.tenant_id"] == 1
     assert root.attributes["gen_ai.agent.id"] == agent["agent_id"] and root.attributes["gen_ai.agent.version"] == "1"
     assert len(chats) == 2 and all(c.parent.span_id == root.context.span_id for c in chats)

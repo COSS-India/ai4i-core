@@ -142,6 +142,7 @@ class ReactGraph:
                 span.set_attribute(semconv.ATTR_REQUEST_TEMPERATURE, payload["temperature"])
             span.set_attribute(semconv.ATTR_RUN_ID, str(b.run_id))
             span.set_attribute(semconv.ATTR_TENANT_ID, gs.tenant_id)
+            span.set_attribute(semconv.ATTR_PLATFORM_TENANT_ID, str(gs.tenant_id))
             span.set_attribute(semconv.ATTR_CORRELATION_ID, b.trace_id)
             span_id = f"{span.get_span_context().span_id:016x}"
             seq = await b.store.start_step(b.run_id, "llm", totals=gs.totals, span_id=span_id)

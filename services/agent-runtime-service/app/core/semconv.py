@@ -19,6 +19,10 @@ ATTR_USAGE_OUTPUT_TOKENS = "gen_ai.usage.output_tokens"
 
 ATTR_RUN_ID = "ai4i.run_id"
 ATTR_TENANT_ID = "ai4i.tenant_id"
+# The platform's own span attributes (inference-service, tool-gateway): the Logs
+# dashboard reads the institution and application of a trace from these.
+ATTR_PLATFORM_TENANT_ID = "tenantId"
+ATTR_PLATFORM_APP_ID = "app_id"
 ATTR_RUN_RESUMED = "ai4i.run.resumed"
 ATTR_RUN_STATUS = "ai4i.run.status"
 ATTR_ERROR_CODE = "error.code"

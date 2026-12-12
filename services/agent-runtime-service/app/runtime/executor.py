@@ -128,6 +128,9 @@ class RunExecutor:
         span.set_attribute(semconv.ATTR_RUN_RESUMED, resumed)
         span.set_attribute(semconv.ATTR_RUN_ID, str(row.id))
         span.set_attribute(semconv.ATTR_TENANT_ID, row.tenant_id)
+        span.set_attribute(semconv.ATTR_PLATFORM_TENANT_ID, str(row.tenant_id))
+        if row.application_id is not None:
+            span.set_attribute(semconv.ATTR_PLATFORM_APP_ID, str(row.application_id))
         span.set_attribute(semconv.ATTR_AGENT_ID, agent_id)
         span.set_attribute(semconv.ATTR_AGENT_NAME, agent_name)
         span.set_attribute(semconv.ATTR_AGENT_VERSION, str(version))
