@@ -26,6 +26,7 @@ import ModelForm from "../components/model-management/ModelForm";
 import ModelListColumnPicker from "../components/model-management/ModelListColumnPicker";
 import ModelStatusConfirmDialog from "../components/model-management/ModelStatusConfirmDialog";
 import ModelViewActions from "../components/model-management/ModelViewActions";
+import ModelToolCallingSection from "../components/model-management/ModelToolCallingSection";
 import { buildModelToolbarFilterDefs } from "../components/model-management/modelToolbarFilters";
 import { validateModelData } from "../components/model-management/modelJsonValidation";
 import {
@@ -57,7 +58,7 @@ import {
   SERVICES_ALL_STALE_MS,
 } from "../services/servicesManagementService";
 import { useAuth } from "../hooks/useAuth";
-import { isRegistryReadOnlyUser, userHasRole } from "../utils/rbac";
+import { canSetModelToolCapability, isRegistryReadOnlyUser, userHasRole } from "../utils/rbac";
 import { useSessionExpiry } from "../hooks/useSessionExpiry";
 import { parseError, showError } from "../utils/errorHandler";
 import { MODEL_SAMPLES, type ModelSampleKind } from "../utils/sampleModelJson";
@@ -940,11 +941,35 @@ const ModelManagementPage: React.FC = () => {
               mode="view"
               model={selectedModel}
               extra={
-                <ModelExtraDetails
-                  trainingDataset={selectedModel.trainingDataset}
-                  adapterConfig={selectedModel.adapterConfig}
-                  schema={selectedModel.schema}
-                />
+                <>
+                  <ModelExtraDetails
+                    trainingDataset={selectedModel.trainingDataset}
+                    adapterConfig={selectedModel.adapterConfig}
+                    schema={selectedModel.schema}
+                  />
+                  {canSetModelToolCapability(user?.roles) &&
+                  selectedModel.task?.type?.toLowerCase() === "llm" ? (
+                    <ModelToolCallingSection
+                      key={selectedModel.modelId}
+                      modelId={selectedModel.modelId}
+                      supportsTools={selectedModel.supportsTools ?? false}
+                      supportsParallelToolCalls={selectedModel.supportsParallelToolCalls ?? false}
+                      toolCallParser={selectedModel.toolCallParser ?? null}
+                      onSaved={(saved) =>
+                        setSelectedModel((current) =>
+                          current && current.modelId === saved.model_id
+                            ? {
+                                ...current,
+                                supportsTools: saved.supports_tools,
+                                supportsParallelToolCalls: saved.supports_parallel_tool_calls,
+                                toolCallParser: saved.tool_call_parser,
+                              }
+                            : current,
+                        )
+                      }
+                    />
+                  ) : null}
+                </>
               }
             />
           ) : null}

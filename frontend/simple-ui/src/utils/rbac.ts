@@ -163,3 +163,33 @@ export function getMeteringRoleViewConfig(roles?: string[]): MeteringRoleViewCon
     defaultView: "adopter",
   };
 }
+
+/**
+ * Agentic framework grants (auth-service role → permission seed):
+ * ADMIN and TENANT ADMIN hold tools/agents read, write, publish and agents.run;
+ * MODERATOR and USER hold tools.read, agents.read and agents.run; GUEST and
+ * USAGE VIEWER hold none.
+ */
+export function canReadAgentRegistry(roles?: string[]): boolean {
+  return (
+    isPlatformAdminUser(roles) ||
+    isTenantAdminUser(roles) ||
+    userHasRole(roles, "MODERATOR") ||
+    userHasRole(roles, "USER")
+  );
+}
+
+/** tools.write / tools.publish / agents.write / agents.publish. */
+export function canManageAgentRegistry(roles?: string[]): boolean {
+  return isPlatformAdminUser(roles) || isTenantAdminUser(roles);
+}
+
+/** agents.run — same roles as read. */
+export function canRunAgents(roles?: string[]): boolean {
+  return canReadAgentRegistry(roles);
+}
+
+/** PATCH /models/{id}/tool-capability: model.update at the edge and ADMIN in platform-core. */
+export function canSetModelToolCapability(roles?: string[]): boolean {
+  return isPlatformAdminUser(roles);
+}

@@ -272,6 +272,46 @@ export const apiEndpoints = {
       `${API_V1}/pay-per-use/tier/${tierId}/status`,
   },
 
+  /** Agentic framework: tool + agent registry (platform-core). */
+  agentRegistry: {
+    toolServers: `${API_V1}/tool-servers`,
+    toolServer: (serverId: string) => `${API_V1}/tool-servers/${serverId}`,
+    toolServerRefresh: (serverId: string) =>
+      `${API_V1}/tool-servers/${serverId}/refresh`,
+    toolsBase: `${API_V1}/tools/`,
+    toolVersions: (toolId: string) => `${API_V1}/tools/${toolId}/versions`,
+    toolVersionPublish: (toolId: string, version: number) =>
+      `${API_V1}/tools/${toolId}/versions/${version}/publish`,
+    /** `step` is `deprecate` (published → deprecated) or `retire` (deprecated → retired). */
+    toolVersionStep: (toolId: string, version: number, step: "deprecate" | "retire") =>
+      `${API_V1}/tools/${toolId}/versions/${version}/${step}`,
+    /** Tool versions of the tenant plus global ones, with tool and server (binding picker). */
+    toolVersionsCatalog: `${API_V1}/tool-versions`,
+    toolCredentials: `${API_V1}/tool-credentials`,
+    /** PATCH — ADMIN only. `modelId` is the mm_models `model_id` hash. */
+    modelToolCapability: (modelId: string) =>
+      `${API_V1}/models/${encodeURIComponent(modelId)}/tool-capability`,
+    toolCapabilityMarker: "/tool-capability",
+    agents: `${API_V1}/agents`,
+    agent: (agentId: string) => `${API_V1}/agents/${agentId}`,
+    agentVersions: (agentId: string) => `${API_V1}/agents/${agentId}/versions`,
+    agentVersion: (agentId: string, version: number) =>
+      `${API_V1}/agents/${agentId}/versions/${version}`,
+    agentVersionPublish: (agentId: string, version: number) =>
+      `${API_V1}/agents/${agentId}/versions/${version}/publish`,
+    agentVersionStep: (agentId: string, version: number, step: "deprecate" | "retire") =>
+      `${API_V1}/agents/${agentId}/versions/${version}/${step}`,
+  },
+
+  /** Agentic framework: runs and threads (agent-runtime-service). */
+  agentRuntime: {
+    runs: `${API_V1}/runs`,
+    run: (runId: string) => `${API_V1}/runs/${runId}`,
+    runEvents: (runId: string) => `${API_V1}/runs/${runId}/events`,
+    runCancel: (runId: string) => `${API_V1}/runs/${runId}/cancel`,
+    threadsBase: `${API_V1}/threads`,
+  },
+
   usage: {
     base: `${API_V1}/pay-per-use`,
     summary: `${API_V1}/pay-per-use/usage-summary`,

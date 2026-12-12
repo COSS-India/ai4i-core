@@ -216,6 +216,10 @@ export interface ModelResponse {
   trainingDataset?: TrainingDataset | null;
   classInstance?: string | null;
   benchmarks?: Benchmark[];
+  /** Tool-calling flags; set only through PATCH /models/{model_id}/tool-capability (ADMIN). */
+  supportsTools?: boolean;
+  supportsParallelToolCalls?: boolean;
+  toolCallParser?: string | null;
   createdBy?: string | null;
   updatedBy?: string | null;
   updatedOn?: number | null;

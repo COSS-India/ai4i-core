@@ -3,6 +3,8 @@
 import { IconType } from "react-icons";
 import {
   IoAppsOutline,
+  IoBuildOutline,
+  IoChatbubblesOutline,
   IoCompassOutline,
   IoDocumentTextOutline,
   IoKeyOutline,
@@ -16,6 +18,7 @@ import {
 } from "react-icons/io5";
 import {
   canAccessInstitutionManagement,
+  canReadAgentRegistry,
   canAccessServicesManagement,
   canAccessNotificationsAlerts,
   canAccessUsageDashboard,
@@ -117,6 +120,20 @@ const NAV_ITEMS = {
     icon: IoShieldOutline,
     requiresAuth: true,
   },
+  [TABS.agents]: {
+    label: "Agents",
+    shortLabel: "Agents",
+    path: `/${TABS.agents}`,
+    icon: IoChatbubblesOutline,
+    requiresAuth: true,
+  },
+  [TABS.tools]: {
+    label: "Tools",
+    shortLabel: "Tools",
+    path: `/${TABS.tools}`,
+    icon: IoBuildOutline,
+    requiresAuth: true,
+  },
 } satisfies Record<string, NavItemDef>;
 
 export type NavItemId = keyof typeof NAV_ITEMS;
@@ -180,6 +197,7 @@ const DEFAULT_NAV: NavLayout = {
       label: "Govern",
       items: [{ id: TABS.tierManagement }, { id: TABS.policyManagement }],
     },
+    { id: "build", label: "Build", items: [{ id: TABS.agents }, { id: TABS.tools }] },
   ],
 };
 
@@ -207,6 +225,7 @@ const ADOPTER_ADMIN_NAV: NavLayout = {
       label: "Manage",
       items: [{ id: TABS.tenantManagement, label: INSTITUTIONS }, { id: TABS.apiKeyManagement }],
     },
+    { id: "build", label: "Build", items: [{ id: TABS.agents }, { id: TABS.tools }] },
     { id: "playground", items: [{ id: TABS.home }] },
   ],
 };
@@ -231,6 +250,7 @@ const INSTITUTION_ADMIN_NAV: NavLayout = {
       label: "Manage",
       items: [{ id: TABS.tenantManagement }, { id: TABS.apiKeyManagement }],
     },
+    { id: "build", label: "Build", items: [{ id: TABS.agents }, { id: TABS.tools }] },
     { id: "playground", items: [{ id: TABS.home }] },
   ],
 };
@@ -286,6 +306,9 @@ export function isNavItemVisible(itemId: NavItemId, ctx: NavVisibilityContext): 
       return canAccessNotificationsAlerts(roles);
     case TABS.tierManagement:
       return isAdmin;
+    case TABS.agents:
+    case TABS.tools:
+      return canReadAgentRegistry(roles);
     default:
       return true;
   }

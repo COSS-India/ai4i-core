@@ -951,6 +951,8 @@ export const TABS = {
   notificationsAlerts: "notifications-alerts",
   tierManagement: "tier-management",
   policyManagement: "policy-management",
+  agents: "agents",
+  tools: "tools",
   nmt: "nmt",
   asr: "asr",
   tts: "tts",

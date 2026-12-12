@@ -6,7 +6,7 @@ import { useRouter } from 'next/router';
 import { Center } from '@chakra-ui/react';
 import LoadingSpinner from '../common/LoadingSpinner';
 import { useAuth } from '../../hooks/useAuth';
-import { canAccessNotificationsAlerts, canAccessUsageDashboard, isPlatformAdminUser, isUsageViewerUser, userMayManageApiKeys } from '../../utils/rbac';
+import { canAccessNotificationsAlerts, canAccessUsageDashboard, canReadAgentRegistry, isPlatformAdminUser, isUsageViewerUser, userMayManageApiKeys } from '../../utils/rbac';
 
 function routeMatches(pathname: string, route: string): boolean {
   if (route === "/") return pathname === "/";
@@ -26,6 +26,7 @@ const protectedRoutes = new Set([
   // Restore '/alerts-management' when re-enabling UI
   '/policy-management',
   '/notifications-alerts',
+  '/agents', '/tools',
 ]);
 
 // Routes that require ADMIN role
@@ -37,6 +38,9 @@ const notificationsAlertsRoutes = new Set(['/notifications-alerts']);
 
 // Routes limited to Usage Dashboard eligible roles (Adopter Admin, Tenant Admin, platform ADMIN)
 const usageDashboardRoutes = new Set(['/usage-dashboard']);
+
+// Agentic framework: roles holding tools.read / agents.read.
+const agenticRoutes = new Set(['/agents', '/tools']);
 
 // Institution admins manage API keys (not self-service for plain USER role).
 const apiKeyManagementRoutes = new Set(['/api-key-management']);
@@ -64,6 +68,7 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const isApiKeyManagementRoute = matchesRouteSet(router.pathname, apiKeyManagementRoutes);
   const isNotificationsAlertsRoute = matchesRouteSet(router.pathname, notificationsAlertsRoutes);
   const isTryItRoute = matchesRouteSet(router.pathname, tryItRoutes);
+  const isAgenticRoute = matchesRouteSet(router.pathname, agenticRoutes);
 
   // Check if user is platform ADMIN
   const isAdmin = isPlatformAdminUser(user?.roles);
@@ -71,6 +76,7 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const canManageApiKeys = userMayManageApiKeys(user?.roles);
   const canAccessNotifications = canAccessNotificationsAlerts(user?.roles);
   const isUsageViewer = isUsageViewerUser(user?.roles);
+  const canAccessAgentic = canReadAgentRegistry(user?.roles);
   const isBlockedForUsageViewer =
     isUsageViewer &&
     !Array.from(usageViewerAllowedRoutes).some((route) =>
@@ -100,6 +106,13 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
       router.push('/');
     }
   }, [isLoading, isNotificationsAlertsRoute, isAuthenticated, canAccessNotifications, router]);
+
+  // Redirect roles without tools/agents read access
+  useEffect(() => {
+    if (!isLoading && isAgenticRoute && isAuthenticated && !canAccessAgentic) {
+      router.push('/');
+    }
+  }, [isLoading, isAgenticRoute, isAuthenticated, canAccessAgentic, router]);
 
   // Redirect users without Usage Dashboard access
   useEffect(() => {
@@ -155,6 +168,10 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   }
 
   if (isNotificationsAlertsRoute && isAuthenticated && !canAccessNotifications) {
+    return null;
+  }
+
+  if (isAgenticRoute && isAuthenticated && !canAccessAgentic) {
     return null;
   }
 
