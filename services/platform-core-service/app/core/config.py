@@ -212,6 +212,14 @@ class CoreSettings(BaseSettings):
 
     # ── External services ──
     auth_service_url: str = ""
+    # tool-gateway-service: tool-server create/refresh call its
+    # POST /internal/v1/discover with internal_service_shared_secret.
+    tool_gateway_url: str = "http://localhost:8097"
+    tool_gateway_timeout_seconds: float = 30.0
+    # Scheduled tool drift check (re-discover every active tool server); one
+    # tick per interval, only the pod that wins the lock runs it.
+    # Floor of 60 s: 0 or less would re-discover every tool server in a tight loop.
+    tool_drift_check_interval_s: int = Field(default=21600, ge=60)
     model_management_url: str = ""
     # Adopter-facing portal URL, linked from notification/alert emails
     # ("Log in to the <PLATFORM_NAME> Portal ..."). None → link renders as

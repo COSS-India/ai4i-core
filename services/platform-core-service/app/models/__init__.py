@@ -69,6 +69,21 @@ from app.models.pay_per_use.budget_usage import BudgetUsage  # noqa: E402
 from app.models.pay_per_use.usage_event import UsageEvent  # noqa: E402
 from app.models.pay_per_use.daily_usage import DailyUsage  # noqa: E402
 
+# Tool and agent registry (credentials before servers before tools before
+# versions; agents before versions before bindings)
+from app.models.agent_registry.tool import (  # noqa: E402
+    Tool,
+    ToolCredential,
+    ToolServer,
+    ToolVersion,
+)
+from app.models.agent_registry.agent import (  # noqa: E402
+    Agent,
+    AgentToolBinding,
+    AgentVersion,
+    RegistryAudit,
+)
+
 # Usage Viewer report (AI4IDS-3278) — next release (retry + send log):
 # from app.models.usage_report.send_log import UsageReportSendLog  # noqa: E402
 
@@ -103,6 +118,15 @@ __all__ = [
     "BudgetUsage",
     "UsageEvent",
     "DailyUsage",
+    # agent registry
+    "ToolCredential",
+    "ToolServer",
+    "Tool",
+    "ToolVersion",
+    "Agent",
+    "AgentVersion",
+    "AgentToolBinding",
+    "RegistryAudit",
     # usage report — next release (retry + send log):
     # "UsageReportSendLog",
     # config-management

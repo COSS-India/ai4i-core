@@ -1,6 +1,7 @@
 """
-Randomized authenticated encryption for the vLLM Authentication Token at
-rest (mm_services.llm_auth_token).
+Randomized authenticated encryption for credentials at rest:
+mm_services.llm_auth_token (the default context) and
+tool_credentials.secret_enc (context ``TOOL_CREDENTIAL_CONTEXT``).
 
 Unlike app.core.pii_crypto's deterministic AES-SIV (needed for email/phone
 equality lookups), this credential is never looked up by value, so it uses
@@ -8,7 +9,8 @@ AES-256-GCM with a fresh random nonce per call. Key: the base64-encoded
 32-byte SERVICE_CREDENTIALS_ENCRYPTION_KEY setting, registered at startup
 via configure_key(). Ciphertext is stored as
 ``enc:v1:<urlsafe-base64(nonce || ciphertext)>`` — the prefix distinguishes
-it from legacy plaintext.
+it from legacy plaintext. The context is bound as AES-GCM associated data,
+so a ciphertext only decrypts under the context it was written with.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ logger = logging.getLogger(__name__)
 _PREFIX = "enc:v1:"
 _NONCE_LEN = 12
 _CONTEXT = b"llm_auth_token"
+TOOL_CREDENTIAL_CONTEXT = b"tool_credential"
 _KEY_SETTING = "SERVICE_CREDENTIALS_ENCRYPTION_KEY"
 
 _configured_key: Optional[str] = None
@@ -67,16 +70,16 @@ def validate_key() -> None:
     _cipher()
 
 
-def encrypt(plaintext: Optional[str]) -> Optional[str]:
+def encrypt(plaintext: Optional[str], context: bytes = _CONTEXT) -> Optional[str]:
     """Encrypt a request-supplied value with a fresh random nonce. ``None``-safe."""
     if plaintext is None:
         return None
     nonce = os.urandom(_NONCE_LEN)
-    ciphertext = _cipher().encrypt(nonce, plaintext.encode("utf-8"), _CONTEXT)
+    ciphertext = _cipher().encrypt(nonce, plaintext.encode("utf-8"), context)
     return _PREFIX + base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
 
 
-def decrypt(token: Optional[str]) -> Optional[str]:
+def decrypt(token: Optional[str], context: bytes = _CONTEXT) -> Optional[str]:
     """Decrypt a stored token. ``None``-safe; passes through legacy
     (un-migrated) plaintext. An undecryptable value (rotated key, corrupted
     row) yields ``None`` rather than failing every read of every service."""
@@ -84,7 +87,9 @@ def decrypt(token: Optional[str]) -> Optional[str]:
         return token
     try:
         raw = base64.urlsafe_b64decode(token[len(_PREFIX):].encode("ascii"))
-        return _cipher().decrypt(raw[:_NONCE_LEN], raw[_NONCE_LEN:], _CONTEXT).decode("utf-8")
+        return _cipher().decrypt(raw[:_NONCE_LEN], raw[_NONCE_LEN:], context).decode("utf-8")
     except (InvalidTag, ValueError):
-        logger.warning("llm_auth_token could not be decrypted — key rotated or value corrupted")
+        logger.warning(
+            "%s could not be decrypted — key rotated or value corrupted", context.decode("ascii")
+        )
         return None
