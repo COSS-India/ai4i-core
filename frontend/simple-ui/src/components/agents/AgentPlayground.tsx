@@ -17,6 +17,7 @@ import {
 } from "@chakra-ui/react";
 import React, { useEffect, useRef, useState } from "react";
 import FieldLabel from "../common/FieldLabel";
+import Markdown from "../common/Markdown";
 import ReadOnlyField from "../common/ReadOnlyField";
 import { JsonBlock, formatCount } from "../agentic/agenticDisplay";
 import { isTurnActive, useAgentRun, type TimelineItem, type Turn } from "../../hooks/useAgentRun";
@@ -86,9 +87,7 @@ function TimelineRow({ item }: Readonly<{ item: TimelineItem }>) {
       <Text fontSize="xs" color="ink.500" mb={0.5}>
         Assistant message
       </Text>
-      <Text whiteSpace="pre-wrap" wordBreak="break-word">
-        {item.content}
-      </Text>
+      <Markdown>{item.content}</Markdown>
     </Box>
   );
 }
@@ -101,9 +100,9 @@ function FinalOutput({ output }: Readonly<{ output: unknown }>) {
         Answer
       </Text>
       {typeof output === "string" ? (
-        <Text fontSize="sm" whiteSpace="pre-wrap" wordBreak="break-word">
-          {output}
-        </Text>
+        <Box fontSize="sm">
+          <Markdown>{output}</Markdown>
+        </Box>
       ) : (
         <JsonBlock value={output} label="Structured answer" />
       )}
