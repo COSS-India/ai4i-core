@@ -281,7 +281,7 @@ class TestSchemas:
         with pytest.raises(PydanticValidationError):
             AgentSpec.model_validate({**SPEC, "instructions": "x" * (32 * 1024 + 1)})
 
-    def test_approval_mode_always_rejected_in_phase_1(self):
+    def test_approval_mode_other_than_never_rejected(self):
         body = {
             "name": "usage-helper",
             "model_service_id": "svc",

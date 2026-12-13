@@ -61,7 +61,7 @@ class Binding(BaseModel):
     side_effect: Literal["read", "write"]
     timeout_ms: int
     max_output_bytes: int
-    approval_mode: Optional[Literal["never", "always"]] = None
+    approval_mode: Optional[Literal["never"]] = None
     arg_constraints: Optional[dict[str, Any]] = None
     server: BindingServer
     credential: Optional[Credential] = None

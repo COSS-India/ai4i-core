@@ -50,7 +50,7 @@ def _status_error(binding: Binding) -> Optional[ToolCallResponse]:
     if binding.agent_version_status not in _CALLABLE_VERSION_STATUSES:
         return _error(ec.AGENT_VERSION_NOT_PUBLISHED, "The agent version is not published.")
     if binding.side_effect == "write" and binding.approval_mode != "never":
-        return _error(ec.TOOL_BLOCKED, "Write tools need approval_mode=never in Phase 1.")
+        return _error(ec.TOOL_BLOCKED, "Write tools need approval_mode=never on the binding.")
     return None
 
 

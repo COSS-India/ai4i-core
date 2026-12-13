@@ -24,7 +24,7 @@ _ENUMS = {
     "registry_version_status": ("draft", "published", "deprecated", "retired"),
     "tool_side_effect": ("read", "write"),
     "agent_status": ("active", "suspended", "retired"),
-    "approval_mode": ("never", "always"),
+    "approval_mode": ("never",),
     "registry_audit_action": (
         "create", "update", "publish", "deprecate", "retire", "suspend", "activate", "block", "unblock",
     ),

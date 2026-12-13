@@ -26,7 +26,6 @@ class AgentStatus(str, enum.Enum):
 
 class ApprovalMode(str, enum.Enum):
     NEVER = "never"
-    ALWAYS = "always"
 
 
 class RegistryAuditAction(str, enum.Enum):
