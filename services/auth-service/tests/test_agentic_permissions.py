@@ -42,6 +42,7 @@ _ROUTE_FILES = {
     _REPO / "services/platform-core-service/app/routes/agent_registry.py": "/api/v1",
     _REPO / "services/agent-runtime-service/app/routes/runs.py": "/api/v1",
     _REPO / "services/agent-runtime-service/app/routes/threads.py": "/api/v1",
+    _REPO / "services/agent-runtime-service/app/a2a/routes.py": "/api/v1",
 }
 
 ADMIN_SENTINEL = 1
@@ -76,6 +77,8 @@ EXPECTED = {
     "GET:/api/v1/runs/{run_id}/events": "agents.run",
     "POST:/api/v1/runs/{run_id}/cancel": "agents.run",
     "GET:/api/v1/threads/{thread_id}/messages": "agents.run",
+    "GET:/api/v1/a2a/{agent_id}/.well-known/agent-card.json": "agents.run",
+    "POST:/api/v1/a2a/{agent_id}": "agents.run",
 }
 
 
@@ -159,6 +162,8 @@ class TestMapping:
             ("GET", "/api/v1/runs", "agents.run"),
             ("GET", "/api/v1/runs/9f1c", "agents.run"),
             ("GET", "/api/v1/tool-versions", "tools.read"),
+            ("GET", "/api/v1/a2a/5b0e/.well-known/agent-card.json", "agents.run"),
+            ("POST", "/api/v1/a2a/5b0e", "agents.run"),
         ],
     )
     def test_template_lookup(self, perm_map, name_to_id, method, path, name):

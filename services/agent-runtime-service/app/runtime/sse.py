@@ -2,7 +2,7 @@
 
 import json
 import time
-from typing import AsyncIterator
+from typing import Any, AsyncIterator, Optional
 
 import redis.asyncio as aioredis
 
@@ -14,15 +14,16 @@ def format_event(seq: int, type_: str, data: dict) -> str:
     return f"id: {seq}\nevent: {type_}\ndata: {json.dumps(data, separators=(',', ':'), default=str)}\n\n"
 
 
-async def stream_events(
+async def follow_events(
     store: RunStore,
     redis: aioredis.Redis,
     run_id,
     after_seq: int,
     wait_s: float,
     keepalive_s: float,
-) -> AsyncIterator[str]:
-    """Replay events after ``after_seq``, then follow new ones until a terminal event."""
+) -> AsyncIterator[Optional[Any]]:
+    """Replay events after ``after_seq``, then follow new ones until a terminal event.
+    Yields event rows, and None whenever ``keepalive_s`` passes without one."""
     pubsub = redis.pubsub()
     await pubsub.subscribe(events_channel(run_id))
     last = after_seq
@@ -31,7 +32,7 @@ async def stream_events(
         while True:
             rows = await store.list_events(run_id, last)
             for row in rows:
-                yield format_event(row.seq, row.type, row.data)
+                yield row
                 last = row.seq
                 last_sent = time.monotonic()
                 if row.type in TERMINAL_EVENTS:
@@ -43,8 +44,21 @@ async def stream_events(
                 return
             await pubsub.get_message(ignore_subscribe_messages=True, timeout=wait_s)
             if time.monotonic() - last_sent >= keepalive_s:
-                yield ": keepalive\n\n"
+                yield None
                 last_sent = time.monotonic()
     finally:
         await pubsub.unsubscribe()
         await pubsub.aclose()
+
+
+async def stream_events(
+    store: RunStore,
+    redis: aioredis.Redis,
+    run_id,
+    after_seq: int,
+    wait_s: float,
+    keepalive_s: float,
+) -> AsyncIterator[str]:
+    """The run's events as SSE, resumable by seq (Last-Event-ID)."""
+    async for row in follow_events(store, redis, run_id, after_seq, wait_s, keepalive_s):
+        yield ": keepalive\n\n" if row is None else format_event(row.seq, row.type, row.data)

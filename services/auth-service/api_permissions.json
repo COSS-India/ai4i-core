@@ -223,6 +223,8 @@
     { "endpoint": "GET:/api/v1/runs/{run_id}",                            "permissionRequired": 156, "description": "Get agent run (agents.run)" },
     { "endpoint": "GET:/api/v1/runs/{run_id}/events",                     "permissionRequired": 156, "description": "Stream agent run events (agents.run)" },
     { "endpoint": "POST:/api/v1/runs/{run_id}/cancel",                    "permissionRequired": 156, "description": "Cancel agent run (agents.run)" },
-    { "endpoint": "GET:/api/v1/threads/{thread_id}/messages",             "permissionRequired": 156, "description": "Get agent thread messages (agents.run)" }
+    { "endpoint": "GET:/api/v1/threads/{thread_id}/messages",             "permissionRequired": 156, "description": "Get agent thread messages (agents.run)" },
+    { "endpoint": "GET:/api/v1/a2a/{agent_id}/.well-known/agent-card.json", "permissionRequired": 156, "description": "Get A2A agent card (agents.run)" },
+    { "endpoint": "POST:/api/v1/a2a/{agent_id}",                          "permissionRequired": 156, "description": "Call agent over A2A JSON-RPC (agents.run)" }
   ]
 }

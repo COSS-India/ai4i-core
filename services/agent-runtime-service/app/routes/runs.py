@@ -1,26 +1,20 @@
 """Runs API (design §6.2)."""
 
-import base64
-import binascii
-import logging
 import uuid
-from datetime import datetime
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.core import errors
-from app.core.errors import Conflict, InvalidParameter, NotFound, TransientError, UpstreamUnavailable
+from app.core.cursor import decode_cursor, encode_cursor
+from app.core.errors import Conflict, NotFound
 from app.core.identity import get_identity
 from app.dependencies import Runtime, get_runtime
 from app.repositories.runs import Identity
-from app.runtime.limits import effective_limits
+from app.runtime import run_ops
 from app.runtime.sse import stream_events
-from app.runtime.worker import enqueue
 from app.schemas import CreateRunRequest, RunCreated, RunList, RunResponse, RunSummary
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -41,21 +35,6 @@ def _created(row, status_code: int = 202) -> JSONResponse:
     return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
 
 
-def _encode_cursor(created_at: datetime, run_id: uuid.UUID) -> str:
-    return base64.urlsafe_b64encode(f"{created_at.isoformat()}|{run_id}".encode()).decode()
-
-
-def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
-    try:
-        created_at, run_id = base64.urlsafe_b64decode(cursor.encode()).decode().split("|")
-        parsed = datetime.fromisoformat(created_at)
-        if parsed.tzinfo is None:
-            raise ValueError("naive timestamp")
-        return parsed, uuid.UUID(run_id)
-    except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
-        raise InvalidParameter("cursor is not a value returned as next_cursor.", errors.INVALID_CURSOR) from exc
-
-
 @router.get("", response_model=RunList)
 async def list_runs(
     agent_id: Optional[uuid.UUID] = None,
@@ -73,11 +52,11 @@ async def list_runs(
         agent_id=agent_id,
         thread_id=thread_id,
         status=status,
-        before=_decode_cursor(cursor) if cursor else None,
+        before=decode_cursor(cursor) if cursor else None,
         limit=limit + 1,
     )
     page = rows[:limit]
-    next_cursor = _encode_cursor(page[-1].created_at, page[-1].id) if len(rows) > limit else None
+    next_cursor = encode_cursor(page[-1].created_at, page[-1].id) if len(rows) > limit else None
     return RunList(items=[RunSummary.from_row(r) for r in page], next_cursor=next_cursor)
 
 
@@ -96,41 +75,15 @@ async def create_run(
                 raise Conflict("Idempotency key is already in use.", errors.IDEMPOTENCY_KEY_CONFLICT)
             return _sse(rt, existing.id, 0) if body.stream else _created(existing)
 
-    try:
-        agent = await rt.clients.resolve_agent(str(body.agent_id), identity.tenant_id, body.version)
-    except TransientError as exc:
-        raise UpstreamUnavailable("Agent registry is unavailable.") from exc
-    if agent is None:
-        if body.version is not None:
-            raise NotFound("Published agent version", errors.AGENT_VERSION_NOT_PUBLISHED)
-        raise NotFound("Agent", errors.AGENT_NOT_FOUND)
-    if agent.status != "active":
-        raise Conflict(f"Agent status is {agent.status}.", errors.AGENT_SUSPENDED)
-
-    if body.thread_id is not None:
-        thread = await rt.store.get_thread(body.thread_id, identity)
-        if thread is None:
-            raise NotFound("Thread")
-        if str(thread.agent_id) != agent.agent_id:
-            raise Conflict("Thread belongs to a different agent.", errors.THREAD_AGENT_MISMATCH)
-
-    row, created = await rt.store.create_run(
-        identity=identity,
-        agent_id=uuid.UUID(agent.agent_id),
-        agent_version_id=uuid.UUID(agent.agent_version_id),
-        agent_version=agent.version,
+    row = await run_ops.start_run(
+        rt,
+        identity,
+        agent_id=body.agent_id,
+        version=body.version,
         thread_id=body.thread_id,
         input_messages=[m.model_dump() for m in body.input.messages],
-        limits=effective_limits(agent.spec),
         idempotency_key=body.idempotency_key,
     )
-    if created:
-        try:
-            await enqueue(rt.redis, rt.settings.run_stream, row.id)
-        except Exception as exc:
-            logger.error("Enqueue failed for run %s: %s", row.id, type(exc).__name__)
-            await rt.store.fail_unqueued(row.id, "Run queue unavailable.")
-            raise UpstreamUnavailable("Run queue is unavailable.") from exc
     return _sse(rt, row.id, 0) if body.stream else _created(row)
 
 
@@ -169,14 +122,5 @@ async def cancel_run(
     identity: Identity = Depends(get_identity),
     rt: Runtime = Depends(get_runtime),
 ):
-    row = await rt.store.cancel(run_id, identity)
-    if row is None:
-        existing = await rt.store.get_run(run_id, identity)
-        if existing is None:
-            raise NotFound("Run")
-        raise Conflict(f"Run is already {existing.status}.", errors.RUN_NOT_ACTIVE)
-    try:
-        await rt.clients.revoke_run(str(run_id))
-    except Exception as exc:  # noqa: BLE001 - the worker still stops at its next guard check
-        logger.warning("Run token revoke failed for run %s: %s", run_id, type(exc).__name__)
+    row = await run_ops.cancel_run(rt, identity, run_id)
     return _created(row)

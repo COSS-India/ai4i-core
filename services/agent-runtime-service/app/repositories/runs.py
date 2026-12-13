@@ -135,9 +135,11 @@ class RunStore:
         status: Optional[str],
         before: Optional[tuple[datetime, uuid.UUID]],
         limit: int,
+        include_output: bool = False,
     ) -> list:
         """The runs visible to the caller, newest first (created_at, id), strictly
-        before ``before`` when given. Summary columns only: no input or output."""
+        before ``before`` when given. Summary columns only: no input, and output
+        only when ``include_output``."""
         cond = [visible_runs(identity)]
         if agent_id is not None:
             cond.append(runs.c.agent_id == agent_id)
@@ -147,12 +149,15 @@ class RunStore:
             cond.append(runs.c.status == status)
         if before is not None:
             cond.append(tuple_(runs.c.created_at, runs.c.id) < tuple_(*before))
+        columns = [
+            runs.c.id, runs.c.thread_id, runs.c.agent_id, runs.c.agent_version, runs.c.status,
+            runs.c.input_tokens, runs.c.output_tokens, runs.c.tool_calls, runs.c.steps,
+            runs.c.error, runs.c.created_at, runs.c.started_at, runs.c.ended_at,
+        ]
+        if include_output:
+            columns.append(runs.c.output)
         stmt = (
-            select(
-                runs.c.id, runs.c.thread_id, runs.c.agent_id, runs.c.agent_version, runs.c.status,
-                runs.c.input_tokens, runs.c.output_tokens, runs.c.tool_calls, runs.c.steps,
-                runs.c.error, runs.c.created_at, runs.c.ended_at,
-            )
+            select(*columns)
             .where(and_(*cond))
             .order_by(runs.c.created_at.desc(), runs.c.id.desc())
             .limit(limit)

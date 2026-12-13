@@ -24,6 +24,9 @@ langgraph-checkpoint-postgres>=2.0.0
 psycopg[binary]>=3.2.0
 psycopg-pool>=3.2.0
 
+# ── A2A protocol server (agent cards, JSON-RPC 1.0 and 0.3) ──
+a2a-sdk[http-server]>=1.4.1,<2
+
 # ── Output schema validation ──
 jsonschema>=4.20.0
 

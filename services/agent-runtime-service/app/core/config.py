@@ -73,6 +73,11 @@ class Settings(BaseSettings):
     sse_wait_s: float = 1.0
     sse_keepalive_s: float = 15.0
 
+    # ── A2A ──
+    # Public origin put in agent cards (e.g. https://dev.ai4inclusion.org). Unset: taken
+    # from X-Forwarded-Proto/X-Forwarded-Host, else the request URL.
+    a2a_public_base_url: Optional[str] = None
+
     # ── Tracing (spans → Kafka → OpenSearch traces-*) ──
     kafka_enabled: bool = False
     kafka_server: str = "localhost:9092"

@@ -18,7 +18,7 @@ Background research: `reports/Agentic platform for AI Switch.md`.
 - Code tools and any execution of tenant-supplied code.
 - Human approval pauses. Write tools are blocked unless the binding sets `approval_mode=never` (§6.4).
 - Per-user OAuth to third-party SaaS. Phase 1 credentials are tenant-level static secrets only.
-- A2A, scheduled runs and multi-day runs.
+- Calling external agents over A2A, scheduled runs and multi-day runs. Published agents are served over A2A: `a2a.md`.
 - A UI. Phase 1 is API-only.
 
 ## 3. Phase 0 results
