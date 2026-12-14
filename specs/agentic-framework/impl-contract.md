@@ -143,7 +143,7 @@ Response:
 Errors: 422 `{error_code: "DISCOVERY_FAILED"|"EGRESS_DENIED", message}`.
 
 ### 3.3 Egress
-Egress is blocked for loopback, RFC 1918, link-local/metadata, CGNAT, ULA and multicast. It checks the resolved IP that is actually connected to, and every redirect (max 3). `EGRESS_ALLOW_HOSTS` (comma list of `host` or `host:port`) bypasses the IP check; it exists for local tests only and defaults to empty. `EGRESS_PROXY_URL` is mandatory in deployed environments: startup fails when `ENVIRONMENT` is not `development`, `local` or `test` and it is unset. Only https is allowed unless the host is in `EGRESS_ALLOW_HOSTS`.
+Egress is blocked for loopback, RFC 1918, link-local/metadata, CGNAT, ULA and multicast. It checks the resolved IP that is actually connected to, and every redirect (max 3). `EGRESS_ALLOW_HOSTS` (comma list of `host` or `host:port`) bypasses the IP check; it exists for local tests only and defaults to empty. `EGRESS_PROXY_URL` is mandatory in deployed environments: startup fails when `ENVIRONMENT` is not `development`, `local` or `test` and it is unset, unless `EGRESS_PROXY_REQUIRED=false`. That interim opt-out, for environments with no proxy yet, requires `EGRESS_DENY_CIDRS` to list the cluster and VPC ranges (startup fails otherwise) and logs a warning. Only https is allowed unless the host is in `EGRESS_ALLOW_HOSTS`.
 
 ## 4. harness-service
 
