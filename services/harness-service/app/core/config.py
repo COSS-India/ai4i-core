@@ -77,7 +77,8 @@ class Settings(BaseSettings):
     # Forward proxy for all upstream tool traffic. Required unless ENVIRONMENT is local.
     egress_proxy_url: Optional[str] = None
     # false lets a non-local ENVIRONMENT start without EGRESS_PROXY_URL; tool traffic
-    # is then guarded only by the in-process egress check. Use until a proxy exists.
+    # is then guarded only by the in-process egress check, and EGRESS_DENY_CIDRS must
+    # be set. Use until a proxy exists.
     egress_proxy_required: bool = True
     # Hard cap on bytes read from an upstream tool response.
     upstream_max_response_bytes: int = 2 * 1024 * 1024
@@ -125,8 +126,12 @@ class Settings(BaseSettings):
         return f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
 
     @property
+    def is_local_environment(self) -> bool:
+        return self.environment.strip().lower() in LOCAL_ENVIRONMENTS
+
+    @property
     def requires_egress_proxy(self) -> bool:
-        return self.egress_proxy_required and self.environment.strip().lower() not in LOCAL_ENVIRONMENTS
+        return self.egress_proxy_required and not self.is_local_environment
 
     @property
     def egress_allow_host_set(self) -> frozenset[str]:

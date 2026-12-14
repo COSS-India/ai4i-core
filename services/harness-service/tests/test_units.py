@@ -302,3 +302,54 @@ def test_requires_egress_proxy_honours_environment_and_opt_out(environment, requ
         internal_service_token="t",
     )
     assert cfg.requires_egress_proxy is expected
+
+
+def _egress_settings(environment, **values):
+    from app.core.config import Settings
+
+    return Settings(
+        _env_file=None,
+        environment=environment,
+        llm_base_url="http://llm/api/v1",
+        internal_service_token="t",
+        **values,
+    )
+
+
+def test_startup_refuses_non_local_environment_without_egress_proxy():
+    from app.main import check_egress_settings
+
+    with pytest.raises(RuntimeError, match="EGRESS_PROXY_URL is required"):
+        check_egress_settings(_egress_settings("staging"))
+
+
+def test_startup_opt_out_still_requires_deny_cidrs():
+    from app.main import check_egress_settings
+
+    with pytest.raises(RuntimeError, match="EGRESS_DENY_CIDRS is required"):
+        check_egress_settings(_egress_settings("staging", egress_proxy_required=False))
+
+
+def test_startup_opt_out_with_deny_cidrs_warns(caplog):
+    from app.main import check_egress_settings
+
+    cfg = _egress_settings("staging", egress_proxy_required=False, egress_deny_cidrs="70.0.0.0/16")
+    with caplog.at_level("WARNING", logger="app.main"):
+        check_egress_settings(cfg)
+    assert "EGRESS_PROXY_REQUIRED is false" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "environment, values",
+    [
+        ("staging", {"egress_proxy_url": "http://egress-proxy:3128"}),
+        ("development", {}),
+        ("development", {"egress_proxy_required": False}),
+    ],
+)
+def test_startup_egress_check_passes_silently(caplog, environment, values):
+    from app.main import check_egress_settings
+
+    with caplog.at_level("WARNING", logger="app.main"):
+        check_egress_settings(_egress_settings(environment, **values))
+    assert "EGRESS_PROXY" not in caplog.text

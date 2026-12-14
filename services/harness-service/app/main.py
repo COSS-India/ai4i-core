@@ -30,6 +30,26 @@ from app.runtime.worker import RunWorker
 logger = logging.getLogger(__name__)
 
 
+def check_egress_settings(cfg: Settings) -> None:
+    """Refuse to start a non-local environment whose tool egress has no second barrier.
+
+    Without EGRESS_PROXY_URL the in-process check is the only guard, and it allows
+    cluster addresses that sit in public IP space unless EGRESS_DENY_CIDRS lists them.
+    """
+    if cfg.egress_proxy_url or cfg.is_local_environment:
+        return
+    if cfg.requires_egress_proxy:
+        raise RuntimeError(f"EGRESS_PROXY_URL is required when ENVIRONMENT={cfg.environment!r}")
+    if not cfg.egress_deny_cidr_list:
+        raise RuntimeError(
+            f"EGRESS_DENY_CIDRS is required when EGRESS_PROXY_REQUIRED=false and ENVIRONMENT={cfg.environment!r}"
+        )
+    logger.warning(
+        "EGRESS_PROXY_REQUIRED is false and EGRESS_PROXY_URL is unset: tool traffic is guarded only by "
+        "the in-process egress check and EGRESS_DENY_CIDRS"
+    )
+
+
 def checkpoint_pool(cfg: Settings) -> AsyncConnectionPool:
     return AsyncConnectionPool(
         conninfo=cfg.get_checkpoint_conninfo(),
@@ -47,10 +67,7 @@ def checkpoint_pool(cfg: Settings) -> AsyncConnectionPool:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     cfg: Settings = app.state.settings
-    if cfg.requires_egress_proxy and not cfg.egress_proxy_url:
-        raise RuntimeError(f"EGRESS_PROXY_URL is required when ENVIRONMENT={cfg.environment!r}")
-    if not cfg.egress_proxy_url and not cfg.egress_proxy_required:
-        logger.warning("EGRESS_PROXY_REQUIRED is false and EGRESS_PROXY_URL is unset: tool traffic is guarded only by the in-process egress check")
+    check_egress_settings(cfg)
     setup_tracing(cfg)
     if not cfg.internal_service_token:
         logger.warning("INTERNAL_SERVICE_TOKEN is not set: tool discover is disabled and binding lookups will be rejected")
