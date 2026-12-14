@@ -9,6 +9,8 @@ import httpx
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 from jsonschema.exceptions import best_match
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
 from app.gateway.core import error_codes as ec
 from app.gateway.schemas import Binding, ToolCallRequest, ToolCallResponse
@@ -59,7 +61,11 @@ def _validation_error(schema: dict, arguments: dict) -> Optional[str]:
         Draft202012Validator.check_schema(schema)
     except SchemaError:
         return "The tool's input schema is invalid."
-    error = best_match(Draft202012Validator(schema).iter_errors(arguments))
+    # Empty registry: jsonschema would otherwise fetch remote $refs itself, bypassing egress policy.
+    try:
+        error = best_match(Draft202012Validator(schema, registry=Registry()).iter_errors(arguments))
+    except Unresolvable:
+        return "The tool's input schema has an unresolvable $ref."
     if error is None:
         return None
     location = "/".join(str(p) for p in error.absolute_path)

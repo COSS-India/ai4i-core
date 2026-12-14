@@ -51,6 +51,7 @@ async def run_tool_call(
     body: ToolCallRequest,
     state: GatewayState,
     trace_context: Optional[Context] = None,
+    correlation_id: Optional[str] = None,
 ) -> ToolCallResponse:
     """Validates the run token, executes the tool call, and emits its usage
     record. Raises ``ToolCallRejected`` for an invalid/mismatched token
@@ -81,6 +82,12 @@ async def run_tool_call(
             semconv.AI4I_TENANT_ID: identity.tenant_id,
         },
     ) as span:
+        span_context = span.get_span_context()
+        correlation_id = correlation_id or get_trace_id() or f"{span_context.trace_id:032x}"
+        span.set_attribute(semconv.CORRELATION_ID, correlation_id)
+        span.set_attribute(semconv.PLATFORM_TENANT_ID, str(identity.tenant_id))
+        if identity.application_id is not None:
+            span.set_attribute(semconv.PLATFORM_APP_ID, str(identity.application_id))
         try:
             result = await state.executor.execute(identity, body)
         except RegistryUnavailable:
@@ -94,7 +101,6 @@ async def run_tool_call(
         if response.error_code:
             span.set_attribute(semconv.ERROR_TYPE, response.error_code)
             span.set_status(Status(StatusCode.ERROR))
-        span_context = span.get_span_context()
 
     if is_billable(response):
         state.usage.emit(
@@ -102,7 +108,7 @@ async def run_tool_call(
                 identity,
                 body,
                 response,
-                correlation_id=get_trace_id() or f"{span_context.trace_id:032x}",
+                correlation_id=correlation_id,
                 trace_id=span_context.trace_id,
                 span_id=span_context.span_id,
                 parent_span_id=span.parent.span_id if span.parent else None,

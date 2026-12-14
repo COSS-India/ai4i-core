@@ -47,6 +47,8 @@ def checkpoint_pool(cfg: Settings) -> AsyncConnectionPool:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     cfg: Settings = app.state.settings
+    if cfg.requires_egress_proxy and not cfg.egress_proxy_url:
+        raise RuntimeError(f"EGRESS_PROXY_URL is required when ENVIRONMENT={cfg.environment!r}")
     setup_tracing(cfg)
     if not cfg.internal_service_token:
         logger.warning("INTERNAL_SERVICE_TOKEN is not set: tool discover is disabled and binding lookups will be rejected")

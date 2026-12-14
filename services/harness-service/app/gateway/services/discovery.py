@@ -73,10 +73,25 @@ class Discoverer:
         return DiscoverResponse(protocol_version=version, tools=[_map_mcp_tool(t) for t in raw_tools if t.get("name")])
 
 
+def _reject_external_refs(node: Any, tool_name: str) -> None:
+    if isinstance(node, list):
+        for item in node:
+            _reject_external_refs(item, tool_name)
+    elif isinstance(node, dict):
+        for key in ("$ref", "$dynamicRef"):
+            ref = node.get(key)
+            if isinstance(ref, str) and not ref.startswith("#"):
+                raise DiscoveryFailed(f"Tool '{tool_name}': external {key} '{ref}' is not supported")
+        for value in node.values():
+            _reject_external_refs(value, tool_name)
+
+
 def _map_mcp_tool(tool: dict[str, Any]) -> DiscoveredTool:
     annotations = tool.get("annotations") or {}
     input_schema = tool.get("inputSchema")
     output_schema = tool.get("outputSchema")
+    _reject_external_refs(input_schema, tool["name"])
+    _reject_external_refs(output_schema, tool["name"])
     return DiscoveredTool(
         upstream_name=tool["name"],
         description=tool.get("description") or "",

@@ -59,7 +59,7 @@ PUT on a draft version takes the same body minus `name`.
 
 Internal routes (prefix `/internal`, gated by `X-Internal-Service-Token`):
 
-**`GET /internal/agents/{agent_id}/resolved?tenant_id={int}&version={int?}`**, for agent-runtime. Omitting `version` means the highest published version. Returns 404 when the tenant doesn't match, the agent isn't found, or no published version exists. No secrets.
+**`GET /internal/agents/{agent_id}/resolved?tenant_id={int}&version={int?}`**, for harness-service. Omitting `version` means the highest published version. Returns 404 when the tenant doesn't match, the agent isn't found, or no published version exists. No secrets.
 ```json
 { "agent_id": "uuid", "tenant_id": 1, "name": "usage-helper", "status": "active",
   "agent_version_id": "uuid", "version": 3, "spec": { }, "spec_hash": "…",
@@ -67,7 +67,7 @@ Internal routes (prefix `/internal`, gated by `X-Internal-Service-Token`):
   "tools": [ { "exposed_name": "get_usage", "description": "…", "input_schema": { }, "side_effect": "read" } ] }
 ```
 
-**`GET /internal/agent-versions/{agent_version_id}/tools/{exposed_name}?tenant_id={int}`**, for tool-gateway. Returns 404 if it isn't bound or the tenant doesn't match.
+**`GET /internal/agent-versions/{agent_version_id}/tools/{exposed_name}?tenant_id={int}`**, for the tool gateway. Returns 404 if it isn't bound or the tenant doesn't match.
 ```json
 { "agent_id": "uuid", "agent_status": "active", "agent_version_status": "published",
   "tool_version_id": "uuid", "tool_id": "uuid", "tool_status": "active", "tool_version_status": "published",
@@ -109,10 +109,12 @@ Migration: one file in `infrastructure/databases/migrations/postgres/alembic/ver
   - `X-Agent-ID`, `X-Agent-Version-ID`, `X-Run-ID`;
   - `X-Rate-Limit: {settings.run_rate_limit}` (default 120).
 
-## 3. tool-gateway-service
+## 3. Tool gateway (in-process in harness-service)
+
+The gateway lives in `services/harness-service/app/gateway/`. The run executor calls `run_tool_call` directly, with no HTTP hop and no gateway URL setting. The HTTP routes `/internal/v1/tool-calls` and `/internal/v1/discover` remain on harness-service's port; platform-core reaches discover through its own `TOOL_GATEWAY_URL`, which now points at harness-service (`http://localhost:8096`). The gateway's settings are harness-service settings: `TOOL_CALL_RETRY_ATTEMPTS`, `TOOL_CALL_RETRY_BACKOFF_S`, `INTERNAL_HTTP_TIMEOUT_S`, `BINDING_CACHE_TTL_S`, `CACHE_MAX_ENTRIES`, `EGRESS_*`, `UPSTREAM_MAX_RESPONSE_BYTES`, `DISCOVERY_TIMEOUT_MS`.
 
 ### 3.1 `POST /internal/v1/tool-calls`
-Header `Authorization: Bearer <run token>`. The gateway calls auth-service `GET {AUTH_SERVICE_URL}/api/v1/auth/validate` with `Authorization`, `X-Original-Method: POST` and `X-Original-URI: /internal/v1/tool-calls`, and reads `X-Tenant-ID`, `X-Agent-Version-ID`, `X-Run-ID`, `X-Agent-ID` from the response headers. Validation is not cached: every call is checked, so a revoked run or agent, or an exhausted budget or quota, stops the next tool call. A 429 from validate (budget or quota) passes through, and agent-runtime ends the run with `BUDGET_EXHAUSTED` or `QUOTA_EXCEEDED`.
+Header `Authorization: Bearer <run token>`. The gateway calls auth-service `GET {AUTH_SERVICE_URL}/api/v1/auth/validate` with `Authorization`, `X-Original-Method: POST` and `X-Original-URI: /internal/v1/tool-calls`, and reads `X-Tenant-ID`, `X-Agent-Version-ID`, `X-Run-ID`, `X-Agent-ID` from the response headers. Validation is not cached: every call is checked, so a revoked run or agent, or an exhausted budget or quota, stops the next tool call. A 429 from validate (budget or quota) passes through, and harness-service ends the run with `BUDGET_EXHAUSTED` or `QUOTA_EXCEEDED`.
 
 Request: `{ "run_id": "uuid", "tool_call_id": "…", "exposed_name": "…", "arguments": { } }`. `run_id` must equal `X-Run-ID`, otherwise 403.
 
@@ -120,7 +122,7 @@ Response 200 (always, once auth passes):
 ```json
 { "status": "ok"|"error", "content": "string", "truncated": false, "error_code": null|"…", "latency_ms": 12 }
 ```
-Auth failure → 401/403 passthrough. Registry lookup failure (platform-core unreachable, non-200 other than 404, or a response that doesn't match this contract) → 503 `{error_code: "REGISTRY_UNAVAILABLE", message}`; nothing is called upstream. agent-runtime retries a 503 or connect failure up to `TOOL_GATEWAY_ATTEMPTS` times with exponential backoff, then fails the run with `TOOL_GATEWAY_UNAVAILABLE`.
+Auth failure → 401/403 passthrough. Registry lookup failure (platform-core unreachable, non-200 other than 404, or a response that doesn't match this contract) → 503 `{error_code: "REGISTRY_UNAVAILABLE", message}`; an unavailable auth-service → 503 `{detail: "Auth service unavailable"}`. Nothing is called upstream in either case. Harness-service retries both up to `TOOL_CALL_RETRY_ATTEMPTS` times (default 3) with exponential backoff starting at `TOOL_CALL_RETRY_BACKOFF_S` (default 0.5 s), then fails the run with `TOOL_GATEWAY_UNAVAILABLE`. A 401, 403 or 429 is not retried and ends the run.
 
 ### 3.2 `POST /internal/v1/discover` (gated by `X-Internal-Service-Token`)
 Request: `{ "source_type": "mcp_remote"|"openapi", "endpoint_url": "…", "openapi_doc": {…}|null, "credential": {kind, header_name, secret}|null }`
@@ -138,7 +140,7 @@ Response:
 Errors: 422 `{error_code: "DISCOVERY_FAILED"|"EGRESS_DENIED", message}`.
 
 ### 3.3 Egress
-Egress is blocked for loopback, RFC 1918, link-local/metadata, CGNAT, ULA and multicast. It checks the resolved IP that is actually connected to, and every redirect (max 3). `EGRESS_ALLOW_HOSTS` (comma list of `host` or `host:port`) bypasses the IP check; it exists for local tests only and defaults to empty. Only https is allowed unless the host is in `EGRESS_ALLOW_HOSTS`.
+Egress is blocked for loopback, RFC 1918, link-local/metadata, CGNAT, ULA and multicast. It checks the resolved IP that is actually connected to, and every redirect (max 3). `EGRESS_ALLOW_HOSTS` (comma list of `host` or `host:port`) bypasses the IP check; it exists for local tests only and defaults to empty. `EGRESS_PROXY_URL` is mandatory in deployed environments: startup fails when `ENVIRONMENT` is not `development`, `local` or `test` and it is unset. Only https is allowed unless the host is in `EGRESS_ALLOW_HOSTS`.
 
 ## 4. harness-service
 
@@ -153,7 +155,7 @@ Run flow:
 - Resolve the agent via platform-core `/internal/agents/{id}/resolved`.
 - Mint a run token via auth-service `/internal/run-tokens`.
 - LLM calls go to `POST {LLM_BASE_URL}/chat/completions` with the run token as Bearer and `model = model_service_id`.
-- Tool calls go to `POST {TOOL_GATEWAY_URL}/internal/v1/tool-calls`.
+- Tool calls run through the in-process gateway (`run_tool_call`, §3.1); there is no gateway URL to configure.
 - On cancel, call auth-service `/internal/runs/{run_id}/revoke`.
 
 DB: tables live in schema `agent_runtime` in the `ai4iplatform_core` database. Migration revision `b8f2d1e3c4a5`, `down_revision = 'a9e1c0d2b3f4'`, in the same versions folder. The LangGraph checkpointer tables are created by `AsyncPostgresSaver.setup()` in the same schema (connection `search_path=agent_runtime`).

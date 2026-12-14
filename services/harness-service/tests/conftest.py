@@ -176,6 +176,8 @@ class Upstreams:
     mint_status: int = 200
     revoked: list = field(default_factory=list)
     resolve_calls: int = 0
+    auth_unavailable_calls: int = 0  # next N token validations raise AuthUnavailable
+    validate_calls: int = 0
     tool_concurrency: int = 0
     tool_max_concurrency: int = 0
 
@@ -295,8 +297,12 @@ class _FakeValidator:
         self._up = up
 
     async def validate(self, token: str):
-        from app.gateway.services.auth_client import AuthRejected, RunIdentity
+        from app.gateway.services.auth_client import AuthRejected, AuthUnavailable, RunIdentity
 
+        self._up.validate_calls += 1
+        if self._up.auth_unavailable_calls > 0:
+            self._up.auth_unavailable_calls -= 1
+            raise AuthUnavailable()
         run_id = token.removeprefix("run-token-")
         minted = next((m for m in self._up.minted if m["run_id"] == run_id), None)
         if minted is None:
