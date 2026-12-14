@@ -247,6 +247,17 @@ def test_build_output_with_schema():
     assert build_output({"output": {"json_schema": None}}, "plain") == "plain"
 
 
+def test_build_output_local_ref_and_external_ref():
+    local = {"output": {"json_schema": {"properties": {"n": {"$ref": "#/$defs/i"}}, "$defs": {"i": {"type": "integer"}}}}}
+    assert build_output(local, '{"n": 3}') == {"n": 3}
+    with pytest.raises(RunTerminated):
+        build_output(local, '{"n": "x"}')
+    external = {"output": {"json_schema": {"properties": {"n": {"$ref": "file:///etc/passwd"}}}}}
+    with pytest.raises(RunTerminated) as exc:
+        build_output(external, '{"n": 3}')
+    assert exc.value.code == errors.OUTPUT_SCHEMA
+
+
 def test_sse_format():
     assert format_event(3, "run.started", {"a": 1}) == 'id: 3\nevent: run.started\ndata: {"a":1}\n\n'
 

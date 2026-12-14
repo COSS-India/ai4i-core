@@ -54,7 +54,7 @@ client ──► APISIX ──forward-auth──► auth-service /api/v1/auth/va
 | harness-service | runs, threads, steps, LangGraph execution, Postgres checkpointer; in-process tool gateway (binding check, schema validation, upstream call, output cap, `tool_call` usage record) | new |
 | inference-service | `/chat/completions`; reads run headers into spans and usage events | existing |
 
-The runtime and the gateway are separate deployables. The gateway's egress is the only path to tenant-registered URLs, so it can be network-isolated on its own.
+The tool gateway runs inside the harness-service process, so there is no separate gateway pod to network-isolate. Calls to tenant-registered URLs leave from the pod that holds the Postgres credentials and the internal service token. Containing that egress therefore rests on the in-process egress check plus a mandatory egress proxy in deployed environments (§8).
 
 ## 5. Registry (platform-core-service)
 
@@ -274,7 +274,7 @@ Only one run per thread is `running` at a time; a second `POST` on a busy thread
 3. The worker mints a run token (§7), compiles the spec into a LangGraph ReAct graph, and sets `running`.
 4. Before every LLM call and tool call, the guard checks: limits, `runs.status` (cancel), `agents.status`, and wall clock. Any breach ends the run as `failed` with code `LIMIT_<name>` or `expired`.
 5. LLM call: `POST {APISIX}/api/v1/chat/completions` with the run token, `model={model_service_id}`, the bound tools as `tools[]` under their `exposed_name`.
-6. Tool call: `POST {tool-gateway}/internal/v1/tool-calls` (§6.4).
+6. Tool call: the in-process tool gateway's `run_tool_call` (§6.4), the same logic as `POST /internal/v1/tool-calls`, with no network hop.
 7. Repeated identical calls (same `exposed_name` and `args_hash`) beyond `max_same_call_repeats` are returned to the model as an error result rather than executed.
 8. Terminal: write totals, close the root span, emit the final SSE event.
 
@@ -328,7 +328,8 @@ A run token is an RS256 JWT signed with the existing key set (`kid` rotation unc
 ## 8. Egress
 
 - `endpoint_url` must be `https`. At registration and on every call, the resolved IPs must not be loopback, RFC 1918, link-local (169.254.0.0/16 incl. metadata), CGNAT, ULA or cluster CIDRs. The check runs on the resolved address that is actually connected to (DNS-rebinding safe), and every redirect hop is checked again; max 3 redirects.
-- The gateway pods have a NetworkPolicy allowing egress only to the egress proxy, Postgres, Redis and the OTEL collector.
+- The in-process check above runs in a pod that also holds the Postgres credentials and the internal service token, so it must not be the only barrier. In every deployed environment `EGRESS_PROXY_URL` is mandatory: all tool and discovery traffic goes through an allowlisting proxy that blocks RFC 1918, link-local/metadata and cluster ranges and re-validates each redirect hop. harness-service refuses to start when `ENVIRONMENT` is not a local one and `EGRESS_PROXY_URL` is unset. `EGRESS_ALLOW_HOSTS` stays empty outside local tests.
+- The harness-service pods have a NetworkPolicy that allows egress to the egress proxy, Postgres, Redis, auth-service, platform-core, the APISIX base used for `LLM_BASE_URL`, Kafka and the OTEL collector, and nothing else. A direct route to a tenant URL, a cluster CIDR or the metadata address is therefore dropped even if the in-process check is bypassed. This replaces the earlier per-gateway-pod policy.
 - Request body to upstream max 1 MB.
 
 ## 9. Metering and rate limits

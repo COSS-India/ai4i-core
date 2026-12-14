@@ -200,6 +200,28 @@ async def test_missing_required_argument(env):
     assert "'text' is a required property" in body["content"]
 
 
+async def test_local_schema_refs_are_validated(env):
+    schema = {
+        "type": "object",
+        "properties": {"text": {"$ref": "#/$defs/t"}},
+        "$defs": {"t": {"type": "string"}},
+    }
+    env.internal.bindings["say"] = make_binding(input_schema=schema)
+    body = (await env.call("say", {"text": 5})).json()
+    assert body["error_code"] == "INVALID_ARGUMENTS"
+    assert "string" in body["content"]
+
+
+@pytest.mark.parametrize("ref", ["file:///etc/passwd", "http://169.254.169.254/schema.json"])
+async def test_external_schema_ref_is_not_fetched(env, ref):
+    schema = {"type": "object", "properties": {"text": {"$ref": ref}}}
+    env.internal.bindings["say"] = make_binding(input_schema=schema)
+    body = (await env.call("say", {"text": "hi"})).json()
+    assert (body["status"], body["error_code"]) == ("error", "INVALID_ARGUMENTS")
+    assert "unresolvable" in body["content"]
+    assert env.mcp.requests == []
+
+
 async def test_arg_constraints_override_model_arguments(env):
     env.internal.bindings["say"] = make_binding(arg_constraints={"tenant_id": TENANT_ID})
     body = (await env.call("say", {"text": "hi", "tenant_id": 999})).json()
@@ -410,6 +432,8 @@ async def test_execute_tool_span(env):
     assert attrs["gen_ai.tool.call.id"] == "tc-9"
     assert attrs["ai4i.run_id"] == RUN_ID
     assert attrs["ai4i.tenant_id"] == TENANT_ID
+    # Required for KafkaSpanExporter to export the span at all.
+    assert attrs["correlation_id"] and attrs["tenantId"] == str(TENANT_ID)
     assert "error.type" not in attrs
     assert "secret-arg" not in json.dumps(attrs)
 

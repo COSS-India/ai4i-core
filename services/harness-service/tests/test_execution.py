@@ -93,6 +93,7 @@ async def test_react_loop_with_parallel_tool_turn(harness):
     assert len(tool_spans) == 2
     assert all(f"{s.context.trace_id:032x}" == row.trace_id for s in tool_spans)
     assert all(s.parent.span_id == root.context.span_id for s in tool_spans)
+    assert all(s.attributes["correlation_id"] == row.trace_id and s.attributes["tenantId"] == "1" for s in tool_spans)
     flat = json.dumps([dict(s.attributes) for s in spans], default=str)
     assert SECRET_ARG not in flat and SECRET_CONTENT not in flat and "final answer" not in flat
 
@@ -300,6 +301,44 @@ async def test_gateway_unavailable_fails_run(harness):
     row = await harness.run_to_end((await harness.start_run(agent))["run_id"])
     assert (row.status, row.error["code"]) == ("failed", errors.TOOL_GATEWAY_UNAVAILABLE)
     assert len(harness.up.tool_requests) == harness.settings.tool_call_retry_attempts
+
+
+async def test_auth_service_503_is_retried_then_succeeds(harness):
+    harness.settings.tool_call_retry_backoff_s = 0
+    agent = harness.up.add_agent()
+    harness.up.auth_unavailable_calls = 2
+    harness.up.llm_script = [llm_reply("", [tool_call("c1", "lookup", {"q": "x"})]), llm_reply("done")]
+    row = await harness.run_to_end((await harness.start_run(agent))["run_id"])
+    assert row.status == "completed"
+    assert harness.up.validate_calls == 3
+    assert len(harness.up.tool_requests) == 1
+    tool_msgs = [m["content"] for m in harness.up.llm_requests[1]["body"]["messages"] if m["role"] == "tool"]
+    assert tool_msgs == ["result of lookup"]
+
+
+async def test_auth_service_unavailable_fails_run(harness):
+    harness.settings.tool_call_retry_backoff_s = 0
+    agent = harness.up.add_agent()
+    harness.up.auth_unavailable_calls = 10**6
+    harness.up.llm_script = [llm_reply("", [tool_call("c1", "lookup", {"q": "x"})]), llm_reply("unreachable")]
+    row = await harness.run_to_end((await harness.start_run(agent))["run_id"])
+    assert (row.status, row.error["code"]) == ("failed", errors.TOOL_GATEWAY_UNAVAILABLE)
+    assert harness.up.validate_calls == harness.settings.tool_call_retry_attempts
+    assert harness.up.tool_requests == []
+
+
+async def test_unexpected_gateway_error_is_returned_to_the_model(harness):
+    def boom(b):
+        raise RuntimeError("kaboom")
+
+    agent = harness.up.add_agent()
+    harness.up.tool_handlers["lookup"] = boom
+    harness.up.llm_script = [llm_reply("", [tool_call("c1", "lookup", {"q": "x"})]), llm_reply("recovered")]
+    row = await harness.run_to_end((await harness.start_run(agent))["run_id"])
+    assert row.status == "completed"
+    assert len(harness.up.tool_requests) == 1  # not retried
+    tool_msgs = [m["content"] for m in harness.up.llm_requests[1]["body"]["messages"] if m["role"] == "tool"]
+    assert tool_msgs == ["ERROR UPSTREAM_ERROR: The tool call failed."]
 
 
 async def test_tool_call_budget_exhausted_ends_run_with_budget_code(harness):

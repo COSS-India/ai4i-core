@@ -694,7 +694,7 @@ def main():
     check("run token can call chat completions", c.post(f"{EDGE}/chat/completions", headers=h(rt), json=chat).status_code == 200)
     check("run token cannot call the registry", c.get(f"{EDGE}/agents", headers=h(rt)).status_code == 403)
     check("run token cannot start runs", c.post(f"{EDGE}/runs", headers=h(rt), json={"agent_id": agent["id"], "input": {"messages": [{"role": "user", "content": "x"}]}}).status_code == 403)
-    r = c.post(os.getenv("GATEWAY_URL", "http://localhost:8097") + "/internal/v1/tool-calls", headers=h(rt),
+    r = c.post(os.getenv("GATEWAY_URL", "http://localhost:8096") + "/internal/v1/tool-calls", headers=h(rt),
                json={"run_id": rid, "tool_call_id": "x", "exposed_name": "get_tenant_usage", "arguments": {"tenant_id": "1", "month": "2026-11"}})
     check("run token with a forged agent version cannot call tools", r.status_code != 200 or r.json().get("status") == "error", r.text[:200])
 

@@ -32,10 +32,15 @@ def _trace_headers(context: Optional[Context] = None) -> dict[str, str]:
     so this puts every span of a run under one trace id."""
     carrier: dict[str, str] = {}
     propagate.inject(carrier, context=context)
-    span_context = trace.get_current_span(context).get_span_context()
-    if span_context.is_valid:
-        carrier["X-Correlation-ID"] = f"{span_context.trace_id:032x}"
+    correlation_id = _correlation_id(context)
+    if correlation_id:
+        carrier["X-Correlation-ID"] = correlation_id
     return carrier
+
+
+def _correlation_id(context: Optional[Context] = None) -> Optional[str]:
+    span_context = trace.get_current_span(context).get_span_context()
+    return f"{span_context.trace_id:032x}" if span_context.is_valid else None
 
 
 def _error_code_from_json(body: dict) -> Optional[str]:
@@ -222,7 +227,9 @@ class Clients:
         attempts = self.settings.tool_call_retry_attempts
         for attempt in range(attempts):
             try:
-                response = await run_tool_call(token, request, self.gateway, trace_context=context)
+                response = await run_tool_call(
+                    token, request, self.gateway, trace_context=context, correlation_id=_correlation_id(context)
+                )
                 break
             except ToolCallRejected as exc:
                 if exc.status_code in (401, 403, 429):
@@ -230,6 +237,15 @@ class Clients:
                 # 503: auth-service unavailable — same retry bucket as RegistryUnavailable.
             except RegistryUnavailable:
                 pass
+            except Exception:
+                logger.exception("tool call failed unexpectedly", extra={"context": {"exposed_name": request.exposed_name}})
+                return ToolResult(
+                    status="error",
+                    content="The tool call failed.",
+                    truncated=False,
+                    error_code=errors.UPSTREAM_ERROR,
+                    latency_ms=int((time.monotonic() - started) * 1000),
+                )
             if attempt + 1 < attempts:
                 await asyncio.sleep(self.settings.tool_call_retry_backoff_s * 2**attempt)
         else:

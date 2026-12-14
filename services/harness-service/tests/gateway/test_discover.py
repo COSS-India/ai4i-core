@@ -71,6 +71,22 @@ async def test_discover_mcp_egress_denied(env):
     assert resp.json()["error_code"] == "EGRESS_DENIED"
 
 
+@pytest.mark.parametrize("field", ["inputSchema", "outputSchema"])
+async def test_discover_mcp_rejects_external_schema_ref(env, field):
+    schema = {"type": "object", "properties": {"x": {"$ref": "file:///etc/passwd"}}}
+    env.mcp.pages = [[{"name": "bad", "inputSchema": {"type": "object"}, field: schema}]]
+    resp = await _discover(env, {"source_type": "mcp_remote", "endpoint_url": "https://mcp.tools.test/mcp"})
+    assert resp.status_code == 422
+    assert resp.json()["error_code"] == "DISCOVERY_FAILED"
+
+
+async def test_discover_mcp_allows_local_schema_ref(env):
+    schema = {"type": "object", "properties": {"x": {"$ref": "#/$defs/s"}}, "$defs": {"s": {"type": "string"}}}
+    env.mcp.pages = [[{"name": "ok", "inputSchema": schema}]]
+    resp = await _discover(env, {"source_type": "mcp_remote", "endpoint_url": "https://mcp.tools.test/mcp"})
+    assert resp.status_code == 200, resp.text
+
+
 async def test_discover_mcp_failure(env):
     env.mcp.server_version = "1999-01-01"
     resp = await _discover(env, {"source_type": "mcp_remote", "endpoint_url": "https://mcp.tools.test/mcp"})

@@ -12,6 +12,8 @@ import redis.asyncio as aioredis
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from opentelemetry import trace
 from opentelemetry.trace import NonRecordingSpan, SpanContext, Status, StatusCode, TraceFlags
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
 from app.clients import Clients, HTTPFailure
 from app.core import errors, semconv
@@ -57,10 +59,13 @@ def build_output(spec: dict, text: str):
         value = json.loads(text)
     except ValueError as exc:
         raise RunTerminated("failed", errors.OUTPUT_SCHEMA, "Final output is not valid JSON.") from exc
+    # Empty registry: jsonschema would otherwise fetch remote $refs itself, bypassing egress policy.
     try:
-        jsonschema.Draft202012Validator(schema).validate(value)
+        jsonschema.Draft202012Validator(schema, registry=Registry()).validate(value)
     except jsonschema.ValidationError as exc:
         raise RunTerminated("failed", errors.OUTPUT_SCHEMA, f"Final output does not match json_schema: {exc.message}") from exc
+    except Unresolvable as exc:
+        raise RunTerminated("failed", errors.OUTPUT_SCHEMA, "json_schema has an unresolvable $ref.") from exc
     return value
 
 
