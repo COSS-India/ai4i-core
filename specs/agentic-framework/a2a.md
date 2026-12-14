@@ -9,7 +9,7 @@ Every published AI Switch agent is reachable over the A2A protocol, so A2A clien
 | GET | `/api/v1/a2a/{agent_id}/.well-known/agent-card.json` | `agents.run` (156) |
 | POST | `/api/v1/a2a/{agent_id}` (JSON-RPC 2.0) | `agents.run` (156) |
 
-- Served by agent-runtime-service, behind the same forward-auth as `/api/v1/runs`. The caller's tenant, user, application and API key come from the forward-auth headers.
+- Served by harness-service, behind the same forward-auth as `/api/v1/runs`. The caller's tenant, user, application and API key come from the forward-auth headers.
 - An agent outside the caller's tenant, or with no published version, returns 404 on both paths.
 - Clients register the base URL `https://<host>/api/v1/a2a/{agent_id}` with header `Authorization: Bearer <AI Switch API key>`.
 
@@ -94,7 +94,7 @@ An A2A call starts an ordinary run: the same run token, PPU usage records agains
 ## 6. Deployment
 
 - `api_permissions.json`: the two endpoints, permission 156.
-- APISIX: route `/api/v1/a2a/*` to agent-runtime-service with the forward-auth plugin, as `/api/v1/runs/*`.
+- APISIX: route `/api/v1/a2a/*` to harness-service with the forward-auth plugin, as `/api/v1/runs/*`.
 - `A2A_PUBLIC_BASE_URL`: the public origin, e.g. `https://dev.ai4inclusion.org`.
 
 ## 7. Not supported

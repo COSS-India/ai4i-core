@@ -9,8 +9,9 @@ The fixed interfaces between the four pieces. `design.md` is the behaviour spec.
 | auth-service | 8081 | `services/auth-service` |
 | inference-service | 8090 | `services/inference-service` |
 | platform-core-service | 8095 | `services/platform-core-service` |
-| agent-runtime-service (new) | 8096 | `services/agent-runtime-service` |
-| tool-gateway-service (new) | 8097 | `services/tool-gateway-service` |
+| harness-service (new) | 8096 | `services/harness-service` |
+
+Tool gateway (`/internal/v1/tool-calls`, `/internal/v1/discover`) is not a separate service — it runs in-process inside harness-service (`services/harness-service/app/gateway/`), on the same port (8096).
 
 Shared secret for service-to-service internal calls: header `X-Internal-Service-Token`, compared with `secrets.compare_digest`. platform-core already reads it as `settings.internal_service_shared_secret`. New services read `INTERNAL_SERVICE_TOKEN`. auth-service adds the same setting (`INTERNAL_SERVICE_SHARED_SECRET`) for its new internal endpoints only.
 
@@ -142,7 +143,7 @@ Errors: 422 `{error_code: "DISCOVERY_FAILED"|"EGRESS_DENIED", message}`.
 ### 3.3 Egress
 Egress is blocked for loopback, RFC 1918, link-local/metadata, CGNAT, ULA and multicast. It checks the resolved IP that is actually connected to, and every redirect (max 3). `EGRESS_ALLOW_HOSTS` (comma list of `host` or `host:port`) bypasses the IP check; it exists for local tests only and defaults to empty. Only https is allowed unless the host is in `EGRESS_ALLOW_HOSTS`.
 
-## 4. agent-runtime-service
+## 4. harness-service
 
 Public (behind forward-auth; reads the identity headers):
 - `GET /api/v1/runs?agent_id=&thread_id=&status=&limit=&cursor=`: the tenant's runs, newest first; `limit` 1–100 (default 20); `cursor` is the previous page's `next_cursor`. Response `{items: [{run_id, thread_id, agent_id, version, status, totals, error_code, created_at, ended_at}], next_cursor}`; no input or output text.

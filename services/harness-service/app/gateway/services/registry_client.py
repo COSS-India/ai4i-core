@@ -1,0 +1,71 @@
+"""Binding lookup on platform-core (impl-contract.md §1, internal routes)."""
+
+import logging
+from typing import Optional
+from urllib.parse import quote
+
+import httpx
+from cachetools import TTLCache
+from pydantic import ValidationError
+
+from app.gateway.schemas import Binding
+
+logger = logging.getLogger(__name__)
+
+
+class RegistryUnavailable(Exception):
+    pass
+
+
+class BindingResolver:
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        platform_core_url: str,
+        internal_token: str,
+        ttl_s: int,
+        max_entries: int,
+    ):
+        self._client = client
+        self._base = platform_core_url.rstrip("/")
+        self._token = internal_token
+        self._cache: TTLCache[tuple[int, str, str], Binding] = TTLCache(maxsize=max_entries, ttl=ttl_s)
+
+    async def resolve(self, tenant_id: int, agent_version_id: str, exposed_name: str) -> Optional[Binding]:
+        """Returns the binding, or None when it isn't bound for this tenant."""
+        key = (tenant_id, agent_version_id, exposed_name)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        url = (
+            f"{self._base}/internal/agent-versions/{quote(agent_version_id, safe='')}"
+            f"/tools/{quote(exposed_name, safe='')}"
+        )
+        try:
+            response = await self._client.get(
+                url,
+                params={"tenant_id": tenant_id},
+                headers={"X-Internal-Service-Token": self._token},
+            )
+        except httpx.HTTPError as exc:
+            logger.warning("platform-core binding lookup failed: %s", type(exc).__name__)
+            raise RegistryUnavailable() from exc
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            logger.warning("platform-core binding lookup returned HTTP %s", response.status_code)
+            raise RegistryUnavailable()
+        try:
+            binding = Binding.model_validate(response.json())
+        except ValidationError as exc:
+            # A contract mismatch with platform-core, not an outage: log where it is.
+            logger.error(
+                "platform-core returned a binding that does not match the contract: %s",
+                [(".".join(map(str, e["loc"])), e["type"]) for e in exc.errors()],
+            )
+            raise RegistryUnavailable() from exc
+        except ValueError as exc:
+            logger.error("platform-core returned a non-JSON binding response")
+            raise RegistryUnavailable() from exc
+        self._cache[key] = binding
+        return binding

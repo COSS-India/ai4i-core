@@ -180,7 +180,7 @@ Gartner forecasts more than 150,000 agents per Fortune 500 enterprise by 2028, a
 |---|---|---|---|---|
 | Tool and agent registry | **Build** in platform-core-service on the existing immutable-publish pattern | MCP tool shape, `server.json`, A2A AgentCard as stored/exported formats | none | Official MCP Registry: preview, no tenancy or RBAC, single global namespace. Google/AWS registries: cloud-bound |
 | Agent definition | **Build** a platform-owned declarative spec (JSON) | compiled at run time to a LangGraph graph | none | Framework YAML (ADK, MAF): framework-bound; MAF's is experimental |
-| Runtime framework | **Adopt library** | LangGraph OSS + `langgraph-checkpoint-postgres`, embedded in a new agent-runtime-service | MIT | LangGraph Agent Server: ELv2, licence key, beacon. OpenAI Agents SDK: pre-1.0, Responses-only features lost on vLLM, tracing defaults to OpenAI |
+| Runtime framework | **Adopt library** | LangGraph OSS + `langgraph-checkpoint-postgres`, embedded in a new harness-service | MIT | LangGraph Agent Server: ELv2, licence key, beacon. OpenAI Agents SDK: pre-1.0, Responses-only features lost on vLLM, tracing defaults to OpenAI |
 | Tool gateway (MCP) | **Build thin** (FastAPI) behind APISIX; re-evaluate agentgateway as data plane if throughput requires | ContextForge `db.py` and LiteLLM auth modes as reference designs | none (design reference only) | APISIX `openapi-to-mcp`: ≤2025-11-25, no aggregation, OAuth or tool RBAC. ContextForge: second identity system. Kong MCP OAuth: Enterprise |
 | Policy | **Extend Casbin** for (tenant, agent, tool) grants and `tools/list` filtering; add Cedar only when argument- or provenance-level ABAC is required | Casbin (existing) | none | Cedar from day one: second engine before a requirement exists |
 | Credential vault + token exchange | **Build** in auth-service | RFC 8693 exchange; vault keyed (tenant, provider, agent, user) | none | Token passthrough: forbidden by MCP guidance |
@@ -211,7 +211,7 @@ Gartner forecasts more than 150,000 agents per Fortune 500 enterprise by 2028, a
 
 Publishing an agent version validates that its model service is flagged tool-capable and that every bound tool version is published. Moving an alias requires a passing eval run. `mm_models` gains tool-calling capability fields: parser, parallel support and strict support.
 
-**agent-runtime-service (new)** exposes the runs API:
+**harness-service (new)** exposes the runs API:
 - `POST /runs` returns `run_id`;
 - `GET /runs/{id}`;
 - an SSE step stream resumable by cursor;

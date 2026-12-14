@@ -1,4 +1,4 @@
-"""Agent run-token schemas (internal, agent-runtime-service → auth-service)."""
+"""Agent run-token schemas (internal, harness-service → auth-service)."""
 
 from datetime import datetime
 from typing import Optional
