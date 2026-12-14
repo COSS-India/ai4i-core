@@ -95,7 +95,7 @@ Migration: one file in `infrastructure/databases/migrations/postgres/alembic/ver
 
 `ttl_seconds` is capped at 900. `agent_name` follows the registry's agent-name rule.
 
-inference-service adds `orch_agent={agent_name}` and `orch_run_id={run_id}` to a run-token request's `metadata_kv` span attribute, after the caller's own entries; the Logs dashboard shows and filters them as metadata.
+inference-service adds `orch_agent={agent_name}`, `orch_agent_id={agent_id}` and `orch_run_id={run_id}` to a run-token request's `metadata_kv` span attribute, after the caller's own entries; the Logs dashboard shows and filters them as metadata.
 
 **`POST /internal/runs/{run_id}/revoke`** sets Redis `run:revoked:{run_id}` (TTL 900 s).
 **`POST /internal/agents/{agent_id}/revoke`** sets `agent:revoked:{agent_id}` (no TTL). **`DELETE /internal/agents/{agent_id}/revoke`** removes it.

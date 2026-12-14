@@ -128,6 +128,7 @@ async def test_run_request_metadata_names_agent_and_run(exporter, upstream):
     (request_span,) = _spans_by_name(exporter)["request"]
     assert list(request_span.attributes["metadata_kv"]) == [
         "orch_agent=usage-helper",
+        f"orch_agent_id={RUN_HEADERS['X-Agent-ID']}",
         f"orch_run_id={RUN_HEADERS['X-Run-ID']}",
     ]
 
@@ -142,6 +143,7 @@ async def test_run_metadata_follows_caller_metadata(exporter, upstream):
         "session_id=s-77",
         "feature=order-help",
         "orch_agent=usage-helper",
+        f"orch_agent_id={RUN_HEADERS['X-Agent-ID']}",
         f"orch_run_id={RUN_HEADERS['X-Run-ID']}",
     ]
 

@@ -396,7 +396,8 @@ def scenario_billing_tracing(service_id):
     requests = [x for x in spans if x["name"] == "request"]
     check("trace: each inference request span names the agent and run in metadata (Logs dashboard)",
           len(requests) == totals["steps"]
-          and all(x["attributes"].get("metadata_kv") == [f"orch_agent={agent['name']}", f"orch_run_id={rid}"]
+          and all(x["attributes"].get("metadata_kv") == [f"orch_agent={agent['name']}", f"orch_agent_id={agent['id']}",
+                                                         f"orch_run_id={rid}"]
                   for x in requests),
           str([x["attributes"].get("metadata_kv") for x in requests])[:300])
     check("trace: inference request → model → ai-inference chain under each chat span",

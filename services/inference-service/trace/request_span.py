@@ -70,7 +70,8 @@ def get_context_attributes() -> dict:
     attrs.update(get_request_tag_attributes())
     # Run identity for run-token requests only (trace/run_identity.py): the
     # billing consumer copies it into usage_events.metadata, and orch_agent /
-    # orch_run_id join the caller's metadata entries for the Logs dashboard.
+    # orch_agent_id / orch_run_id join the caller's metadata entries for the
+    # Logs dashboard.
     run_attrs = get_run_identity_attributes()
     attrs.update(run_attrs)
     platform_metadata = run_metadata_entries(run_attrs)
