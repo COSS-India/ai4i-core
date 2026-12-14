@@ -49,6 +49,8 @@ async def lifespan(app: FastAPI):
     cfg: Settings = app.state.settings
     if cfg.requires_egress_proxy and not cfg.egress_proxy_url:
         raise RuntimeError(f"EGRESS_PROXY_URL is required when ENVIRONMENT={cfg.environment!r}")
+    if not cfg.egress_proxy_url and not cfg.egress_proxy_required:
+        logger.warning("EGRESS_PROXY_REQUIRED is false and EGRESS_PROXY_URL is unset: tool traffic is guarded only by the in-process egress check")
     setup_tracing(cfg)
     if not cfg.internal_service_token:
         logger.warning("INTERNAL_SERVICE_TOKEN is not set: tool discover is disabled and binding lookups will be rejected")

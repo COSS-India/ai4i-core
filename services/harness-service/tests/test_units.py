@@ -279,3 +279,26 @@ def test_identity_headers():
         get_identity(_request({}))
     with pytest.raises(AuthenticationRequiredError):
         get_identity(_request({"X-Tenant-ID": "abc"}))
+
+
+@pytest.mark.parametrize(
+    "environment, required, expected",
+    [
+        ("staging", True, True),
+        ("production", True, True),
+        ("staging", False, False),
+        ("development", True, False),
+        ("development", False, False),
+    ],
+)
+def test_requires_egress_proxy_honours_environment_and_opt_out(environment, required, expected):
+    from app.core.config import Settings
+
+    cfg = Settings(
+        _env_file=None,
+        environment=environment,
+        egress_proxy_required=required,
+        llm_base_url="http://llm/api/v1",
+        internal_service_token="t",
+    )
+    assert cfg.requires_egress_proxy is expected
