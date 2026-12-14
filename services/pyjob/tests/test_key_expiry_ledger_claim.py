@@ -111,7 +111,7 @@ async def _send(conn, name, key_id, expires_at, rotated_at=None, levels=LEVELS) 
     return [int(c.subject["days_before"]) for c in won]
 
 
-@pytest.fixture()
+@pytest.fixture
 def key_id() -> int:
     return int(uuid.uuid4().int % 10**9) + 10**9
 

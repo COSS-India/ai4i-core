@@ -445,8 +445,9 @@ class TestConfigService:
 
         row = _orm_row(type="domain", is_default=True)
         session = _session(get_return=row)
+        payload = ConfigUpdate(type="settings")
         with pytest.raises(AppError) as exc_info:
-            await svc.update_config(session, 1, ConfigUpdate(type="settings"))
+            await svc.update_config(session, 1, payload)
         assert exc_info.value.status_code == 409
         assert row.type == "domain"
         session.commit.assert_not_awaited()
@@ -495,8 +496,9 @@ class TestBudgetStatusConfig:
 
         row = _orm_row(type="budget-status", data={"nearing_exhaustion_pct": 80}, is_default=True)
         session = _session(get_return=row)
+        payload = ConfigUpdate(data=data)
         with pytest.raises(ValidationError) as exc_info:
-            await svc.update_config(session, 1, ConfigUpdate(data=data))
+            await svc.update_config(session, 1, payload)
         assert exc_info.value.code == "INVALID_CONFIG_DATA"
         assert row.data == {"nearing_exhaustion_pct": 80}
         session.commit.assert_not_awaited()
@@ -505,8 +507,9 @@ class TestBudgetStatusConfig:
         from app.services.config_management import config_service as svc
 
         session = _session()
+        payload = ConfigCreate(type="budget-status", data={"nearing_exhaustion_pct": 100})
         with pytest.raises(ValidationError):
-            await svc.create_config(session, ConfigCreate(type="budget-status", data={"nearing_exhaustion_pct": 100}))
+            await svc.create_config(session, payload)
         session.add.assert_not_called()
 
     async def test_renaming_another_config_to_budget_status_validates_its_data(self):
@@ -514,8 +517,9 @@ class TestBudgetStatusConfig:
 
         row = _orm_row(type="domain", data=_DOMAIN_DATA)
         session = _session(get_return=row)
+        payload = ConfigUpdate(type="budget-status")
         with pytest.raises(ValidationError):
-            await svc.update_config(session, 1, ConfigUpdate(type="budget-status"))
+            await svc.update_config(session, 1, payload)
         assert row.type == "domain"
         session.commit.assert_not_awaited()
 
