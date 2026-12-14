@@ -40,19 +40,18 @@ Harness: `model-tool-test/run.py`. It must pass on each model before that model 
 client ──► APISIX ──forward-auth──► auth-service /api/v1/auth/validate
              │
              ├─ /api/v1/agents/*, /api/v1/tools/*  ──► platform-core-service (registry)
-             ├─ /api/v1/runs/*, /api/v1/threads/*  ──► agent-runtime-service (new)
+             ├─ /api/v1/runs/*, /api/v1/threads/*  ──► harness-service (new)
              │                                            │  run token
              │                                            ├──► inference-service /chat/completions (via APISIX)
-             │                                            └──► tool-gateway-service (new) ──► egress proxy ──► tool upstreams
-             └─ /mcp/{agent_id}/{version}           ──► tool-gateway-service (external MCP clients, Phase 2)
+             │                                            └──► tool gateway (in-process, app/gateway/) ──► egress proxy ──► tool upstreams
+             └─ /mcp/{agent_id}/{version}           ──► harness-service (external MCP clients, Phase 2)
 ```
 
 | Service | Owns | New or existing |
 |---|---|---|
 | auth-service | run-token minting and validation; agent and tool permissions | existing |
 | platform-core-service | registry tables, publish flow, tool-capability flags on `mm_models` | existing |
-| agent-runtime-service | runs, threads, steps, LangGraph execution, Postgres checkpointer | new |
-| tool-gateway-service | binding check, schema validation, credential injection, upstream call, output cap, `tool_call` usage record | new |
+| harness-service | runs, threads, steps, LangGraph execution, Postgres checkpointer; in-process tool gateway (binding check, schema validation, upstream call, output cap, `tool_call` usage record) | new |
 | inference-service | `/chat/completions`; reads run headers into spans and usage events | existing |
 
 The runtime and the gateway are separate deployables. The gateway's egress is the only path to tenant-registered URLs, so it can be network-isolated on its own.
@@ -90,7 +89,7 @@ The runtime and the gateway are separate deployables. The gateway's egress is th
 | `tenant_id` | int | |
 | `kind` | enum `api_key_header`, `bearer`, `basic` | |
 | `header_name` | varchar(100) NULL | for `api_key_header` |
-| `secret_enc` | text | AES-GCM with a key held only by tool-gateway-service (platform-core stores ciphertext and cannot decrypt); never returned by any API |
+| `secret_enc` | text | AES-GCM (`app/core/service_credentials_crypto.py`, `TOOL_CREDENTIAL_CONTEXT`) with a key held only by platform-core-service; decrypted plaintext is sent to the gateway only as part of a binding lookup response, never returned by any public API |
 | `rotated_at` | timestamptz | |
 
 **`tools`**
@@ -174,7 +173,7 @@ All routes are under `/api/v1`. Tenant scope comes from `X-Tenant-ID`. A tenant-
 | POST | `/tools/{id}/versions/{v}/publish` | `tools.publish` | `draft → published`. The response shows the full description and schema that are being frozen |
 | POST | `/tools/{id}/versions/{v}/deprecate`, `/retire` | `tools.publish` | `published → deprecated → retired`, one step per call |
 | GET | `/tool-versions` | `tools.read` | tool versions the tenant can bind, with tool and server; `?status=` filter |
-| POST | `/tool-credentials` | `tools.write` | write-only secret. Routed to tool-gateway-service, which encrypts and writes the row |
+| POST | `/tool-credentials` | `tools.write` | write-only secret. platform-core-service encrypts and writes the row itself |
 | POST | `/agents` | `agents.write` | create agent + version 1 `draft` |
 | PUT | `/agents/{id}/versions/{v}` | `agents.write` | edit a `draft` only |
 | POST | `/agents/{id}/versions` | `agents.write` | new `draft` copied from a given version |
@@ -228,7 +227,7 @@ A tool is unblocked only by publishing a version. Existing agent versions stay p
 5. Every `write` tool binding has `approval_mode=never` set explicitly (§6.4).
 6. The spec validates against the spec JSON Schema, and limits are within platform maxima.
 
-## 6. Runs (agent-runtime-service)
+## 6. Runs (harness-service)
 
 ### 6.1 Tables (runtime DB schema)
 
@@ -320,7 +319,7 @@ A run token is an RS256 JWT signed with the existing key set (`kid` rotation unc
 | `exp` | run start + `max_wall_clock_s` + 60 s |
 | `jti` | unique |
 
-- Minting: `POST /api/v1/auth/run-tokens`, callable only by agent-runtime-service with its service credential. It checks that the agent belongs to `tenant_id`.
+- Minting: `POST /api/v1/auth/run-tokens`, callable only by harness-service with its service credential. It checks that the agent belongs to `tenant_id`.
 - `/api/v1/auth/validate` accepts `typ=run` and injects the usual headers plus `X-Agent-ID`, `X-Run-ID` and `X-Auth-Type: run`. Budget and quota checks apply as for the originating principal.
 - Revocation: cancelling a run sets Redis key `run:revoked:{run_id}`; suspending an agent sets `agent:revoked:{agent_id}`. Validate and the gateway reject run tokens matching either key. TTL equals the token's remaining lifetime.
 - Permission: a run token carries no `permission_ids`. Its only accepted routes are `/api/v1/chat/completions` (APISIX) and the gateway's internal endpoint.

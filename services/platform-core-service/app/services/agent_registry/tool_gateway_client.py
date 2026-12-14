@@ -1,4 +1,4 @@
-"""Client for tool-gateway-service ``POST /internal/v1/discover``.
+"""Client for harness-service's in-process tool gateway ``POST /internal/v1/discover``.
 
 platform-core never calls a tool upstream itself: discovery (and its egress
 checks) runs in the gateway.

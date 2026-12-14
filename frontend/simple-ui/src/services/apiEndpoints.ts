@@ -303,8 +303,8 @@ export const apiEndpoints = {
       `${API_V1}/agents/${agentId}/versions/${version}/${step}`,
   },
 
-  /** Agentic framework: runs and threads (agent-runtime-service). */
-  agentRuntime: {
+  /** Agentic framework: runs and threads (harness-service). */
+  harness: {
     runs: `${API_V1}/runs`,
     run: (runId: string) => `${API_V1}/runs/${runId}`,
     runEvents: (runId: string) => `${API_V1}/runs/${runId}/events`,

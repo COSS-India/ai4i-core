@@ -212,9 +212,9 @@ class CoreSettings(BaseSettings):
 
     # ── External services ──
     auth_service_url: str = ""
-    # tool-gateway-service: tool-server create/refresh call its
-    # POST /internal/v1/discover with internal_service_shared_secret.
-    tool_gateway_url: str = "http://localhost:8097"
+    # harness-service's in-process tool gateway: tool-server create/refresh
+    # call its POST /internal/v1/discover with internal_service_shared_secret.
+    tool_gateway_url: str = "http://localhost:8096"
     tool_gateway_timeout_seconds: float = 30.0
     # Scheduled tool drift check (re-discover every active tool server); one
     # tick per interval, only the pod that wins the lock runs it.

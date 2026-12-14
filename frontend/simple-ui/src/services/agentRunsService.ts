@@ -12,7 +12,7 @@ import { readSseStream, type SseMessage } from "../utils/sseParser";
 
 export type { RunCreated, RunList, RunResponse, RunSummary, RunTotals } from "./dto/schemas/agentic";
 
-const ep = apiEndpoints.agentRuntime;
+const ep = apiEndpoints.harness;
 
 export interface CreateRunBody {
   agent_id: string;

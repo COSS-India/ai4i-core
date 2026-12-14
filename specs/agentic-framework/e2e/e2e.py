@@ -28,7 +28,8 @@ import httpx
 
 EDGE = os.getenv("EDGE_URL", "http://localhost:8088") + "/api/v1"
 AUTH = os.getenv("AUTH_URL", "http://localhost:8081")
-GATEWAY = os.getenv("GATEWAY_URL", "http://localhost:8097")
+# The tool gateway is in-process inside harness-service now (app/gateway/), same port.
+GATEWAY = os.getenv("GATEWAY_URL", "http://localhost:8096")
 MCP_URL = os.getenv("MCP_URL", "http://localhost:8098/mcp")
 MCP_BASE = MCP_URL.rsplit("/", 1)[0]
 OPENAPI_URL = os.getenv("OPENAPI_URL", "http://localhost:8100")

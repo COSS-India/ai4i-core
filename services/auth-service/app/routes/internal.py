@@ -166,7 +166,7 @@ async def notify_tier_reactivated(
         await svc.clear_quota_flags_for_tenant(tenant_id)
 
 
-# ── Agent run tokens (agent-runtime-service) ──────────────────────────────
+# ── Agent run tokens (harness-service) ──────────────────────────────
 
 
 async def _require_internal_service_token(

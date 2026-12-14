@@ -40,9 +40,9 @@ _ROUTE_FILES = {
     # file: (prefix the router is mounted under)
     _REPO / "services/platform-core-service/app/routes/tool_registry.py": "/api/v1",
     _REPO / "services/platform-core-service/app/routes/agent_registry.py": "/api/v1",
-    _REPO / "services/agent-runtime-service/app/routes/runs.py": "/api/v1",
-    _REPO / "services/agent-runtime-service/app/routes/threads.py": "/api/v1",
-    _REPO / "services/agent-runtime-service/app/a2a/routes.py": "/api/v1",
+    _REPO / "services/harness-service/app/routes/runs.py": "/api/v1",
+    _REPO / "services/harness-service/app/routes/threads.py": "/api/v1",
+    _REPO / "services/harness-service/app/a2a/routes.py": "/api/v1",
 }
 
 ADMIN_SENTINEL = 1

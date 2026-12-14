@@ -3,7 +3,7 @@ import { z } from "zod";
 /**
  * Agentic framework response shapes.
  * Registry (platform-core `app/schemas/agent_registry/{tool,agent}.py`) uses the
- * `{ success, data, meta }` envelope. Runs (agent-runtime-service `app/schemas.py`)
+ * `{ success, data, meta }` envelope. Runs (harness-service `app/schemas.py`)
  * are not enveloped.
  */
 
@@ -232,7 +232,7 @@ export const agentVersionResponseSchema = z.object({
   meta: messageMetaSchema,
 });
 
-// ── Runs (agent-runtime-service, not enveloped) ─────────────────────────────
+// ── Runs (harness-service, not enveloped) ─────────────────────────────
 
 export const runCreatedSchema = z.object({
   run_id: z.string(),
@@ -285,7 +285,7 @@ export const runListSchema = z.object({
   next_cursor: z.string().nullable(),
 });
 
-/** `data` of each SSE event type (written in agent-runtime `runtime/graph.py` and `repositories/runs.py`). */
+/** `data` of each SSE event type (written in harness-service `runtime/graph.py` and `repositories/runs.py`). */
 export const runStartedEventSchema = z.object({
   run_id: z.string(),
   thread_id: z.string(),
