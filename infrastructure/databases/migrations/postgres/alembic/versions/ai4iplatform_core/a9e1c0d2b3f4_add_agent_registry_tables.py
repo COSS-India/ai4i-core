@@ -1,7 +1,7 @@
 """add tool and agent registry tables and mm_models tool-capability columns
 
 Revision ID: a9e1c0d2b3f4
-Revises: 13907a354b43
+Revises: 3e9b7c1d5a24
 Create Date: 2026-12-12
 
 """
@@ -12,7 +12,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "a9e1c0d2b3f4"
-down_revision: Union[str, None] = "13907a354b43"
+down_revision: Union[str, None] = "3e9b7c1d5a24"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
