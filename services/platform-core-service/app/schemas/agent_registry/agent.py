@@ -71,8 +71,8 @@ class AgentSpec(_Strict):
 class BindingIn(_Strict):
     tool_version_id: UUID
     exposed_name: str = Field(..., pattern=_EXPOSED_NAME_PATTERN)
-    # Phase 1 has no approval pauses: only 'never' exists, and a write tool
-    # needs it set explicitly (checked at publish).
+    # 'never' lets the agent call this tool without human approval; a write
+    # tool needs it set explicitly (checked at publish).
     approval_mode: Optional[Literal["never"]] = None
     arg_constraints: Optional[Dict[str, Any]] = None
 
@@ -114,7 +114,7 @@ class BindingItem(BaseModel):
 
     tool_version_id: UUID
     exposed_name: str
-    approval_mode: Optional[Literal["never", "always"]]
+    approval_mode: Optional[Literal["never"]]
     arg_constraints: Optional[Dict[str, Any]]
 
 
@@ -254,7 +254,7 @@ class ResolvedToolBinding(BaseModel):
     side_effect: Literal["read", "write"]
     timeout_ms: int
     max_output_bytes: int
-    approval_mode: Optional[Literal["never", "always"]]
+    approval_mode: Optional[Literal["never"]]
     arg_constraints: Optional[Dict[str, Any]]
     server: ResolvedServer
     credential: Optional[ResolvedCredential]

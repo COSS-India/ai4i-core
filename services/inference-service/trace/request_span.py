@@ -12,8 +12,8 @@ from contextlib import asynccontextmanager, contextmanager
 from opentelemetry import trace, context as otel_context
 from opentelemetry.trace import StatusCode
 
-from trace.request_tags import get_request_tag_attributes
-from trace.run_identity import get_run_identity_attributes, get_run_parent_context
+from trace.request_tags import METADATA_ATTR, get_request_tag_attributes
+from trace.run_identity import get_run_identity_attributes, get_run_parent_context, run_metadata_entries
 
 logger = logging.getLogger(__name__)
 
@@ -68,10 +68,15 @@ def get_context_attributes() -> dict:
     # Caller tags (enduser.id, metadata_kv) set by the LLM route; empty for every
     # other request. Their names can't collide with the keys above.
     attrs.update(get_request_tag_attributes())
-    # ai4i.run_id / gen_ai.agent.id / ai4i.agent_version_id for run-token
-    # requests only (trace/run_identity.py); the billing consumer copies them
-    # into usage_events.metadata.
-    attrs.update(get_run_identity_attributes())
+    # Run identity for run-token requests only (trace/run_identity.py): the
+    # billing consumer copies it into usage_events.metadata, and orch_agent /
+    # orch_agent_id / orch_run_id join the caller's metadata entries for the
+    # Logs dashboard.
+    run_attrs = get_run_identity_attributes()
+    attrs.update(run_attrs)
+    platform_metadata = run_metadata_entries(run_attrs)
+    if platform_metadata:
+        attrs[METADATA_ATTR] = [*attrs.get(METADATA_ATTR, []), *platform_metadata]
     return attrs
 
 

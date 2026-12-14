@@ -1,11 +1,13 @@
 """Agent-run identity for spans (agentic framework design §9, §10).
 
-auth-service /validate injects X-Run-ID, X-Agent-ID and X-Agent-Version-ID
-with X-Auth-Type: run when the bearer is a run token; APISIX strips inbound
+auth-service /validate injects X-Run-ID, X-Agent-ID, X-Agent-Name and
+X-Agent-Version-ID with X-Auth-Type: run when the bearer is a run token; APISIX strips inbound
 X-* headers, so they are trusted only together with that auth type.
 RunIdentityMiddleware stores them for the request, and get_context_attributes()
 copies them onto every span, from where the billing consumer writes them into
-usage_events.metadata.
+usage_events.metadata. The agent name and run id are also added to the request's
+metadata (`orch_agent`, `orch_agent_id`, `orch_run_id`), so the Logs dashboard
+shows and filters agent calls by them.
 """
 
 import contextvars
@@ -15,16 +17,20 @@ from opentelemetry import propagate
 from opentelemetry.context import Context
 from starlette.datastructures import Headers
 
+from trace.request_tags import RESERVED_KEY_PREFIX, metadata_kv_entry
+
 RUN_AUTH_TYPE = "run"
 
 # Span attribute names, shared with the agent runtime and the tool gateway.
 ATTR_RUN_ID = "ai4i.run_id"
 ATTR_AGENT_ID = "gen_ai.agent.id"
+ATTR_AGENT_NAME = "gen_ai.agent.name"
 ATTR_AGENT_VERSION_ID = "ai4i.agent_version_id"
 
 _HEADER_ATTRS = (
     ("x-run-id", ATTR_RUN_ID),
     ("x-agent-id", ATTR_AGENT_ID),
+    ("x-agent-name", ATTR_AGENT_NAME),
     ("x-agent-version-id", ATTR_AGENT_VERSION_ID),
 )
 
@@ -64,6 +70,19 @@ def get_run_parent_context() -> Optional[Context]:
 def get_run_identity_attributes() -> Dict[str, str]:
     """The current request's run attributes; {} outside a run-token request."""
     return dict(_run_attrs_var.get() or {})
+
+
+# Platform metadata keys use the prefix callers may not (request_tags.py).
+_METADATA_KEYS = (
+    (ATTR_AGENT_NAME, f"{RESERVED_KEY_PREFIX}agent"),
+    (ATTR_AGENT_ID, f"{RESERVED_KEY_PREFIX}agent_id"),
+    (ATTR_RUN_ID, f"{RESERVED_KEY_PREFIX}run_id"),
+)
+
+
+def run_metadata_entries(run_attrs: Dict[str, str]) -> list[str]:
+    """`metadata_kv` entries naming the agent (name, id) and run; [] outside a run-token request."""
+    return [metadata_kv_entry(key, run_attrs[attr]) for attr, key in _METADATA_KEYS if run_attrs.get(attr)]
 
 
 class RunIdentityMiddleware:

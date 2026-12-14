@@ -152,7 +152,7 @@ def mcp_starts(tag):
 def mint_run_token(run_id, agent_id, agent_version_id, tenant_id=1, ttl=60):
     r = c.post(f"{AUTH}/internal/run-tokens", headers={"X-Internal-Service-Token": os.environ["INTERNAL_TOKEN"]},
                json={"tenant_id": tenant_id, "user_id": None, "application_id": None, "api_key_id": None, "tier_id": None,
-                     "agent_id": agent_id, "agent_version_id": agent_version_id, "run_id": run_id,
+                     "agent_id": agent_id, "agent_name": "e2e-agent", "agent_version_id": agent_version_id, "run_id": run_id,
                      "run_created_at": datetime.now(timezone.utc).isoformat(), "ttl_seconds": ttl})
     return r.json()["token"]
 
@@ -180,7 +180,7 @@ def make_agent(name, service_id, bindings, tok=TA, agent_spec=None):
 
 def leaked_identity(headers: dict, secrets: list[str]) -> list[str]:
     """Header names that carry caller/run identity or a caller secret."""
-    bad = {"authorization", "cookie", "x-tenant-id", "x-user-id", "x-run-id", "x-api-key-id", "x-agent-id",
+    bad = {"authorization", "cookie", "x-tenant-id", "x-user-id", "x-run-id", "x-api-key-id", "x-agent-id", "x-agent-name",
            "x-agent-version-id", "x-auth-type", "x-permission-ids", "x-application-id"}
     return [k for k, v in headers.items() if k in bad or "eyJ" in v or any(sec and sec in v for sec in secrets)]
 
@@ -394,6 +394,13 @@ def scenario_billing_tracing(service_id):
         kids[parent(x)].append(x)
     check("trace: chat spans are children of the root, one per LLM call",
           len(chats) == totals["steps"] and all(parent(x) == rid_root for x in chats))
+    requests = [x for x in spans if x["name"] == "request"]
+    check("trace: each inference request span names the agent and run in metadata (Logs dashboard)",
+          len(requests) == totals["steps"]
+          and all(x["attributes"].get("metadata_kv") == [f"orch_agent={agent['name']}", f"orch_agent_id={agent['id']}",
+                                                         f"orch_run_id={rid}"]
+                  for x in requests),
+          str([x["attributes"].get("metadata_kv") for x in requests])[:300])
     check("trace: inference request → model → ai-inference chain under each chat span",
           all([k["name"] for k in kids[ch["context"]["span_id"]]] == ["request"]
               and [k["name"] for k in kids[kids[ch["context"]["span_id"]][0]["context"]["span_id"]]] == ["model"]
@@ -680,7 +687,7 @@ def main():
     r = c.post(os.getenv("AUTH_URL", "http://localhost:8081") + "/internal/run-tokens",
                headers={"X-Internal-Service-Token": os.environ["INTERNAL_TOKEN"]},
                json={"tenant_id": 1, "user_id": None, "application_id": None, "api_key_id": None, "tier_id": None,
-                     "agent_id": agent["id"], "agent_version_id": str(uuid.uuid4()), "run_id": rid,
+                     "agent_id": agent["id"], "agent_name": agent["name"], "agent_version_id": str(uuid.uuid4()), "run_id": rid,
                      "run_created_at": datetime.now(timezone.utc).isoformat(), "ttl_seconds": 60})
     rt = r.json()["token"]
     chat = {"model": service_id, "messages": [{"role": "user", "content": "Hello"}]}

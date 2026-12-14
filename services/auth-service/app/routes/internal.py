@@ -226,6 +226,7 @@ async def mint_run_token(
         api_key_id=body.api_key_id,
         tier_id=body.tier_id,
         agent_id=str(body.agent_id),
+        agent_name=body.agent_name,
         agent_version_id=str(body.agent_version_id),
         run_id=str(body.run_id),
         run_created_at=body.run_created_at,

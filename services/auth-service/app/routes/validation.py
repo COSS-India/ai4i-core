@@ -202,6 +202,17 @@ def _unauthenticated(reason: str) -> JSONResponse:
     )
 
 
+def _forbidden() -> JSONResponse:
+    """The one 403 body: the caller is known but may not use this endpoint."""
+    return JSONResponse(
+        status_code=403,
+        content=ValidateTokenErrorResponse(
+            error="INSUFFICIENT_PERMISSIONS",
+            message="You do not have permission to access this endpoint.",
+        ).model_dump(),
+    )
+
+
 # ── Per-token-type validators ─────────────────────────────────────────────
 
 
@@ -335,13 +346,7 @@ async def _validate_api_key(
 
     permission_ids = result.get("permissions") or result.get("permission_ids") or []
     if not _check_endpoint_permission(request, permission_ids):
-        return JSONResponse(
-            status_code=403,
-            content=ValidateTokenErrorResponse(
-                error="INSUFFICIENT_PERMISSIONS",
-                message="You do not have permission to access this endpoint.",
-            ).model_dump(),
-        )
+        return _forbidden()
 
     application_id = result.get("application_id")
     api_key_id = result.get("id")
@@ -384,6 +389,25 @@ def _run_route_allowed(request: Request) -> bool:
     return (method.upper(), uri.split("?", 1)[0]) in settings.get_run_token_allowed_routes()
 
 
+async def _validate_run_api_key(
+    api_key_svc: APIKeyService, run_id: str, api_key_id: int, api_key_value: str, ttl_seconds: int
+) -> dict | None:
+    """Validate the run's originating key. The key may have been rotated since
+    mint (the run holds key id K, not a value): re-read K's current value once
+    before refusing. None when the key is no longer valid."""
+    try:
+        return await api_key_svc.validate_api_key(api_key_value)
+    except InvalidAPIKeyError:
+        pass
+    api_key_value = await api_key_svc.refresh_run_api_key_value(run_id, api_key_id, ttl_seconds=ttl_seconds)
+    if not api_key_value:
+        return None
+    try:
+        return await api_key_svc.validate_api_key(api_key_value)
+    except InvalidAPIKeyError:
+        return None
+
+
 async def _validate_run(
     claims: AuthClaims,
     request: Request,
@@ -413,46 +437,20 @@ async def _validate_run(
         return _unauthenticated("TOKEN_REVOKED")
 
     if not _run_route_allowed(request):
-        return JSONResponse(
-            status_code=403,
-            content=ValidateTokenErrorResponse(
-                error="INSUFFICIENT_PERMISSIONS",
-                message="You do not have permission to access this endpoint.",
-            ).model_dump(),
-        )
+        return _forbidden()
 
     exhausted_services = None
     if api_key_id is not None:
-        api_key_value = await api_key_svc.run_api_key_value(
-            run_id, int(api_key_id), ttl_seconds=max(int(raw.get("exp", 0)) - int(time.time()), 1)
-        )
+        ttl_seconds = max(int(raw.get("exp", 0)) - int(time.time()), 1)
+        api_key_value = await api_key_svc.run_api_key_value(run_id, int(api_key_id), ttl_seconds=ttl_seconds)
         if not api_key_value:
             return _unauthenticated("RUN_API_KEY_UNKNOWN")
-        try:
-            result = await api_key_svc.validate_api_key(api_key_value)
-        except InvalidAPIKeyError:
-            # The key may have been rotated since mint (the run holds key id K,
-            # not a value): re-read K's current value once before refusing.
-            api_key_value = await api_key_svc.refresh_run_api_key_value(
-                run_id, int(api_key_id), ttl_seconds=max(int(raw.get("exp", 0)) - int(time.time()), 1)
-            )
-            try:
-                result = await api_key_svc.validate_api_key(api_key_value) if api_key_value else None
-            except InvalidAPIKeyError:
-                result = None
-            if result is None:
-                return _unauthenticated("INVALID_API_KEY")
-        if result.get("valid") is False or str(result.get("id")) != str(api_key_id):
+        result = await _validate_run_api_key(api_key_svc, run_id, int(api_key_id), api_key_value, ttl_seconds)
+        if result is None or result.get("valid") is False or str(result.get("id")) != str(api_key_id):
             return _unauthenticated("INVALID_API_KEY")
         # The run can reach no route the originating key itself could not.
         if not _check_endpoint_permission(request, result.get("permissions") or result.get("permission_ids") or []):
-            return JSONResponse(
-                status_code=403,
-                content=ValidateTokenErrorResponse(
-                    error="INSUFFICIENT_PERMISSIONS",
-                    message="You do not have permission to access this endpoint.",
-                ).model_dump(),
-            )
+            return _forbidden()
         rejection, _, exhausted_services = await _enforce_api_key_ppu(result, request, cache_svc)
         if rejection is not None:
             return rejection
@@ -475,6 +473,8 @@ async def _validate_run(
     response.headers["X-Auth-Type"] = TokenType.RUN
     response.headers["X-Permission-IDS"] = "[]"
     response.headers["X-Agent-ID"] = str(agent_id)
+    if raw.get("agent_name"):
+        response.headers["X-Agent-Name"] = str(raw["agent_name"])
     response.headers["X-Agent-Version-ID"] = str(raw.get("agent_version_id") or "")
     response.headers["X-Run-ID"] = str(run_id)
     # The gateway's own run rate class, not the caller's tier limit.
@@ -521,13 +521,7 @@ async def _validate_jwt(
         return _unauthenticated("TOKEN_REVOKED")
 
     if not _check_endpoint_permission(request, claims.permission_ids):
-        return JSONResponse(
-            status_code=403,
-            content=ValidateTokenErrorResponse(
-                error="INSUFFICIENT_PERMISSIONS",
-                message="You do not have permission to access this endpoint.",
-            ).model_dump(),
-        )
+        return _forbidden()
 
     if claims.user_id:
         response.headers["X-User-ID"] = str(claims.user_id)

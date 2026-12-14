@@ -248,7 +248,6 @@ async def test_arg_constraints_are_validated_after_merge(env):
         ({"server": {"status": "suspended"}}, "TOOL_SUSPENDED"),
         ({"agent_status": "suspended"}, "AGENT_SUSPENDED"),
         ({"agent_version_status": "retired"}, "AGENT_VERSION_NOT_PUBLISHED"),
-        ({"side_effect": "write", "approval_mode": "always"}, "TOOL_BLOCKED"),
         ({"side_effect": "write", "approval_mode": None}, "TOOL_BLOCKED"),
     ],
 )

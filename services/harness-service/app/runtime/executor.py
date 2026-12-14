@@ -235,6 +235,7 @@ class RunExecutor:
                         "api_key_id": row.api_key_id,
                         "tier_id": row.tier_id,
                         "agent_id": agent.agent_id,
+                        "agent_name": agent.name,
                         "agent_version_id": agent.agent_version_id,
                         "run_id": str(run_id),
                         "run_created_at": row.created_at.isoformat(),

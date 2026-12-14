@@ -44,11 +44,13 @@ RUN_HEADERS = {
     "X-Auth-Type": "run",
     "X-Run-ID": "8d3c2a7e-0000-4000-8000-000000000001",
     "X-Agent-ID": "8d3c2a7e-0000-4000-8000-000000000002",
+    "X-Agent-Name": "usage-helper",
     "X-Agent-Version-ID": "8d3c2a7e-0000-4000-8000-000000000003",
 }
 RUN_ATTRS = {
     "ai4i.run_id": RUN_HEADERS["X-Run-ID"],
     "gen_ai.agent.id": RUN_HEADERS["X-Agent-ID"],
+    "gen_ai.agent.name": RUN_HEADERS["X-Agent-Name"],
     "ai4i.agent_version_id": RUN_HEADERS["X-Agent-Version-ID"],
 }
 BODY = {"model": SERVICE_ID, "messages": TAGGED_BODY["messages"]}
@@ -116,6 +118,43 @@ async def test_identity_does_not_leak_into_the_next_request(exporter, upstream):
     for span in exporter.get_finished_spans():
         assert "ai4i.run_id" not in span.attributes, span.name
     assert get_run_identity_attributes() == {}
+
+
+@pytest.mark.asyncio
+async def test_run_request_metadata_names_agent_and_run(exporter, upstream):
+    response = await _post(BODY, RUN_HEADERS)
+
+    assert response.status_code == 200
+    (request_span,) = _spans_by_name(exporter)["request"]
+    assert list(request_span.attributes["metadata_kv"]) == [
+        "orch_agent=usage-helper",
+        f"orch_agent_id={RUN_HEADERS['X-Agent-ID']}",
+        f"orch_run_id={RUN_HEADERS['X-Run-ID']}",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_run_metadata_follows_caller_metadata(exporter, upstream):
+    response = await _post(TAGGED_BODY, RUN_HEADERS)
+
+    assert response.status_code == 200
+    (request_span,) = _spans_by_name(exporter)["request"]
+    assert list(request_span.attributes["metadata_kv"]) == [
+        "session_id=s-77",
+        "feature=order-help",
+        "orch_agent=usage-helper",
+        f"orch_agent_id={RUN_HEADERS['X-Agent-ID']}",
+        f"orch_run_id={RUN_HEADERS['X-Run-ID']}",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_non_run_request_gets_no_platform_metadata(exporter, upstream):
+    response = await _post(TAGGED_BODY, GATEWAY_HEADERS)
+
+    assert response.status_code == 200
+    (request_span,) = _spans_by_name(exporter)["request"]
+    assert list(request_span.attributes["metadata_kv"]) == ["session_id=s-77", "feature=order-help"]
 
 
 def test_partial_headers_keep_what_is_present():

@@ -271,17 +271,23 @@ async def create_server(
     return detail
 
 
-async def update_server(
-    session: AsyncSession, scope: CallerScope, server_id: UUID, body: ToolServerUpdate
-) -> ToolServerItem:
-    require_write(scope)
-    repo = ToolRepository(session)
+async def _writable_server(repo: ToolRepository, scope: CallerScope, server_id: UUID) -> ToolServer:
+    """The server locked for update, if the caller may change it and it is not retired."""
     server = await repo.get_server(server_id, for_update=True)
     if server is None:
         raise EntityNotFoundError(f"Tool server {server_id}")
     ensure_writable(scope, server.tenant_id, f"Tool server {server_id}")
     if server.status == ToolServerStatus.RETIRED.value:
         raise AppError(f"Tool server {server_id} is retired.", code="TOOL_SERVER_RETIRED", status_code=409)
+    return server
+
+
+async def update_server(
+    session: AsyncSession, scope: CallerScope, server_id: UUID, body: ToolServerUpdate
+) -> ToolServerItem:
+    require_write(scope)
+    repo = ToolRepository(session)
+    server = await _writable_server(repo, scope, server_id)
 
     audit = RegistryAuditRepository(session)
     actor = scope.user_id
@@ -326,12 +332,7 @@ async def refresh_server(
     the tool (see drift.py) and writes a ``block`` audit row."""
     require_write(scope)
     repo = ToolRepository(session)
-    server = await repo.get_server(server_id, for_update=True)
-    if server is None:
-        raise EntityNotFoundError(f"Tool server {server_id}")
-    ensure_writable(scope, server.tenant_id, f"Tool server {server_id}")
-    if server.status == ToolServerStatus.RETIRED.value:
-        raise AppError(f"Tool server {server_id} is retired.", code="TOOL_SERVER_RETIRED", status_code=409)
+    server = await _writable_server(repo, scope, server_id)
 
     cred = await repo.get_credential(server.credential_id) if server.credential_id else None
     result = await tool_gateway_client.discover(

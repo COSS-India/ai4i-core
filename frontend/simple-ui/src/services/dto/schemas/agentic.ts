@@ -166,7 +166,7 @@ export const agentStatusSchema = z.enum(["active", "suspended", "retired"]);
 export const bindingItemSchema = z.object({
   tool_version_id: z.string(),
   exposed_name: z.string(),
-  approval_mode: z.enum(["never", "always"]).nullable(),
+  approval_mode: z.literal("never").nullable(),
   arg_constraints: jsonObject.nullable(),
 });
 
@@ -344,6 +344,3 @@ export type RunResponse = z.infer<typeof runResponseSchema>;
 export type RunError = z.infer<typeof runErrorSchema>;
 export type RunSummary = z.infer<typeof runSummarySchema>;
 export type RunList = z.infer<typeof runListSchema>;
-export type LlmStepEvent = z.infer<typeof llmStepEventSchema>;
-export type ToolStepEvent = z.infer<typeof toolStepEventSchema>;
-export type RunTerminalEvent = z.infer<typeof runTerminalEventSchema>;
