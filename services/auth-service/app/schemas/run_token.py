@@ -18,6 +18,7 @@ class RunTokenRequest(BaseModel):
                     "api_key_id": 12,
                     "tier_id": None,
                     "agent_id": "6f1c1a52-2b8e-4f1e-9a57-0d1b5d1f2c11",
+                    "agent_name": "usage-helper",
                     "agent_version_id": "0b9f0e2a-7a43-4d6b-9a3c-5c0f9e8d7b21",
                     "run_id": "f3a2c1d0-1b2c-4d5e-8f90-a1b2c3d4e5f6",
                     "run_created_at": "2026-12-12T10:00:00Z",
@@ -33,6 +34,8 @@ class RunTokenRequest(BaseModel):
     api_key_id: Optional[int] = None
     tier_id: Optional[str] = None
     agent_id: UUID
+    # Same rule as agent names in the registry; sent upstream as X-Agent-Name.
+    agent_name: str = Field(..., pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
     agent_version_id: UUID
     run_id: UUID
     run_created_at: datetime = Field(

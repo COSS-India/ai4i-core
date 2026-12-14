@@ -16,7 +16,7 @@ Shared secret for service-to-service internal calls: header `X-Internal-Service-
 
 ## Identity headers (set by forward-auth from `/api/v1/auth/validate`)
 
-`X-User-ID` (UUID), `X-Tenant-ID` / `X-Tenant-Id` (int), `X-Tenant-Name`, `X-Permission-IDS` (`[1,5]`), `X-Auth-Type` (`api_key`, `access`, … , `run`), `X-Application-ID` (int), `X-API-Key-ID` (int), `X-Tier-ID`. Run tokens add `X-Agent-ID`, `X-Agent-Version-ID`, `X-Run-ID`.
+`X-User-ID` (UUID), `X-Tenant-ID` / `X-Tenant-Id` (int), `X-Tenant-Name`, `X-Permission-IDS` (`[1,5]`), `X-Auth-Type` (`api_key`, `access`, … , `run`), `X-Application-ID` (int), `X-API-Key-ID` (int), `X-Tier-ID`. Run tokens add `X-Agent-ID`, `X-Agent-Name`, `X-Agent-Version-ID`, `X-Run-ID`.
 
 platform-core role checks use `app/core/permissions.py` (`ROLE_ADMIN=1`, `ROLE_MODERATOR=2`, `ROLE_TENANT_ADMIN=5`, parsed from `X-Permission-IDS`).
 
@@ -85,14 +85,17 @@ Migration: one file in `infrastructure/databases/migrations/postgres/alembic/ver
 **`POST /internal/run-tokens`** (gated by `X-Internal-Service-Token`)
 ```json
 { "tenant_id": 1, "user_id": "uuid|null", "application_id": 7, "api_key_id": 12, "tier_id": "…|null",
-  "agent_id": "uuid", "agent_version_id": "uuid", "run_id": "uuid", "run_created_at": "<iso>", "ttl_seconds": 360 }
+  "agent_id": "uuid", "agent_name": "usage-helper", "agent_version_id": "uuid", "run_id": "uuid",
+  "run_created_at": "<iso>", "ttl_seconds": 360 }
 ```
 → `200 {"token": "<jwt>", "expires_at": "<iso>"}`. RS256, signed with the existing signing key/kid. Claims:
 - `type: "run"`, `iss` as for access tokens, `sub: "agent:{agent_id}"`;
-- `tenant_id`, `user_id`, `application_id`, `api_key_id`, `tier_id`, `agent_id`, `agent_version_id`, `run_id`;
+- `tenant_id`, `user_id`, `application_id`, `api_key_id`, `tier_id`, `agent_id`, `agent_name`, `agent_version_id`, `run_id`;
 - `permission_ids: []`, `jti`, `iat`, `exp`.
 
-`ttl_seconds` is capped at 900.
+`ttl_seconds` is capped at 900. `agent_name` follows the registry's agent-name rule.
+
+inference-service adds `orch_agent={agent_name}` and `orch_run_id={run_id}` to a run-token request's `metadata_kv` span attribute, after the caller's own entries; the Logs dashboard shows and filters them as metadata.
 
 **`POST /internal/runs/{run_id}/revoke`** sets Redis `run:revoked:{run_id}` (TTL 900 s).
 **`POST /internal/agents/{agent_id}/revoke`** sets `agent:revoked:{agent_id}` (no TTL). **`DELETE /internal/agents/{agent_id}/revoke`** removes it.
@@ -105,7 +108,7 @@ Migration: one file in `infrastructure/databases/migrations/postgres/alembic/ver
   - `X-User-ID` (if present), the tenant headers via `_set_tenant_headers`;
   - `X-Application-ID`, `X-API-Key-ID`, `X-Tier-ID` (if present);
   - `X-Auth-Type: run`, `X-Permission-IDS: []`;
-  - `X-Agent-ID`, `X-Agent-Version-ID`, `X-Run-ID`;
+  - `X-Agent-ID`, `X-Agent-Name`, `X-Agent-Version-ID`, `X-Run-ID`;
   - `X-Rate-Limit: {settings.run_rate_limit}` (default 120).
 
 ## 3. tool-gateway-service

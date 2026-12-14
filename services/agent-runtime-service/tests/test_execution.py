@@ -56,6 +56,7 @@ async def test_react_loop_with_parallel_tool_turn(harness):
     mint = up.minted[0]
     assert mint["run_id"] == run_id and mint["tenant_id"] == 1 and mint["api_key_id"] == 12
     assert mint["application_id"] == 7 and mint["tier_id"] == "gold"
+    assert mint["agent_name"] == agent["name"]
     assert mint["ttl_seconds"] <= 60 + 60
 
     steps = await harness.steps(run_id)

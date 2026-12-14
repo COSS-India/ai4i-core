@@ -170,6 +170,7 @@ class TokenService:
         api_key_id: Optional[int],
         tier_id: Optional[str],
         agent_id: str,
+        agent_name: str,
         agent_version_id: str,
         run_id: str,
         run_created_at: datetime,
@@ -189,6 +190,7 @@ class TokenService:
             "api_key_id": api_key_id,
             "tier_id": tier_id,
             "agent_id": agent_id,
+            "agent_name": agent_name,
             "agent_version_id": agent_version_id,
             "run_id": run_id,
             # Global logout is compared against this, not iat: a token re-minted

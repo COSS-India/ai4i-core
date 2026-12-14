@@ -145,6 +145,7 @@ def _mint_body(**overrides) -> dict:
         "api_key_id": None,
         "tier_id": None,
         "agent_id": str(uuid4()),
+        "agent_name": "usage-helper",
         "agent_version_id": str(uuid4()),
         "run_id": str(uuid4()),
         "run_created_at": datetime.now(timezone.utc).isoformat(),
@@ -184,11 +185,17 @@ class TestMint:
         assert claims["sub"] == f"agent:{body['agent_id']}"
         assert claims["permission_ids"] == []
         for name in ("tenant_id", "user_id", "application_id", "api_key_id", "tier_id",
-                     "agent_id", "agent_version_id", "run_id"):
+                     "agent_id", "agent_name", "agent_version_id", "run_id"):
             assert claims[name] == body[name]
         assert claims["jti"] and claims["iat"]
         expires_at = datetime.fromisoformat(resp.json()["expires_at"].replace("Z", "+00:00"))
         assert int(expires_at.timestamp()) == claims["exp"]
+
+    @pytest.mark.parametrize("name", ["", "-lead", "has space", "a\r\nX-Evil: 1", "x" * 65])
+    def test_agent_name_must_be_a_registry_name(self, client, name):
+        # It becomes the X-Agent-Name header: nothing outside the registry's name rule.
+        resp, _ = _mint(client, agent_name=name)
+        assert resp.status_code == 422
 
     def test_ttl_capped_at_900(self, client):
         resp, _ = _mint(client, ttl_seconds=3600)
@@ -235,6 +242,7 @@ class TestValidate:
         assert h["X-Auth-Type"] == "run"
         assert h["X-Permission-IDS"] == "[]"
         assert h["X-Agent-ID"] == body["agent_id"]
+        assert h["X-Agent-Name"] == body["agent_name"]
         assert h["X-Agent-Version-ID"] == body["agent_version_id"]
         assert h["X-Run-ID"] == body["run_id"]
         assert h["X-Rate-Limit"] == str(settings.run_rate_limit) == "120"
@@ -281,7 +289,7 @@ class TestValidate:
     def test_expired_401(self, client, signing_key):
         token, _ = TokenService().create_run_token(
             tenant_id=TENANT_ID, user_id=None, application_id=None, api_key_id=None, tier_id=None,
-            agent_id=str(uuid4()), agent_version_id=str(uuid4()), run_id=str(uuid4()),
+            agent_id=str(uuid4()), agent_name="usage-helper", agent_version_id=str(uuid4()), run_id=str(uuid4()),
             run_created_at=datetime.now(timezone.utc), ttl_seconds=-10,
         )
         assert _validate(client, token).status_code == 401
@@ -304,7 +312,7 @@ class TestValidate:
         user = str(uuid4())
         token, _ = TokenService().create_run_token(
             tenant_id=TENANT_ID, user_id=user, application_id=None, api_key_id=None, tier_id=None,
-            agent_id=str(uuid4()), agent_version_id=str(uuid4()), run_id=str(uuid4()),
+            agent_id=str(uuid4()), agent_name="usage-helper", agent_version_id=str(uuid4()), run_id=str(uuid4()),
             run_created_at=started, ttl_seconds=300,
         )
         # Logged out after the run began but before this token was minted (iat = now).

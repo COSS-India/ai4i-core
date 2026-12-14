@@ -473,6 +473,8 @@ async def _validate_run(
     response.headers["X-Auth-Type"] = TokenType.RUN
     response.headers["X-Permission-IDS"] = "[]"
     response.headers["X-Agent-ID"] = str(agent_id)
+    if raw.get("agent_name"):
+        response.headers["X-Agent-Name"] = str(raw["agent_name"])
     response.headers["X-Agent-Version-ID"] = str(raw.get("agent_version_id") or "")
     response.headers["X-Run-ID"] = str(run_id)
     # The gateway's own run rate class, not the caller's tier limit.
