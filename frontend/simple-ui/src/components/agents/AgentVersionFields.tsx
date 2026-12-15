@@ -20,6 +20,7 @@ import {
   VStack,
 } from "@chakra-ui/react";
 import { AddIcon, DeleteIcon } from "@chakra-ui/icons";
+import { useQuery } from "@tanstack/react-query";
 import React from "react";
 import FieldHint from "../common/FieldHint";
 import FieldLabel from "../common/FieldLabel";
@@ -28,15 +29,18 @@ import { SideEffectBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
 import { FIELD_HINTS } from "../../config/fieldHints";
 import type { BindableToolVersion } from "../../services/agentRegistryService";
 import type { LLMServiceDetailsResponse } from "../../services/llmService";
+import { listSkills, skillsKeys } from "../../services/skillsService";
 import {
   LIMIT_FIELDS,
   bindableToolVersions,
   PLATFORM_LIMIT_MAXIMA,
   newBindingKey,
+  newSkillKey,
   type AgentFormErrors,
   type AgentFormState,
   type BindingDraft,
   type LimitKey,
+  type SkillDraft,
 } from "./agentForm";
 
 const HINTS = FIELD_HINTS.agent;
@@ -213,6 +217,91 @@ function BindingsEditor({
   );
 }
 
+type SkillsEditorProps = {
+  skills: SkillDraft[];
+  onChange: (skills: SkillDraft[]) => void;
+  errors: AgentFormErrors;
+};
+
+/** Pick skills uploaded on the Skills page. Kept in the form only: not sent to the backend yet. */
+function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>) {
+  const skillsQuery = useQuery({ queryKey: skillsKeys.all, queryFn: listSkills });
+  const available = skillsQuery.data ?? [];
+  const byId = new Map(available.map((s) => [s.id, s]));
+
+  return (
+    <VStack align="stretch" spacing={4}>
+      {skillsQuery.isError ? (
+        <Alert status="error" borderRadius="md">
+          <AlertIcon />
+          <AlertDescription fontSize="sm">Could not load skills.</AlertDescription>
+        </Alert>
+      ) : null}
+      {!skillsQuery.isLoading && !skillsQuery.isError && available.length === 0 ? (
+        <Text fontSize="sm" color="ink.500">
+          No skills yet. Upload a skill on the Skills page to add it.
+        </Text>
+      ) : null}
+      {skills.map((draft, index) => {
+        const skill = byId.get(draft.skillId);
+        const error = errors[`skill.${draft.key}`];
+        // A skill already picked in another row is not offered again.
+        const takenElsewhere = new Set(skills.filter((d) => d.key !== draft.key).map((d) => d.skillId));
+        return (
+          <Box key={draft.key} borderWidth="1px" borderColor="ink.200" borderRadius="md" p={4}>
+            <HStack justify="space-between" mb={3}>
+              <Text fontSize="sm" fontWeight="600">
+                Skill {index + 1}
+              </Text>
+              <IconButton
+                aria-label={`Remove skill ${index + 1}`}
+                icon={<DeleteIcon />}
+                size="sm"
+                variant="ghost"
+                onClick={() => onChange(skills.filter((d) => d.key !== draft.key))}
+              />
+            </HStack>
+            <FormControl isRequired isInvalid={!!error}>
+              <FieldLabel>Skill</FieldLabel>
+              <Select
+                value={draft.skillId}
+                onChange={(e) =>
+                  onChange(skills.map((d) => (d.key === draft.key ? { ...d, skillId: e.target.value } : d)))
+                }
+                placeholder={skillsQuery.isLoading ? "Loading skills..." : "Select a skill"}
+                isDisabled={skillsQuery.isLoading}
+              >
+                {draft.skillId && !skill && !skillsQuery.isLoading ? (
+                  <option value={draft.skillId}>Unavailable skill</option>
+                ) : null}
+                {available
+                  .filter((s) => !takenElsewhere.has(s.id))
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+              </Select>
+              {error ? <FormErrorMessage>{error}</FormErrorMessage> : null}
+            </FormControl>
+          </Box>
+        );
+      })}
+      <Box>
+        <Button
+          size="sm"
+          variant="outline"
+          leftIcon={<AddIcon />}
+          isDisabled={skills.length >= available.length}
+          onClick={() => onChange([...skills, { key: newSkillKey(), skillId: "" }])}
+        >
+          Add skill
+        </Button>
+      </Box>
+    </VStack>
+  );
+}
+
 type AgentVersionFieldsProps = {
   form: AgentFormState;
   onChange: (next: AgentFormState) => void;
@@ -378,6 +467,10 @@ export default function AgentVersionFields({
           catalogError={catalogError}
           errors={errors}
         />
+      </FormSection>
+
+      <FormSection title="Skills" description="Add skills from the Skills page. The agent can follow the skills listed here.">
+        <SkillsEditor skills={form.skills} onChange={(skills) => set("skills", skills)} errors={errors} />
       </FormSection>
     </VStack>
   );
