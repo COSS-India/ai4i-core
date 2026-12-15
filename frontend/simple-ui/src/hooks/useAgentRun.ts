@@ -5,6 +5,7 @@ import {
   getRun,
   readRunEvents,
   RunStreamHttpError,
+  type RunResponse,
   type RunTotals,
 } from "../services/agentRunsService";
 import {
@@ -15,7 +16,7 @@ import {
   toolStepEventSchema,
 } from "../services/dto/schemas/agentic";
 import type { SseMessage } from "../utils/sseParser";
-import { parseAgenticError } from "../utils/agenticErrors";
+import { parseAgenticError, type AgenticApiError } from "../utils/agenticErrors";
 
 export type TimelineItem =
   | { kind: "started"; seq: string | null; version: number }
@@ -85,6 +86,88 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+type Seq = SseMessage["id"];
+
+function applyRunStarted(turn: Turn, data: unknown, seq: Seq): Turn {
+  const parsed = runStartedEventSchema.safeParse(data);
+  if (!parsed.success) return turn;
+  return {
+    ...turn,
+    status: "running",
+    timeline: [...turn.timeline, { kind: "started", seq, version: parsed.data.version }],
+  };
+}
+
+function applyLlmStep(turn: Turn, data: unknown, seq: Seq): Turn {
+  const parsed = llmStepEventSchema.safeParse(data);
+  if (!parsed.success) return turn;
+  const d = parsed.data;
+  return {
+    ...turn,
+    status: "running",
+    timeline: [
+      ...turn.timeline,
+      {
+        kind: "llm",
+        seq,
+        // Ordinal among model calls; the event's `step` counts tool steps too.
+        step: turn.timeline.filter((item) => item.kind === "llm").length + 1,
+        inputTokens: d.input_tokens,
+        outputTokens: d.output_tokens,
+        latencyMs: d.latency_ms,
+        toolCalls: d.tool_calls,
+      },
+    ],
+  };
+}
+
+function applyToolStep(turn: Turn, data: unknown, seq: Seq, completed: boolean): Turn {
+  const parsed = toolStepEventSchema.safeParse(data);
+  if (!parsed.success) return turn;
+  const d = parsed.data;
+  const item: TimelineItem = {
+    kind: "tool",
+    seq,
+    toolCallId: d.tool_call_id,
+    name: d.exposed_name,
+    status: d.status,
+    errorCode: d.error_code ?? null,
+    latencyMs: completed ? (d.latency_ms ?? null) : null,
+  };
+  // One row per tool call: completion replaces its "started" row.
+  const index = turn.timeline.findIndex((t) => t.kind === "tool" && t.toolCallId === d.tool_call_id);
+  const timeline =
+    index === -1 ? [...turn.timeline, item] : turn.timeline.map((t, i) => (i === index ? item : t));
+  return { ...turn, status: "running", timeline };
+}
+
+function applyMessageDelta(turn: Turn, data: unknown, seq: Seq): Turn {
+  const parsed = messageDeltaEventSchema.safeParse(data);
+  if (!parsed.success) return turn;
+  return { ...turn, timeline: [...turn.timeline, { kind: "message", seq, content: parsed.data.content }] };
+}
+
+/** The status a terminal event implies when its payload carries no usable one. */
+const TERMINAL_FALLBACK_STATUS: Record<string, TurnStatus> = {
+  "run.completed": "completed",
+  "run.cancelled": "cancelled",
+  "run.failed": "failed",
+};
+const TERMINAL_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled", "expired"]);
+
+function applyRunTerminal(turn: Turn, data: unknown, event: string): Turn {
+  const parsed = runTerminalEventSchema.safeParse(data);
+  const d = parsed.success ? parsed.data : null;
+  const status = (d?.status && TERMINAL_STATUSES.has(d.status) ? d.status : TERMINAL_FALLBACK_STATUS[event]) as TurnStatus;
+  return {
+    ...turn,
+    status,
+    output: d?.output ?? turn.output,
+    totals: d?.totals ?? turn.totals,
+    error: d?.error ? { code: d.error.code ?? null, message: d.error.message ?? "Run failed." } : turn.error,
+  };
+}
+
 export function applyEvent(turn: Turn, message: SseMessage): Turn {
   let data: unknown;
   try {
@@ -94,80 +177,19 @@ export function applyEvent(turn: Turn, message: SseMessage): Turn {
   }
   const seq = message.id;
   switch (message.event) {
-    case "run.started": {
-      const parsed = runStartedEventSchema.safeParse(data);
-      if (!parsed.success) return turn;
-      return {
-        ...turn,
-        status: "running",
-        timeline: [...turn.timeline, { kind: "started", seq, version: parsed.data.version }],
-      };
-    }
-    case "step.llm.completed": {
-      const parsed = llmStepEventSchema.safeParse(data);
-      if (!parsed.success) return turn;
-      const d = parsed.data;
-      return {
-        ...turn,
-        status: "running",
-        timeline: [
-          ...turn.timeline,
-          {
-            kind: "llm",
-            seq,
-            // Ordinal among model calls; the event's `step` counts tool steps too.
-            step: turn.timeline.filter((item) => item.kind === "llm").length + 1,
-            inputTokens: d.input_tokens,
-            outputTokens: d.output_tokens,
-            latencyMs: d.latency_ms,
-            toolCalls: d.tool_calls,
-          },
-        ],
-      };
-    }
+    case "run.started":
+      return applyRunStarted(turn, data, seq);
+    case "step.llm.completed":
+      return applyLlmStep(turn, data, seq);
     case "step.tool.started":
-    case "step.tool.completed": {
-      const parsed = toolStepEventSchema.safeParse(data);
-      if (!parsed.success) return turn;
-      const d = parsed.data;
-      const item: TimelineItem = {
-        kind: "tool",
-        seq,
-        toolCallId: d.tool_call_id,
-        name: d.exposed_name,
-        status: d.status,
-        errorCode: d.error_code ?? null,
-        latencyMs: message.event === "step.tool.completed" ? (d.latency_ms ?? null) : null,
-      };
-      // One row per tool call: completion replaces its "started" row.
-      const index = turn.timeline.findIndex((t) => t.kind === "tool" && t.toolCallId === d.tool_call_id);
-      const timeline =
-        index === -1 ? [...turn.timeline, item] : turn.timeline.map((t, i) => (i === index ? item : t));
-      return { ...turn, status: "running", timeline };
-    }
-    case "message.delta": {
-      const parsed = messageDeltaEventSchema.safeParse(data);
-      if (!parsed.success) return turn;
-      return { ...turn, timeline: [...turn.timeline, { kind: "message", seq, content: parsed.data.content }] };
-    }
+    case "step.tool.completed":
+      return applyToolStep(turn, data, seq, message.event === "step.tool.completed");
+    case "message.delta":
+      return applyMessageDelta(turn, data, seq);
     case "run.completed":
     case "run.failed":
-    case "run.cancelled": {
-      const parsed = runTerminalEventSchema.safeParse(data);
-      const d = parsed.success ? parsed.data : null;
-      const fallback: TurnStatus =
-        message.event === "run.completed" ? "completed" : message.event === "run.cancelled" ? "cancelled" : "failed";
-      const status = (d?.status && ["completed", "failed", "cancelled", "expired"].includes(d.status)
-        ? d.status
-        : fallback) as TurnStatus;
-      return {
-        ...turn,
-        status,
-        output: d?.output ?? turn.output,
-        totals: d?.totals ?? turn.totals,
-        error: d?.error ? { code: d.error.code ?? null, message: d.error.message ?? "Run failed." } : turn.error,
-      };
-    }
+    case "run.cancelled":
+      return applyRunTerminal(turn, data, message.event);
     default:
       return turn;
   }
@@ -178,6 +200,92 @@ export function applyEvent(turn: Turn, message: SseMessage): Turn {
  * stream parser, reconnecting with Last-Event-ID), then GET /runs/{id} for the
  * final totals. Keeps thread_id so the next message continues the conversation.
  */
+/** A 4xx other than 429 will not succeed on retry, so the stream is not resumed. */
+function isFatalStreamError(error: unknown): error is RunStreamHttpError {
+  return error instanceof RunStreamHttpError && error.status >= 400 && error.status < 500 && error.status !== 429;
+}
+
+interface StreamState {
+  lastEventId: string | null;
+  terminal: boolean;
+  /** Consecutive drops; reset by every event received. */
+  failures: number;
+}
+
+/** Reads the event stream once. Returns the error if it is fatal, otherwise null. */
+async function readOnce(
+  runId: string,
+  state: StreamState,
+  onMessage: (message: SseMessage) => void,
+  signal: AbortSignal,
+): Promise<RunStreamHttpError | null> {
+  try {
+    await readRunEvents(runId, state.lastEventId, onMessage, signal);
+  } catch (error) {
+    if (!signal.aborted && isFatalStreamError(error)) return error;
+  }
+  return null;
+}
+
+/**
+ * Follows the run's events, resuming with Last-Event-ID after a drop, until a
+ * terminal event, an abort, a fatal error (returned) or too many drops.
+ */
+async function streamWithRetries(
+  runId: string,
+  state: StreamState,
+  onMessage: (message: SseMessage) => void,
+  signal: AbortSignal,
+  onReconnect: () => void,
+): Promise<RunStreamHttpError | null> {
+  while (!state.terminal && !signal.aborted) {
+    const fatal = await readOnce(runId, state, onMessage, signal);
+    if (fatal) return fatal;
+    if (state.terminal || signal.aborted) return null;
+    // Dropped, or closed without a terminal event: the run may have ended between reads.
+    state.failures += 1;
+    if (state.failures > MAX_RECONNECTS) return null;
+    onReconnect();
+    await wait(Math.min(1000 * 2 ** (state.failures - 1), 10_000), signal);
+  }
+  return null;
+}
+
+function finalStatus(turn: Turn, run: RunResponse, sawTerminalEvent: boolean): TurnStatus {
+  if (TERMINAL_STATUSES.has(run.status)) return run.status as TurnStatus;
+  return sawTerminalEvent ? turn.status : "error";
+}
+
+function finalError(turn: Turn, run: RunResponse, status: TurnStatus): RunError | null {
+  if (run.error) return { code: run.error.code ?? null, message: run.error.message ?? "Run failed." };
+  if (status === "error") return { code: null, message: "Lost the connection to the run's event stream." };
+  return turn.error;
+}
+
+/** The turn's final state from the run itself (also covers a stream that could not be resumed). */
+function applyRunResult(turn: Turn, run: RunResponse, sawTerminalEvent: boolean): Turn {
+  const status = finalStatus(turn, run, sawTerminalEvent);
+  return {
+    ...turn,
+    status,
+    reconnecting: false,
+    totals: run.totals,
+    output: run.output ?? turn.output,
+    error: finalError(turn, run, status),
+  };
+}
+
+/** Loading the run failed: keep what the stream reported, or fail the turn if it never ended. */
+function applyRunLoadFailure(turn: Turn, sawTerminalEvent: boolean, error: AgenticApiError): Turn {
+  if (sawTerminalEvent) return { ...turn, reconnecting: false };
+  return { ...turn, reconnecting: false, status: "error", error: { code: error.code, message: error.message } };
+}
+
+function statusAfterCreate(runStatus: string, current: TurnStatus): TurnStatus {
+  if (runStatus === "running") return "running";
+  return current === "starting" ? "queued" : current;
+}
+
 export function useAgentRun(agentId: string) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -192,72 +300,33 @@ export function useAgentRun(agentId: string) {
 
   const follow = useCallback(
     async (turnId: number, runId: string, signal: AbortSignal) => {
-      let lastEventId: string | null = null;
-      let terminal = false;
-      let failures = 0;
+      const state: StreamState = { lastEventId: null, terminal: false, failures: 0 };
       const onMessage = (message: SseMessage) => {
-        if (message.id) lastEventId = message.id;
-        failures = 0;
-        if (TERMINAL_EVENTS.has(message.event)) terminal = true;
+        if (message.id) state.lastEventId = message.id;
+        state.failures = 0;
+        if (TERMINAL_EVENTS.has(message.event)) state.terminal = true;
         updateTurn(turnId, (t) => ({ ...applyEvent(t, message), reconnecting: false }));
       };
+      const onReconnect = () => updateTurn(turnId, (t) => ({ ...t, reconnecting: true }));
 
-      while (!terminal && !signal.aborted) {
-        try {
-          await readRunEvents(runId, lastEventId, onMessage, signal);
-          if (terminal || signal.aborted) break;
-          // Closed without a terminal event: the run may have ended between reads.
-          failures += 1;
-        } catch (error) {
-          if (signal.aborted) return;
-          if (error instanceof RunStreamHttpError && error.status >= 400 && error.status < 500 && error.status !== 429) {
-            updateTurn(turnId, (t) => ({
-              ...t,
-              status: "error",
-              reconnecting: false,
-              error: { code: error.code, message: error.message },
-            }));
-            return;
-          }
-          failures += 1;
-        }
-        if (failures > MAX_RECONNECTS) break;
-        updateTurn(turnId, (t) => ({ ...t, reconnecting: true }));
-        await wait(Math.min(1000 * 2 ** (failures - 1), 10_000), signal);
-      }
+      const fatal = await streamWithRetries(runId, state, onMessage, signal, onReconnect);
       if (signal.aborted) return;
-
-      // Final state and totals from the run itself (also covers a stream we could not resume).
-      try {
-        const run = await getRun(runId);
-        updateTurn(turnId, (t) => {
-          const status = (["completed", "failed", "cancelled", "expired"].includes(run.status)
-            ? run.status
-            : terminal
-              ? t.status
-              : "error") as TurnStatus;
-          return {
-            ...t,
-            status,
-            reconnecting: false,
-            totals: run.totals,
-            output: run.output ?? t.output,
-            error:
-              run.error
-                ? { code: run.error.code ?? null, message: run.error.message ?? "Run failed." }
-                : status === "error"
-                  ? { code: null, message: "Lost the connection to the run's event stream." }
-                  : t.error,
-          };
-        });
-      } catch (error) {
-        const parsed = parseAgenticError(error, "Could not load the run's totals.");
+      if (fatal) {
         updateTurn(turnId, (t) => ({
           ...t,
+          status: "error",
           reconnecting: false,
-          status: terminal ? t.status : "error",
-          error: terminal ? t.error : { code: parsed.code, message: parsed.message },
+          error: { code: fatal.code, message: fatal.message },
         }));
+        return;
+      }
+
+      try {
+        const run = await getRun(runId);
+        updateTurn(turnId, (t) => applyRunResult(t, run, state.terminal));
+      } catch (error) {
+        const parsed = parseAgenticError(error, "Could not load the run's totals.");
+        updateTurn(turnId, (t) => applyRunLoadFailure(t, state.terminal, parsed));
       }
     },
     [updateTurn],
@@ -297,7 +366,7 @@ export function useAgentRun(agentId: string) {
         updateTurn(turnId, (t) => ({
           ...t,
           runId: created.run_id,
-          status: created.status === "running" ? "running" : t.status === "starting" ? "queued" : t.status,
+          status: statusAfterCreate(created.status, t.status),
         }));
         await follow(turnId, created.run_id, controller.signal);
       } catch (error) {

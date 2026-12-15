@@ -67,8 +67,8 @@ export async function readSseStream(
         newline = buffer.search(/\r\n|\r|\n/);
       }
     }
-    buffer += decoder.decode();
-    // An event without its terminating blank line is discarded, per spec.
+    // Whatever is left in the buffer is an event without its terminating blank
+    // line, which the spec says to discard.
   } finally {
     signal?.removeEventListener("abort", onAbort);
     reader.releaseLock();

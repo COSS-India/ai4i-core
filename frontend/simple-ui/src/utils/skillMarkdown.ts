@@ -32,10 +32,9 @@ const FRONT_MATTER = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
 function unquote(value: string): string {
   const v = value.trim();
-  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0]) {
-    return v.slice(1, -1);
-  }
-  return v;
+  const quoted =
+    v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")));
+  return quoted ? v.slice(1, -1) : v;
 }
 
 /** `key: value` lines of the front matter. Keys are lower-cased; later keys win. */

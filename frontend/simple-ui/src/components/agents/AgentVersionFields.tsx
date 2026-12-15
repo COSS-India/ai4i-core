@@ -339,6 +339,11 @@ export default function AgentVersionFields({
           {LIMIT_FIELDS.map((field) => {
             const error = errors[`limits.${field.key}`];
             const maximum = PLATFORM_LIMIT_MAXIMA[field.key];
+            let feedback: React.ReactNode = null;
+            if (error) feedback = <FormErrorMessage>{error}</FormErrorMessage>;
+            else if (maximum !== undefined) {
+              feedback = <FieldHint>{`Platform maximum ${maximum.toLocaleString("en-US")}`}</FieldHint>;
+            }
             return (
               <FormControl key={field.key} isRequired isInvalid={!!error}>
                 <FieldLabel hint={LIMIT_HINTS[field.hintKey]?.tip}>{field.label}</FieldLabel>
@@ -353,11 +358,7 @@ export default function AgentVersionFields({
                 >
                   <NumberInputField />
                 </NumberInput>
-                {error ? (
-                  <FormErrorMessage>{error}</FormErrorMessage>
-                ) : maximum !== undefined ? (
-                  <FieldHint>{`Platform maximum ${maximum.toLocaleString("en-US")}`}</FieldHint>
-                ) : null}
+                {feedback}
               </FormControl>
             );
           })}

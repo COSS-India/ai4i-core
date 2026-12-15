@@ -42,6 +42,11 @@ const TOOL_STATUS_COLOR: Record<string, string> = {
   unknown: "orange",
 };
 
+function toolCallsNote(count: number): string {
+  if (count <= 0) return "";
+  return ` · requested ${count} tool call${count > 1 ? "s" : ""}`;
+}
+
 function TimelineRow({ item }: Readonly<{ item: TimelineItem }>) {
   if (item.kind === "started") {
     return (
@@ -58,7 +63,7 @@ function TimelineRow({ item }: Readonly<{ item: TimelineItem }>) {
         </Badge>
         <Text color="ink.600">
           {`${formatCount(item.inputTokens)} in · ${formatCount(item.outputTokens)} out · ${formatCount(item.latencyMs)} ms`}
-          {item.toolCalls > 0 ? ` · requested ${item.toolCalls} tool call${item.toolCalls > 1 ? "s" : ""}` : ""}
+          {toolCallsNote(item.toolCalls)}
         </Text>
       </HStack>
     );

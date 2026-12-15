@@ -89,6 +89,36 @@ const VERSION_STEPS: Record<VersionStep, VersionStepDef> = {
 
 const TABS = ["versions", "runs", "playground"] as const;
 
+/** The status changes a manager can make from each agent status; a retired agent allows none. */
+function statusActionsFor(status: AgentStatus): StatusChange[] {
+  if (status === "retired") return [];
+  return status === "active"
+    ? [STATUS_CHANGES.suspend, STATUS_CHANGES.retire]
+    : [STATUS_CHANGES.activate, STATUS_CHANGES.retire];
+}
+
+/** The version table's data columns; the actions column depends on component state. */
+const VERSION_INFO_COLUMNS: DataTableColumn<AgentVersionSummary>[] = [
+  {
+    id: "version",
+    header: "Version",
+    grow: 1,
+    cell: (v) => (
+      <Text fontSize="sm" fontWeight="medium">
+        v{v.version}
+      </Text>
+    ),
+  },
+  { id: "status", header: "Status", grow: 1, cell: (v) => <StatusBadge status={v.status} /> },
+  {
+    id: "published",
+    header: "Published",
+    grow: 2,
+    cell: (v) => <Text fontSize="sm">{v.published_at ? fmtDate(v.published_at) : "—"}</Text>,
+  },
+  { id: "hash", header: "Spec hash", grow: 1, cell: (v) => <ShortHash value={v.spec_hash} /> },
+];
+
 type AgentDetailProps = {
   agentId: string;
   canManage: boolean;
@@ -113,7 +143,8 @@ export default function AgentDetail({ agentId, canManage, canRun }: Readonly<Age
   const [isStepping, setStepping] = useState(false);
 
   const availableTabs = canRun ? TABS : (["versions"] as const);
-  const tabIndex = Math.max(0, availableTabs.findIndex((t) => t === router.query.tab));
+  const tabParam = typeof router.query.tab === "string" ? router.query.tab : "";
+  const tabIndex = Math.max(0, (availableTabs as readonly string[]).indexOf(tabParam));
   const setTab = (index: number) => {
     const tab = availableTabs[index];
     void router.replace(
@@ -217,24 +248,7 @@ export default function AgentDetail({ agentId, canManage, canRun }: Readonly<Age
   );
 
   const columns: DataTableColumn<AgentVersionSummary>[] = [
-      {
-        id: "version",
-        header: "Version",
-        grow: 1,
-        cell: (v) => (
-          <Text fontSize="sm" fontWeight="medium">
-            v{v.version}
-          </Text>
-        ),
-      },
-      { id: "status", header: "Status", grow: 1, cell: (v) => <StatusBadge status={v.status} /> },
-      {
-        id: "published",
-        header: "Published",
-        grow: 2,
-        cell: (v) => <Text fontSize="sm">{v.published_at ? fmtDate(v.published_at) : "—"}</Text>,
-      },
-      { id: "hash", header: "Spec hash", grow: 1, cell: (v) => <ShortHash value={v.spec_hash} /> },
+      ...VERSION_INFO_COLUMNS,
       createActionsColumn<AgentVersionSummary>({
         actionCount: 3,
         getActions: (v) => {
@@ -305,11 +319,7 @@ export default function AgentDetail({ agentId, canManage, canRun }: Readonly<Age
   }
 
   const latest = latestPublishedVersion(agent.versions);
-  const statusActions = !canManage || isRetired
-    ? []
-    : agent.status === "active"
-      ? [STATUS_CHANGES.suspend, STATUS_CHANGES.retire]
-      : [STATUS_CHANGES.activate, STATUS_CHANGES.retire];
+  const statusActions = canManage ? statusActionsFor(agent.status) : [];
 
   return (
     <Box>
