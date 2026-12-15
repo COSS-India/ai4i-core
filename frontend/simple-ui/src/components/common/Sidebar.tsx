@@ -50,7 +50,7 @@ const Sidebar: React.FC<SidebarProps> = ({ pinned, onTogglePin }) => {
   // The switch is offered only to users who can see the Harness section; for
   // anyone else the menu is unchanged.
   const hasHarness = allNavSections.some((s) => s.id === HARNESS_SECTION_ID);
-  // Harness on (default): only the Harness section. Off: every section but Harness.
+  // Harness on: only the Harness section. Off (default): every section but Harness.
   const navSections = hasHarness
     ? allNavSections.filter((s) => (s.id === HARNESS_SECTION_ID) === harnessOn)
     : allNavSections;

@@ -2,18 +2,18 @@ import { useCallback, useSyncExternalStore } from "react";
 
 /**
  * Harness mode: on, the sidebar shows only the Harness section (Agents, Tools,
- * Skills), and is the default; off, it shows every other section and hides Harness.
+ * Skills); off (the default), it shows every other section and hides Harness.
  */
 export const SIDEBAR_HARNESS_STORAGE_KEY = "ai4i.sidebarHarnessMode";
 
 const listeners = new Set<() => void>();
 /** Used when localStorage is unavailable, so the switch still works for this page. */
-let memoryOn = true;
+let memoryOn = false;
 
 function readHarnessOn(): boolean {
   try {
-    // On unless the user has turned it off.
-    return window.localStorage.getItem(SIDEBAR_HARNESS_STORAGE_KEY) !== "false";
+    // Off unless the user has turned it on.
+    return window.localStorage.getItem(SIDEBAR_HARNESS_STORAGE_KEY) === "true";
   } catch {
     return memoryOn;
   }
@@ -31,8 +31,8 @@ function subscribe(onChange: () => void): () => void {
 
 /** Persist whether the sidebar is in Harness mode. */
 export function useSidebarHarness() {
-  // The server render always uses the default (on); the stored value applies after hydration.
-  const harnessOn = useSyncExternalStore(subscribe, readHarnessOn, () => true);
+  // The server render always uses the default (off); the stored value applies after hydration.
+  const harnessOn = useSyncExternalStore(subscribe, readHarnessOn, () => false);
 
   const toggleHarness = useCallback(() => {
     const next = !readHarnessOn();
