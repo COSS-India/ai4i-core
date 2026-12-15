@@ -16,6 +16,7 @@ import { FiEdit2, FiRefreshCw, FiSliders } from "react-icons/fi";
 import { LuSplit } from "react-icons/lu";
 import DataTable, {
   createActionsColumn,
+  DATA_TABLE_HEADER_SX,
   DEFAULT_PAGE_SIZE_OPTIONS,
   FieldLabel,
   type DataTableColumn,
@@ -125,6 +126,52 @@ function ApplicationTableEmpty({
 }
 
 const HIDE_KEYS_COL = { display: { base: "none", lg: "table-cell" } } as const;
+
+/**
+ * Base width for Domain, Budget and API keys; each also takes an equal share of
+ * spare width, so those columns stay evenly spaced.
+ */
+const APP_COL_WIDTH = "15rem";
+
+const KEYS_HEADER = "Active API keys";
+
+/**
+ * Right-aligns a value to the end of a left-aligned header's text, so it sits
+ * under the label rather than at the far edge of the column. An invisible copy
+ * of the header, in the header's type style, sets the width.
+ */
+function UnderHeaderEnd({
+  header,
+  children,
+}: Readonly<{ header: string; children: React.ReactNode }>) {
+  return (
+    <Box display="inline-grid" verticalAlign="middle">
+      <Text
+        as="span"
+        aria-hidden
+        gridArea="1 / 1"
+        visibility="hidden"
+        h={0}
+        overflow="hidden"
+        whiteSpace="nowrap"
+        fontWeight="600"
+        sx={DATA_TABLE_HEADER_SX}
+      >
+        {header}
+      </Text>
+      <Text
+        as="span"
+        gridArea="1 / 1"
+        justifySelf="end"
+        fontSize="sm"
+        color="ink.700"
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {children}
+      </Text>
+    </Box>
+  );
+}
 
 type ApplicationMgr = ReturnType<typeof useApplicationManagement>;
 type FallbackCatalogueState = ReturnType<typeof useFallbackCatalogue>;
@@ -552,6 +599,9 @@ function buildApplicationColumns(options: {
     {
       id: "name",
       header: "Application",
+      // Spare width is shared 3:1:1:1 with Domain, Budget and API keys; see
+      // APP_COL_WIDTH. Application still shrinks first on narrow screens.
+      grow: 3,
       sortable: true,
       sortAccessor: (app) => app.name ?? "",
       truncate: false,
@@ -562,6 +612,8 @@ function buildApplicationColumns(options: {
     {
       id: "domain",
       header: "Domain",
+      width: APP_COL_WIDTH,
+      grow: 1,
       hint: FIELD_HINTS.application.col.domain,
       sortable: true,
       sortAccessor: (app) => app.domain ?? "",
@@ -574,6 +626,8 @@ function buildApplicationColumns(options: {
     {
       id: "budget",
       header: "Budget",
+      width: APP_COL_WIDTH,
+      grow: 1,
       hint: FIELD_HINTS.application.col.budget,
       sortable: true,
       sortAccessor: (app) => app.allocated_percentage ?? -1,
@@ -593,26 +647,19 @@ function buildApplicationColumns(options: {
     },
     {
       id: "keys",
-      header: "Active API keys",
+      header: KEYS_HEADER,
+      width: APP_COL_WIDTH,
+      grow: 1,
       hint: FIELD_HINTS.application.col.keys,
       sortable: true,
       sortAccessor: (app) => app.api_key_count ?? -1,
       thProps: HIDE_KEYS_COL,
       tdProps: HIDE_KEYS_COL,
       cell: (app) => (
-        <Text fontSize="sm" color="ink.700">
+        <UnderHeaderEnd header={KEYS_HEADER}>
           {app.api_key_count == null ? "—" : String(app.api_key_count)}
-        </Text>
+        </UnderHeaderEnd>
       ),
-    },
-    {
-      id: "status",
-      header: "Status",
-      hint: FIELD_HINTS.application.col.status,
-      sortable: true,
-      sortAccessor: (app) => app.status ?? "",
-      truncate: false,
-      cell: (app) => <ApplicationStatusText status={app.status} />,
     },
     createActionsColumn<Application>({
       actionCount: 3,
@@ -716,7 +763,6 @@ export default function ApplicationManagementTab({
       domain: (app: Application) => app.domain ?? "",
       budget: (app: Application) => app.allocated_percentage ?? -1,
       keys: (app: Application) => app.api_key_count ?? -1,
-      status: (app: Application) => app.status ?? "",
     }),
     [],
   );

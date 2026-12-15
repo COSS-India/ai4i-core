@@ -72,6 +72,8 @@ _GROUPS = {
     "tenant_id": ("tenant_id", "tenant_id"),
     "service_id": ("service_id", "service_id"),
     "inference_type_id": ("inference_type_id", "inference_type_id"),
+    "application_id": ("application_id", "application_id"),
+    "api_key_id": ("api_key_id", "api_key_id"),
     "day": ("usage_date", "(occurred_at AT TIME ZONE 'Asia/Kolkata')::date"),
 }
 
@@ -153,11 +155,16 @@ class MeteringUsageRepository:
             return await self._db.scalar(text(sql), params)
 
     @staticmethod
-    def _filters(tenant_id: Optional[int], type_ids: Optional[list[int]], params: dict) -> str:
+    def _filters(
+        tenant_id: Optional[int], type_ids: Optional[list[int]], params: dict, application_id: Optional[int] = None,
+    ) -> str:
         clauses = []
         if tenant_id is not None:
             clauses.append("tenant_id = :tenant_id")
             params["tenant_id"] = tenant_id
+        if application_id is not None:
+            clauses.append("application_id = :application_id")
+            params["application_id"] = application_id
         if type_ids is not None:
             clauses.append("inference_type_id = ANY(:type_ids)")
             params["type_ids"] = list(type_ids)
@@ -224,13 +231,13 @@ class MeteringUsageRepository:
 
     async def _add_rollup(
         self, result: dict[tuple, UsageAgg], days: list[date], group_by: tuple[str, ...],
-        tenant_id: Optional[int], type_ids: Optional[list[int]],
+        tenant_id: Optional[int], type_ids: Optional[list[int]], application_id: Optional[int] = None,
     ) -> set[date]:
         """Add ``days``' daily_usage rows to ``result``; the days it had rows for."""
         if not days:
             return set()
         params: dict = {"days": days}
-        where = self._filters(tenant_id, type_ids, params)
+        where = self._filters(tenant_id, type_ids, params, application_id)
         cols = [_GROUPS[g][0] for g in group_by]
         select_cols = ", ".join(f"{c} AS g{i}" for i, c in enumerate(cols))
         rows = await self._all(
@@ -254,6 +261,7 @@ class MeteringUsageRepository:
     async def _add_usage_events(
         self, result: dict[tuple, UsageAgg], intervals: list[tuple[datetime, datetime]],
         group_by: tuple[str, ...], tenant_id: Optional[int], type_ids: Optional[list[int]],
+        application_id: Optional[int] = None,
     ) -> None:
         """Add the usage_events rows inside ``intervals`` to ``result``."""
         if not intervals:
@@ -263,7 +271,7 @@ class MeteringUsageRepository:
         for i, (s, e) in enumerate(intervals):
             ranges.append(f"(occurred_at >= :s{i} AND occurred_at < :e{i})")
             params[f"s{i}"], params[f"e{i}"] = s, e
-        where = self._filters(tenant_id, type_ids, params)
+        where = self._filters(tenant_id, type_ids, params, application_id)
         exprs = [_GROUPS[g][1] for g in group_by]
         select_cols = "".join(f"{e} AS g{i}, " for i, e in enumerate(exprs))
         group_clause = f" GROUP BY {', '.join(exprs)}" if exprs else ""
@@ -292,13 +300,16 @@ class MeteringUsageRepository:
         *,
         tenant_id: Optional[int] = None,
         type_ids: Optional[list[int]] = None,
+        application_id: Optional[int] = None,
     ) -> dict[tuple, UsageAgg]:
         """{group key: UsageAgg} over [start, end), grouped by ``group_by``
-        (any of tenant_id, service_id, inference_type_id, day — the IST day).
-        ``type_ids`` keeps those catalogue types only ([] matches nothing)."""
+        (any of tenant_id, service_id, inference_type_id, application_id,
+        api_key_id, day — the IST day).
+        ``type_ids`` keeps those catalogue types only ([] matches nothing);
+        ``application_id`` that application's rows only."""
         result: dict[tuple, UsageAgg] = {}
         days, partial, dropped = await self._split_days(start, end)
-        rolled = await self._add_rollup(result, days, group_by, tenant_id, type_ids)
+        rolled = await self._add_rollup(result, days, group_by, tenant_id, type_ids, application_id)
         # Everything the rollup didn't answer: partial days at the edges, today,
         # and whole days it has no rows for (not rolled up yet, or no usage).
         # Dropped days have no usage_events rows to add.
@@ -306,7 +317,7 @@ class MeteringUsageRepository:
             *((s, e) for d, s, e in partial if d not in dropped),
             *((_ist_midnight(d), _ist_midnight(d + timedelta(days=1))) for d in days if d not in rolled),
         ])
-        await self._add_usage_events(result, intervals, group_by, tenant_id, type_ids)
+        await self._add_usage_events(result, intervals, group_by, tenant_id, type_ids, application_id)
         return result
 
     async def request_buckets(
@@ -317,13 +328,14 @@ class MeteringUsageRepository:
         *,
         tenant_id: Optional[int] = None,
         type_ids: Optional[list[int]] = None,
+        application_id: Optional[int] = None,
     ) -> dict[int, tuple[int, int]]:
         """{bucket index: (requests, failed)} over [start, end) in buckets of
         ``step_seconds`` from ``start`` — from usage_events, for sub-day steps
         (the rollup has nothing finer than a day), so none on days whose
         usage_events rows were dropped."""
         params: dict = {"start": start, "end": end, "step": step_seconds}
-        where = self._filters(tenant_id, type_ids, params)
+        where = self._filters(tenant_id, type_ids, params, application_id)
         rows = await self._all(
             "SELECT floor(extract(epoch FROM occurred_at - :start) / :step)::int AS bucket,"
             f" {_REQUESTS} AS requests, {_FAILED} AS failed"
@@ -332,6 +344,34 @@ class MeteringUsageRepository:
             params,
         )
         return {row.bucket: (int(row.requests), int(row.failed)) for row in rows}
+
+    async def activity_buckets(
+        self,
+        start: datetime,
+        end: datetime,
+        step_seconds: int,
+        *,
+        tenant_id: Optional[int] = None,
+        type_ids: Optional[list[int]] = None,
+        application_id: Optional[int] = None,
+    ) -> dict[int, set[tuple[int, Optional[int]]]]:
+        """{bucket index: (application id, API key id) pairs with at least one
+        request} over [start, end) in buckets of ``step_seconds`` from
+        ``start`` — from usage_events, for sub-day steps, as request_buckets."""
+        params: dict = {"start": start, "end": end, "step": step_seconds}
+        where = self._filters(tenant_id, type_ids, params, application_id)
+        rows = await self._all(
+            "SELECT floor(extract(epoch FROM occurred_at - :start) / :step)::int AS bucket,"
+            " application_id, api_key_id"
+            f" FROM usage_events WHERE occurred_at >= :start AND occurred_at < :end"
+            f" AND application_id IS NOT NULL{where}"
+            f" GROUP BY 1, 2, 3 HAVING {_REQUESTS} > 0",
+            params,
+        )
+        buckets: dict[int, set[tuple[int, Optional[int]]]] = {}
+        for row in rows:
+            buckets.setdefault(row.bucket, set()).add((row.application_id, row.api_key_id))
+        return buckets
 
     async def request_rows_from(self, start: datetime, end: datetime) -> Optional[datetime]:
         """When request rows begin inside [start, end): ``start`` when there

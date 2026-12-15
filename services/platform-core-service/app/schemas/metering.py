@@ -217,6 +217,10 @@ class OverviewResponse(BaseModel):
     platform_adoption: Optional[PlatformAdoption] = None
     usage_concentration: Optional[UsageConcentration] = None
     request_volume: Optional[Graph] = None
+    # With application_activity=true: applications ("applications") and
+    # current API keys ("api_keys") with at least one request per bar,
+    # bucketed as request_volume; empty bars are 0.
+    application_activity: Optional[Graph] = None
     # Earliest usage for the scoped tenant (platform-wide for an unscoped
     # admin view), UTC ISO-8601: the earlier of the first billed usage
     # (quota_usage) and the first API-key request the metering source still

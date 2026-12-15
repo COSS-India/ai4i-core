@@ -147,6 +147,12 @@ export interface OverviewResponse extends MeteringResponseMeta {
   usage_concentration?: UsageConcentration | null;
   request_health?: RequestHealth | null;
   request_volume?: MeteringGraph | null;
+  /**
+   * With `application_activity=true`: applications ("applications") and
+   * current API Keys ("api_keys") with at least one request per bar, bucketed
+   * as `request_volume`; empty bars are 0.
+   */
+  application_activity?: MeteringGraph | null;
   throughput?: ThroughputData;
   /** First recorded usage for the tenant scope (UTC); null when there is none yet. */
   first_usage_at?: string | null;

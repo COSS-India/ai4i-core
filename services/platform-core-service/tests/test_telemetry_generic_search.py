@@ -113,7 +113,7 @@ _BASE_FIELDS = (
     "q", "log_status", "status_code", "service_id",
 )
 _SPAN_FIELDS = (
-    "user", "metadata_key", "metadata_value", "method", "model",
+    "user", "metadata", "method", "model",
     "error", "service", "url", "application",
 )
 _PAGING_FIELDS = ("page", "page_size", "sort_by", "sort_order")
@@ -127,7 +127,7 @@ def _search(client, request=None, **params):
         task_types=None, status_filter=None, tenant_id=None,
         start_date=None, end_date=None, q=None, log_status=None,
         status_code=None, service_id=None,
-        user=None, metadata_key=None, metadata_value=None,
+        user=None, metadata=None,
         method=None, model=None, error=None, service=None, url=None, application=None,
         page=1, page_size=15, sort_by=None, sort_order=None,
         columns=None,

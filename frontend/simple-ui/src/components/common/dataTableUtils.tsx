@@ -899,9 +899,12 @@ const TRUNCATING_CELL_SX = {
 export function TruncatingCellContent({
   children,
   ellipsis = true,
+  insetEndPx = 0,
 }: Readonly<{
   children: React.ReactNode;
   ellipsis?: boolean;
+  /** Extra end padding so right-aligned values end under the header label. */
+  insetEndPx?: number;
 }>) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -927,6 +930,7 @@ export function TruncatingCellContent({
       overflow="hidden"
       textOverflow={ellipsis ? "ellipsis" : undefined}
       whiteSpace={ellipsis ? "nowrap" : undefined}
+      pr={insetEndPx > 0 ? `${insetEndPx}px` : undefined}
       sx={TRUNCATING_CELL_SX}
       onMouseEnter={onMouseEnter}
     >

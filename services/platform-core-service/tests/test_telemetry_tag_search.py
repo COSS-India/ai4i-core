@@ -7,14 +7,20 @@ search box only filters the 15 rows already loaded on the current page, and
 other page could not be found at all. The search must run in OpenSearch over
 all matching traces, still scoped to the caller's own tenant.
 
-`user`/`metadata_key`+`metadata_value` were originally exact-match only (a
-`term` query on the `.keyword` subfield). They were later changed to
-partial/wildcard matching (same shape as `application`/`method`/`model`/`url`)
-so callers can search by a substring instead of needing the full value.
-metadata is the one exception: metadata_kv stores "key=value" strings for
-many different keys, so only the value half is wildcarded — the key is
-anchored exactly, otherwise a search for key "env" would also match an
-unrelated key like "dev_env" that happens to contain the same substring.
+`user`/`metadata` were originally exact-match only (a `term` query on the
+`.keyword` subfield). They were later changed to partial/wildcard matching
+(same shape as `application`/`method`/`model`/`url`) so callers can search by
+a substring instead of needing the full value. metadata is the one exception:
+metadata_kv stores "key=value" strings for many different keys, so when a key
+is given, only the value half is wildcarded — the key is anchored exactly,
+otherwise a search for key "env" would also match an unrelated key like
+"dev_env" that happens to contain the same substring.
+
+A single `metadata` query param carries this, parsed as:
+  - "key=value" — exact key, contains-match on the value.
+  - "key="      — exact key, any value.
+  - anything else (no "=", or starting with "=") — no key to anchor against,
+    so it falls back to a plain contains-match across the whole entry.
 """
 
 from __future__ import annotations
@@ -26,7 +32,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 _TELEMETRY_ROUTE_PATH = Path(__file__).resolve().parents[1] / "app" / "routes" / "telemetry.py"
@@ -91,7 +97,7 @@ _BASE_FIELDS = (
     "q", "log_status", "status_code", "service_id",
 )
 _SPAN_FIELDS = (
-    "user", "metadata_key", "metadata_value", "method", "model",
+    "user", "metadata", "method", "model",
     "error", "service", "url", "application",
 )
 _PAGING_FIELDS = ("page", "page_size", "sort_by", "sort_order")
@@ -105,7 +111,7 @@ def _search(client, request=None, **params):
         task_types=None, status_filter=None, tenant_id=None,
         start_date=None, end_date=None, q=None, log_status=None,
         status_code=None, service_id=None,
-        user=None, metadata_key=None, metadata_value=None,
+        user=None, metadata=None,
         method=None, model=None, error=None, service=None, url=None, application=None,
         page=1, page_size=15, sort_by=None, sort_order=None,
         columns=None,
@@ -139,6 +145,22 @@ def _contains(attribute, value):
                 {"match_phrase": {field: value}},
             ],
             "minimum_should_match": 1,
+        }
+    }
+
+
+def _metadata_key_only(key):
+    """The clause a key-only metadata search (no value) must send: a wildcard
+    anchored to "key=*", with no match_phrase fallback — match_phrase runs on
+    the analysed field and would match the bare key token anywhere in an
+    entry (e.g. "env" inside "stage=env"), undoing the key anchoring. An
+    entry whose composite exceeds the .keyword cap is then only found via
+    the full key=value form, not key alone."""
+    return {
+        "wildcard": {
+            "attributes.metadata_kv.keyword": {
+                "value": f"{key}=*", "case_insensitive": True,
+            }
         }
     }
 
@@ -188,7 +210,7 @@ def test_search_by_user_filters_in_opensearch_across_all_pages():
 def test_search_by_metadata_key_and_value():
     client = _client(["t1"])
 
-    _search(client, metadata_key="session_id", metadata_value="s-77")
+    _search(client, metadata="session_id=s-77")
 
     assert _metadata_contains("session_id", "s-77") in _clauses(client)
 
@@ -209,7 +231,7 @@ def test_tag_search_stays_scoped_to_the_callers_tenant():
 def test_user_and_metadata_filters_combine_with_and():
     client = _client(["t1"])
 
-    _search(client, user="customer-8812", metadata_key="session_id", metadata_value="s-77",
+    _search(client, user="customer-8812", metadata="session_id=s-77",
             task_types="llm")
 
     clauses = _clauses(client)
@@ -238,7 +260,7 @@ def test_value_over_keyword_cap_falls_back_to_match_phrase():
     long_value = "v" * 300
     client = _client(["t1"])
 
-    _search(client, metadata_key="note", metadata_value=long_value)
+    _search(client, metadata=f"note={long_value}")
 
     assert _metadata_contains("note", long_value) in _clauses(client)
 
@@ -249,7 +271,7 @@ def test_pair_crossing_keyword_cap_falls_back_even_when_value_alone_fits():
     a document that long — match_phrase is sent alongside it regardless."""
     client = _client(["t1"])
 
-    _search(client, metadata_key="k" * 10, metadata_value="v" * 250)
+    _search(client, metadata=f"{'k' * 10}={'v' * 250}")
 
     assert _metadata_contains("k" * 10, "v" * 250) in _clauses(client)
 
@@ -272,7 +294,7 @@ def test_search_ignores_case_of_the_typed_value(typed):
     never lowercased into a different string."""
     client = _client(["t1"])
 
-    _search(client, user=typed, metadata_key="session", metadata_value=typed)
+    _search(client, user=typed, metadata=f"session={typed}")
 
     clauses = _clauses(client)
     assert _contains("enduser.id", typed) in clauses
@@ -293,20 +315,45 @@ def test_search_is_partial_not_exact():
     assert wildcard_value == "*SHES*", "must wrap the typed value for a contains match, not exact"
 
 
-# ── Bad input ────────────────────────────────────────────────────────────────
+# ── The single `metadata` param's other syntax forms ─────────────────────────
 
-@pytest.mark.parametrize("params", [
-    {"metadata_key": "session_id"},
-    {"metadata_value": "s-77"},
-])
-def test_metadata_key_and_value_must_come_together(params):
+def test_metadata_trailing_equals_matches_any_value_for_that_key():
     client = _client(["t1"])
 
-    with pytest.raises(HTTPException) as exc:
-        _search(client, **params)
+    _search(client, metadata="session_id=")
 
-    assert exc.value.status_code == 400
-    client.search_traces.assert_not_called()
+    assert _metadata_key_only("session_id") in _clauses(client)
+
+
+def test_metadata_bare_word_matches_either_key_or_value():
+    """No "=" at all: there's no key to anchor against, so it's a plain
+    contains-match across the whole "key=value" entry."""
+    client = _client(["t1"])
+
+    _search(client, metadata="s-77")
+
+    assert _contains("metadata_kv", "s-77") in _clauses(client)
+
+
+def test_metadata_leading_equals_anchors_to_the_value_side():
+    """A caller who explicitly types "=value" gets anchoring for free: the
+    literal "=" they typed can only land right after a real key's "=" in a
+    stored entry. Unlike the key=value and bare-word cases, only the wildcard
+    clause is sent here — a match_phrase fallback can't honor the anchor
+    (the analyser drops "="), which would false-match an unrelated key like
+    "s-77" for a search of "=s-77"."""
+    client = _client(["t1"])
+
+    _search(client, metadata="=s-77")
+
+    assert {
+        "wildcard": {
+            "attributes.metadata_kv.keyword": {"value": "*=s-77*", "case_insensitive": True},
+        }
+    } in _clauses(client)
+
+
+# ── Bad input ────────────────────────────────────────────────────────────────
 
 
 def _http_client(opensearch_client):
@@ -322,7 +369,7 @@ def test_http_query_params_reach_opensearch():
 
     response = _http_client(client).get(
         "/telemetry/traces/search",
-        params={"user": "customer-8812", "metadata_key": "session_id", "metadata_value": "s-77"},
+        params={"user": "customer-8812", "metadata": "session_id=s-77"},
         headers={"X-Permission-IDS": TENANT_ADMIN, "X-Tenant-Id": "181"},
     )
 
@@ -334,10 +381,7 @@ def test_http_query_params_reach_opensearch():
 
 @pytest.mark.parametrize("params", [
     {"user": "u" * 257},
-    {"metadata_key": "k" * 65, "metadata_value": "v"},
-    {"metadata_key": "", "metadata_value": "v"},
-    {"metadata_key": "k", "metadata_value": "v" * 513},
-    {"metadata_key": "a=b", "metadata_value": "c"},
+    {"metadata": ""},
 ])
 def test_http_rejects_values_beyond_the_ingest_limits(params):
     """Nothing longer than the ingest rules allow can exist in a span."""

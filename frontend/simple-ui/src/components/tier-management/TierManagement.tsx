@@ -52,7 +52,6 @@ import { ServicesMappedSection } from "./ServicesMappedSection";
 import { TierDetailDrawer } from "./TierDetailDrawer";
 import { TierForm } from "./TierForm";
 import { getTaskTypeBadgeColor } from "./tierDisplay";
-import { sortHeaderTrailingWidthPx } from "../common/TableControls";
 
 /** Flip to true to restore Remove from Tier in the tier edit drawer. */
 const TIER_REMOVAL_ENABLED = false;
@@ -181,9 +180,6 @@ const TIER_TASK_TYPES_COLUMN: DataTableColumn<Tier> = {
   ),
 };
 
-/** Right-aligned counts end under the header text, not its sort control. */
-const TIER_COUNT_VALUE_INSET = `${sortHeaderTrailingWidthPx(false)}px`;
-
 /**
  * Header text + sort control + cell padding, on one line. Institutions is sized
  * for "INSTITUTIONS"; re-check if the INSTITUTIONS label gets longer.
@@ -228,14 +224,13 @@ function makeTierCountColumn(
             width="28px"
             borderRadius="md"
             ml="auto"
-            mr={TIER_COUNT_VALUE_INSET}
           />
         );
       }
       if (hasError) {
         return (
           <Tooltip label={errorLabel} placement="top" hasArrow>
-            <Text fontSize="sm" color="gray.400" mr={TIER_COUNT_VALUE_INSET}>
+            <Text fontSize="sm" color="gray.400">
               —
             </Text>
           </Tooltip>
@@ -253,7 +248,6 @@ function makeTierCountColumn(
             display="inline-block"
             minW="28px"
             textAlign="center"
-            mr={TIER_COUNT_VALUE_INSET}
           >
             0
           </Text>
@@ -269,7 +263,6 @@ function makeTierCountColumn(
           borderRadius="md"
           minW="28px"
           textAlign="center"
-          mr={TIER_COUNT_VALUE_INSET}
         >
           {count}
         </Badge>

@@ -440,6 +440,89 @@ class TestConfigService:
         session.delete.assert_not_awaited()
         session.commit.assert_not_awaited()
 
+    async def test_update_type_of_default_config_is_rejected(self):
+        from app.services.config_management import config_service as svc
+
+        row = _orm_row(type="domain", is_default=True)
+        session = _session(get_return=row)
+        payload = ConfigUpdate(type="settings")
+        with pytest.raises(AppError) as exc_info:
+            await svc.update_config(session, 1, payload)
+        assert exc_info.value.status_code == 409
+        assert row.type == "domain"
+        session.commit.assert_not_awaited()
+
+    async def test_update_data_of_default_config_is_allowed(self):
+        from app.services.config_management import config_service as svc
+
+        row = _orm_row(type="domain", is_default=True)
+        session = _session(get_return=row)
+        await svc.update_config(session, 1, ConfigUpdate(type="domain", data=["finance"]))
+        assert row.data == ["finance"]
+        session.commit.assert_awaited_once()
+
+
+# ── budget-status config: Nearing Exhaustion threshold ───────────────────────
+
+
+@pytest.mark.asyncio
+class TestBudgetStatusConfig:
+    @pytest.mark.parametrize("pct", [1, 80, 99])
+    async def test_update_accepts_whole_number_from_1_to_99(self, pct):
+        from app.services.config_management import config_service as svc
+
+        row = _orm_row(type="budget-status", data={"nearing_exhaustion_pct": 80}, is_default=True)
+        session = _session(get_return=row)
+        await svc.update_config(session, 1, ConfigUpdate(data={"nearing_exhaustion_pct": pct}))
+        assert row.data == {"nearing_exhaustion_pct": pct}
+        session.commit.assert_awaited_once()
+
+    @pytest.mark.parametrize("data", [
+        {"nearing_exhaustion_pct": 0},
+        {"nearing_exhaustion_pct": 100},
+        {"nearing_exhaustion_pct": -5},
+        {"nearing_exhaustion_pct": 80.5},
+        {"nearing_exhaustion_pct": 80.0},
+        {"nearing_exhaustion_pct": "80"},
+        {"nearing_exhaustion_pct": True},
+        {"nearing_exhaustion_pct": None},
+        {"nearing_exhaustion_pct": 80, "extra": 1},
+        {},
+        [80],
+        80,
+    ])
+    async def test_update_rejects_invalid_value_and_keeps_current(self, data):
+        from app.services.config_management import config_service as svc
+
+        row = _orm_row(type="budget-status", data={"nearing_exhaustion_pct": 80}, is_default=True)
+        session = _session(get_return=row)
+        payload = ConfigUpdate(data=data)
+        with pytest.raises(ValidationError) as exc_info:
+            await svc.update_config(session, 1, payload)
+        assert exc_info.value.code == "INVALID_CONFIG_DATA"
+        assert row.data == {"nearing_exhaustion_pct": 80}
+        session.commit.assert_not_awaited()
+
+    async def test_create_rejects_invalid_value(self):
+        from app.services.config_management import config_service as svc
+
+        session = _session()
+        payload = ConfigCreate(type="budget-status", data={"nearing_exhaustion_pct": 100})
+        with pytest.raises(ValidationError):
+            await svc.create_config(session, payload)
+        session.add.assert_not_called()
+
+    async def test_renaming_another_config_to_budget_status_validates_its_data(self):
+        from app.services.config_management import config_service as svc
+
+        row = _orm_row(type="domain", data=_DOMAIN_DATA)
+        session = _session(get_return=row)
+        payload = ConfigUpdate(type="budget-status")
+        with pytest.raises(ValidationError):
+            await svc.update_config(session, 1, payload)
+        assert row.type == "domain"
+        session.commit.assert_not_awaited()
+
 
 # ── Route handlers ────────────────────────────────────────────────────────────
 

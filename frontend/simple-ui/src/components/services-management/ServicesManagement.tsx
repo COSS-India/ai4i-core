@@ -506,8 +506,8 @@ const ServicesManagement: React.FC = () => {
         header: "Input Price",
         hint: FIELD_HINTS.service.col.inputPrice,
         sortable: true,
-        isNumeric: true,
-        maxW: "6rem",
+        align: "right",
+        minWidth: "8.5rem",
         cell: renderServiceInputPriceCell,
       },
       {
@@ -515,8 +515,8 @@ const ServicesManagement: React.FC = () => {
         header: "Output Price",
         hint: FIELD_HINTS.service.col.outputPrice,
         sortable: true,
-        isNumeric: true,
-        maxW: "6rem",
+        align: "right",
+        minWidth: "9rem",
         cell: renderServiceOutputPriceCell,
       },
       {
@@ -524,8 +524,8 @@ const ServicesManagement: React.FC = () => {
         header: "Cached Input Price",
         hint: FIELD_HINTS.service.col.cachedInputPrice,
         sortable: true,
-        isNumeric: true,
-        maxW: "7rem",
+        align: "right",
+        minWidth: "11rem",
         cell: renderServiceCachedInputPriceCell,
       },
       {

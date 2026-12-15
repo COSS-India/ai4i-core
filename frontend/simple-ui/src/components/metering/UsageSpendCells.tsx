@@ -1,6 +1,7 @@
 import { Box, Center, Flex, HStack, Text, Tooltip } from "@chakra-ui/react";
 import React from "react";
 import { formatModelTaskTypeLabel } from "../../config/constants";
+import { useNearingExhaustionPct } from "../../hooks/useNearingExhaustionPct";
 import { formatPercent } from "../../utils/meteringFormatters";
 import {
   USAGE_SPEND_ACCENT,
@@ -19,16 +20,22 @@ export type RatioBarCaptionTone = "over" | "warn" | "muted";
 /** "topRight": used amount top-right, available amount bottom-left, with a hover tooltip. */
 export type RatioBarLayout = "standard" | "topRight";
 
+/** Token quota bars turn amber from this much used; budgets use the configured threshold. */
+const QUOTA_WARNING_PCT = 90;
+
 export function RatioBar({
   pct,
+  warnAtPct,
   main,
   of,
   caption,
   captionTone,
   layout = "standard",
   tooltip,
-}: {
+}: Readonly<{
   pct: number;
+  /** The bar turns amber from this much used. */
+  warnAtPct: number;
   main: string;
   of?: string;
   caption: string;
@@ -36,7 +43,7 @@ export function RatioBar({
   layout?: RatioBarLayout;
   /** Hover tooltip over the bar itself, e.g. "72% used · 28% remaining". */
   tooltip?: string;
-}) {
+}>) {
   const fillPct = Math.min(Math.max(pct, 0), 100);
   // Keep a visible sliver for tiny-but-nonzero usage that would otherwise round to a 0px fill.
   const visualFillPct = fillPct > 0 && fillPct < 2 ? 2 : fillPct;
@@ -53,7 +60,7 @@ export function RatioBar({
       borderColor="gray.300"
       overflow="hidden"
     >
-      <Box h="100%" w={`${visualFillPct}%`} bg={spendBarColor(pct)} borderRadius="3px" />
+      <Box h="100%" w={`${visualFillPct}%`} bg={spendBarColor(pct, warnAtPct)} borderRadius="3px" />
     </Box>
   );
   const wrappedBar = tooltip ? (
@@ -121,19 +128,21 @@ export function BudgetCell({
   limit,
   spent,
   remaining,
-  percentageUsed,
   currency,
   layout = "standard",
-}: {
+}: Readonly<{
   limit: number;
   spent: number;
   remaining: number;
-  percentageUsed: number;
   currency: string;
   layout?: RatioBarLayout;
-}) {
-  const pct = percentageUsed || (limit > 0 ? (spent / limit) * 100 : 0);
+}>) {
+  const nearingPct = useNearingExhaustionPct();
+  // From the exact amounts: the API's percentageUsed is rounded to 0.1, which
+  // would move 79.95% into Nearing Exhaustion and 99.95% into Exhausted.
+  const pct = limit > 0 ? (spent / limit) * 100 : 0;
   const over = spent - limit;
+  const exhausted = over > 0 || pct >= 100;
 
   if (layout === "topRight") {
     const caption =
@@ -141,11 +150,12 @@ export function BudgetCell({
         ? `${formatSpendMoney(over, currency)} over budget`
         : `${formatSpendMoney(remaining, currency)} available`;
     let tone: RatioBarCaptionTone = "muted";
-    if (over > 0) tone = "over";
-    else if (pct >= 90) tone = "warn";
+    if (exhausted) tone = "over";
+    else if (pct >= nearingPct) tone = "warn";
     return (
       <RatioBar
         pct={pct}
+        warnAtPct={nearingPct}
         main={formatSpendMoney(spent, currency)}
         caption={caption}
         captionTone={tone}
@@ -160,7 +170,10 @@ export function BudgetCell({
   if (over > 0) {
     caption = `${formatSpendMoney(over, currency)} over budget`;
     tone = "over";
-  } else if (pct >= 90) {
+  } else if (exhausted) {
+    caption = `${formatSpendMoney(remaining, currency)} left · ${pct.toFixed(0)}% used`;
+    tone = "over";
+  } else if (pct >= nearingPct) {
     caption = `${formatSpendMoney(remaining, currency)} left · ${pct.toFixed(0)}% used`;
     tone = "warn";
   } else {
@@ -170,79 +183,12 @@ export function BudgetCell({
   return (
     <RatioBar
       pct={pct}
+      warnAtPct={nearingPct}
       main={`${pct.toFixed(0)}% used`}
       of={`of ${formatSpendMoney(limit, currency)}`}
       caption={caption}
       captionTone={tone}
     />
-  );
-}
-
-export function UsageCell({
-  consumed,
-  quotaLimit,
-  remaining,
-  percentage,
-  unit,
-  layout = "standard",
-  compact = false,
-}: Readonly<{
-  consumed: number;
-  quotaLimit?: number | null;
-  remaining?: number | null;
-  percentage?: number | null;
-  unit: string;
-  layout?: RatioBarLayout;
-  compact?: boolean;
-}>) {
-  const limit = quotaLimit ?? 0;
-  const used = consumed ?? 0;
-  const left = remaining ?? Math.max(0, limit - used);
-  const pct = percentage ?? (limit > 0 ? (used / limit) * 100 : 0);
-  const fmt = compact ? formatSpendUnitCompact : formatSpendUnit;
-  const exactTooltip = `${formatSpendUnitExact(used, unit)} of ${formatSpendUnitExact(limit, unit)} · ${ratioTooltip(pct)}`;
-
-  if (layout === "topRight") {
-    return (
-      <RatioBar
-        pct={pct}
-        main={fmt(used, unit)}
-        caption={`${fmt(Math.max(left, 0), unit)} available`}
-        captionTone={pct >= 90 ? "warn" : "muted"}
-        layout="topRight"
-        tooltip={compact ? exactTooltip : ratioTooltip(pct)}
-      />
-    );
-  }
-
-  return (
-    <RatioBar
-      pct={pct}
-      main={fmt(used, unit)}
-      of={`of ${fmt(limit, unit)}`}
-      caption={`${fmt(Math.max(left, 0), unit)} left · ${pct.toFixed(0)}%`}
-      tooltip={compact ? exactTooltip : undefined}
-    />
-  );
-}
-
-export function TierBadge({ label }: { label: string }) {
-  return (
-    <Text
-      fontSize="10px"
-      fontWeight="bold"
-      letterSpacing="0.03em"
-      bg="gray.50"
-      borderWidth="1px"
-      borderColor="gray.200"
-      color="gray.600"
-      px="9px"
-      py="3px"
-      borderRadius="5px"
-      display="inline-block"
-    >
-      {label.toUpperCase()}
-    </Text>
   );
 }
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
+import re
 import sys
 from unittest.mock import MagicMock
 
@@ -131,3 +132,48 @@ class TestNoBillingPeriodParam:
                 db=MagicMock(),
                 auth_db=None,
             )
+
+
+class TestAllInstitutionsScope:
+    """/usage-applications-summary and /usage-applications with tenant_id
+    "all" cover every institution: Admin only."""
+
+    _authorize_scope = staticmethod(_application_usage_route_mod._authorize_scope)
+
+    def test_admin_may_ask_for_all_institutions(self):
+        self._authorize_scope(_make_request(permission_ids=str(ROLE_ADMIN)), None)
+
+    def test_tenant_admin_may_not_ask_for_all_institutions(self):
+        request = _make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="7")
+        with pytest.raises((HTTPException, InsufficientPermissionsError)):
+            self._authorize_scope(request, None)
+
+    def test_tenant_admin_with_their_own_tenant_id_passes(self):
+        self._authorize_scope(_make_request(permission_ids=str(ROLE_TENANT_ADMIN), tenant_id="7"), "7")
+
+    @pytest.mark.parametrize("value", ["all", "ALL", " All "])
+    def test_all_means_every_institution(self, value):
+        assert _application_usage_route_mod._scope_tenant(value) is None
+
+    def test_an_institution_id_is_kept(self):
+        assert _application_usage_route_mod._scope_tenant(" 7 ") == "7"
+
+    @pytest.mark.parametrize("value", ["", "  ", "al", "alll", "x7", "7a", "-7", "7.0", "\u200b", "all 7", "2147483648", "1234567890"])
+    def test_blank_or_malformed_tenant_id_is_rejected(self, value):
+        assert re.search(_application_usage_route_mod.TENANT_ID_PATTERN, value) is None
+
+    @pytest.mark.parametrize("value", ["all", "ALL", " All ", "7", " 7 ", "9001", "999999999"])
+    def test_non_blank_tenant_id_is_accepted(self, value):
+        assert re.search(_application_usage_route_mod.TENANT_ID_PATTERN, value)
+
+    @pytest.mark.parametrize("route", ["get_application_usage_summary", "get_application_usage_list"])
+    def test_tenant_id_is_validated_by_the_pattern(self, route):
+        handler = getattr(_application_usage_route_mod, route)
+        query = inspect.signature(handler).parameters["tenant_id"].default
+        patterns = [getattr(m, "pattern", None) for m in query.metadata]
+        assert _application_usage_route_mod.TENANT_ID_PATTERN in patterns
+
+    @pytest.mark.parametrize("route", ["get_application_usage_summary", "get_application_usage_list"])
+    def test_tenant_id_is_required(self, route):
+        handler = getattr(_application_usage_route_mod, route)
+        assert inspect.signature(handler).parameters["tenant_id"].default.is_required()

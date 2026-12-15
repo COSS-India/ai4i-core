@@ -4,8 +4,8 @@ import { METERING } from "../../config/meteringConstants";
 import type { useMeteringDashboard } from "../../hooks/useMeteringDashboard";
 import { OverviewKpiCards, ConsumptionOverviewSection } from "./OverviewSections";
 import ModelConsumptionTab from "./ModelConsumptionTab";
-import UsageAndSpendTab from "./UsageAndSpendTab";
-import ApplicationUsageTab from "./ApplicationUsageTab";
+import ApplicationsTab from "../usage-applications/ApplicationsTab";
+import BudgetTab from "../usage-budget/BudgetTab";
 
 type MeteringDashboardState = ReturnType<typeof useMeteringDashboard>;
 
@@ -37,7 +37,6 @@ interface TenantPanelsProps {
   modelQuery: MeteringDashboardState["modelQuery"];
   parseQueryError: MeteringDashboardState["parseQueryError"];
   tenantId?: string | null;
-  organisationLabel?: string | null;
   refreshNonce?: number;
 }
 
@@ -49,7 +48,6 @@ export const TenantDashboardPanels: React.FC<TenantPanelsProps> = ({
   modelQuery,
   parseQueryError,
   tenantId,
-  organisationLabel,
   refreshNonce,
 }) => (
   <Box pt={2}>
@@ -68,22 +66,10 @@ export const TenantDashboardPanels: React.FC<TenantPanelsProps> = ({
       />
     )}
     {subTab === METERING.SUB_TAB.USAGE_SPEND && (
-      <UsageAndSpendTab
-        period={period}
-        isTenantView
-        tenantId={tenantId}
-        organisationLabel={organisationLabel}
-        refreshNonce={refreshNonce}
-      />
+      <BudgetTab period={period} tenantId={tenantId ?? null} isInstitutionAdmin refreshNonce={refreshNonce} />
     )}
     {subTab === METERING.SUB_TAB.APPLICATIONS && (
-      <ApplicationUsageTab
-        period={period}
-        isTenantView
-        tenantId={tenantId}
-        organisationLabel={organisationLabel}
-        refreshNonce={refreshNonce}
-      />
+      <ApplicationsTab period={period} tenantId={tenantId ?? null} isInstitutionAdmin refreshNonce={refreshNonce} />
     )}
   </Box>
 );
@@ -99,6 +85,8 @@ interface AdopterPanelsProps {
   modelQuery: MeteringDashboardState["modelQuery"];
   parseQueryError: MeteringDashboardState["parseQueryError"];
   scopeTenantId?: string | null;
+  /** Sets the Institution filter (the Budget tab opens an institution this way). */
+  onScopeTenantChange?: (tenantId: string) => void;
   refreshNonce?: number;
 }
 
@@ -113,6 +101,7 @@ export const AdopterDashboardPanels: React.FC<AdopterPanelsProps> = ({
   modelQuery,
   parseQueryError,
   scopeTenantId,
+  onScopeTenantChange,
   refreshNonce,
 }) => (
   <Box pt={2}>
@@ -139,16 +128,18 @@ export const AdopterDashboardPanels: React.FC<AdopterPanelsProps> = ({
       />
     )}
     {subTab === METERING.SUB_TAB.USAGE_SPEND && (
-      <UsageAndSpendTab
+      <BudgetTab
         period={period}
-        scopeTenantId={scopeTenantId}
+        tenantId={scopeTenantId ?? null}
+        onTenantChange={onScopeTenantChange}
         refreshNonce={refreshNonce}
       />
     )}
     {subTab === METERING.SUB_TAB.APPLICATIONS && (
-      <ApplicationUsageTab
+      <ApplicationsTab
         period={period}
-        scopeTenantId={scopeTenantId}
+        tenantId={scopeTenantId ?? null}
+        onTenantChange={onScopeTenantChange}
         refreshNonce={refreshNonce}
       />
     )}

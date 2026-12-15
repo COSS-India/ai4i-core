@@ -125,7 +125,7 @@ _BASE_FIELDS = (
     "q", "log_status", "status_code", "service_id",
 )
 _SPAN_FIELDS = (
-    "user", "metadata_key", "metadata_value", "method", "model",
+    "user", "metadata", "method", "model",
     "error", "service", "url", "application",
 )
 _PAGING_FIELDS = ("page", "page_size", "sort_by", "sort_order")
@@ -139,7 +139,7 @@ def _search(client, request=None, **params):
         task_types=None, status_filter=None, tenant_id=None,
         start_date=None, end_date=None, q=None, log_status=None,
         status_code=None, service_id=None,
-        user=None, metadata_key=None, metadata_value=None,
+        user=None, metadata=None,
         method=None, model=None, error=None, service=None, url=None, application=None,
         page=1, page_size=15, sort_by=None, sort_order=None,
         columns=None,
@@ -532,7 +532,7 @@ def test_method_filter_adds_attribute_method_clause():
     # not filter_clauses directly — inline it the same way search_traces() does
     # when there's no cross-span conflict (<=1 group).
     clauses, span_groups = _build_search_filter_clauses(
-        [], None, None, None, None, None, None, [], False, None,
+        [], None, None, None, None, None, [], False, None,
         span_filters=_SpanFilterParams(method="POST"),
     )
     _inline_span_filters(span_groups, clauses)
@@ -541,7 +541,7 @@ def test_method_filter_adds_attribute_method_clause():
 
 def test_model_filter_adds_attribute_model_name_clause():
     clauses, span_groups = _build_search_filter_clauses(
-        [], None, None, None, None, None, None, [], False, None,
+        [], None, None, None, None, None, [], False, None,
         span_filters=_SpanFilterParams(model="gemma-7b"),
     )
     _inline_span_filters(span_groups, clauses)
@@ -550,7 +550,7 @@ def test_model_filter_adds_attribute_model_name_clause():
 
 def test_error_filter_adds_status_description_clause():
     clauses, _ = _build_search_filter_clauses(
-        [], None, None, None, None, None, None, [], False, None,
+        [], None, None, None, None, None, [], False, None,
         span_filters=_SpanFilterParams(error="timeout"),
     )
     assert any("status.description" in str(c) and "timeout" in str(c) for c in clauses)
@@ -558,7 +558,7 @@ def test_error_filter_adds_status_description_clause():
 
 def test_service_filter_adds_service_name_clause():
     clauses, _ = _build_search_filter_clauses(
-        [], None, None, None, None, None, None, [], False, None,
+        [], None, None, None, None, None, [], False, None,
         span_filters=_SpanFilterParams(service="inference-service"),
     )
     assert {"match_phrase": {"service_name": "inference-service"}} in clauses
@@ -567,10 +567,10 @@ def test_service_filter_adds_service_name_clause():
 def test_no_new_filters_adds_no_extra_clauses():
     """With all new filters None, clause count is unchanged."""
     base_clauses, _ = _build_search_filter_clauses(
-        [], None, None, None, None, None, None, [], False, None
+        [], None, None, None, None, None, [], False, None
     )
     new_clauses, _ = _build_search_filter_clauses(
-        [], None, None, None, None, None, None, [], False, None,
+        [], None, None, None, None, None, [], False, None,
         span_filters=_SpanFilterParams(method=None, model=None, error=None, service=None),
     )
     assert base_clauses == new_clauses

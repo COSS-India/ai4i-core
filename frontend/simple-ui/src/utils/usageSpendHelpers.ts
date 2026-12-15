@@ -29,22 +29,6 @@ export function billingPeriodValue(key: BillingPeriodKey): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-function formatBudgetDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-}
-
-export function formatBudgetEffectiveRange(
-  from?: string | null,
-  to?: string | null,
-): string | null {
-  if (from && to) return `Effective ${formatBudgetDate(from)} – ${formatBudgetDate(to)}`;
-  if (from) return `Effective from ${formatBudgetDate(from)}`;
-  if (to) return `Effective until ${formatBudgetDate(to)}`;
-  return null;
-}
-
 /** Budget and spend figures display as whole currency units — decimals rounded away. */
 export function formatSpendMoney(n: number, currency = "INR"): string {
   try {
@@ -56,23 +40,6 @@ export function formatSpendMoney(n: number, currency = "INR"): string {
     }).format(n);
   } catch {
     return `₹${Math.round(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-  }
-}
-
-/**
- * Period spend and per-token-type costs keep paise (2 decimals): a day's spend
- * is often under ₹1, which `formatSpendMoney` would round to ₹0.
- */
-export function formatSpendMoneyExact(n: number, currency = "INR"): string {
-  try {
-    return new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(n);
-  } catch {
-    return `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
 }
 
@@ -167,9 +134,12 @@ export function summarizeSpendTokens(rows: QuotaUsageItem[]): SpendTokenTotals {
   };
 }
 
-export function spendBarColor(pct: number): string {
-  if (pct > 100) return USAGE_SPEND_DANGER;
-  if (pct >= 90) return USAGE_SPEND_WARNING;
+/** Nearing Exhaustion threshold (% of budget used) until the `budget-status` config loads. */
+export const DEFAULT_NEARING_EXHAUSTION_PCT = 80;
+
+export function spendBarColor(pct: number, warnAtPct: number): string {
+  if (pct >= 100) return USAGE_SPEND_DANGER;
+  if (pct >= warnAtPct) return USAGE_SPEND_WARNING;
   return USAGE_SPEND_ACCENT;
 }
 

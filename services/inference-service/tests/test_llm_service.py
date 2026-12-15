@@ -2,7 +2,11 @@
 
 import sys
 import os
+import tempfile
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import io
+import wave
 
 import httpx
 import pytest
@@ -33,6 +37,19 @@ async def _drain(stream):
     stream is fully drained, so tests must consume it rather than discard it.
     """
     return [chunk async for chunk in stream]
+
+
+def _wav_bytes(seconds: float, sample_rate: int = 8000) -> bytes:
+    """A real, minimal mono PCM WAV of exactly ``seconds`` duration — used to
+    exercise _multipart_audio_minutes()'s real soundfile.info() parsing
+    rather than mocking the third-party library."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sample_rate)
+        w.writeframes(b"\x00\x00" * int(seconds * sample_rate))
+    return buf.getvalue()
 
 
 # ── _build_headers ────────────────────────────────────────────────────────────
@@ -922,3 +939,239 @@ def test_record_stream_usage_records_cached_input_tokens(llm_service):
 
     from ai4i_core.context import get_llm_usage_cached_input_tokens
     assert get_llm_usage_cached_input_tokens() == 1024
+
+
+# ── _multipart_audio_minutes — audio-duration billing unit for ASR uploads ────
+
+from services.llm_service import _multipart_audio_minutes  # noqa: E402
+
+
+@pytest.mark.asyncio
+async def test_multipart_audio_minutes_computes_real_duration_from_wav_bytes():
+    files = {"file": ("clip.wav", _wav_bytes(6, sample_rate=8000), "audio/wav")}
+    assert await _multipart_audio_minutes(files) == pytest.approx(6 / 60)
+
+
+@pytest.mark.asyncio
+async def test_multipart_audio_minutes_zero_when_file_key_missing():
+    assert await _multipart_audio_minutes({}) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_multipart_audio_minutes_zero_on_undecodable_bytes():
+    """A corrupt/non-audio, non-ffprobe-parseable upload must not raise — it
+    degrades to a 0-unit bill (logged) rather than 500ing or crashing the
+    response."""
+    files = {"file": ("clip.wav", b"not actually audio", "audio/wav")}
+    assert await _multipart_audio_minutes(files) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_multipart_audio_minutes_falls_back_to_ffprobe_for_m4a():
+    """soundfile can't parse mp4-family containers — m4a must still bill a
+    real duration via the ffprobe fallback, not silently bill 0 units."""
+    import subprocess
+
+    wav_bytes = _wav_bytes(3, sample_rate=8000)
+    with tempfile.NamedTemporaryFile(suffix=".wav") as wav_f, \
+         tempfile.NamedTemporaryFile(suffix=".m4a") as m4a_f:
+        wav_f.write(wav_bytes)
+        wav_f.flush()
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", wav_f.name, "-c:a", "aac", m4a_f.name],
+            check=True, capture_output=True,
+        )
+        m4a_bytes = m4a_f.read()
+
+    files = {"file": ("clip.m4a", m4a_bytes, "audio/m4a")}
+    assert await _multipart_audio_minutes(files) == pytest.approx(3 / 60, abs=0.01)
+
+
+@pytest.mark.asyncio
+async def test_multipart_audio_minutes_falls_back_to_last_packet_for_live_webm():
+    """A live-recorded WebM (e.g. browser MediaRecorder output, muxed to a
+    non-seekable stream) has no Duration element in its header — ffprobe
+    reports "N/A" for format=duration on such a file even though it is
+    complete. The real duration must still be recovered (via the last
+    packet's timestamp), not silently billed as 0 units."""
+    import subprocess
+
+    wav_bytes = _wav_bytes(6, sample_rate=8000)
+    with tempfile.NamedTemporaryFile(suffix=".wav") as wav_f:
+        wav_f.write(wav_bytes)
+        wav_f.flush()
+        result = subprocess.run(
+            ["ffmpeg", "-y", "-i", wav_f.name, "-c:a", "libopus", "-f", "webm", "pipe:1"],
+            check=True, capture_output=True,
+        )
+        webm_bytes = result.stdout
+
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", "-"],
+        input=webm_bytes, capture_output=True,
+    )
+    assert probe.stdout.decode().strip() == "N/A"
+
+    files = {"file": ("clip.webm", webm_bytes, "audio/webm")}
+    assert await _multipart_audio_minutes(files) == pytest.approx(6 / 60, abs=0.01)
+
+
+# ── proxy_multipart(task_type=...) — ASR classification threads through ──────
+
+@pytest.mark.asyncio
+async def test_proxy_multipart_asr_task_type_on_model_span_when_service_not_found(
+    llm_service, capture_finalize_span,
+):
+    """/audio/transcriptions passes task_type="ASR" — the rejection-branch
+    model span (opened before any ai-inference span exists) must carry it,
+    not fall back to the proxy's "LLM" default."""
+    with patch.object(llm_service, "resolve_upstream_url",
+                      new=AsyncMock(side_effect=LookupError("not found"))):
+        status, body = await llm_service.proxy_multipart(
+            "/audio/transcriptions",
+            files={"file": ("clip.wav", _wav_bytes(1), "audio/wav")},
+            data={"model": "missing-svc"},
+            task_type="ASR",
+        )
+
+    assert status == 404
+    model_attrs, _ = _capture_model_attrs(capture_finalize_span)
+    assert model_attrs["task_type"] == "ASR"
+
+
+@pytest.mark.asyncio
+async def test_proxy_multipart_defaults_to_llm_task_type_when_unspecified(
+    llm_service, capture_finalize_span,
+):
+    """Sanity check: every pre-existing caller that omits task_type (the
+    JSON-only callers never pass it) must be completely unaffected."""
+    with patch.object(llm_service, "resolve_upstream_url",
+                      new=AsyncMock(side_effect=LookupError("not found"))):
+        await llm_service.proxy_multipart(
+            "/audio/transcriptions",
+            files={"file": ("clip.wav", _wav_bytes(1), "audio/wav")},
+            data={"model": "missing-svc"},
+        )
+
+    model_attrs, _ = _capture_model_attrs(capture_finalize_span)
+    assert model_attrs["task_type"] == "LLM"
+
+
+# ── _forward_multipart_traced — the new ai-inference span for multipart ──────
+
+@pytest.mark.asyncio
+async def test_forward_multipart_traced_bills_real_audio_minutes_on_success(
+    llm_service, capture_finalize_span,
+):
+    """The ai-inference span's input_tokens must be the uploaded clip's real
+    duration in minutes (the ASR billing unit), computed from the file's own
+    header — not a token count, since this is an audio upload, not text."""
+    files = {"file": ("clip.wav", _wav_bytes(12, sample_rate=16000), "audio/wav")}
+    with patch.object(llm_service, "_post_multipart",
+                      new=AsyncMock(return_value=(200, {"text": "hello"}))):
+        status, body = await llm_service._forward_multipart_traced(
+            "/audio/transcriptions", "http://triton:8011/v1/audio/transcriptions",
+            files, {"model": "indic-conformer"}, "indic-conformer", "indic-conformer-v1",
+            _STUB_SERVICE_INFO, "ASR",
+        )
+
+    assert status == 200
+    infer_attrs, _ = _capture_ai_inference_attrs(capture_finalize_span)
+    # traced_inference() lowercases task_type for the ai-inference span (see
+    # trace/request_span.py) — the "model" span keeps the caller's exact
+    # casing instead, which is covered separately above.
+    assert infer_attrs["task_type"] == "asr"
+    assert infer_attrs["service_id"] == "indic-conformer"
+    assert infer_attrs["model_name"] == "indic-conformer-v1"
+    assert infer_attrs["output_type"] == "text"
+    assert infer_attrs["is_fallback"] is False
+    assert infer_attrs["input_tokens"] == pytest.approx(12 / 60)
+    assert infer_attrs["status"] != "failure"
+
+
+@pytest.mark.asyncio
+async def test_forward_multipart_traced_marks_ai_inference_span_failed_on_5xx(
+    llm_service, capture_finalize_span,
+):
+    files = {"file": ("clip.wav", _wav_bytes(1), "audio/wav")}
+    with patch.object(llm_service, "_post_multipart",
+                      new=AsyncMock(return_value=(500, {"error": {"message": "boom"}}))):
+        status, _ = await llm_service._forward_multipart_traced(
+            "/audio/transcriptions", "http://triton:8011/v1/audio/transcriptions",
+            files, {"model": "indic-conformer"}, "indic-conformer", "indic-conformer-v1",
+            _STUB_SERVICE_INFO, "ASR",
+        )
+
+    assert status == 500
+    infer_attrs, _ = _capture_ai_inference_attrs(capture_finalize_span)
+    assert infer_attrs["status"] == "failure"
+    assert infer_attrs["status_code"] == 500
+    # A failed upstream call must never be billed — the PPU consumer only
+    # gates on total_tokens, not on status/status_code.
+    assert infer_attrs["input_tokens"] == 0
+
+
+@pytest.mark.asyncio
+async def test_forward_multipart_traced_marks_is_fallback_true_when_requested(
+    llm_service, capture_finalize_span,
+):
+    files = {"file": ("clip.wav", _wav_bytes(1), "audio/wav")}
+    with patch.object(llm_service, "_post_multipart",
+                      new=AsyncMock(return_value=(200, {"text": "hi"}))):
+        await llm_service._forward_multipart_traced(
+            "/audio/transcriptions", "http://triton:8011/v1/audio/transcriptions",
+            files, {"model": "fb-svc"}, "fb-svc", "fb-model",
+            _STUB_SERVICE_INFO, "ASR", is_fallback=True,
+        )
+
+    infer_attrs, _ = _capture_ai_inference_attrs(capture_finalize_span)
+    assert infer_attrs["is_fallback"] is True
+
+
+# ── _multipart_with_fallbacks — failover attempt is traced/billed the same ───
+
+@pytest.mark.asyncio
+async def test_multipart_with_fallbacks_retries_and_bills_the_fallback(
+    llm_service, capture_finalize_span,
+):
+    """A 5xx from the primary service must move the upload to its Application
+    fallback, and that second attempt must go through the same traced/billed
+    path (is_fallback=True) as the primary — not a bare, untraced retry."""
+    fb_service_info = {**_STUB_SERVICE_INFO, "adapter_config": {"model_name": "fallback-model"}}
+
+    with patch.object(llm_service, "_post_multipart",
+                      new=AsyncMock(side_effect=[
+                          (500, {"error": {"message": "primary down"}}),
+                          (200, {"text": "ok from fallback"}),
+                      ])), \
+         patch("services.llm_service.get_fallbacks", new=AsyncMock(return_value=["fb-svc"])), \
+         patch.object(llm_service, "_prepare_request", new=AsyncMock(return_value=(
+             "http://triton:9000/audio/transcriptions", "fb-svc", "fallback-model",
+             {"model": "fallback-model"}, fb_service_info,
+         ))):
+        status, body = await llm_service._multipart_with_fallbacks(
+            "/audio/transcriptions",
+            "http://triton:8011/v1/audio/transcriptions",
+            {"file": ("clip.wav", _wav_bytes(1), "audio/wav")},
+            {"model": "primary-svc"},
+            "primary-svc",
+            _STUB_SERVICE_INFO,
+            request=None,
+            task_type="ASR",
+        )
+
+    assert status == 200
+    assert body == {"text": "ok from fallback"}
+    # Two ai-inference spans: primary (failed) then fallback (succeeded).
+    ai_spans = [attrs for attrs, _ in capture_finalize_span if "input_type" in attrs]
+    assert len(ai_spans) == 2
+    assert ai_spans[0]["is_fallback"] is False
+    assert ai_spans[0]["status"] == "failure"
+    # The failed primary attempt must bill 0 units — only the fallback that
+    # actually transcribed the clip should be billed, not both.
+    assert ai_spans[0]["input_tokens"] == 0
+    assert ai_spans[1]["is_fallback"] is True
+    assert ai_spans[1]["service_id"] == "fb-svc"
+    assert ai_spans[1]["task_type"] == "asr"  # ai-inference span lowercases task_type
+    assert ai_spans[1]["input_tokens"] == pytest.approx(1 / 60)

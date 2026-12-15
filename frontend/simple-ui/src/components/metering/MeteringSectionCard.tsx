@@ -71,6 +71,13 @@ const MeteringSectionCard: React.FC<MeteringSectionCardProps> = ({
 
 export default MeteringSectionCard;
 
+/** Arrow for a change against the previous period. */
+function trendArrow(pctChange: number): string {
+  if (pctChange > 0) return "↑";
+  if (pctChange < 0) return "↓";
+  return "→";
+}
+
 interface KpiCardProps {
   label: string;
   value: React.ReactNode;
@@ -83,6 +90,8 @@ interface KpiCardProps {
   invertTrend?: boolean;   // true = an increase is "bad" (red), e.g. Failed
   /** Hover explanation for computed / non-obvious metrics. */
   tooltip?: string;
+  /** The previous period's value, e.g. "Prev 1,234", shown after the change. */
+  previous?: string | null;
 }
 
 export const KpiCard: React.FC<KpiCardProps> = ({
@@ -94,6 +103,7 @@ export const KpiCard: React.FC<KpiCardProps> = ({
   valueFontSize = "3xl",
   invertTrend = false,
   tooltip,
+  previous,
 }) => {
   const trendColor =
     pctChange == null || pctChange === 0
@@ -124,10 +134,20 @@ export const KpiCard: React.FC<KpiCardProps> = ({
           </Text>
           {pctChange == null ? null : (
             <Text fontSize="sm" fontWeight="medium" color={trendColor}>
-              {pctChange === 0 ? "→" : pctChange > 0 ? "↑" : "↓"}{" "}
+              {trendArrow(pctChange)}{" "}
               {Math.abs(pctChange).toFixed(1)}% vs previous
+              {previous ? (
+                <Text as="span" fontWeight="normal" color="gray.500" ml={2}>
+                  {previous}
+                </Text>
+              ) : null}
             </Text>
           )}
+          {pctChange == null && previous ? (
+            <Text fontSize="sm" color="gray.500">
+              {previous}
+            </Text>
+          ) : null}
           {helper ? (
             <Text fontSize="xs" color="gray.500" lineHeight="short">
               {helper}

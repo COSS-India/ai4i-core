@@ -20,9 +20,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time as day_start, timedelta, timezone
-from typing import Any, Optional
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any, Literal, Optional
 
-from sqlalchemy import Boolean, func, literal_column, not_, select
+from sqlalchemy import Boolean, DateTime, func, literal_column, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy.sql.elements import ColumnElement
@@ -30,6 +32,9 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.models.pay_per_use.daily_usage import DailyUsage
 from app.models.pay_per_use.usage_event import REQUEST_ROWS, UsageEvent
 from app.utils.usage_period import IST, UsagePeriod, ist_midnight
+
+_IST_NAME = "Asia/Kolkata"
+_BUCKET_LENGTHS = {"hour": timedelta(hours=1), "day": timedelta(days=1), "week": timedelta(weeks=1)}
 
 
 @dataclass(frozen=True)
@@ -80,6 +85,114 @@ def period_sources(period: UsagePeriod) -> list[PeriodSource]:
     if not last_day_whole:
         sources.append(_usage_events_source(max(period.start, ist_midnight(period.to_date)), period.end))
     return sources
+
+
+def _bucket_expr(source: PeriodSource, granularity: str) -> ColumnElement:
+    """The bucket's start as a timestamptz, in both sources' queries: IST
+    wall-clock truncated to the bucket size, converted back to an instant.
+
+    usage_events' occurred_at is a timestamptz; the double ``timezone()``
+    round trip reads it as IST wall-clock, truncates there, then
+    reinterprets the truncated wall-clock value as IST to get back an
+    instant — the standard way to group a timestamptz by a local calendar
+    boundary in Postgres.
+
+    daily_usage's usage_date is a bare date, with no time or zone — it IS
+    the IST day already, so it only needs that same final ``timezone()``
+    step, no truncation ("day" buckets) or one truncation ("week"). The
+    explicit cast to timestamp matters: Postgres resolves both
+    ``timezone()`` and ``date_trunc()`` on a bare date by implicitly
+    casting it to timestamptz first (as midnight in the session's
+    timezone, UTC here) — the opposite overload from the one this needs,
+    silently producing a naive, UTC-week-aligned result not keyed to IST.
+    """
+    if source.model is DailyUsage:
+        naive = func.cast(source.time_column, DateTime())
+        wall = naive if granularity == "day" else func.date_trunc(granularity, naive)
+    else:
+        wall = func.date_trunc(granularity, func.timezone(_IST_NAME, source.time_column))
+    return func.timezone(_IST_NAME, wall)
+
+
+def _floor_ist(dt: datetime, granularity: str) -> datetime:
+    """The start of the hour/day/week (Postgres' Monday-start week) ``dt``
+    (IST) falls in, back in UTC — the first bucket boundary spend_buckets
+    enumerates from, matching what ``_bucket_expr`` groups rows into."""
+    local = dt.astimezone(IST).replace(minute=0, second=0, microsecond=0)
+    if granularity != "hour":
+        local = local.replace(hour=0)
+        if granularity == "week":
+            local -= timedelta(days=local.weekday())
+    return local.astimezone(timezone.utc)
+
+
+async def spend_buckets(
+    db: AsyncSession,
+    period: UsagePeriod,
+    granularity: Literal["hour", "day", "week"],
+    entity_column: str,
+    filters: Optional[dict[str, int]] = None,
+) -> list[SimpleNamespace]:
+    """Spend summed into granularity-sized buckets over ``period``, each with
+    the number of distinct ``entity_column`` values (tenant_id/application_id/
+    api_key_id) that spent in it — the Spend Activity chart's data, for any
+    of its three scopes. Zero-filled: every hour/day/week in the period gets
+    a bucket, spend 0 when nothing happened in it, so the chart has no gaps.
+
+    hour granularity always reads usage_events directly — daily_usage has no
+    finer-than-day grain, so unlike a scalar total (get_period_usage,
+    get_period_spend_by_api_key_ids) a period_sources(period) split would be
+    wrong for "yesterday" (whose scalar total correctly reads daily_usage,
+    which can't give hour buckets). day/week reuse that split unchanged: a
+    bucket straddling two sources (the week containing both rolled-up days
+    and today) is merged below, spend summed and entities unioned — summing
+    each source's own distinct count would double-count an entity active in
+    both.
+    """
+    sources = (
+        [_usage_events_source(period.start, period.end)]
+        if granularity == "hour"
+        else period_sources(period)
+    )
+
+    accum: dict[datetime, dict] = {}
+    for source in sources:
+        m = source.model
+        entity_col = getattr(m, entity_column)
+        bucket_expr = _bucket_expr(source, granularity)
+        stmt = (
+            select(
+                bucket_expr.label("bucket"),
+                func.sum(source.total_cost).label("spend"),
+                func.array_agg(entity_col.distinct()).label("entities"),
+            )
+            .where(source.in_period, entity_col.is_not(None))
+            .group_by(bucket_expr)
+        )
+        for col_name, value in (filters or {}).items():
+            stmt = stmt.where(getattr(m, col_name) == value)
+
+        for row in (await db.execute(stmt)).all():
+            slot = accum.setdefault(row.bucket, {"spend": Decimal("0"), "entities": set()})
+            slot["spend"] += row.spend or Decimal("0")
+            slot["entities"].update(row.entities or [])
+
+    length = _BUCKET_LENGTHS[granularity]
+    starts = []
+    t = _floor_ist(period.start, granularity)
+    while t < period.end:
+        starts.append(t)
+        t += length
+
+    return [
+        SimpleNamespace(
+            start=start.astimezone(IST),
+            end=(start + length).astimezone(IST),
+            spend=accum[start]["spend"] if start in accum else Decimal("0"),
+            entities_spending=len(accum[start]["entities"]) if start in accum else 0,
+        )
+        for start in starts
+    ]
 
 
 def tenant_pks(tenant_ids: list[str]) -> list[int]:

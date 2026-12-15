@@ -61,3 +61,47 @@ class TestGetSpendByApiKeyIds:
         result = await repo.get_spend_by_api_key_ids([99])
 
         assert result == {}
+
+
+class TestGetApplicationSpendBuckets:
+    """Thin forwarding to period_usage.spend_buckets with the application
+    scope's entity column and tenant_id filter — the bucketing/merging logic
+    itself is covered live in test_spend_buckets.py."""
+
+    @pytest.mark.asyncio
+    async def test_forwards_application_scope_filtered_by_tenant(self):
+        from unittest.mock import patch
+
+        period = object()
+        with patch(
+            "app.repositories.pay_per_use.application_usage_repository.spend_buckets",
+            new=AsyncMock(return_value=["sentinel"]),
+        ) as mocked:
+            result = await ApplicationUsageRepository(AsyncMock()).get_application_spend_buckets(
+                period, "day", 42
+            )
+
+        assert result == ["sentinel"]
+        args, kwargs = mocked.call_args
+        assert args[1:4] == (period, "day", "application_id")
+        assert kwargs == {"filters": {"tenant_id": 42}}
+
+
+class TestGetApiKeySpendBuckets:
+    @pytest.mark.asyncio
+    async def test_forwards_api_key_scope_filtered_by_tenant_and_application(self):
+        from unittest.mock import patch
+
+        period = object()
+        with patch(
+            "app.repositories.pay_per_use.application_usage_repository.spend_buckets",
+            new=AsyncMock(return_value=["sentinel"]),
+        ) as mocked:
+            result = await ApplicationUsageRepository(AsyncMock()).get_api_key_spend_buckets(
+                period, "hour", 42, 7
+            )
+
+        assert result == ["sentinel"]
+        args, kwargs = mocked.call_args
+        assert args[1:4] == (period, "hour", "api_key_id")
+        assert kwargs == {"filters": {"tenant_id": 42, "application_id": 7}}

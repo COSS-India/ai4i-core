@@ -68,6 +68,15 @@ export function seesAdminServiceListColumns(roles?: string[]): boolean {
   return isPlatformAdminUser(roles) || userHasRole(roles, "MODERATOR");
 }
 
+/**
+ * Logs Dashboard adopter view: platform ADMIN or Adopter Admin (MODERATOR) see
+ * logs across every institution, with the institution filter and the Error
+ * field. Matches platform-core telemetry `_is_admin`, which decides that scope.
+ */
+export function seesAllInstitutionLogs(roles?: string[]): boolean {
+  return isPlatformAdminUser(roles) || userHasRole(roles, "MODERATOR");
+}
+
 /** Default / platform ADMIN — adopter-wide metering view. */
 export function isDefaultAdminUser(roles?: string[]): boolean {
   return isPlatformAdminUser(roles);

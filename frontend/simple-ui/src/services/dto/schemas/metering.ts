@@ -109,6 +109,7 @@ export const overviewResponseSchema = z.object({
   usage_concentration: usageConcentrationSchema.nullable().optional(),
   request_health: requestHealthSchema.nullable().optional(),
   request_volume: meteringGraphSchema.nullable().optional(),
+  application_activity: meteringGraphSchema.nullable().optional(),
   throughput: throughputDataSchema.optional(),
   first_usage_at: z.string().nullable().optional(),
   onboarded_at: z.string().nullable().optional(),

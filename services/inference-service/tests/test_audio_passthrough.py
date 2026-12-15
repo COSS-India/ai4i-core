@@ -86,7 +86,7 @@ async def test_forwards_file_bytes_unchanged() -> None:
     """The bytes the upstream sees must equal the bytes the client sent."""
     captured: Dict[str, Any] = {}
 
-    async def stub(path, *, files, data=None, request=None):
+    async def stub(path, *, files, data=None, request=None, task_type=None):
         captured["path"] = path
         captured["files"] = files
         captured["data"] = data
@@ -118,7 +118,7 @@ async def test_forwards_non_file_form_fields() -> None:
     """model, language, prompt, response_format, temperature all reach upstream."""
     captured: Dict[str, Any] = {}
 
-    async def stub(path, *, files, data=None, request=None):
+    async def stub(path, *, files, data=None, request=None, task_type=None):
         captured["data"] = data
         return 200, {"text": "ok"}
 
@@ -148,7 +148,7 @@ async def test_forwards_non_file_form_fields() -> None:
 
 
 async def test_upstream_200_json_returned_unchanged() -> None:
-    async def stub(path, *, files, data=None, request=None):
+    async def stub(path, *, files, data=None, request=None, task_type=None):
         return 200, {"text": "transcribed text"}
 
     client = _build_client(stub)
@@ -168,7 +168,7 @@ async def test_upstream_200_json_returned_unchanged() -> None:
 
 async def test_upstream_200_text_returned_as_plain_text() -> None:
     """When response_format=text the upstream returns a bare string body."""
-    async def stub(path, *, files, data=None, request=None):
+    async def stub(path, *, files, data=None, request=None, task_type=None):
         return 200, "transcribed text only"
 
     client = _build_client(stub)
@@ -197,7 +197,7 @@ async def test_upstream_400_passes_through() -> None:
         }
     }
 
-    async def stub(path, *, files, data=None, request=None):
+    async def stub(path, *, files, data=None, request=None, task_type=None):
         return 400, upstream_400
 
     client = _build_client(stub)
@@ -218,7 +218,7 @@ async def test_file_too_large_returns_413() -> None:
     """A Content-Length over 25 MB short-circuits BEFORE the upstream call."""
     upstream_called = {"yes": False}
 
-    async def stub(path, *, files, data=None, request=None):
+    async def stub(path, *, files, data=None, request=None, task_type=None):
         upstream_called["yes"] = True
         return 200, {"text": "should not reach here"}
 
@@ -244,7 +244,7 @@ async def test_missing_file_returns_422() -> None:
     """With typed File(...) params, FastAPI rejects missing required fields
     at the validation layer with its standard 422 envelope BEFORE our route
     runs. We accept this trade-off in exchange for proper Swagger docs."""
-    async def stub(path, *, files, data=None, request=None):
+    async def stub(path, *, files, data=None, request=None, task_type=None):
         raise AssertionError("upstream must not be called when `file` is missing")
 
     client = _build_client(stub)

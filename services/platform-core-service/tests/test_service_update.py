@@ -34,7 +34,11 @@ _stub_svc("app.models.pay_per_use.inference_type", InferenceType=MagicMock())
 _stub_svc("app.repositories")
 _stub_svc("app.repositories.model_management")
 _stub_svc("app.repositories.model_management.model_repository", ModelRepository=MagicMock)
-_stub_svc("app.repositories.model_management.service_repository", ServiceRepository=MagicMock)
+_stub_svc(
+    "app.repositories.model_management.service_repository",
+    ServiceRepository=MagicMock,
+    ServiceListFilters=MagicMock,
+)
 
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -535,3 +539,57 @@ class TestUpdateServiceLlmTokenPrices:
         applied = self._applied(svc)
         assert applied["cached_input_cost_per_unit"] is None
         assert applied["output_cost_per_unit"] is None
+
+
+# ── Service access in Redis (AI4IDS-3603) ────────────────────────────────────
+
+
+class TestUpdateServiceWritesServiceAccess:
+    """inference-service gates on core:service_access:{id} per request, so an
+    unpublish or Tier change must be written there right after the commit."""
+
+    @pytest.fixture
+    def write_service(self, monkeypatch):
+        mod = importlib.import_module("app.services.model-management.service_service")
+        mock = AsyncMock()
+        monkeypatch.setattr(mod.service_access_redis, "write_service", mock)
+        return mock
+
+    @pytest.mark.asyncio
+    async def test_unpublish_writes_service_access(self, write_service) -> None:
+        svc = _make_svc("svc-abc")
+
+        await svc.update_service(
+            ServiceUpdateRequest(serviceId="svc-abc", isPublished=False), updated_by="user-1"
+        )
+
+        write_service.assert_awaited_once()
+        assert write_service.await_args.args[0].service_id == "svc-abc"
+
+    @pytest.mark.asyncio
+    async def test_tier_change_writes_service_access(self, write_service) -> None:
+        svc = _make_svc("svc-abc")
+        svc._services.get_tier_names_by_ids = AsyncMock(return_value={"tier-2": "Tier 2"})
+        svc._services.get_active_tier_ids = AsyncMock(return_value={"tier-2"})
+
+        await svc.update_service(
+            ServiceUpdateRequest(
+                serviceId="svc-abc", costPerUnit=1.0, taskType="asr", unitSize=1, tierIds=["tier-2"]
+            ),
+            updated_by="user-1",
+        )
+
+        write_service.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_written_after_commit(self, write_service) -> None:
+        svc = _make_svc("svc-abc")
+        order = []
+        svc._services.commit.side_effect = lambda *_a, **_k: order.append("commit")
+        write_service.side_effect = lambda *_a, **_k: order.append("write_service")
+
+        await svc.update_service(
+            ServiceUpdateRequest(serviceId="svc-abc", isPublished=False), updated_by="user-1"
+        )
+
+        assert order == ["commit", "write_service"]

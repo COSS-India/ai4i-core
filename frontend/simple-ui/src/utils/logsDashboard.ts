@@ -136,18 +136,26 @@ export const validateStatusCodes = (value: string): string | undefined => {
   return valid ? undefined : "Use codes between 100 and 599, comma-separated.";
 };
 
-export const parseMetadataPair = (
-  value: string,
-): { key: string; value: string } | null => {
-  const at = value.indexOf("=");
-  if (at <= 0) return null;
-  const key = value.slice(0, at).trim();
-  const val = value.slice(at + 1).trim();
-  return key && val ? { key, value: val } : null;
+/** Backend cap on `metadata`: 64-char key + "=" + 512-char value. */
+const MAX_METADATA_LENGTH = 577;
+
+/**
+ * Normalise the Metadata search box into the single `metadata` param.
+ * Backend syntax: "key=value", "key=" (any value), "=value", or a bare word.
+ * Spaces around the first "=" are dropped, so "env = prod" means "env=prod".
+ */
+export const normalizeMetadataFilter = (value: string): string | undefined => {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const at = trimmed.indexOf("=");
+  if (at < 0) return trimmed;
+  return `${trimmed.slice(0, at).trim()}=${trimmed.slice(at + 1).trim()}`;
 };
 
-const validateMetadataPair = (value: string): string | undefined =>
-  parseMetadataPair(value) ? undefined : "Use key=value.";
+const validateMetadataFilter = (value: string): string | undefined =>
+  (normalizeMetadataFilter(value)?.length ?? 0) > MAX_METADATA_LENGTH
+    ? `Up to ${MAX_METADATA_LENGTH} characters.`
+    : undefined;
 
 const containsFilter = (label: string): DataTableColumnFilterConfig => ({
   type: "text",
@@ -170,8 +178,8 @@ const LOGS_COLUMN_FILTERS: Record<string, DataTableColumnFilterConfig> = {
   metadata: {
     type: "text",
     placeholder: "Search",
-    helper: "Exact key=value",
-    validate: validateMetadataPair,
+    helper: "Key or value contains…",
+    validate: validateMetadataFilter,
   },
   url: containsFilter("URL"),
   method: containsFilter("Method"),
@@ -222,8 +230,7 @@ export const logsColumnFilterConfig = (
 export type LogsColumnFilterParams = {
   user?: string;
   statusCode?: string;
-  metadataKey?: string;
-  metadataValue?: string;
+  metadata?: string;
   url?: string;
   method?: string;
   model?: string;
@@ -235,7 +242,6 @@ export type LogsColumnFilterParams = {
 export const columnFiltersToTraceParams = (
   filters: DataTableColumnFilters,
 ): LogsColumnFilterParams => {
-  const metadata = filters.metadata ? parseMetadataPair(filters.metadata) : null;
   const statusCode = filters.status_code
     ?.split(",")
     .map((c) => c.trim())
@@ -244,8 +250,9 @@ export const columnFiltersToTraceParams = (
   return {
     user: filters.end_user,
     statusCode: statusCode || undefined,
-    metadataKey: metadata?.key,
-    metadataValue: metadata?.value,
+    metadata: filters.metadata
+      ? normalizeMetadataFilter(filters.metadata)
+      : undefined,
     url: filters.url,
     method: filters.method,
     model: filters.model,

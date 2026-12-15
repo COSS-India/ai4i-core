@@ -208,12 +208,12 @@ class OpenSearchMeteringService(MeteringService):
                 filters.append({"terms": {"path": paths}})
             else:
                 # INFERENCE_ENDPOINT_REGEX equivalent: any path ending in
-                # "/inference", plus the two LLM chat paths.
+                # "/inference", plus the two LLM chat paths and /audio/speech.
                 filters.append({
                     "bool": {
                         "should": [
                             {"wildcard": {"path": "*/inference"}},
-                            {"terms": {"path": _LLM_CHAT_PATHS}},
+                            {"terms": {"path": [*_LLM_CHAT_PATHS, "/api/v1/audio/speech"]}},
                         ],
                         "minimum_should_match": 1,
                     }
@@ -769,7 +769,7 @@ class OpenSearchMeteringService(MeteringService):
         (rolling windows, not calendar month vs calendar month), exact
         counts instead of increase() extrapolation, and no
         PROMETHEUS_RETENTION_DAYS-style guard needed: the ISM policy
-        (infrastructure/opensearch/ism-policy-logs.json, 90-day floor) is
+        (OpenSearch ISM / retention policy, 90-day floor) is
         logs-*'s retention control and already covers this 60-day lookback.
         """
         now = datetime.now(timezone.utc)

@@ -115,6 +115,13 @@ class UsageEventsMeteringService(MeteringService):
         self._usage = MeteringUsageRepository(db)
         self._types: Optional[dict[int, tuple[str, str]]] = None
         self._units: dict[str, str] = {}
+        self._application_id: Optional[int] = None
+
+    def scope_to_application(self, application_id: int) -> None:
+        """Count one application's requests only, in request_total and
+        request_volume_chart (the Applications tab's drill-down). The caller
+        checks the application belongs to the institution in scope."""
+        self._application_id = application_id
 
     # ── Store plumbing ────────────────────────────────────────────────────────
 
@@ -157,6 +164,10 @@ class UsageEventsMeteringService(MeteringService):
             self._types = types
         return self._types
 
+    async def type_ids_for(self, task_types: Optional[list[str]]) -> Optional[list[int]]:
+        """Public form of _type_ids, for the overview's other charts."""
+        return await self._type_ids(task_types)
+
     async def _type_ids(self, task_types: Optional[list[str]]) -> Optional[list[int]]:
         """Catalogue ids for the dashboard's task keys; None = every type."""
         if not task_types:
@@ -165,7 +176,9 @@ class UsageEventsMeteringService(MeteringService):
         return [type_id for type_id, (task, _) in (await self._catalogue()).items() if task in wanted]
 
     async def _counts(self, start, end, tenant_id, type_ids) -> UsageAgg:
-        rows = await self._usage.aggregate(start, end, (), tenant_id=tenant_id, type_ids=type_ids)
+        rows = await self._usage.aggregate(
+            start, end, (), tenant_id=tenant_id, type_ids=type_ids, application_id=self._application_id,
+        )
         return rows.get((), UsageAgg())
 
     async def _covered(self, start: datetime, end: datetime) -> bool:
@@ -283,6 +296,7 @@ class UsageEventsMeteringService(MeteringService):
         if step_secs < _DAY_SECONDS:
             buckets = await self._usage.request_buckets(
                 window.start, window.end, step_secs, tenant_id=tid, type_ids=type_ids,
+                application_id=self._application_id,
             )
             for index, (requests, failed) in buckets.items():
                 if 0 <= index < n_buckets:
@@ -291,6 +305,7 @@ class UsageEventsMeteringService(MeteringService):
         else:
             by_day = await self._usage.aggregate(
                 window.start, window.end, ("day",), tenant_id=tid, type_ids=type_ids,
+                application_id=self._application_id,
             )
             for (day,), agg in by_day.items():
                 # The bucket holding the day's IST midnight.

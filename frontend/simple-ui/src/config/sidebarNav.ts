@@ -23,6 +23,7 @@ import {
   isPlatformAdminUser,
   isTenantAdminUser,
   isUsageDashboardOnlyUser,
+  seesAllInstitutionLogs,
   userHasRole,
   userMayManageApiKeys,
 } from "../utils/rbac";
@@ -278,7 +279,7 @@ export function isNavItemVisible(itemId: NavItemId, ctx: NavVisibilityContext): 
     case TABS.apiKeyManagement:
       return userMayManageApiKeys(roles);
     case TABS.logs:
-      return !isGuestOrUser && Boolean(ctx.tenantId || isAdmin);
+      return !isGuestOrUser && Boolean(ctx.tenantId || seesAllInstitutionLogs(roles));
     case TABS.usageDashboard:
       return canAccessUsageDashboard(roles);
     case TABS.notificationsAlerts:

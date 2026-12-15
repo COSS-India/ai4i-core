@@ -68,7 +68,9 @@ async def create_config(
 ) -> CreateConfigResponse:
     """Create a new config entry — a new admin-configurable list/dropdown,
     identified by a unique `type`. No backend schema change is needed to add
-    a new `type`; the API does not interpret `data`. Admin only."""
+    a new `type`; the API does not interpret `data`, except for
+    `budget-status`, whose `data` must be `{"nearing_exhaustion_pct": <1-99>}`
+    (422 otherwise). Admin only."""
     if not is_admin(request):
         raise InsufficientPermissionsError()
     user_id = request.headers.get("X-User-Id")
@@ -109,7 +111,9 @@ async def update_config(
 ) -> UpdateConfigResponse:
     """Update a config entry's `type` and/or `data`. Only the fields sent are
     changed. 404 if it does not exist, 409 if the new `type` is already
-    taken. Admin only."""
+    taken or the entry is a default config (`is_default=true`, whose `type`
+    is fixed), 422 if `budget-status` data is not
+    `{"nearing_exhaustion_pct": <1-99>}`. Admin only."""
     if not is_admin(request):
         raise InsufficientPermissionsError()
     user_id = request.headers.get("X-User-Id")

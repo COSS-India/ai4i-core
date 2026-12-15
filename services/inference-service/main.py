@@ -10,13 +10,13 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 # Configure logging FIRST before importing anything else
 from ai4i_core.logging import configure_logging
+from config import settings
 
-configure_logging(service_name="ai4x-inference", log_level="INFO")
+configure_logging(service_name=settings.SERVICE_NAME, log_level=settings.LOG_LEVEL)
 
 # NOW import the rest
 import uvicorn
 from app_factory import create_inference_app
-from config import settings
 
 app = create_inference_app()
 

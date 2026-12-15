@@ -93,7 +93,6 @@ const ServiceRegistryTab: React.FC<Readonly<ServiceRegistryTabProps>> = ({
       onSortChange={onSortChange}
       getRowKey={serviceRegistryRowKey}
       onRowClick={onRowClick}
-      showRowChevron
       paginate="server"
       paginationPosition="bottom"
       pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}

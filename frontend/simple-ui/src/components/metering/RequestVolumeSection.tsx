@@ -49,16 +49,20 @@ const RequestVolumeSection: React.FC<{
   graph?: MeteringGraph | null;
   /** Scope of the response `graph` came from; drives the label format. */
   scope: MeteringScope;
-}> = ({ graph, scope }) => {
+  /** Defaults to the Overview tab's "Request Volume & Health". */
+  title?: string;
+  subtitle?: string;
+  emptyMessage?: string;
+}> = ({ graph, scope, title, subtitle, emptyMessage }) => {
   const colors = useMeteringChartColors();
   const section = METERING.SECTIONS.REQUEST_VOLUME;
   const scale = useMemo(() => resolveMeteringChartScale(scope), [scope]);
   const chartData = useMemo(() => buildRequestVolumeChartData(graph, scale), [graph, scale]);
 
   return (
-    <MeteringSectionCard title={section.TITLE} subtitle={section.SUBTITLE} sectionLabel>
+    <MeteringSectionCard title={title ?? section.TITLE} subtitle={subtitle ?? section.SUBTITLE} sectionLabel>
       {chartData.length === 0 ? (
-        <MeteringEmptyState />
+        <MeteringEmptyState message={emptyMessage} />
       ) : (
         <>
           <MeteringChartPanel height={300}>
