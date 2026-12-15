@@ -47,6 +47,10 @@ class UpstreamUnavailable(AppError):
         super().__init__(message=message, code="SERVICE_UNAVAILABLE", status_code=503)
 
 
+class ThreadIdTaken(Exception):
+    """A thread with the requested id already exists."""
+
+
 class RunTerminated(Exception):
     """Raised inside the graph to end a run with a terminal status and code."""
 

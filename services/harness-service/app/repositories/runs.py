@@ -15,7 +15,7 @@ from sqlalchemy import and_, exists, false, func, insert, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from app.core.errors import THREAD_BUSY, Conflict
+from app.core.errors import THREAD_BUSY, Conflict, ThreadIdTaken
 from app.models import ACTIVE_STATUSES, run_events, run_steps, runs, threads
 
 TERMINAL_EVENTS = ("run.completed", "run.failed", "run.cancelled")
@@ -184,13 +184,16 @@ class RunStore:
         input_messages: list[dict],
         limits: dict,
         idempotency_key: Optional[str],
+        new_thread: bool = False,
     ):
-        """Insert the run as queued (and its thread when new). Returns (row, created)."""
+        """Insert the run as queued (and its thread when new). Returns (row, created).
+        ``new_thread`` creates the thread with the given ``thread_id``; raises
+        ThreadIdTaken when any thread, of any tenant, already has that id."""
         run_id = uuid.uuid4()
         try:
             async with self.engine.begin() as conn:
-                if thread_id is None:
-                    thread_id = uuid.uuid4()
+                if thread_id is None or new_thread:
+                    thread_id = thread_id or uuid.uuid4()
                     await conn.execute(
                         insert(threads).values(
                             id=thread_id,
@@ -225,6 +228,8 @@ class RunStore:
             return row, True
         except IntegrityError as exc:
             text = str(exc.orig)
+            if "threads_pkey" in text:
+                raise ThreadIdTaken() from exc
             if "uq_runs_thread_active" in text:
                 raise Conflict("Thread already has a queued or running run.", THREAD_BUSY) from exc
             if "uq_runs_tenant_idempotency_key" in text and idempotency_key:
