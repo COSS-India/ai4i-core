@@ -171,6 +171,7 @@ const DEFAULT_NAV: NavLayout = {
   useShortLabels: false,
   sections: [
     { id: "try", label: "Try", items: [{ id: TABS.home }] },
+    { id: "harness", label: "Harness", items: [{ id: TABS.agents }, { id: TABS.tools }] },
     {
       id: "monitor",
       label: "Monitor",
@@ -197,7 +198,6 @@ const DEFAULT_NAV: NavLayout = {
       label: "Govern",
       items: [{ id: TABS.tierManagement }, { id: TABS.policyManagement }],
     },
-    { id: "build", label: "Build", items: [{ id: TABS.agents }, { id: TABS.tools }] },
   ],
 };
 
@@ -205,6 +205,7 @@ const DEFAULT_NAV: NavLayout = {
 const ADOPTER_ADMIN_NAV: NavLayout = {
   useShortLabels: true,
   sections: [
+    { id: "harness", label: "Harness", items: [{ id: TABS.agents }, { id: TABS.tools }] },
     { id: "monitor", label: "Monitor", items: [{ id: TABS.usageDashboard }, { id: TABS.logs }] },
     {
       id: "govern",
@@ -225,7 +226,6 @@ const ADOPTER_ADMIN_NAV: NavLayout = {
       label: "Manage",
       items: [{ id: TABS.tenantManagement, label: INSTITUTIONS }, { id: TABS.apiKeyManagement }],
     },
-    { id: "build", label: "Build", items: [{ id: TABS.agents }, { id: TABS.tools }] },
     { id: "playground", items: [{ id: TABS.home }] },
   ],
 };
@@ -234,6 +234,7 @@ const ADOPTER_ADMIN_NAV: NavLayout = {
 const INSTITUTION_ADMIN_NAV: NavLayout = {
   useShortLabels: true,
   sections: [
+    { id: "harness", label: "Harness", items: [{ id: TABS.agents }, { id: TABS.tools }] },
     { id: "monitor", label: "Monitor", items: [{ id: TABS.usageDashboard }, { id: TABS.logs }] },
     {
       id: "govern",
@@ -250,7 +251,6 @@ const INSTITUTION_ADMIN_NAV: NavLayout = {
       label: "Manage",
       items: [{ id: TABS.tenantManagement }, { id: TABS.apiKeyManagement }],
     },
-    { id: "build", label: "Build", items: [{ id: TABS.agents }, { id: TABS.tools }] },
     { id: "playground", items: [{ id: TABS.home }] },
   ],
 };
