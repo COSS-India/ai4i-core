@@ -5,7 +5,7 @@ import uuid
 from typing import Optional
 
 from app.core import errors
-from app.core.errors import Conflict, NotFound, TransientError, UpstreamUnavailable
+from app.core.errors import Conflict, NotFound, ThreadIdTaken, TransientError, UpstreamUnavailable
 from app.dependencies import Runtime
 from app.repositories.runs import Identity
 from app.runtime.limits import effective_limits
@@ -23,8 +23,12 @@ async def start_run(
     thread_id: Optional[uuid.UUID],
     input_messages: list[dict],
     idempotency_key: Optional[str] = None,
+    create_missing_thread: bool = False,
 ):
-    """Create and enqueue a run of a published, active agent version. Returns the run row."""
+    """Create and enqueue a run of a published, active agent version. Returns the run row.
+
+    A ``thread_id`` the caller cannot see is NotFound. With ``create_missing_thread``
+    an unused one starts a new thread; one another caller uses is still NotFound."""
     try:
         agent = await rt.clients.resolve_agent(str(agent_id), identity.tenant_id, version)
     except TransientError as exc:
@@ -36,23 +40,37 @@ async def start_run(
     if agent.status != "active":
         raise Conflict(f"Agent status is {agent.status}.", errors.AGENT_SUSPENDED)
 
-    if thread_id is not None:
+    async def thread_exists() -> bool:
         thread = await rt.store.get_thread(thread_id, identity)
         if thread is None:
-            raise NotFound("Thread")
+            return False
         if str(thread.agent_id) != agent.agent_id:
             raise Conflict("Thread belongs to a different agent.", errors.THREAD_AGENT_MISMATCH)
+        return True
 
-    row, created = await rt.store.create_run(
-        identity=identity,
-        agent_id=uuid.UUID(agent.agent_id),
-        agent_version_id=uuid.UUID(agent.agent_version_id),
-        agent_version=agent.version,
-        thread_id=thread_id,
-        input_messages=input_messages,
-        limits=effective_limits(agent.spec),
-        idempotency_key=idempotency_key,
-    )
+    async def create(new_thread: bool):
+        return await rt.store.create_run(
+            identity=identity,
+            agent_id=uuid.UUID(agent.agent_id),
+            agent_version_id=uuid.UUID(agent.agent_version_id),
+            agent_version=agent.version,
+            thread_id=thread_id,
+            input_messages=input_messages,
+            limits=effective_limits(agent.spec),
+            idempotency_key=idempotency_key,
+            new_thread=new_thread,
+        )
+
+    new_thread = thread_id is not None and not await thread_exists()
+    if new_thread and not create_missing_thread:
+        raise NotFound("Thread")
+    try:
+        row, created = await create(new_thread)
+    except ThreadIdTaken as exc:
+        # Another caller's thread, or the caller's own concurrent request created it first.
+        if not await thread_exists():
+            raise NotFound("Thread") from exc
+        row, created = await create(False)
     if created:
         try:
             await enqueue(rt.redis, rt.settings.run_stream, row.id)
