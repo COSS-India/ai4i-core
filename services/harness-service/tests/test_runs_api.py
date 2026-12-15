@@ -40,6 +40,17 @@ async def test_suspended_agent_rejects_new_runs(harness):
     assert r.status_code == 409 and r.json()["detail"]["code"] == errors.AGENT_SUSPENDED
 
 
+async def test_unknown_thread_is_404(harness):
+    agent = harness.up.add_agent()
+    r = await harness.api.post(
+        "/api/v1/runs",
+        json={"agent_id": agent["agent_id"], "thread_id": str(uuid.uuid4()),
+              "input": {"messages": [{"role": "user", "content": "x"}]}},
+        headers=harness.headers(),
+    )
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "NOT_FOUND"
+
+
 async def test_tenant_isolation_404_on_every_read(harness):
     agent = harness.up.add_agent(tenant_id=1)
     created = await harness.start_run(agent)

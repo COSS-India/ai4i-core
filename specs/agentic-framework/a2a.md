@@ -55,7 +55,9 @@ A task that belongs to another agent, or that the caller cannot see under the ru
 
 - `text` parts become the user message, joined by newlines. `data` parts are added as compact JSON text.
 - `raw` and `url` (file) parts: `ContentTypeNotSupportedError`. A message with no text or data: `InvalidParamsError`.
-- `contextId` continues a thread of this agent (it must be a `contextId` this server returned). Absent: a new thread.
+- `contextId` continues the caller's thread with that id. An unused one starts a new thread with that id: LiteLLM sends its trace id as `contextId` on every `message/send`, also on the first. Absent: a new thread with a generated id.
+- A `contextId` that is not a UUID maps to a stable UUID per tenant, caller and agent. The response carries that UUID; either value continues the thread.
+- A `contextId` in use by another tenant or caller, or by another agent, is `InvalidParamsError`.
 - `taskId` on a new message: `UnsupportedOperationError`. Runs do not accept input after they start; a follow-up is a new task in the same context.
 
 ### 4.2 Task
@@ -83,7 +85,7 @@ A task that belongs to another agent, or that the caller cannot see under the ru
 | AI Switch | A2A |
 |---|---|
 | agent not found, version not published | HTTP 404 (before JSON-RPC dispatch) |
-| agent suspended or retired, thread of another agent, thread not found | `InvalidParamsError`, `data.code` = AI Switch error code |
+| agent suspended or retired, thread of another agent, `contextId` in use by another caller | `InvalidParamsError`, `data.code` = AI Switch error code |
 | run queue or registry unavailable | `InternalError` |
 | run already ended (cancel) | `TaskNotCancelableError` |
 

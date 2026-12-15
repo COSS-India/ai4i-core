@@ -1,9 +1,11 @@
 """A2A endpoints: agent card, JSON-RPC 0.3 (LiteLLM's wire format) and 1.0 (the a2a-sdk client)."""
 
+import asyncio
 import json
 import uuid
 
 import httpx
+import pytest
 from a2a.client import ClientConfig, create_client
 from a2a.types import GetTaskRequest, ListTasksRequest, Message, Part, Role, SendMessageRequest, TaskState
 
@@ -123,6 +125,61 @@ async def test_v03_send_blocking_then_follow_up_in_same_context(harness):
         assert follow_up["artifacts"][0]["parts"][0]["text"] == "Still 42."
 
 
+@pytest.mark.parametrize("context_id", [str(uuid.uuid4()), "trace-not-a-uuid"])
+async def test_v03_client_generated_context_starts_then_continues_a_thread(harness, context_id):
+    """LiteLLM puts its trace id in contextId, also on the first message."""
+    agent = harness.up.add_agent()
+    await harness.worker.start()
+    async with a2a_http(harness) as http:
+        async def send(text):
+            harness.up.llm_script = [llm_reply(f"re: {text}")]
+            body = (await http.post(agent_base(agent), json=rpc(
+                "message/send", {"message": message_03(text, contextId=context_id)}))).json()
+            assert "error" not in body, body
+            return body
+
+        first, second = await send("one"), await send("two")
+    assert litellm_text(first) == "re: one" and litellm_text(second) == "re: two"
+    assert first["result"]["contextId"] == second["result"]["contextId"]
+    if context_id != "trace-not-a-uuid":
+        assert first["result"]["contextId"] == context_id
+    contents = [m["content"] for m in harness.up.llm_requests[-1]["body"]["messages"]]
+    assert contents[-3:] == ["one", "re: one", "two"]  # the thread's history reached the model
+
+
+async def test_v03_context_in_use_elsewhere_is_rejected(harness):
+    agent, other_agent = harness.up.add_agent(), harness.up.add_agent()
+    foreign_agent = harness.up.add_agent(tenant_id=2)
+    context_id = str(uuid.uuid4())
+
+    async def send(http, to):
+        return (await http.post(agent_base(to), json=rpc("message/send", {
+            "message": message_03("x", contextId=context_id), "configuration": {"blocking": False}}))).json()
+
+    async with a2a_http(harness) as http:
+        assert (await send(http, agent))["result"]["contextId"] == context_id
+        error = (await send(http, other_agent))["error"]
+        assert error["code"] == -32602 and error["data"]["code"] == "THREAD_AGENT_MISMATCH"
+    async with a2a_http(harness, tenant_id=2) as http:
+        error = (await send(http, foreign_agent))["error"]
+        assert error["code"] == -32602 and error["data"]["code"] == "NOT_FOUND"
+    async with a2a_http(harness, **{"X-API-Key-ID": "99"}) as http:  # same tenant, another key
+        error = (await send(http, agent))["error"]
+        assert error["code"] == -32602 and error["data"]["code"] == "NOT_FOUND"
+
+
+async def test_v03_concurrent_first_messages_share_one_thread(harness):
+    agent = harness.up.add_agent()  # worker not started: the first run stays queued
+    context_id = str(uuid.uuid4())
+    async with a2a_http(harness) as http:
+        bodies = [r.json() for r in await asyncio.gather(*(
+            http.post(agent_base(agent), json=rpc("message/send", {
+                "message": message_03("x", contextId=context_id), "configuration": {"blocking": False}}))
+            for _ in range(2)))]
+    assert sum("result" in b for b in bodies) == 1
+    assert [b["error"]["data"]["code"] for b in bodies if "error" in b] == ["THREAD_BUSY"]
+
+
 async def test_v03_stream_gives_litellm_only_the_answer(harness):
     agent = harness.up.add_agent()
     await harness.worker.start()
@@ -166,7 +223,6 @@ async def test_v03_rejected_inputs(harness):
         assert (await error("message/send", {"message": message_03("x", taskId=str(uuid.uuid4()))}))["code"] == -32004
         file_msg = {**message_03("x"), "parts": [{"kind": "file", "file": {"uri": "https://x/y.pdf"}}]}
         assert (await error("message/send", {"message": file_msg}))["code"] == -32005
-        assert (await error("message/send", {"message": message_03("x", contextId="not-a-uuid")}))["code"] == -32602
         assert (await error("tasks/get", {"id": str(uuid.uuid4())}))["code"] == -32001
 
         # a task of another agent is not visible through this agent's endpoint

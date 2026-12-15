@@ -56,6 +56,7 @@ _RUN_STATUS = {
     TaskState.TASK_STATE_FAILED: "failed",
     TaskState.TASK_STATE_CANCELED: "cancelled",
 }
+_CONTEXT_NAMESPACE = uuid.UUID("5d0c1f3e-7a52-4c0b-9b1e-2f6d8a4e9c37")
 _DEFAULT_PAGE = 50
 _MAX_PAGE = 100
 
@@ -79,11 +80,18 @@ def _a2a_error(exc: AppError) -> A2AError:
     return InvalidParamsError(exc.message, data={"code": exc.code})
 
 
-def _uuid(value: str, what: str) -> uuid.UUID:
+def _thread_id(context_id: str, scope: A2AScope) -> Optional[uuid.UUID]:
+    """The thread of a contextId, which the client may have generated (LiteLLM sends its
+    trace id). One that is not a UUID maps to a stable id private to the caller and agent."""
+    if not context_id:
+        return None
     try:
-        return uuid.UUID(value)
-    except ValueError as exc:
-        raise InvalidParamsError(f"{what} is not one this agent issued.") from exc
+        return uuid.UUID(context_id)
+    except ValueError:
+        identity = scope.identity
+        caller = f"key:{identity.api_key_id}" if identity.api_key_id is not None else f"user:{identity.user_id}"
+        name = f"{identity.tenant_id}/{caller}/{scope.agent.agent_id}/{context_id}"
+        return uuid.uuid5(_CONTEXT_NAMESPACE, name)
 
 
 class RunsRequestHandler(RequestHandler):
@@ -105,15 +113,15 @@ class RunsRequestHandler(RequestHandler):
                 "Tasks do not accept messages after they start; send a follow-up with the same contextId and no taskId."
             )
         text = mapping.input_text(message)
-        thread_id = _uuid(message.context_id, "contextId") if message.context_id else None
         try:
             row = await run_ops.start_run(
                 scope.runtime,
                 scope.identity,
                 agent_id=uuid.UUID(scope.agent.agent_id),
                 version=None,
-                thread_id=thread_id,
+                thread_id=_thread_id(message.context_id, scope),
                 input_messages=[{"role": "user", "content": text}],
+                create_missing_thread=True,
             )
         except AppError as exc:
             raise _a2a_error(exc) from exc
@@ -184,7 +192,7 @@ class RunsRequestHandler(RequestHandler):
         rows = await scope.runtime.store.list_runs(
             scope.identity,
             agent_id=uuid.UUID(scope.agent.agent_id),
-            thread_id=_uuid(params.context_id, "contextId") if params.context_id else None,
+            thread_id=_thread_id(params.context_id, scope),
             status=_RUN_STATUS.get(params.status) if params.status else None,
             before=before,
             limit=limit + 1,
