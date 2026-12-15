@@ -6,6 +6,57 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
 
+## [2.13.1] - 2026-12-15
+
+> Hotfix on the 2.13 line, 26 PRs merged. Tagged as `v2.13.1-hotfix`. 2.13.0 was never released, so this entry covers everything since 2.12. Two of the PRs, #1947 and #1953, had already shipped in 2.12
+
+### Added
+- `POST /api/v1/audio/speech`, an OpenAI-compatible text-to-speech endpoint. It returns the model's audio and headers unchanged, supports Application fallbacks, and bills per input character under the TTS quota. The service must be a TTS service registered with an endpoint ending in `/v1`. Triton TTS services stay on `/api/v1/tts/inference` (AI4IDS-3923)
+- `timestamp_granularities[]` and `stream` on `POST /api/v1/audio/transcriptions`, passed through to the model, and a gateway permission for the route, `asr.inference` (#1982)
+- Usage Dashboard Applications tab rebuilt around requests: active applications, an Applications with Requests chart, top applications, search, filters and sorting, and a drill-down with request performance and figures per API key (AI4IDS-3835, AI4IDS-3836, AI4IDS-3840, AI4IDS-3841)
+- Usage Dashboard Budget tab rebuilt for Adopter Admins and Institution Admins, with spend over time, risk cards, and spent, remaining and no-budget figures (AI4IDS-3834, AI4IDS-3838, AI4IDS-3839)
+- `tenant_id=all` on `GET /api/v1/pay-per-use/usage-applications-summary` and `GET /api/v1/pay-per-use/usage-applications`, for Admins, covering every Institution (AI4IDS-3835)
+- `application_id` and `application_activity` on `GET /api/v1/metering/overview` (AI4IDS-3835)
+- Configurable Nearing Exhaustion threshold for budgets, the `budget-status` config row, changed through `PUT /api/v1/config/{id}`. It takes a whole number from 1 to 99 and defaults to 80 (AI4IDS-3844)
+
+### Changed
+- `POST /api/v1/audio/transcriptions` and `POST /api/v1/audio/translations` are metered and billed by audio length. Before this they produced no billing record. Transcriptions also count as ASR in the Usage Dashboard (#1982)
+- Trace search takes one `metadata` parameter, as `key=value`, `key=`, `=value` or a bare word, in place of `metadata_key` and `metadata_value` (AI4IDS-3701)
+- Budget bars turn amber at the configured threshold, 80% by default instead of 90%, and red from 100% used (AI4IDS-3844)
+- `GET /api/v1/pay-per-use/usage-tenants` lists every Institution that is not deactivated, including those with no usage in the period (#1977)
+- Adoption report: current budget status is separate from spend in the period, the daily burn rate is spend in the 24 hours before the period ends, and the top five show each Institution's share of period spend (AI4IDS-3683)
+- Moderators get the Adopter Admin view of the Logs Dashboard, with the Institution filter (AI4IDS-3848)
+- The Applications list in Institution Management no longer has a Status column or a row drill-down (AI4IDS-3818)
+- inference-service logs under its `SERVICE_NAME`, `inference-service` by default, instead of `ai4x-inference`, and reads `LOG_LEVEL` from its settings (#1965)
+- The type of a default config row can no longer be changed (AI4IDS-3844)
+- Python dependencies are pinned to exact versions in every service and upgraded, including FastAPI 0.165.0, SQLAlchemy 2.1.9, pydantic 2.14.4, uvicorn 0.55.0 and cryptography 51.0.0. inference-service stays on cryptography 48 for Presidio (AI4IDS-3685)
+- Local setup moves to `docker-compose/`, which runs the infrastructure while the services run on the host. Local Kafka is on port 9092 instead of 9093 (#1952)
+- Services moved to `ai4i-core` 1.0.60
+
+### Fixed
+- A fallback kept serving requests for up to five minutes after its primary service was unpublished or removed from a Tier. Both changes now apply on the next request (AI4IDS-3603)
+- No grace period reminders were sent after a grace period was extended, if they had already gone out before the extension (AI4IDS-3806)
+- `PATCH /api/v1/auth/tenants/{tenant_id}/users/{user_id}/status` without `is_active` returned 500. It now returns 422
+- Price, spend and latency columns are right-aligned in the Services, Usage and Logs tables (AI4IDS-3597)
+
+### Removed
+- `metadata_key` and `metadata_value` on trace search (AI4IDS-3701)
+- `docker-compose-local.yml`, `scripts/bootstrap.sh`, `scripts/dev/`, the older setup guides, and the observability, Kafka, Redis and nginx configuration under `infrastructure/`. `infrastructure/` now holds the databases only (#1952)
+
+### Upgrade notes
+- Shared library `ai4i-core` 1.0.58 to 1.0.60, pinned by auth-service, platform-core, inference-service, kafka-consumers and pyjob
+- 3 migrations, all on the core database and none on the auth database. `13907a354b43` adds the `budget-status` config row if there isn't one. `d4e8b2f6a1c9` and `3e9b7c1d5a24` each append a path to the `asr` and `tts` rows of `inference_types`. No existing data is removed or reset
+- Run the migrations first, then restart platform-core, which refreshes the inference types in Redis, then auth-service. If auth-service starts before that refresh, it can keep the old list for up to a day, and the audio routes are not stopped with a 429 once the ASR or TTS quota is used up
+- Audio uploads start to count against spend and quota. If the length of a file can't be read, the request is billed as zero and the error is logged. Translations have no quota mapping, so they are not stopped when the ASR quota runs out, and they are missing from the dashboard's request counts
+- Breaking API change: trace search ignores `metadata_key` and `metadata_value`, so a caller still sending them gets unfiltered results instead of an error
+- The first nightly pyjob run can repeat one reminder for a rotated key already in its grace period, because reminders are now tracked by the grace period's end date as well
+- Saved searches, dashboards and alerts that filter on `service: ai4x-inference` stop matching and need `inference-service`
+- No new required configuration. `USAGE_EVENTS_RETENTION_DAYS` on platform-core is optional, defaults to 3, and must match the days of `usage_events` pyjob keeps. If it is higher than that, the previous-period spend on the Budget tab is understated
+- platform-core and inference-service must share a Redis host and `REDIS_DB`. Otherwise an unpublish or a Tier change takes up to five minutes to reach inference
+- Gateway routes: two added, `POST /api/v1/audio/speech` and `POST /api/v1/audio/transcriptions`. Their permissions are in `services/auth-service/api_permissions.json`
+
+---
+
 ## [2.12.0] - 2026-12-01
 
 > API key expiry reminders, Services list availability, Platform Health availability and Logs Dashboard application names release, 30 PRs merged
@@ -744,7 +795,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.12...HEAD
+[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.13.1-hotfix...HEAD
+[2.13.1]: https://github.com/COSS-India/ai4i-core/compare/v2.12...v2.13.1-hotfix
 [2.12.0]: https://github.com/COSS-India/ai4i-core/compare/v2.11...v2.12
 [2.11.0]: https://github.com/COSS-India/ai4i-core/compare/v2.10...v2.11
 [2.10.0]: https://github.com/COSS-India/ai4i-core/compare/v2.9...v2.10
