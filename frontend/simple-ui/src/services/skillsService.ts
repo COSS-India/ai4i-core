@@ -46,11 +46,15 @@ function newId(): string {
 
 /**
  * Runs fn and returns its result as a promise, so these stand-ins keep the
- * shape of the planned REST calls. A throw inside the executor rejects the
- * promise, the same as it would in an async function.
+ * shape of the planned REST calls. A throw becomes a rejection, the same as
+ * it would in an async function.
  */
 function asPromise<T>(fn: () => T): Promise<T> {
-  return new Promise((resolve) => resolve(fn()));
+  try {
+    return Promise.resolve(fn());
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
 }
 
 /** Planned: GET /skills. Newest first. */

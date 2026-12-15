@@ -230,6 +230,10 @@ async function readOnce(
 /**
  * Follows the run's events, resuming with Last-Event-ID after a drop, until a
  * terminal event, an abort, a fatal error (returned) or too many drops.
+ *
+ * Each attempt depends on the previous one (its Last-Event-ID and backoff), so
+ * it retries by calling itself after the wait rather than looping. The call
+ * comes after an await, so the stack does not grow.
  */
 async function streamWithRetries(
   runId: string,
@@ -238,17 +242,16 @@ async function streamWithRetries(
   signal: AbortSignal,
   onReconnect: () => void,
 ): Promise<RunStreamHttpError | null> {
-  while (!state.terminal && !signal.aborted) {
-    const fatal = await readOnce(runId, state, onMessage, signal);
-    if (fatal) return fatal;
-    if (state.terminal || signal.aborted) return null;
-    // Dropped, or closed without a terminal event: the run may have ended between reads.
-    state.failures += 1;
-    if (state.failures > MAX_RECONNECTS) return null;
-    onReconnect();
-    await wait(Math.min(1000 * 2 ** (state.failures - 1), 10_000), signal);
-  }
-  return null;
+  if (state.terminal || signal.aborted) return null;
+  const fatal = await readOnce(runId, state, onMessage, signal);
+  if (fatal) return fatal;
+  if (state.terminal || signal.aborted) return null;
+  // Dropped, or closed without a terminal event: the run may have ended between reads.
+  state.failures += 1;
+  if (state.failures > MAX_RECONNECTS) return null;
+  onReconnect();
+  await wait(Math.min(1000 * 2 ** (state.failures - 1), 10_000), signal);
+  return streamWithRetries(runId, state, onMessage, signal, onReconnect);
 }
 
 function finalStatus(turn: Turn, run: RunResponse, sawTerminalEvent: boolean): TurnStatus {
