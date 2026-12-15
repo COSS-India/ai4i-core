@@ -60,6 +60,7 @@ const layoutRoutes = [
   '/policy-management',
   '/agents',
   '/tools',
+  '/skills',
 ];
 
 export default function MyApp({

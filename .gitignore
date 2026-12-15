@@ -155,8 +155,9 @@ CLAUDE.md
 services/inference-service/DESIGN_audio_llm_endpoints.md
 services/inference-service/postman_mock_upstream.json
 
-# Third-party skills staging (the ones we use live in ~/.claude/skills)
-skills/
+# Third-party skills staging (the ones we use live in ~/.claude/skills).
+# Anchored to the repo root so it does not hide frontend Skills pages/components.
+/skills/
 
 # Architecture docs (local ADRs, designs, diagrams), not committed
 arch-docs/

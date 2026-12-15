@@ -953,6 +953,7 @@ export const TABS = {
   policyManagement: "policy-management",
   agents: "agents",
   tools: "tools",
+  skills: "skills",
   nmt: "nmt",
   asr: "asr",
   tts: "tts",

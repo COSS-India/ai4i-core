@@ -1,0 +1,346 @@
+import {
+  Alert,
+  AlertDescription,
+  AlertIcon,
+  Box,
+  Button,
+  Collapse,
+  FormControl,
+  HStack,
+  Input,
+  Text,
+  useDisclosure,
+  VStack,
+} from "@chakra-ui/react";
+import { useQueryClient } from "@tanstack/react-query";
+import React, { useRef, useState } from "react";
+import { FiChevronDown, FiDownload, FiInfo } from "react-icons/fi";
+import FieldHint from "../common/FieldHint";
+import FieldLabel from "../common/FieldLabel";
+import FormActions from "../common/FormActions";
+import FormDrawer from "../common/FormDrawer";
+import FormSection from "../common/FormSection";
+import SkillPreview from "./SkillPreview";
+import { createSkill, skillsKeys, type Skill } from "../../services/skillsService";
+import {
+  checkSkillFile,
+  parseSkillMarkdown,
+  SAMPLE_SKILL_FILE_NAME,
+  SAMPLE_SKILL_MD,
+  SKILL_DESCRIPTION_MAX_CHARS,
+  SKILL_MAX_BYTES,
+  utf8ByteLength,
+  type ParsedSkill,
+} from "../../utils/skillMarkdown";
+import { showToast } from "../../utils/toast";
+
+type UploadSkillDrawerProps = {
+  isOpen: boolean;
+  onClose: () => void;
+  onCreated?: (skill: Skill) => void;
+};
+
+type ParsedUpload = ParsedSkill & { content: string; fileName: string };
+
+const FILE_INPUT_ID = "skill-md-file";
+
+function downloadSample() {
+  const blob = new Blob([SAMPLE_SKILL_MD], { type: "text/markdown" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = SAMPLE_SKILL_FILE_NAME;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+/** Upload a skill as a .md file: pick, check, review, then save. */
+export default function UploadSkillDrawer({
+  isOpen,
+  onClose,
+  onCreated,
+}: Readonly<UploadSkillDrawerProps>) {
+  const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const requirements = useDisclosure();
+  const [fileName, setFileName] = useState("");
+  const [parsed, setParsed] = useState<ParsedUpload | null>(null);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const reset = () => {
+    setFileName("");
+    setParsed(null);
+    setErrors([]);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const close = () => {
+    reset();
+    onClose();
+  };
+
+  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    setParsed(null);
+    setErrors([]);
+    setFileName(file?.name ?? "");
+    if (!file) return;
+
+    const fileError = checkSkillFile(file);
+    if (fileError) {
+      setErrors([fileError]);
+      return;
+    }
+
+    let content: string;
+    try {
+      content = await file.text();
+    } catch {
+      setErrors(["The file could not be read."]);
+      return;
+    }
+
+    const result = parseSkillMarkdown(content);
+    if (!result.ok) {
+      setErrors(result.errors);
+      return;
+    }
+    setParsed({ ...result.skill, content, fileName: file.name });
+  };
+
+  const handleSave = async () => {
+    if (!parsed) return;
+    setIsSaving(true);
+    try {
+      const skill = await createSkill({
+        name: parsed.name,
+        description: parsed.description,
+        content: parsed.content,
+        file_name: parsed.fileName,
+      });
+      await queryClient.invalidateQueries({ queryKey: skillsKeys.all });
+      showToast({ type: "success", message: `Skill "${skill.name}" uploaded.` });
+      close();
+      onCreated?.(skill);
+    } catch (error: unknown) {
+      setErrors([error instanceof Error ? error.message : "The skill could not be uploaded."]);
+      setParsed(null);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <FormDrawer
+      isOpen={isOpen}
+      onClose={close}
+      lockDismiss={isSaving}
+      size="wide"
+      title="Upload Skill"
+      description="Upload a Markdown file of instructions that agents can use."
+      footer={
+        <FormActions
+          submitLabel="Upload Skill"
+          onCancel={close}
+          onSubmit={() => void handleSave()}
+          isLoading={isSaving}
+          loadingText="Uploading..."
+          isDisabled={!parsed}
+          justify="space-between"
+          pt={0}
+        />
+      }
+    >
+      <VStack spacing={0} align="stretch">
+        <FormSection title="Upload Skill File">
+          <HStack
+            mb={5}
+            p={3}
+            spacing={3}
+            justify="space-between"
+            borderWidth="1px"
+            borderColor="blue.100"
+            borderRadius="md"
+            bg="blue.50"
+          >
+            <Text fontSize="sm" color="ink.700">
+              Start from the sample: it shows the required front matter and a typical layout.
+            </Text>
+            <Button
+              size="xs"
+              variant="outline"
+              bg="white"
+              flexShrink={0}
+              leftIcon={<FiDownload aria-hidden />}
+              onClick={downloadSample}
+            >
+              Sample .md
+            </Button>
+          </HStack>
+
+          <FormControl>
+            <FieldLabel
+              hint="A Markdown file with a name, a description and the skill's instructions."
+              formLabelProps={{ mb: 2, htmlFor: FILE_INPUT_ID }}
+            >
+              Upload Markdown File
+            </FieldLabel>
+            <Box
+              position="relative"
+              h="40px"
+              borderWidth="1px"
+              borderColor="ink.200"
+              borderRadius="md"
+              bg="white"
+              opacity={isSaving ? 0.6 : 1}
+              _focusWithin={{
+                borderColor: "blue.500",
+                boxShadow: "0 0 0 1px var(--chakra-colors-blue-500)",
+              }}
+            >
+              <Input
+                id={FILE_INPUT_ID}
+                ref={fileInputRef}
+                type="file"
+                accept=".md,text/markdown"
+                onChange={(e) => void handleFileChange(e)}
+                disabled={isSaving}
+                position="absolute"
+                top={0}
+                left={0}
+                w="full"
+                h="full"
+                opacity={0}
+                p={0}
+                m={0}
+                cursor={isSaving ? "not-allowed" : "pointer"}
+                zIndex={1}
+                sx={{ "&::file-selector-button": { display: "none" } }}
+              />
+              <HStack h="full" px={2} spacing={3} pointerEvents="none">
+                <Text
+                  as="span"
+                  px={3}
+                  h="28px"
+                  display="inline-flex"
+                  alignItems="center"
+                  flexShrink={0}
+                  borderWidth="1px"
+                  borderColor="ink.200"
+                  borderRadius="md"
+                  bg="ink.50"
+                  fontSize="sm"
+                  fontWeight="600"
+                  color="ink.800"
+                >
+                  Browse
+                </Text>
+                <Text fontSize="sm" color={fileName ? "ink.800" : "ink.500"} noOfLines={1}>
+                  {fileName || "Select a .md file"}
+                </Text>
+              </HStack>
+            </Box>
+            <FieldHint mt={2}>{`Markdown (.md) only · up to ${SKILL_MAX_BYTES / 1024} KB`}</FieldHint>
+
+            <Box mt={4} bg="ink.50" borderRadius="md">
+              <Button
+                variant="unstyled"
+                display="flex"
+                alignItems="center"
+                w="full"
+                h="auto"
+                px={3}
+                py={2.5}
+                fontSize="sm"
+                fontWeight="500"
+                color="ink.600"
+                onClick={requirements.onToggle}
+                aria-expanded={requirements.isOpen}
+                aria-controls="skill-file-requirements"
+              >
+                <Box as={FiInfo} aria-hidden mr={2} />
+                File requirements
+                <Box
+                  as={FiChevronDown}
+                  aria-hidden
+                  ml="auto"
+                  transform={requirements.isOpen ? "rotate(180deg)" : undefined}
+                  transition="transform 0.2s"
+                />
+              </Button>
+              <Collapse in={requirements.isOpen} animateOpacity>
+                <VStack
+                  id="skill-file-requirements"
+                  align="stretch"
+                  spacing={1}
+                  px={3}
+                  pb={3}
+                  fontSize="xs"
+                  color="ink.500"
+                  lineHeight="1.5"
+                >
+                  <Text>
+                    The file starts with a front matter block between two <code>---</code> lines,
+                    followed by the instructions in Markdown.
+                  </Text>
+                  <Text>
+                    <Text as="span" fontWeight="600" color="ink.700">name:</Text> required. 1–64
+                    characters: letters, numbers, hyphens (-) and underscores (_), starting with a
+                    letter or number. Must differ from every other skill.
+                  </Text>
+                  <Text>
+                    <Text as="span" fontWeight="600" color="ink.700">description:</Text> required.
+                    What the skill does and when to use it, up to {SKILL_DESCRIPTION_MAX_CHARS}{" "}
+                    characters.
+                  </Text>
+                  <Text>
+                    <Text as="span" fontWeight="600" color="ink.700">Instructions:</Text> required.
+                    Everything after the front matter.
+                  </Text>
+                </VStack>
+              </Collapse>
+            </Box>
+          </FormControl>
+        </FormSection>
+
+        {errors.length > 0 ? (
+          <Alert status="error" borderRadius="md" mt={4}>
+            <AlertIcon />
+            <AlertDescription>
+              <VStack align="stretch" spacing={3}>
+                <Box>
+                  <Text fontWeight="semibold" mb={2}>The file can&apos;t be uploaded</Text>
+                  <Box as="ul" pl={4}>
+                    {errors.map((error) => (
+                      <Text key={error} as="li" fontSize="sm" mb={1}>
+                        {error}
+                      </Text>
+                    ))}
+                  </Box>
+                </Box>
+                <Button size="sm" variant="outline" onClick={reset} alignSelf="flex-start">
+                  Clear & Upload New File
+                </Button>
+              </VStack>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        {parsed ? (
+          <Box mt={6}>
+            <SkillPreview
+              name={parsed.name}
+              description={parsed.description}
+              fileName={parsed.fileName}
+              sizeBytes={utf8ByteLength(parsed.content)}
+              body={parsed.body}
+            />
+          </Box>
+        ) : null}
+      </VStack>
+    </FormDrawer>
+  );
+}

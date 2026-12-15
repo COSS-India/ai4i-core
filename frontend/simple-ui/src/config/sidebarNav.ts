@@ -7,6 +7,7 @@ import {
   IoChatbubblesOutline,
   IoCompassOutline,
   IoDocumentTextOutline,
+  IoExtensionPuzzleOutline,
   IoKeyOutline,
   IoNotificationsOutline,
   IoPeopleOutline,
@@ -134,6 +135,13 @@ const NAV_ITEMS = {
     icon: IoBuildOutline,
     requiresAuth: true,
   },
+  [TABS.skills]: {
+    label: "Skills",
+    shortLabel: "Skills",
+    path: `/${TABS.skills}`,
+    icon: IoExtensionPuzzleOutline,
+    requiresAuth: true,
+  },
 } satisfies Record<string, NavItemDef>;
 
 export type NavItemId = keyof typeof NAV_ITEMS;
@@ -171,7 +179,11 @@ const DEFAULT_NAV: NavLayout = {
   useShortLabels: false,
   sections: [
     { id: "try", label: "Try", items: [{ id: TABS.home }] },
-    { id: "harness", label: "Harness", items: [{ id: TABS.agents }, { id: TABS.tools }] },
+    {
+      id: "harness",
+      label: "Harness",
+      items: [{ id: TABS.agents }, { id: TABS.tools }, { id: TABS.skills }],
+    },
     {
       id: "monitor",
       label: "Monitor",
@@ -205,7 +217,11 @@ const DEFAULT_NAV: NavLayout = {
 const ADOPTER_ADMIN_NAV: NavLayout = {
   useShortLabels: true,
   sections: [
-    { id: "harness", label: "Harness", items: [{ id: TABS.agents }, { id: TABS.tools }] },
+    {
+      id: "harness",
+      label: "Harness",
+      items: [{ id: TABS.agents }, { id: TABS.tools }, { id: TABS.skills }],
+    },
     { id: "monitor", label: "Monitor", items: [{ id: TABS.usageDashboard }, { id: TABS.logs }] },
     {
       id: "govern",
@@ -234,7 +250,11 @@ const ADOPTER_ADMIN_NAV: NavLayout = {
 const INSTITUTION_ADMIN_NAV: NavLayout = {
   useShortLabels: true,
   sections: [
-    { id: "harness", label: "Harness", items: [{ id: TABS.agents }, { id: TABS.tools }] },
+    {
+      id: "harness",
+      label: "Harness",
+      items: [{ id: TABS.agents }, { id: TABS.tools }, { id: TABS.skills }],
+    },
     { id: "monitor", label: "Monitor", items: [{ id: TABS.usageDashboard }, { id: TABS.logs }] },
     {
       id: "govern",
@@ -308,6 +328,7 @@ export function isNavItemVisible(itemId: NavItemId, ctx: NavVisibilityContext): 
       return isAdmin;
     case TABS.agents:
     case TABS.tools:
+    case TABS.skills:
       return canReadAgentRegistry(roles);
     default:
       return true;

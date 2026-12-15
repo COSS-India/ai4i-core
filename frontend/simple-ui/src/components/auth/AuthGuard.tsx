@@ -26,7 +26,7 @@ const protectedRoutes = new Set([
   // Restore '/alerts-management' when re-enabling UI
   '/policy-management',
   '/notifications-alerts',
-  '/agents', '/tools',
+  '/agents', '/tools', '/skills',
 ]);
 
 // Routes that require ADMIN role
@@ -40,7 +40,7 @@ const notificationsAlertsRoutes = new Set(['/notifications-alerts']);
 const usageDashboardRoutes = new Set(['/usage-dashboard']);
 
 // Agentic framework: roles holding tools.read / agents.read.
-const agenticRoutes = new Set(['/agents', '/tools']);
+const agenticRoutes = new Set(['/agents', '/tools', '/skills']);
 
 // Institution admins manage API keys (not self-service for plain USER role).
 const apiKeyManagementRoutes = new Set(['/api-key-management']);
@@ -53,6 +53,36 @@ const tryItRoutes = new Set(['/llm', '/nmt']);
 // else (including '/') redirects to the Usage Dashboard.
 const usageViewerAllowedRoutes = new Set(['/usage-dashboard', '/profile']);
 
+// Role-gated routes: an authenticated user lacking the permission is sent to redirectTo.
+// The route sets are disjoint, so at most one rule applies to a given path.
+type RoleRule = {
+  routes: Set<string>;
+  allowed: (roles?: string[]) => boolean;
+  redirectTo: string;
+};
+
+const roleRules: RoleRule[] = [
+  { routes: adminOnlyRoutes, allowed: isPlatformAdminUser, redirectTo: '/' },
+  { routes: notificationsAlertsRoutes, allowed: canAccessNotificationsAlerts, redirectTo: '/' },
+  { routes: agenticRoutes, allowed: canReadAgentRegistry, redirectTo: '/' },
+  { routes: usageDashboardRoutes, allowed: canAccessUsageDashboard, redirectTo: '/' },
+  { routes: apiKeyManagementRoutes, allowed: userMayManageApiKeys, redirectTo: '/profile' },
+];
+
+/** Where the guard must send the user for this path, or null when the page may render. */
+function resolveRedirect(pathname: string, isAuthenticated: boolean, roles?: string[]): string | null {
+  if (!isAuthenticated) {
+    // Try-it routes (like /llm, /nmt) stay reachable for anonymous users.
+    if (matchesRouteSet(pathname, protectedRoutes) && !matchesRouteSet(pathname, tryItRoutes)) return '/auth';
+    return matchesRouteSet(pathname, adminOnlyRoutes) ? '/' : null;
+  }
+  // USAGE VIEWER is restricted to Usage Dashboard (and Profile) — redirect away from
+  // any other route, including '/', which is otherwise unguarded.
+  if (isUsageViewerUser(roles) && !matchesRouteSet(pathname, usageViewerAllowedRoutes)) return '/usage-dashboard';
+  const deniedBy = roleRules.find((rule) => matchesRouteSet(pathname, rule.routes) && !rule.allowed(roles));
+  return deniedBy ? deniedBy.redirectTo : null;
+}
+
 interface AuthGuardProps {
   children: React.ReactNode;
 }
@@ -61,82 +91,14 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const router = useRouter();
   const { isAuthenticated, isLoading, user } = useAuth();
 
-  // Check if current route requires authentication
-  const isProtectedRoute = matchesRouteSet(router.pathname, protectedRoutes);
-  const isAdminOnlyRoute = matchesRouteSet(router.pathname, adminOnlyRoutes);
-  const isUsageDashboardRoute = matchesRouteSet(router.pathname, usageDashboardRoutes);
-  const isApiKeyManagementRoute = matchesRouteSet(router.pathname, apiKeyManagementRoutes);
-  const isNotificationsAlertsRoute = matchesRouteSet(router.pathname, notificationsAlertsRoutes);
-  const isTryItRoute = matchesRouteSet(router.pathname, tryItRoutes);
-  const isAgenticRoute = matchesRouteSet(router.pathname, agenticRoutes);
+  const redirectTo = isLoading ? null : resolveRedirect(router.pathname, isAuthenticated, user?.roles);
 
-  // Check if user is platform ADMIN
-  const isAdmin = isPlatformAdminUser(user?.roles);
-  const canAccessUsage = canAccessUsageDashboard(user?.roles);
-  const canManageApiKeys = userMayManageApiKeys(user?.roles);
-  const canAccessNotifications = canAccessNotificationsAlerts(user?.roles);
-  const isUsageViewer = isUsageViewerUser(user?.roles);
-  const canAccessAgentic = canReadAgentRegistry(user?.roles);
-  const isBlockedForUsageViewer =
-    isUsageViewer &&
-    !Array.from(usageViewerAllowedRoutes).some((route) =>
-      routeMatches(router.pathname, route),
-    );
-
-  // Redirect to auth page if accessing protected route without authentication
-  // Allow access to try-it routes (like /nmt) for anonymous users
   useEffect(() => {
-    if (!isLoading && isProtectedRoute && !isAuthenticated && !isTryItRoute) {
-      console.log('AuthGuard: Protected route detected, user not authenticated, redirecting to /auth');
-      router.push('/auth');
+    if (redirectTo) {
+      console.log(`AuthGuard: access to ${router.pathname} denied, redirecting to ${redirectTo}`);
+      router.push(redirectTo);
     }
-  }, [isLoading, isProtectedRoute, isAuthenticated, isTryItRoute, router]);
-
-  // Redirect non-ADMIN users away from admin-only routes
-  useEffect(() => {
-    if (!isLoading && isAdminOnlyRoute && (!isAuthenticated || !isAdmin)) {
-      console.log('AuthGuard: Admin-only route detected, user is not ADMIN, redirecting to home');
-      router.push('/');
-    }
-  }, [isLoading, isAdminOnlyRoute, isAuthenticated, isAdmin, router]);
-
-  // Redirect users who can't reach Notifications & Alerts
-  useEffect(() => {
-    if (!isLoading && isNotificationsAlertsRoute && isAuthenticated && !canAccessNotifications) {
-      router.push('/');
-    }
-  }, [isLoading, isNotificationsAlertsRoute, isAuthenticated, canAccessNotifications, router]);
-
-  // Redirect roles without tools/agents read access
-  useEffect(() => {
-    if (!isLoading && isAgenticRoute && isAuthenticated && !canAccessAgentic) {
-      router.push('/');
-    }
-  }, [isLoading, isAgenticRoute, isAuthenticated, canAccessAgentic, router]);
-
-  // Redirect users without Usage Dashboard access
-  useEffect(() => {
-    if (!isLoading && isUsageDashboardRoute && isAuthenticated && !canAccessUsage) {
-      console.log('AuthGuard: Usage dashboard route denied for current roles, redirecting to home');
-      router.push('/');
-    }
-  }, [isLoading, isUsageDashboardRoute, isAuthenticated, canAccessUsage, router]);
-
-  // Redirect users without API key management access
-  useEffect(() => {
-    if (!isLoading && isApiKeyManagementRoute && isAuthenticated && !canManageApiKeys) {
-      router.push('/profile');
-    }
-  }, [isLoading, isApiKeyManagementRoute, isAuthenticated, canManageApiKeys, router]);
-
-  // USAGE VIEWER is restricted to Usage Dashboard (and Profile) — redirect away from
-  // any other route, including '/', which is otherwise unguarded.
-  useEffect(() => {
-    if (!isLoading && isAuthenticated && isBlockedForUsageViewer) {
-      console.log('AuthGuard: Usage Viewer route not allowed, redirecting to usage dashboard');
-      router.push('/usage-dashboard');
-    }
-  }, [isLoading, isAuthenticated, isBlockedForUsageViewer, router]);
+  }, [redirectTo, router]);
 
   // Show loading spinner while checking auth
   if (isLoading) {
@@ -147,44 +109,9 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     );
   }
 
-  // If protected route and not authenticated, don't render children (will redirect)
-  // Allow try-it routes for anonymous users
-  if (isProtectedRoute && !isAuthenticated && !isTryItRoute) {
-    return null; // Will redirect via useEffect
-  }
+  // Don't render children while a redirect is pending.
+  if (redirectTo) return null;
 
-  // If admin-only route and user is not ADMIN, don't render children (will redirect)
-  if (isAdminOnlyRoute && (!isAuthenticated || !isAdmin)) {
-    return null; // Will redirect via useEffect
-  }
-
-  // If usage dashboard route and user lacks access, don't render children (will redirect)
-  if (isUsageDashboardRoute && isAuthenticated && !canAccessUsage) {
-    return null;
-  }
-
-  if (isApiKeyManagementRoute && isAuthenticated && !canManageApiKeys) {
-    return null;
-  }
-
-  if (isNotificationsAlertsRoute && isAuthenticated && !canAccessNotifications) {
-    return null;
-  }
-
-  if (isAgenticRoute && isAuthenticated && !canAccessAgentic) {
-    return null;
-  }
-
-  // Usage Viewer on a non-allowed route — don't render children (will redirect)
-  if (isAuthenticated && isBlockedForUsageViewer) {
-    return null;
-  }
-
-  // Allow access if:
-  // 1. User is authenticated, OR
-  // 2. Route is not protected, OR
-  // 3. Route is a try-it route (like /nmt for anonymous users)
-  // 4. For admin-only routes, user must be ADMIN
   return <>{children}</>;
 };
 
