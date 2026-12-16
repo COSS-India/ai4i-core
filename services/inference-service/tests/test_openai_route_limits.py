@@ -63,7 +63,7 @@ def test_default_and_env_override(monkeypatch, name, default):
 
 @pytest.mark.asyncio
 async def test_each_endpoint_uses_its_own_timeout(monkeypatch, upstream):
-    monkeypatch.setattr(settings, "TIMEOUT_LLM_INFERENCE_API", 60)
+    monkeypatch.setattr(settings, "TIMEOUT_LLM_INFERENCE", 60)
     monkeypatch.setattr(settings, "TIMEOUT_CHAT_COMPLETIONS_API", 400)
     monkeypatch.setattr(settings, "TIMEOUT_AUDIO_TRANSCRIPTIONS_API", 100)
     monkeypatch.setattr(settings, "TIMEOUT_AUDIO_TRANSLATIONS_API", 200)
@@ -83,7 +83,7 @@ async def test_each_endpoint_uses_its_own_timeout(monkeypatch, upstream):
 
 @pytest.mark.asyncio
 async def test_chat_uses_llm_timeout_when_its_own_is_unset(monkeypatch, upstream):
-    monkeypatch.setattr(settings, "TIMEOUT_LLM_INFERENCE_API", 180)
+    monkeypatch.setattr(settings, "TIMEOUT_LLM_INFERENCE", 180)
     monkeypatch.setattr(settings, "TIMEOUT_CHAT_COMPLETIONS_API", None)
     await OpenAIProxyService().forward("http://m/v1/chat/completions", {}, {})
     assert upstream[0].timeout["read"] == 180
@@ -91,8 +91,8 @@ async def test_chat_uses_llm_timeout_when_its_own_is_unset(monkeypatch, upstream
 
 @pytest.mark.asyncio
 async def test_streamed_chat_start_is_limited_by_the_chat_timeout(monkeypatch):
-    """TIMEOUT_LLM_INFERENCE_API is far longer, so only the chat setting can end this."""
-    monkeypatch.setattr(settings, "TIMEOUT_LLM_INFERENCE_API", 60)
+    """TIMEOUT_LLM_INFERENCE is far longer, so only the chat setting can end this."""
+    monkeypatch.setattr(settings, "TIMEOUT_LLM_INFERENCE", 60)
     monkeypatch.setattr(settings, "TIMEOUT_CHAT_COMPLETIONS_API", 0.05)
 
     async def hang(request):
@@ -108,7 +108,7 @@ async def test_streamed_chat_start_is_limited_by_the_chat_timeout(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_connecting_never_outlasts_a_shorter_endpoint_timeout(monkeypatch, upstream):
-    monkeypatch.setattr(settings, "TIMEOUT_LLM_INFERENCE_API", 180)
+    monkeypatch.setattr(settings, "TIMEOUT_LLM_INFERENCE", 180)
     monkeypatch.setattr(settings, "TIMEOUT_AUDIO_SPEECH_API", 30)
     await OpenAIProxyService().forward_audio("http://m/v1/audio/speech", {"input": "hi"}, {})
     assert upstream[0].timeout["connect"] == 30

@@ -76,14 +76,14 @@ class Settings(BaseSettings):
     # the serviceId from the request payload — no static endpoint config needed.
     # Limit on connecting to any OpenAI-compatible upstream, and the chat
     # response timeout when TIMEOUT_CHAT_COMPLETIONS_API is not set.
-    TIMEOUT_LLM_INFERENCE_API: int = Field(600, description="LLM upstream HTTP timeout in seconds")
+    TIMEOUT_LLM_INFERENCE: int = Field(600, description="LLM upstream HTTP timeout in seconds")
     TIMEOUT_CHAT_COMPLETIONS_API: Optional[int] = Field(
         None, gt=0,
-        description="/chat/completions and /chat upstream HTTP timeout in seconds (default: TIMEOUT_LLM_INFERENCE_API)",
+        description="/chat/completions and /chat upstream HTTP timeout in seconds (default: TIMEOUT_LLM_INFERENCE)",
     )
 
     # OpenAI-compatible audio routes, one timeout per endpoint. Separate from
-    # TIMEOUT_LLM_INFERENCE_API, so long audio can be allowed without also making
+    # TIMEOUT_LLM_INFERENCE, so long audio can be allowed without also making
     # chat wait longer on a hung model.
     TIMEOUT_AUDIO_TRANSCRIPTIONS_API: int = Field(
         600, gt=0, description="/audio/transcriptions upstream HTTP timeout in seconds"
