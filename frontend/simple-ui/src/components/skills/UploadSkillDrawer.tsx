@@ -21,23 +21,26 @@ import FormActions from "../common/FormActions";
 import FormDrawer from "../common/FormDrawer";
 import FormSection from "../common/FormSection";
 import SkillPreview from "./SkillPreview";
-import { createSkill, skillsKeys, type Skill } from "../../services/skillsService";
+import { addSkillVersion, createSkill, skillsKeys } from "../../services/skillsService";
 import {
   checkSkillFile,
   parseSkillMarkdown,
   SAMPLE_SKILL_FILE_NAME,
   SAMPLE_SKILL_MD,
   SKILL_DESCRIPTION_MAX_CHARS,
+  SKILL_CONTENT_MAX_BYTES,
   SKILL_MAX_BYTES,
   utf8ByteLength,
   type ParsedSkill,
 } from "../../utils/skillMarkdown";
+import { parseAgenticError } from "../../utils/agenticErrors";
 import { showToast } from "../../utils/toast";
 
 type UploadSkillDrawerProps = {
   isOpen: boolean;
   onClose: () => void;
-  onCreated?: (skill: Skill) => void;
+  /** Set to upload a new version of this skill instead of creating one. The file's name must match. */
+  existing?: { id: string; name: string } | null;
 };
 
 type ParsedUpload = ParsedSkill & { content: string; fileName: string };
@@ -60,7 +63,7 @@ function downloadSample() {
 export default function UploadSkillDrawer({
   isOpen,
   onClose,
-  onCreated,
+  existing = null,
 }: Readonly<UploadSkillDrawerProps>) {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -108,6 +111,10 @@ export default function UploadSkillDrawer({
       setErrors(result.errors);
       return;
     }
+    if (existing && result.skill.name !== existing.name) {
+      setErrors([`name must stay "${existing.name}" to add a version to this skill.`]);
+      return;
+    }
     setParsed({ ...result.skill, content, fileName: file.name });
   };
 
@@ -115,18 +122,19 @@ export default function UploadSkillDrawer({
     if (!parsed) return;
     setIsSaving(true);
     try {
-      const skill = await createSkill({
-        name: parsed.name,
-        description: parsed.description,
-        content: parsed.content,
-        file_name: parsed.fileName,
-      });
+      const body = { name: parsed.name, description: parsed.description, content: parsed.body };
+      if (existing) {
+        const version = await addSkillVersion(existing.id, body);
+        showToast({ type: "success", message: `Version ${version.version} of "${existing.name}" uploaded as a draft.` });
+      } else {
+        const created = await createSkill(body);
+        showToast({ type: "success", message: `Skill "${created.skill.name}" uploaded as a draft.` });
+      }
       await queryClient.invalidateQueries({ queryKey: skillsKeys.all });
-      showToast({ type: "success", message: `Skill "${skill.name}" uploaded.` });
       close();
-      onCreated?.(skill);
     } catch (error: unknown) {
-      setErrors([error instanceof Error ? error.message : "The skill could not be uploaded."]);
+      const { message, details } = parseAgenticError(error, "The skill could not be uploaded.");
+      setErrors(details.length > 0 ? details.map((d) => d.message) : [message]);
       setParsed(null);
     } finally {
       setIsSaving(false);
@@ -139,11 +147,15 @@ export default function UploadSkillDrawer({
       onClose={close}
       lockDismiss={isSaving}
       size="wide"
-      title="Upload Skill"
-      description="Upload a Markdown file of instructions that agents can use."
+      title={existing ? "Upload New Version" : "Upload Skill"}
+      description={
+        existing
+          ? `Upload a Markdown file as a new draft version of ${existing.name}. Publish it to make it available to agents.`
+          : "Upload a Markdown file of instructions that agents can use."
+      }
       footer={
         <FormActions
-          submitLabel="Upload Skill"
+          submitLabel={existing ? "Upload Version" : "Upload Skill"}
           onCancel={close}
           onSubmit={() => void handleSave()}
           isLoading={isSaving}
@@ -243,7 +255,9 @@ export default function UploadSkillDrawer({
                 </Text>
               </HStack>
             </Box>
-            <FieldHint mt={2}>{`Markdown (.md) only · up to ${SKILL_MAX_BYTES / 1024} KB`}</FieldHint>
+            <FieldHint mt={2}>
+              {`Markdown (.md) only · file up to ${SKILL_MAX_BYTES / 1024} KB · instructions up to ${SKILL_CONTENT_MAX_BYTES / 1024} KB`}
+            </FieldHint>
 
             <Box mt={4} bg="ink.50" borderRadius="md">
               <Button
@@ -288,8 +302,8 @@ export default function UploadSkillDrawer({
                   </Text>
                   <Text>
                     <Text as="span" fontWeight="600" color="ink.700">name:</Text> required. 1–64
-                    characters: letters, numbers, hyphens (-) and underscores (_), starting with a
-                    letter or number. Must differ from every other skill.
+                    characters: lowercase letters, numbers and hyphens (-). Must differ from every
+                    other skill.
                   </Text>
                   <Text>
                     <Text as="span" fontWeight="600" color="ink.700">description:</Text> required.

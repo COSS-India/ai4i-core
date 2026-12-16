@@ -2,6 +2,7 @@ import {
   checkSkillFile,
   parseSkillMarkdown,
   SAMPLE_SKILL_MD,
+  SKILL_CONTENT_MAX_BYTES,
   SKILL_MAX_BYTES,
 } from "../../src/utils/skillMarkdown";
 
@@ -12,14 +13,14 @@ describe("parseSkillMarkdown", () => {
   it("accepts the downloadable sample", () => {
     const result = parseSkillMarkdown(SAMPLE_SKILL_MD);
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.skill.name).toBe("llm-prompt-review");
+    if (result.ok) expect(result.skill.name).toBe("model-selection-guide");
   });
 
   it("reads name, description and the body after the front matter", () => {
-    const result = parseSkillMarkdown(skillFile('name: my_skill\ndescription: "Does a thing."'));
+    const result = parseSkillMarkdown(skillFile('name: my-skill\ndescription: "Does a thing."'));
     expect(result).toEqual({
       ok: true,
-      skill: { name: "my_skill", description: "Does a thing.", body: "# Steps\n\nDo the thing." },
+      skill: { name: "my-skill", description: "Does a thing.", body: "# Steps\n\nDo the thing." },
     });
   });
 
@@ -39,6 +40,17 @@ describe("parseSkillMarkdown", () => {
     if (!result.ok) {
       expect(result.errors).toHaveLength(3); // bad name, no description, no body
     }
+  });
+
+  it("accepts only lowercase letters, digits and hyphens in the name", () => {
+    expect(parseSkillMarkdown(skillFile("name: my_skill\ndescription: d")).ok).toBe(false);
+    expect(parseSkillMarkdown(skillFile("name: MySkill\ndescription: d")).ok).toBe(false);
+    expect(parseSkillMarkdown(skillFile("name: skill-2\ndescription: d")).ok).toBe(true);
+  });
+
+  it("rejects instructions over the limit", () => {
+    const body = "x".repeat(SKILL_CONTENT_MAX_BYTES + 1);
+    expect(parseSkillMarkdown(skillFile("name: a\ndescription: d", body)).ok).toBe(false);
   });
 
   it("rejects a description over the limit", () => {

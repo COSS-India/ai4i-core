@@ -45,15 +45,13 @@ export interface BindingDraft {
   argConstraints: Record<string, unknown> | null;
 }
 
-/**
- * A skill picked for the agent. FRONTEND ONLY FOR NOW: the agent registry has
- * no skills field yet, so these are kept in the form and never sent
- * (bodyFromForm leaves them out).
- */
+/** A skill picked for the agent. It follows the skill's latest published version; publish pins it. */
 export interface SkillDraft {
   /** Client-side row key. */
   key: string;
   skillId: string;
+  /** Set when the version already pins one; carried over unchanged. */
+  version?: number;
 }
 
 export interface AgentFormState {
@@ -141,8 +139,11 @@ export function formFromVersion(version: AgentVersionItem): AgentFormState {
       allowWithoutApproval: b.approval_mode === "never",
       argConstraints: b.arg_constraints,
     })),
-    // Not stored by the backend yet, so a saved version has none.
-    skills: [],
+    skills: version.skills.map((s) => ({
+      key: newSkillKey(),
+      skillId: s.skill_id,
+      ...(s.pin_latest ? {} : { version: s.version }),
+    })),
     output: {
       json_schema: jsonSchema && typeof jsonSchema === "object" ? (jsonSchema as Record<string, unknown>) : null,
     },
@@ -231,6 +232,10 @@ export function bodyFromForm(form: AgentFormState): AgentVersionBody {
       exposed_name: b.exposedName,
       ...(b.allowWithoutApproval ? { approval_mode: "never" as const } : {}),
       ...(b.argConstraints ? { arg_constraints: b.argConstraints } : {}),
+    })),
+    skills: form.skills.map((s) => ({
+      skill_id: s.skillId,
+      ...(s.version === undefined ? {} : { version: s.version }),
     })),
   };
 }

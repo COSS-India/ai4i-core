@@ -6,11 +6,14 @@ import CreateButton from "../common/CreateButton";
 import ManagementPageHeader from "../common/ManagementPageHeader";
 import SkillViewDrawer from "./SkillViewDrawer";
 import UploadSkillDrawer from "./UploadSkillDrawer";
-import { listSkills, skillsKeys, type Skill } from "../../services/skillsService";
-import { formatSkillSize } from "../../utils/skillMarkdown";
+import ApiErrorAlert from "../agentic/ApiErrorAlert";
+import { listSkills, skillsKeys, type SkillListItem } from "../../services/skillsService";
+import { parseAgenticError } from "../../utils/agenticErrors";
 import { fmtDate } from "../../utils/valueFormatters";
+import { useAuth } from "../../hooks/useAuth";
+import { isPlatformAdminUser } from "../../utils/rbac";
 
-const COLUMNS: DataTableColumn<Skill>[] = [
+const COLUMNS: DataTableColumn<SkillListItem>[] = [
   {
     id: "name",
     header: "Name",
@@ -28,37 +31,45 @@ const COLUMNS: DataTableColumn<Skill>[] = [
     header: "Description",
     grow: 5,
     cell: (s) => (
-      <Text fontSize="sm" isTruncated title={s.description}>
+      <Text fontSize="sm" isTruncated title={s.description ?? undefined}>
         {s.description}
       </Text>
     ),
   },
   {
-    id: "file",
-    header: "File",
-    grow: 2,
-    cell: (s) => (
-      <Text fontSize="sm" fontFamily="mono" isTruncated title={s.file_name}>
-        {s.file_name}
-      </Text>
-    ),
-  },
-  {
-    id: "size",
-    header: "Size",
+    id: "published",
+    header: "Published",
     grow: 1,
-    align: "right",
-    sortable: true,
-    sortAccessor: (s) => s.size_bytes,
-    cell: (s) => <Text fontSize="sm">{formatSkillSize(s.size_bytes)}</Text>,
+    cell: (s) =>
+      s.latest_published_version === null ? (
+        <Text fontSize="sm" color="ink.500">
+          None
+        </Text>
+      ) : (
+        <Text fontSize="sm">{`v${s.latest_published_version}`}</Text>
+      ),
   },
   {
-    id: "uploaded",
-    header: "Uploaded",
+    id: "latest",
+    header: "Latest",
+    grow: 1,
+    sortable: true,
+    sortAccessor: (s) => s.latest_version ?? 0,
+    cell: (s) => <Text fontSize="sm">{s.latest_version === null ? "" : `v${s.latest_version}`}</Text>,
+  },
+  {
+    id: "scope",
+    header: "Scope",
+    grow: 1,
+    cell: (s) => <Text fontSize="sm">{s.tenant_id === null ? "Global" : "Organization"}</Text>,
+  },
+  {
+    id: "updated",
+    header: "Updated",
     grow: 2,
     sortable: true,
-    sortAccessor: (s) => s.created_at,
-    cell: (s) => <Text fontSize="sm">{fmtDate(s.created_at)}</Text>,
+    sortAccessor: (s) => s.updated_at,
+    cell: (s) => <Text fontSize="sm">{fmtDate(s.updated_at)}</Text>,
   },
 ];
 
@@ -67,15 +78,20 @@ type SkillsManagementProps = { canManage: boolean };
 export default function SkillsManagement({ canManage }: Readonly<SkillsManagementProps>) {
   const [search, setSearch] = useState("");
   const [isUploadOpen, setUploadOpen] = useState(false);
-  const [selected, setSelected] = useState<Skill | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { user } = useAuth();
 
   const skillsQuery = useQuery({ queryKey: skillsKeys.all, queryFn: listSkills });
   const skills = useMemo(() => skillsQuery.data ?? [], [skillsQuery.data]);
+  const selected = useMemo(() => skills.find((s) => s.id === selectedId) ?? null, [skills, selectedId]);
+  // Only a platform admin may change a global skill.
+  const canManageSelected = canManage && (selected?.tenant_id !== null || isPlatformAdminUser(user?.roles));
+  const loadError = skillsQuery.isError ? parseAgenticError(skillsQuery.error, "Could not load skills.") : null;
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return q
       ? skills.filter(
-          (s) => s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q),
+          (s) => s.name.toLowerCase().includes(q) || (s.description ?? "").toLowerCase().includes(q),
         )
       : skills;
   }, [skills, search]);
@@ -92,13 +108,14 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
           ) : undefined
         }
       />
+      {loadError ? <ApiErrorAlert error={loadError} title="Could not load skills" /> : null}
       <DataTable
         layout="admin"
         fillHeight
         items={filtered}
         columns={COLUMNS}
         getRowKey={(s) => s.id}
-        onRowClick={setSelected}
+        onRowClick={(s) => setSelectedId(s.id)}
         rowAriaLabel={(s) => `Open skill ${s.name}`}
         showRowChevron
         isLoading={skillsQuery.isLoading}
@@ -126,7 +143,7 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
       {canManage ? (
         <UploadSkillDrawer isOpen={isUploadOpen} onClose={() => setUploadOpen(false)} />
       ) : null}
-      <SkillViewDrawer skill={selected} onClose={() => setSelected(null)} canManage={canManage} />
+      <SkillViewDrawer skill={selected} onClose={() => setSelectedId(null)} canManage={canManageSelected} />
     </Box>
   );
 }

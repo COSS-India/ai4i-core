@@ -1,87 +1,77 @@
-/**
- * Skills API.
- *
- * FRONTEND ONLY FOR NOW: there is no skills backend yet, so skills are kept in
- * this browser tab's sessionStorage and are gone when the tab closes. The
- * functions are async and shaped like the planned REST calls so that, once the
- * backend exists, only their bodies change (add the paths to apiEndpoints.ts
- * and call apiService with a responseSchema); callers stay as they are.
- */
+import apiClient from "./api";
+import { apiEndpoints } from "./apiEndpoints";
+import {
+  skillCreateResponseSchema,
+  skillDeleteResponseSchema,
+  skillDetailResponseSchema,
+  skillListResponseSchema,
+  skillVersionResponseSchema,
+  type SkillDetail,
+  type SkillItem,
+  type SkillListItem,
+  type SkillVersionItem,
+} from "./dto/schemas/agentic";
 
-import type { Skill, SkillCreate } from "../types/skills";
-import { utf8ByteLength } from "../utils/skillMarkdown";
+export type {
+  SkillDetail,
+  SkillItem,
+  SkillListItem,
+  SkillStatus,
+  SkillVersionItem,
+} from "./dto/schemas/agentic";
 
-export type { Skill, SkillCreate } from "../types/skills";
+const ep = apiEndpoints.agentRegistry;
 
 export const skillsKeys = {
   all: ["skills"] as const,
+  detail: (id: string) => ["skills", id] as const,
 };
 
-const STORAGE_KEY = "ai4i.skills.local";
-
-function readStore(): Skill[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.sessionStorage.getItem(STORAGE_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? (parsed as Skill[]) : [];
-  } catch {
-    return [];
-  }
+/** What an upload sends: the parsed file. `content` is the instructions, without front matter. */
+export interface SkillUploadBody {
+  name: string;
+  description: string;
+  content: string;
 }
 
-function writeStore(skills: Skill[]): void {
-  window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(skills));
+/** Skills the tenant can see (its own and global), without content. Retired ones are left out. */
+export async function listSkills(): Promise<SkillListItem[]> {
+  const response = await apiClient.get(ep.skills, { params: { status: "active" } });
+  return skillListResponseSchema.parse(response.data).data.items;
 }
 
-function newId(): string {
-  // randomUUID exists only in secure contexts (HTTPS or localhost);
-  // getRandomValues also works over plain HTTP.
-  if (typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+/** The skill with every version, content included. */
+export async function getSkill(skillId: string): Promise<SkillDetail> {
+  const response = await apiClient.get(ep.skill(skillId));
+  return skillDetailResponseSchema.parse(response.data).data;
 }
 
-/**
- * Runs fn and returns its result as a promise, so these stand-ins keep the
- * shape of the planned REST calls. A throw becomes a rejection, the same as
- * it would in an async function.
- */
-function asPromise<T>(fn: () => T): Promise<T> {
-  try {
-    return Promise.resolve(fn());
-  } catch (error) {
-    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-  }
+/** Creates the skill and its version 1 as a draft. 409 if the name is taken. */
+export async function createSkill(body: SkillUploadBody): Promise<{ skill: SkillItem; version: SkillVersionItem }> {
+  const response = await apiClient.post(ep.skills, body);
+  return skillCreateResponseSchema.parse(response.data).data;
 }
 
-/** Planned: GET /skills. Newest first. */
-export function listSkills(): Promise<Skill[]> {
-  return asPromise(() => readStore().sort((a, b) => b.created_at.localeCompare(a.created_at)));
+/** Adds a new draft version. The name must match the skill's. */
+export async function addSkillVersion(skillId: string, body: SkillUploadBody): Promise<SkillVersionItem> {
+  const response = await apiClient.put(ep.skill(skillId), body);
+  return skillVersionResponseSchema.parse(response.data).data;
 }
 
-/** Planned: POST /skills. Rejects a name already in use (the backend's 409). */
-export function createSkill(body: SkillCreate): Promise<Skill> {
-  return asPromise(() => {
-    const skills = readStore();
-    const taken = skills.some((s) => s.name.toLowerCase() === body.name.toLowerCase());
-    if (taken) {
-      throw new Error(`A skill named "${body.name}" already exists. Change the name in the file and upload it again.`);
-    }
-    const skill: Skill = {
-      id: newId(),
-      ...body,
-      size_bytes: utf8ByteLength(body.content),
-      created_at: new Date().toISOString(),
-    };
-    writeStore([...skills, skill]);
-    return skill;
-  });
+/** draft → published. The version is frozen afterwards. */
+export async function publishSkillVersion(skillId: string, version: number): Promise<SkillVersionItem> {
+  const response = await apiClient.post(ep.skillVersionStep(skillId, version, "publish"));
+  return skillVersionResponseSchema.parse(response.data).data;
 }
 
-/** Planned: DELETE /skills/{id}. */
-export function deleteSkill(id: string): Promise<void> {
-  return asPromise(() => writeStore(readStore().filter((s) => s.id !== id)));
+/** published → deprecated. Agent versions already bound to it keep it. */
+export async function deprecateSkillVersion(skillId: string, version: number): Promise<SkillVersionItem> {
+  const response = await apiClient.post(ep.skillVersionStep(skillId, version, "deprecate"));
+  return skillVersionResponseSchema.parse(response.data).data;
+}
+
+/** Retires the skill. 409 while a published or deprecated agent version uses it, unless an admin forces it. */
+export async function deleteSkill(skillId: string, force = false): Promise<SkillItem> {
+  const response = await apiClient.delete(ep.skill(skillId), { params: force ? { force: true } : undefined });
+  return skillDeleteResponseSchema.parse(response.data).data;
 }

@@ -40,6 +40,7 @@ _ROUTE_FILES = {
     # file: (prefix the router is mounted under)
     _REPO / "services/platform-core-service/app/routes/tool_registry.py": "/api/v1",
     _REPO / "services/platform-core-service/app/routes/agent_registry.py": "/api/v1",
+    _REPO / "services/platform-core-service/app/routes/skill_registry.py": "/api/v1",
     _REPO / "services/harness-service/app/routes/runs.py": "/api/v1",
     _REPO / "services/harness-service/app/routes/threads.py": "/api/v1",
     _REPO / "services/harness-service/app/a2a/routes.py": "/api/v1",
@@ -61,6 +62,14 @@ EXPECTED = {
     "POST:/api/v1/tools/{tool_id}/versions/{version}/retire": "tools.publish",
     "GET:/api/v1/tool-versions": "tools.read",
     "POST:/api/v1/tool-credentials": "tools.write",
+    # Skills reuse the tool permissions: whoever manages tools manages skills.
+    "GET:/api/v1/skills": "tools.read",
+    "POST:/api/v1/skills": "tools.write",
+    "GET:/api/v1/skills/{skill_id}": "tools.read",
+    "PUT:/api/v1/skills/{skill_id}": "tools.write",
+    "DELETE:/api/v1/skills/{skill_id}": "tools.write",
+    "POST:/api/v1/skills/{skill_id}/versions/{version}/publish": "tools.publish",
+    "POST:/api/v1/skills/{skill_id}/versions/{version}/deprecate": "tools.publish",
     "GET:/api/v1/agents": "agents.read",
     "POST:/api/v1/agents": "agents.write",
     "GET:/api/v1/agents/{agent_id}": "agents.read",
@@ -164,6 +173,10 @@ class TestMapping:
             ("GET", "/api/v1/tool-versions", "tools.read"),
             ("GET", "/api/v1/a2a/5b0e/.well-known/agent-card.json", "agents.run"),
             ("POST", "/api/v1/a2a/5b0e", "agents.run"),
+            ("GET", "/api/v1/skills", "tools.read"),
+            ("PUT", "/api/v1/skills/5b0e", "tools.write"),
+            ("DELETE", "/api/v1/skills/5b0e", "tools.write"),
+            ("POST", "/api/v1/skills/5b0e/versions/2/publish", "tools.publish"),
         ],
     )
     def test_template_lookup(self, perm_map, name_to_id, method, path, name):

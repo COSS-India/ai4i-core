@@ -220,6 +220,10 @@ class CoreSettings(BaseSettings):
     # tick per interval, only the pod that wins the lock runs it.
     # Floor of 60 s: 0 or less would re-discover every tool server in a tight loop.
     tool_drift_check_interval_s: int = Field(default=21600, ge=60)
+    # Skills (agent registry): largest skill body after front matter and HTML
+    # comments are removed, and the most skills one agent version can bind.
+    skill_content_max_bytes: int = Field(default=20 * 1024, ge=1)
+    agent_max_skills: int = Field(default=20, ge=1)
     model_management_url: str = ""
     # Adopter-facing portal URL, linked from notification/alert emails
     # ("Log in to the <PLATFORM_NAME> Portal ..."). None → link renders as

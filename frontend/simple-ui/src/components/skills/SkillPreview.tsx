@@ -8,11 +8,12 @@ import { formatSkillSize } from "../../utils/skillMarkdown";
 type SkillPreviewProps = {
   name: string;
   description: string;
-  fileName: string;
+  /** Shown on upload review; a saved skill has no file name. */
+  fileName?: string;
   sizeBytes: number;
   /** The instructions after the front matter. */
   body: string;
-  /** Extra read-only fields after File and Size (e.g. Uploaded). */
+  /** Extra read-only fields after Size (e.g. Status). */
   extraFields?: React.ReactNode;
 };
 
@@ -30,7 +31,7 @@ export default function SkillPreview({
       <FormSection title="Details">
         <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
           <ReadOnlyField label="Name">{name}</ReadOnlyField>
-          <ReadOnlyField label="File">{fileName}</ReadOnlyField>
+          {fileName ? <ReadOnlyField label="File">{fileName}</ReadOnlyField> : null}
           <ReadOnlyField label="Description" fullWidth>
             {description}
           </ReadOnlyField>

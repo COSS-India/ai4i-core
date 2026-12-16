@@ -1,47 +1,98 @@
-import { Button, HStack, Text } from "@chakra-ui/react";
-import { useQueryClient } from "@tanstack/react-query";
-import React, { useState } from "react";
+import { Button, FormControl, HStack, Select, Text, VStack } from "@chakra-ui/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import React, { useMemo, useState } from "react";
+import ApiErrorAlert from "../agentic/ApiErrorAlert";
+import { StatusBadge } from "../agentic/agenticDisplay";
 import ConfirmDialog from "../common/ConfirmDialog";
+import FieldLabel from "../common/FieldLabel";
 import FormDrawer from "../common/FormDrawer";
+import LoadingSpinner from "../common/LoadingSpinner";
 import ReadOnlyField from "../common/ReadOnlyField";
 import SkillPreview from "./SkillPreview";
-import { deleteSkill, skillsKeys, type Skill } from "../../services/skillsService";
-import { parseSkillMarkdown } from "../../utils/skillMarkdown";
+import UploadSkillDrawer from "./UploadSkillDrawer";
+import {
+  deleteSkill,
+  deprecateSkillVersion,
+  getSkill,
+  publishSkillVersion,
+  skillsKeys,
+  type SkillListItem,
+} from "../../services/skillsService";
+import { parseAgenticError } from "../../utils/agenticErrors";
+import { showError } from "../../utils/errorHandler";
 import { showToast } from "../../utils/toast";
 import { fmtDate } from "../../utils/valueFormatters";
 
 type SkillViewDrawerProps = {
-  skill: Skill | null;
+  skill: SkillListItem | null;
   onClose: () => void;
   canManage: boolean;
 };
 
-/** Instructions without the front matter; the whole file if it no longer parses. */
-function skillBody(content: string): string {
-  const result = parseSkillMarkdown(content);
-  return result.ok ? result.skill.body : content;
-}
-
 export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<SkillViewDrawerProps>) {
   const queryClient = useQueryClient();
+  const skillId = skill?.id ?? "";
+  // Keyed by skill so that opening another skill starts on its newest version.
+  const [selection, setSelection] = useState<{ skillId: string; version: number } | null>(null);
+  const selectedVersion = selection?.skillId === skillId ? selection.version : null;
   const [isConfirmOpen, setConfirmOpen] = useState(false);
+  const [isUploadOpen, setUploadOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [busyStep, setBusyStep] = useState<"publish" | "deprecate" | null>(null);
+
+  const detailQuery = useQuery({
+    queryKey: skillsKeys.detail(skillId),
+    queryFn: () => getSkill(skillId),
+    enabled: skillId !== "",
+  });
+  const detail = detailQuery.data;
+  const versions = useMemo(
+    () => [...(detail?.versions ?? [])].sort((a, b) => b.version - a.version),
+    [detail],
+  );
+
+  const current = versions.find((v) => v.version === selectedVersion) ?? versions[0];
+
+  const refresh = async () => {
+    await queryClient.invalidateQueries({ queryKey: skillsKeys.all });
+  };
+
+  const handleStep = async (step: "publish" | "deprecate") => {
+    if (!skill || !current) return;
+    setBusyStep(step);
+    try {
+      const run = step === "publish" ? publishSkillVersion : deprecateSkillVersion;
+      await run(skill.id, current.version);
+      await refresh();
+      showToast({
+        type: "success",
+        message: `Version ${current.version} ${step === "publish" ? "published" : "deprecated"}.`,
+      });
+    } catch (error) {
+      showError(error);
+    } finally {
+      setBusyStep(null);
+    }
+  };
 
   const handleDelete = async () => {
     if (!skill) return;
     setIsDeleting(true);
     try {
       await deleteSkill(skill.id);
-      await queryClient.invalidateQueries({ queryKey: skillsKeys.all });
-      showToast({ type: "success", message: `Skill "${skill.name}" deleted.` });
+      await refresh();
+      showToast({ type: "success", message: `Skill "${skill.name}" retired.` });
       setConfirmOpen(false);
       onClose();
-    } catch {
-      showToast({ type: "error", message: "The skill could not be deleted." });
+    } catch (error) {
+      showError(error);
+      setConfirmOpen(false);
     } finally {
       setIsDeleting(false);
     }
   };
+
+  const loadError = detailQuery.isError ? parseAgenticError(detailQuery.error, "Could not load the skill.") : null;
 
   return (
     <>
@@ -50,45 +101,104 @@ export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<
         onClose={onClose}
         size="wide"
         title={skill?.name ?? "Skill"}
-        description={skill?.description}
+        description={current?.description ?? skill?.description ?? undefined}
         footer={
-          <HStack justify="space-between" w="full">
+          <HStack justify="space-between" w="full" flexWrap="wrap" spacing={2}>
             <Button variant="outline" onClick={onClose}>
               Close
             </Button>
             {canManage ? (
-              <Button colorScheme="red" variant="outline" onClick={() => setConfirmOpen(true)}>
-                Delete
-              </Button>
+              <HStack spacing={2} flexWrap="wrap">
+                {current?.status === "draft" ? (
+                  <Button
+                    colorScheme="blue"
+                    onClick={() => void handleStep("publish")}
+                    isLoading={busyStep === "publish"}
+                    loadingText="Publishing..."
+                  >
+                    Publish v{current.version}
+                  </Button>
+                ) : null}
+                {current?.status === "published" ? (
+                  <Button
+                    variant="outline"
+                    onClick={() => void handleStep("deprecate")}
+                    isLoading={busyStep === "deprecate"}
+                    loadingText="Deprecating..."
+                  >
+                    Deprecate v{current.version}
+                  </Button>
+                ) : null}
+                <Button variant="outline" onClick={() => setUploadOpen(true)}>
+                  Upload new version
+                </Button>
+                <Button colorScheme="red" variant="outline" onClick={() => setConfirmOpen(true)}>
+                  Retire
+                </Button>
+              </HStack>
             ) : null}
           </HStack>
         }
       >
-        {skill ? (
-          <SkillPreview
-            name={skill.name}
-            description={skill.description}
-            fileName={skill.file_name}
-            sizeBytes={skill.size_bytes}
-            body={skillBody(skill.content)}
-            extraFields={<ReadOnlyField label="Uploaded">{fmtDate(skill.created_at)}</ReadOnlyField>}
-          />
+        {detailQuery.isLoading ? <LoadingSpinner size="lg" label="Loading skill..." /> : null}
+        {loadError ? <ApiErrorAlert error={loadError} title="Could not load the skill" /> : null}
+        {detail && current ? (
+          <VStack align="stretch" spacing={6}>
+            <FormControl>
+              <FieldLabel>Version</FieldLabel>
+              <Select
+                value={current.version}
+                onChange={(e) => setSelection({ skillId, version: Number(e.target.value) })}
+                aria-label="Skill version"
+              >
+                {versions.map((v) => (
+                  <option key={v.id} value={v.version}>
+                    {`v${v.version} · ${v.status}`}
+                  </option>
+                ))}
+              </Select>
+            </FormControl>
+            <SkillPreview
+              name={detail.name}
+              description={current.description}
+              sizeBytes={current.size_bytes}
+              body={current.content}
+              extraFields={
+                <>
+                  <ReadOnlyField label="Status">
+                    <StatusBadge status={current.status} />
+                  </ReadOnlyField>
+                  <ReadOnlyField label="Scope">{detail.tenant_id === null ? "Global" : "This organization"}</ReadOnlyField>
+                  <ReadOnlyField label="Uploaded">{fmtDate(current.created_at)}</ReadOnlyField>
+                  <ReadOnlyField label="Published">
+                    {current.published_at ? fmtDate(current.published_at) : "Not published"}
+                  </ReadOnlyField>
+                </>
+              }
+            />
+          </VStack>
         ) : null}
       </FormDrawer>
+      <UploadSkillDrawer
+        isOpen={isUploadOpen}
+        onClose={() => setUploadOpen(false)}
+        existing={skill ? { id: skill.id, name: skill.name } : null}
+      />
       <ConfirmDialog
         isOpen={isConfirmOpen}
         onClose={() => setConfirmOpen(false)}
         onConfirm={handleDelete}
-        title="Delete skill"
+        title="Retire skill"
         body={
           <Text>
-            Delete <strong>{skill?.name}</strong>? This can&apos;t be undone.
+            Retire <strong>{skill?.name}</strong>? Agents can no longer use it. This is refused while a
+            published agent version uses it.
           </Text>
         }
-        confirmLabel="Delete"
+        confirmLabel="Retire"
         confirmColorScheme="red"
         isConfirmLoading={isDeleting}
-        confirmLoadingText="Deleting..."
+        confirmLoadingText="Retiring..."
       />
     </>
   );

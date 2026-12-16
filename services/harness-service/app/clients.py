@@ -8,7 +8,7 @@ import asyncio
 import json
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 import httpx
@@ -83,6 +83,13 @@ class ResolvedTool:
 
 
 @dataclass
+class ResolvedSkill:
+    name: str
+    description: str
+    content: str
+
+
+@dataclass
 class ResolvedAgent:
     agent_id: str
     tenant_id: int
@@ -94,6 +101,7 @@ class ResolvedAgent:
     model_service_id: str
     supports_parallel_tool_calls: bool
     tools: list[ResolvedTool]
+    skills: list[ResolvedSkill] = field(default_factory=list)
 
     @classmethod
     def from_json(cls, body: dict) -> "ResolvedAgent":
@@ -115,6 +123,10 @@ class ResolvedAgent:
                     side_effect=t.get("side_effect") or "write",
                 )
                 for t in body.get("tools") or []
+            ],
+            skills=[
+                ResolvedSkill(name=s["name"], description=s.get("description") or "", content=s.get("content") or "")
+                for s in body.get("skills") or []
             ],
         )
 

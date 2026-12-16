@@ -18,6 +18,7 @@ from app.schemas.agent_registry.agent import (
     ResolvedAgent,
     ResolvedCredential,
     ResolvedServer,
+    ResolvedSkill,
     ResolvedTool,
     ResolvedToolBinding,
 )
@@ -61,6 +62,14 @@ async def resolve_agent(
                 side_effect=_value(tv.side_effect),
             )
         )
+    # Pinned versions are returned whatever their own status (a deprecated one
+    # keeps working); a retired skill or version is left out, so retiring a
+    # skill (ADMIN ``force``) takes it away from running agents too.
+    skills = [
+        ResolvedSkill(name=b.skill_name, description=sv.description, content=sv.content)
+        for b, sv, skill in await repo.get_skill_bindings(row.id)
+        if _value(skill.status) != "retired" and _value(sv.status) != "retired"
+    ]
     capability = await repo.model_service_capability(row.model_service_id)
     model = capability[1] if capability else None
     return ResolvedAgent(
@@ -75,6 +84,7 @@ async def resolve_agent(
         model_service_id=row.model_service_id,
         supports_parallel_tool_calls=bool(model is not None and model.supports_parallel_tool_calls),
         tools=tools,
+        skills=skills,
     )
 
 
