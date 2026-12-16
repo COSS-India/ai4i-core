@@ -66,6 +66,7 @@ EXPECTED = {
     "GET:/api/v1/skills": "tools.read",
     "POST:/api/v1/skills": "tools.write",
     "GET:/api/v1/skills/{skill_id}": "tools.read",
+    "GET:/api/v1/skills/{skill_id}/versions/{version}": "tools.read",
     "PUT:/api/v1/skills/{skill_id}": "tools.write",
     "DELETE:/api/v1/skills/{skill_id}": "tools.write",
     "POST:/api/v1/skills/{skill_id}/versions/{version}/publish": "tools.publish",

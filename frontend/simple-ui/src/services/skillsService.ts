@@ -37,6 +37,9 @@ function skillFileForm(file: File): FormData {
   return form;
 }
 
+// apiClient defaults to application/json, which makes axios serialize FormData as JSON.
+const MULTIPART_CONFIG = { headers: { "Content-Type": "multipart/form-data" } };
+
 /** Skills the tenant can see (its own and global), without content. Retired ones are left out. */
 export async function listSkills(): Promise<SkillListItem[]> {
   const response = await apiClient.get(ep.skills, { params: { status: "active" } });
@@ -57,13 +60,13 @@ export async function getSkillVersion(skillId: string, version: number): Promise
 
 /** Creates the skill and its version 1 as a draft. 409 if the name is taken. */
 export async function createSkill(file: File): Promise<{ skill: SkillItem; version: SkillVersionItem }> {
-  const response = await apiClient.post(ep.skills, skillFileForm(file));
+  const response = await apiClient.post(ep.skills, skillFileForm(file), MULTIPART_CONFIG);
   return skillCreateResponseSchema.parse(response.data).data;
 }
 
 /** Adds a new draft version. The name must match the skill's. */
 export async function addSkillVersion(skillId: string, file: File): Promise<SkillVersionItem> {
-  const response = await apiClient.put(ep.skill(skillId), skillFileForm(file));
+  const response = await apiClient.put(ep.skill(skillId), skillFileForm(file), MULTIPART_CONFIG);
   return skillVersionResponseSchema.parse(response.data).data;
 }
 

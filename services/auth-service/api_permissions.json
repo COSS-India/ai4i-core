@@ -221,6 +221,7 @@
     { "endpoint": "GET:/api/v1/skills",                                   "permissionRequired": 150, "description": "List skills (tools.read)" },
     { "endpoint": "POST:/api/v1/skills",                                  "permissionRequired": 151, "description": "Upload a skill, .md or JSON (tools.write)" },
     { "endpoint": "GET:/api/v1/skills/{skill_id}",                        "permissionRequired": 150, "description": "Get skill with its versions (tools.read)" },
+    { "endpoint": "GET:/api/v1/skills/{skill_id}/versions/{version}",     "permissionRequired": 150, "description": "Get one skill version with its content (tools.read)" },
     { "endpoint": "PUT:/api/v1/skills/{skill_id}",                        "permissionRequired": 151, "description": "Upload a new draft version of a skill (tools.write)" },
     { "endpoint": "DELETE:/api/v1/skills/{skill_id}",                     "permissionRequired": 151, "description": "Retire a skill; ?force needs ADMIN (tools.write)" },
     { "endpoint": "POST:/api/v1/skills/{skill_id}/versions/{version}/publish", "permissionRequired": 152, "description": "Publish skill version (tools.publish)" },
