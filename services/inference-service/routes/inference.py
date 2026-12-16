@@ -4,6 +4,7 @@ Handles all inference requests regardless of task type.
 Integrates orchestration, factory, and telemetry.
 """
 import logging
+import os
 from typing import Any, Dict, List, Optional, Tuple
 
 from ai4i_core.context import (
@@ -21,6 +22,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
 from ai4i_core.observability import set_billed_state, set_metric_labels
 
+from config import settings
 from models.common import ChatCompletionResponse, GenericInferenceResponse
 from orchestrator import Orchestrator
 from services.llm_service import OpenAIProxyService, SpeechAudio, openai_error_body
@@ -760,7 +762,18 @@ async def chat(
 # assumes.
 # ─────────────────────────────────────────────────────────────────────────────
 
-_AUDIO_MAX_BYTES = 25 * 1024 * 1024  # OpenAI's documented cap for /audio/*
+_AUDIO_FILE_DESCRIPTION = (
+    "Audio file (flac/mp3/mp4/mpeg/mpga/m4a/ogg/wav/webm). "
+    f"Capped at {settings.AUDIO_MAX_UPLOAD_MB} MB."
+)
+
+
+def _upload_size(file: UploadFile) -> int:
+    """Size of the upload in bytes, leaving the file at its start."""
+    file.file.seek(0, os.SEEK_END)
+    size = file.file.tell()
+    file.file.seek(0)
+    return size
 
 
 def _openai_error(
@@ -800,7 +813,7 @@ _AUDIO_RESPONSES: Dict[int | str, Dict[str, Any]] = {
             },
         },
     },
-    413: {"description": "Uploaded file exceeds the 25 MB cap."},
+    413: {"description": f"Uploaded file exceeds the {settings.AUDIO_MAX_UPLOAD_MB} MB cap."},
     502: {"description": "Upstream LLM unreachable."},
     503: {"description": "No upstream LLM endpoint configured."},
 }
@@ -845,8 +858,8 @@ async def _proxy_audio_upload(
     with traced_span("request", root=True, classify_status=True) as req_attrs:
         _seed_audio_request_attrs(req_attrs, request, task_type)
 
-        file_bytes = await file.read()
-        if len(file_bytes) > _AUDIO_MAX_BYTES:
+        file_size = _upload_size(file)
+        if file_size > settings.AUDIO_MAX_UPLOAD_MB * 1024 * 1024:
             with traced_span("model") as model_attrs:
                 OpenAIProxyService._seed_model_attrs(
                     model_attrs, data.get("model", "") or "", failure_status_code=413,
@@ -856,17 +869,19 @@ async def _proxy_audio_upload(
             response: Response = _openai_error(
                 413,
                 message=(
-                    f"File exceeds the 25 MB limit "
-                    f"(received {len(file_bytes)} bytes)."
+                    f"File exceeds the {settings.AUDIO_MAX_UPLOAD_MB} MB limit "
+                    f"(received {file_size} bytes)."
                 ),
                 param="file",
                 code="file_too_large",
             )
         else:
+            # The file object, not its bytes: httpx streams it in chunks, so
+            # a large upload stays on disk instead of in memory.
             files = {
                 "file": (
                     file.filename,
-                    file_bytes,
+                    file.file,
                     file.content_type or "application/octet-stream",
                 )
             }
@@ -924,7 +939,7 @@ def _build_form_data(**fields: Any) -> Dict[str, Any]:
 async def audio_transcriptions(
     request: Request,
     file: UploadFile = File(
-        ..., description="Audio file (flac/mp3/mp4/mpeg/mpga/m4a/ogg/wav/webm). Capped at 25 MB.",
+        ..., description=_AUDIO_FILE_DESCRIPTION,
     ),
     model: str = Form(
         ...,
@@ -978,7 +993,7 @@ async def audio_transcriptions(
 async def audio_translations(
     request: Request,
     file: UploadFile = File(
-        ..., description="Audio file (flac/mp3/mp4/mpeg/mpga/m4a/ogg/wav/webm). Capped at 25 MB.",
+        ..., description=_AUDIO_FILE_DESCRIPTION,
     ),
     model: str = Form(
         ...,

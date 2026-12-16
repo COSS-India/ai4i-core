@@ -76,6 +76,16 @@ class Settings(BaseSettings):
     # the serviceId from the request payload — no static endpoint config needed.
     LLM_INFERENCE_TIMEOUT: int = Field(60, description="LLM upstream HTTP timeout in seconds")
 
+    # OpenAI-compatible audio routes (/audio/transcriptions, /audio/translations,
+    # /audio/speech). Separate from LLM_INFERENCE_TIMEOUT, so long audio can be
+    # allowed without also making chat wait longer on a hung model.
+    AUDIO_INFERENCE_TIMEOUT: int = Field(
+        600, gt=0, description="Audio upstream HTTP timeout in seconds"
+    )
+    AUDIO_MAX_UPLOAD_MB: int = Field(
+        500, gt=0, description="Largest audio file accepted by the /audio/* upload routes, in MB"
+    )
+
     # Telemetry/Observability
     OTEL_EXPORTER_OTLP_ENDPOINT: Optional[str] = Field(
         None, description="OpenTelemetry OTLP exporter endpoint"

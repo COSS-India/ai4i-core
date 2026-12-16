@@ -5,9 +5,10 @@ import io
 import json
 import logging
 import os
+import shutil
 import tempfile
 import time
-from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, BinaryIO, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import httpx
@@ -69,12 +70,18 @@ def _all_unavailable(service_id: str) -> Dict[str, Any]:
     }
 
 
-def _write_temp_file(data: bytes) -> str:
-    """Spool ``data`` to a new temp file and return its path. Run via
+def _write_temp_file(source: BinaryIO) -> str:
+    """Copy ``source`` to a new temp file and return its path. Run via
     ``asyncio.to_thread`` — plain sync I/O would block the event loop."""
     with tempfile.NamedTemporaryFile(delete=False) as tmp:
-        tmp.write(data)
+        shutil.copyfileobj(source, tmp)
         return tmp.name
+
+
+def _soundfile_minutes(source: BinaryIO) -> float:
+    import soundfile as sf
+    info = sf.info(source)
+    return info.frames / float(info.samplerate) / 60.0 if info.samplerate else 0.0
 
 
 async def _multipart_audio_minutes(files: Dict[str, Any]) -> float:
@@ -92,17 +99,19 @@ async def _multipart_audio_minutes(files: Dict[str, Any]) -> float:
     file_tuple = files.get("file")
     if not file_tuple:
         return 0.0
-    _, file_bytes, _ = file_tuple
+    _, content, _ = file_tuple
+    source = io.BytesIO(content) if isinstance(content, bytes) else content
     try:
-        import soundfile as sf
-        info = sf.info(io.BytesIO(file_bytes))
-        return info.frames / float(info.samplerate) / 60.0 if info.samplerate else 0.0
+        source.seek(0)  # the upstream upload left it at the end
+        # In a thread: some formats (mp3) are scanned in full for the duration.
+        return await asyncio.to_thread(_soundfile_minutes, source)
     except Exception:
         pass
 
     tmp_path = None
     try:
-        tmp_path = await asyncio.to_thread(_write_temp_file, file_bytes)
+        source.seek(0)
+        tmp_path = await asyncio.to_thread(_write_temp_file, source)
         return await _ffprobe_duration_seconds(tmp_path) / 60.0
     except Exception:
         logger.exception(
@@ -117,6 +126,11 @@ async def _multipart_audio_minutes(files: Dict[str, Any]) -> float:
                 pass
 
 
+# Long enough to read every packet of a file at the upload cap: a probe that
+# times out bills the request 0 units.
+_FFPROBE_TIMEOUT_SECONDS = 60
+
+
 async def _run_ffprobe(*args: str) -> str:
     """Run ffprobe with ``args`` and return its stripped stdout."""
     proc = await asyncio.create_subprocess_exec(
@@ -124,7 +138,7 @@ async def _run_ffprobe(*args: str) -> str:
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=_FFPROBE_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
         # wait_for only cancels the await, not ffprobe itself — reap it
         # here or a hung probe keeps running (and its fd on the already
@@ -292,6 +306,11 @@ class OpenAIProxyService:
 
     def __init__(self) -> None:
         self.timeout = float(settings.LLM_INFERENCE_TIMEOUT)
+        # /audio/* calls. Connecting keeps the shorter limit, so an
+        # unreachable model still moves to its fallback quickly.
+        self.audio_timeout = httpx.Timeout(
+            float(settings.AUDIO_INFERENCE_TIMEOUT), connect=self.timeout
+        )
         # Why the last upstream call failed (timeout / unreachable / upstream_5xx),
         # for the service_failover log line; the client always gets a 502.
         self._failure_reason: Optional[str] = None
@@ -382,7 +401,7 @@ class OpenAIProxyService:
         (SpeechAudio, bytes and headers untouched), an error body is parsed
         like ``forward`` does."""
         headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(timeout=self.audio_timeout) as client:
             response = await client.post(upstream_url, json=payload, headers=headers)
 
         if response.status_code < 400 and _is_json_content_type(response.headers.get("content-type")):
@@ -1486,7 +1505,7 @@ class OpenAIProxyService:
         # already set one — _build_headers only ever adds Authorization.
         headers = self._build_headers(service_info)
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
+            async with httpx.AsyncClient(timeout=self.audio_timeout) as client:
                 response = await client.post(url, files=files, data=data, headers=headers)
         except httpx.RequestError as exc:
             logger.warning(
