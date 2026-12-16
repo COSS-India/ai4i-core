@@ -52,7 +52,7 @@ function downloadSample() {
   link.download = SAMPLE_SKILL_FILE_NAME;
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
+  link.remove();
   URL.revokeObjectURL(url);
 }
 

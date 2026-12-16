@@ -174,13 +174,16 @@ export interface NavSection {
   items: NavItem[];
 }
 
+/** The section the sidebar's Harness switch shows or hides. */
+export const HARNESS_SECTION_ID = "harness";
+
 /** Roles without a dedicated layout (User, Guest, Usage Viewer, signed out). */
 const DEFAULT_NAV: NavLayout = {
   useShortLabels: false,
   sections: [
     { id: "try", label: "Try", items: [{ id: TABS.home }] },
     {
-      id: "harness",
+      id: HARNESS_SECTION_ID,
       label: "Harness",
       items: [{ id: TABS.agents }, { id: TABS.tools }, { id: TABS.skills }],
     },
@@ -218,7 +221,7 @@ const ADOPTER_ADMIN_NAV: NavLayout = {
   useShortLabels: true,
   sections: [
     {
-      id: "harness",
+      id: HARNESS_SECTION_ID,
       label: "Harness",
       items: [{ id: TABS.agents }, { id: TABS.tools }, { id: TABS.skills }],
     },
@@ -251,7 +254,7 @@ const INSTITUTION_ADMIN_NAV: NavLayout = {
   useShortLabels: true,
   sections: [
     {
-      id: "harness",
+      id: HARNESS_SECTION_ID,
       label: "Harness",
       items: [{ id: TABS.agents }, { id: TABS.tools }, { id: TABS.skills }],
     },

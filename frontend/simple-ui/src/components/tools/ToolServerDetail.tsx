@@ -45,11 +45,16 @@ const BLOCK_REASON: Record<string, string> = {
   removed_upstream: "removed upstream",
 };
 
+function refreshAlertStatus(result: RefreshData): "warning" | "info" | "success" {
+  if (result.blocked.length > 0) return "warning";
+  return result.new_versions.length === 0 ? "info" : "success";
+}
+
 function RefreshResult({ result, onDismiss }: Readonly<{ result: RefreshData; onDismiss: () => void }>) {
   const nothing = result.new_versions.length === 0 && result.blocked.length === 0;
   return (
     <Alert
-      status={result.blocked.length > 0 ? "warning" : nothing ? "info" : "success"}
+      status={refreshAlertStatus(result)}
       borderRadius="md"
       alignItems="flex-start"
       mb={4}
@@ -107,6 +112,34 @@ const ACTIVATE: StatusChange = {
   body: "Agents bound to this server's published tools can call them again.",
   colorScheme: "green",
 };
+
+/** The status change offered for each server status; a retired server offers none. */
+const STATUS_ACTIONS: Partial<Record<ToolServerStatus, StatusChange>> = {
+  active: SUSPEND,
+  suspended: ACTIVATE,
+};
+
+const TOOL_COLUMNS: DataTableColumn<ToolItem>[] = [
+  {
+    id: "name",
+    header: "Name",
+    grow: 3,
+    sortable: true,
+    sortAccessor: (t) => t.name,
+    cell: (t) => (
+      <Text fontSize="sm" fontWeight="medium" fontFamily="mono">
+        {t.name}
+      </Text>
+    ),
+  },
+  {
+    id: "status",
+    header: "Status",
+    grow: 2,
+    truncate: false,
+    cell: (t) => <ToolStatusBadge status={t.status} />,
+  },
+];
 
 type ToolServerDetailProps = { serverId: string; canManage: boolean };
 
@@ -187,31 +220,8 @@ export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolS
     );
   }
 
-  const statusAction =
-    server.status === "active" ? SUSPEND : server.status === "suspended" ? ACTIVATE : null;
+  const statusAction = STATUS_ACTIONS[server.status] ?? null;
   const isRetired = server.status === "retired";
-
-  const columns: DataTableColumn<ToolItem>[] = [
-    {
-      id: "name",
-      header: "Name",
-      grow: 3,
-      sortable: true,
-      sortAccessor: (t) => t.name,
-      cell: (t) => (
-        <Text fontSize="sm" fontWeight="medium" fontFamily="mono">
-          {t.name}
-        </Text>
-      ),
-    },
-    {
-      id: "status",
-      header: "Status",
-      grow: 2,
-      truncate: false,
-      cell: (t) => <ToolStatusBadge status={t.status} />,
-    },
-  ];
 
   return (
     <Box>
@@ -273,7 +283,7 @@ export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolS
           <DataTable
             layout="admin"
             items={server.tools}
-            columns={columns}
+            columns={TOOL_COLUMNS}
             getRowKey={(t) => t.id}
             onRowClick={setSelectedTool}
             rowAriaLabel={(t) => `Open versions of ${t.name}`}

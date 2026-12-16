@@ -45,6 +45,17 @@ export interface BindingDraft {
   argConstraints: Record<string, unknown> | null;
 }
 
+/**
+ * A skill picked for the agent. FRONTEND ONLY FOR NOW: the agent registry has
+ * no skills field yet, so these are kept in the form and never sent
+ * (bodyFromForm leaves them out).
+ */
+export interface SkillDraft {
+  /** Client-side row key. */
+  key: string;
+  skillId: string;
+}
+
 export interface AgentFormState {
   name: string;
   modelServiceId: string;
@@ -54,6 +65,7 @@ export interface AgentFormState {
   parallelToolCalls: boolean;
   limits: Record<LimitKey, string>;
   bindings: BindingDraft[];
+  skills: SkillDraft[];
   /** spec.output is not edited here; it is carried over unchanged. */
   output: AgentSpec["output"];
 }
@@ -62,6 +74,12 @@ let bindingSeq = 0;
 export function newBindingKey(): string {
   bindingSeq += 1;
   return `binding-${bindingSeq}`;
+}
+
+let skillSeq = 0;
+export function newSkillKey(): string {
+  skillSeq += 1;
+  return `skill-${skillSeq}`;
 }
 
 /** Starting values for a new agent: the example spec in the design (§5.5). */
@@ -82,6 +100,7 @@ export function emptyAgentForm(): AgentFormState {
       max_same_call_repeats: "2",
     },
     bindings: [],
+    skills: [],
     output: { json_schema: null },
   };
 }
@@ -122,6 +141,8 @@ export function formFromVersion(version: AgentVersionItem): AgentFormState {
       allowWithoutApproval: b.approval_mode === "never",
       argConstraints: b.arg_constraints,
     })),
+    // Not stored by the backend yet, so a saved version has none.
+    skills: [],
     output: {
       json_schema: jsonSchema && typeof jsonSchema === "object" ? (jsonSchema as Record<string, unknown>) : null,
     },
@@ -171,6 +192,9 @@ export function validateAgentForm(
     } else if (names.filter((n) => n === b.exposedName).length > 1) {
       errors[`binding.${b.key}.name`] = "Each tool needs a unique name.";
     }
+  });
+  form.skills.forEach((s) => {
+    if (!s.skillId) errors[`skill.${s.key}`] = "Select a skill.";
   });
   return errors;
 }

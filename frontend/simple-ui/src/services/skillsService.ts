@@ -35,35 +35,53 @@ function writeStore(skills: Skill[]): void {
 }
 
 function newId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+  // randomUUID exists only in secure contexts (HTTPS or localhost);
+  // getRandomValues also works over plain HTTP.
+  if (typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Runs fn and returns its result as a promise, so these stand-ins keep the
+ * shape of the planned REST calls. A throw becomes a rejection, the same as
+ * it would in an async function.
+ */
+function asPromise<T>(fn: () => T): Promise<T> {
+  try {
+    return Promise.resolve(fn());
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
 }
 
 /** Planned: GET /skills. Newest first. */
-export async function listSkills(): Promise<Skill[]> {
-  return readStore().sort((a, b) => b.created_at.localeCompare(a.created_at));
+export function listSkills(): Promise<Skill[]> {
+  return asPromise(() => readStore().sort((a, b) => b.created_at.localeCompare(a.created_at)));
 }
 
 /** Planned: POST /skills. Rejects a name already in use (the backend's 409). */
-export async function createSkill(body: SkillCreate): Promise<Skill> {
-  const skills = readStore();
-  const taken = skills.some((s) => s.name.toLowerCase() === body.name.toLowerCase());
-  if (taken) {
-    throw new Error(`A skill named "${body.name}" already exists. Change the name in the file and upload it again.`);
-  }
-  const skill: Skill = {
-    id: newId(),
-    ...body,
-    size_bytes: utf8ByteLength(body.content),
-    created_at: new Date().toISOString(),
-  };
-  writeStore([...skills, skill]);
-  return skill;
+export function createSkill(body: SkillCreate): Promise<Skill> {
+  return asPromise(() => {
+    const skills = readStore();
+    const taken = skills.some((s) => s.name.toLowerCase() === body.name.toLowerCase());
+    if (taken) {
+      throw new Error(`A skill named "${body.name}" already exists. Change the name in the file and upload it again.`);
+    }
+    const skill: Skill = {
+      id: newId(),
+      ...body,
+      size_bytes: utf8ByteLength(body.content),
+      created_at: new Date().toISOString(),
+    };
+    writeStore([...skills, skill]);
+    return skill;
+  });
 }
 
 /** Planned: DELETE /skills/{id}. */
-export async function deleteSkill(id: string): Promise<void> {
-  writeStore(readStore().filter((s) => s.id !== id));
+export function deleteSkill(id: string): Promise<void> {
+  return asPromise(() => writeStore(readStore().filter((s) => s.id !== id)));
 }

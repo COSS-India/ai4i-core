@@ -1,4 +1,4 @@
-import { isAxiosError } from "axios";
+import { isAxiosError, type AxiosError } from "axios";
 
 /**
  * Error body of the agent registry (platform-core) and agent runtime:
@@ -44,36 +44,45 @@ function errorItem(value: unknown): AgenticErrorItem | null {
   };
 }
 
-export function parseAgenticError(error: unknown, fallback: string): AgenticApiError {
-  if (isAxiosError(error)) {
-    const status = error.response?.status ?? null;
-    const detail = (error.response?.data as { detail?: unknown } | undefined)?.detail;
-    if (Array.isArray(detail)) {
-      const details = detail.map((d) => validationItem(d as ValidationItem));
-      const first = details[0];
-      const message = first ? (first.field ? `${first.field}: ${first.message}` : first.message) : fallback;
-      return { status, code: "VALIDATION_ERROR", message, details };
-    }
-    if (detail && typeof detail === "object") {
-      const d = detail as { code?: unknown; message?: unknown; details?: { errors?: unknown } };
-      const errors = Array.isArray(d.details?.errors)
-        ? d.details.errors.map(errorItem).filter((e): e is AgenticErrorItem => e !== null)
-        : [];
-      return {
-        status,
-        code: typeof d.code === "string" ? d.code : null,
-        message: typeof d.message === "string" ? d.message : fallback,
-        details: errors,
-      };
-    }
-    if (typeof detail === "string") {
-      return { status, code: null, message: detail, details: [] };
-    }
-    if (!error.response) {
-      return { status: null, code: null, message: "Network error - please check your connection", details: [] };
-    }
-    return { status, code: null, message: fallback, details: [] };
+function itemMessage(item: AgenticErrorItem): string {
+  return item.field ? `${item.field}: ${item.message}` : item.message;
+}
+
+/** `{ detail: [{ loc, msg }] }`: request validation (422). */
+function fromValidationList(detail: unknown[], status: number | null, fallback: string): AgenticApiError {
+  const details = detail.map((d) => validationItem(d as ValidationItem));
+  const first = details[0];
+  return { status, code: "VALIDATION_ERROR", message: first ? itemMessage(first) : fallback, details };
+}
+
+/** `{ detail: { code, message, details?: { errors } } }`: app errors. */
+function fromAppError(detail: object, status: number | null, fallback: string): AgenticApiError {
+  const d = detail as { code?: unknown; message?: unknown; details?: { errors?: unknown } };
+  const errors = Array.isArray(d.details?.errors)
+    ? d.details.errors.map(errorItem).filter((e): e is AgenticErrorItem => e !== null)
+    : [];
+  return {
+    status,
+    code: typeof d.code === "string" ? d.code : null,
+    message: typeof d.message === "string" ? d.message : fallback,
+    details: errors,
+  };
+}
+
+function fromAxiosError(error: AxiosError, fallback: string): AgenticApiError {
+  const status = error.response?.status ?? null;
+  const detail = (error.response?.data as { detail?: unknown } | undefined)?.detail;
+  if (Array.isArray(detail)) return fromValidationList(detail, status, fallback);
+  if (detail && typeof detail === "object") return fromAppError(detail, status, fallback);
+  if (typeof detail === "string") return { status, code: null, message: detail, details: [] };
+  if (!error.response) {
+    return { status: null, code: null, message: "Network error - please check your connection", details: [] };
   }
+  return { status, code: null, message: fallback, details: [] };
+}
+
+export function parseAgenticError(error: unknown, fallback: string): AgenticApiError {
+  if (isAxiosError(error)) return fromAxiosError(error, fallback);
   if (error instanceof Error && error.message) {
     const status = (error as Error & { status?: number }).status ?? null;
     return { status, code: null, message: error.message, details: [] };

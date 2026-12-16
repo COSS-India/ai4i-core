@@ -5,6 +5,7 @@ import {
   Button,
   Flex,
   Icon,
+  Switch,
   Text,
   Tooltip,
   VStack,
@@ -12,11 +13,12 @@ import {
 } from "@chakra-ui/react";
 import { useRouter } from "next/router";
 import React, { useCallback, useMemo, useState } from "react";
-import { MdPushPin } from "react-icons/md";
+import { MdOutlineVisibility, MdOutlineVisibilityOff, MdPushPin } from "react-icons/md";
 import { TABS } from "../../config/constants";
-import { getNavSections, type NavItem } from "../../config/sidebarNav";
+import { HARNESS_SECTION_ID, getNavSections, type NavItem } from "../../config/sidebarNav";
 import { useAuth } from "../../hooks/useAuth";
 import { useSessionExpiry } from "../../hooks/useSessionExpiry";
+import { useSidebarHarness } from "../../hooks/useSidebarHarness";
 import {
   SIDEBAR_COLLAPSED_WIDTH,
   SIDEBAR_EXPANDED_WIDTH,
@@ -35,15 +37,24 @@ const Sidebar: React.FC<SidebarProps> = ({ pinned, onTogglePin }) => {
   const { isLoading, user, isAuthenticated } = useAuth();
   const { checkSessionExpiry } = useSessionExpiry();
   const [isHovered, setIsHovered] = useState(false);
+  const { harnessOn, toggleHarness } = useSidebarHarness();
 
   const isExpanded = pinned || isHovered;
 
   const tenantId = getTenantIdFromToken();
 
-  const navSections = useMemo(
+  const allNavSections = useMemo(
     () => getNavSections({ isAuthenticated, tenantId, roles: user?.roles }),
     [isAuthenticated, tenantId, user?.roles],
   );
+  // The switch is offered only to users who can see the Harness section; for
+  // anyone else the menu is unchanged.
+  const hasHarness = allNavSections.some((s) => s.id === HARNESS_SECTION_ID);
+  // Harness on: only the Harness section. Off (default): every section but Harness.
+  const navSections = hasHarness
+    ? allNavSections.filter((s) => (s.id === HARNESS_SECTION_ID) === harnessOn)
+    : allNavSections;
+  const harnessToggleLabel = harnessOn ? "Turn off Harness" : "Turn on Harness";
 
   const goHome = useCallback(() => {
     router.push(getHomePath(user?.roles));
@@ -188,6 +199,49 @@ const Sidebar: React.FC<SidebarProps> = ({ pinned, onTogglePin }) => {
             transition="all 0.2s ease"
           />
         </Flex>
+
+        {hasHarness ? (
+          <Box px={2} py={2} borderBottom="1px" borderColor={borderColor} flexShrink={0}>
+            <Tooltip label={harnessToggleLabel} placement="right" openDelay={200} hasArrow>
+              <Button
+                variant="ghost"
+                size="sm"
+                h="9"
+                minH="9"
+                w="full"
+                justifyContent={isExpanded ? "flex-start" : "center"}
+                gap={2.5}
+                px={isExpanded ? 2.5 : 0}
+                borderRadius="md"
+                onClick={toggleHarness}
+                role="switch"
+                aria-checked={harnessOn}
+                aria-label={harnessToggleLabel}
+                color="ink.600"
+                fontWeight="500"
+                _hover={{ bg: "ink.50" }}
+                _focus={focusReset}
+                _focusVisible={focusVisible}
+              >
+                <Icon
+                  as={harnessOn ? MdOutlineVisibility : MdOutlineVisibilityOff}
+                  boxSize={4}
+                  color={inactiveIconColor}
+                  flexShrink={0}
+                />
+                {isExpanded ? (
+                  <>
+                    <Text fontSize="sm" color="inherit" fontWeight="inherit" noOfLines={1} flex="1" textAlign="left">
+                      Harness
+                    </Text>
+                    {/* Shows the state only; the whole row is the switch. */}
+                    <Switch size="sm" isChecked={harnessOn} isReadOnly pointerEvents="none" aria-hidden tabIndex={-1} />
+                  </>
+                ) : null}
+              </Button>
+            </Tooltip>
+          </Box>
+        ) : null}
 
         <VStack
           spacing={2}

@@ -12,6 +12,60 @@ import { useLlmServices } from "../../hooks/useAgentRegistry";
 import { parseAgenticError } from "../../utils/agenticErrors";
 import { EMPTY_VALUE, fmtDate } from "../../utils/valueFormatters";
 
+/** Built outside the component so the cell renderers are not recreated as nested components. */
+function buildAgentColumns(nameById: ReadonlyMap<string, string>): DataTableColumn<AgentListItem>[] {
+  return [
+    {
+      id: "name",
+      header: "Name",
+      grow: 3,
+      sortable: true,
+      sortAccessor: (a) => a.name,
+      cell: (a) => (
+        <Text fontSize="sm" fontWeight="medium" isTruncated>
+          {a.name}
+        </Text>
+      ),
+    },
+    { id: "status", header: "Status", grow: 1, cell: (a) => <StatusBadge status={a.status} /> },
+    {
+      id: "latest",
+      header: "Latest published",
+      grow: 1,
+      sortable: true,
+      sortAccessor: (a) => a.latest_published_version ?? 0,
+      cell: (a) => (
+        <Text fontSize="sm" color={a.latest_published_version === null ? "ink.400" : undefined}>
+          {a.latest_published_version === null ? "None" : `v${a.latest_published_version}`}
+        </Text>
+      ),
+    },
+    {
+      id: "model",
+      header: "Model",
+      grow: 3,
+      cell: (a) =>
+        a.model_service_id ? (
+          <Text fontSize="sm" isTruncated title={a.model_service_id}>
+            {nameById.get(a.model_service_id) ?? a.model_service_id}
+          </Text>
+        ) : (
+          <Text fontSize="sm" color="ink.400">
+            {EMPTY_VALUE}
+          </Text>
+        ),
+    },
+    {
+      id: "updated",
+      header: "Updated",
+      grow: 2,
+      sortable: true,
+      sortAccessor: (a) => a.updated_at,
+      cell: (a) => <Text fontSize="sm">{fmtDate(a.updated_at)}</Text>,
+    },
+  ];
+}
+
 type AgentsManagementProps = { canManage: boolean };
 
 export default function AgentsManagement({ canManage }: Readonly<AgentsManagementProps>) {
@@ -31,59 +85,7 @@ export default function AgentsManagement({ canManage }: Readonly<AgentsManagemen
     return q ? agents.filter((a) => a.name.toLowerCase().includes(q)) : agents;
   }, [agents, search]);
 
-  const columns = useMemo<DataTableColumn<AgentListItem>[]>(
-    () => [
-      {
-        id: "name",
-        header: "Name",
-        grow: 3,
-        sortable: true,
-        sortAccessor: (a) => a.name,
-        cell: (a) => (
-          <Text fontSize="sm" fontWeight="medium" isTruncated>
-            {a.name}
-          </Text>
-        ),
-      },
-      { id: "status", header: "Status", grow: 1, cell: (a) => <StatusBadge status={a.status} /> },
-      {
-        id: "latest",
-        header: "Latest published",
-        grow: 1,
-        sortable: true,
-        sortAccessor: (a) => a.latest_published_version ?? 0,
-        cell: (a) => (
-          <Text fontSize="sm" color={a.latest_published_version === null ? "ink.400" : undefined}>
-            {a.latest_published_version === null ? "None" : `v${a.latest_published_version}`}
-          </Text>
-        ),
-      },
-      {
-        id: "model",
-        header: "Model",
-        grow: 3,
-        cell: (a) =>
-          a.model_service_id ? (
-            <Text fontSize="sm" isTruncated title={a.model_service_id}>
-              {nameById.get(a.model_service_id) ?? a.model_service_id}
-            </Text>
-          ) : (
-            <Text fontSize="sm" color="ink.400">
-              {EMPTY_VALUE}
-            </Text>
-          ),
-      },
-      {
-        id: "updated",
-        header: "Updated",
-        grow: 2,
-        sortable: true,
-        sortAccessor: (a) => a.updated_at,
-        cell: (a) => <Text fontSize="sm">{fmtDate(a.updated_at)}</Text>,
-      },
-    ],
-    [nameById],
-  );
+  const columns = useMemo(() => buildAgentColumns(nameById), [nameById]);
 
   const loadError = agentsQuery.isError ? parseAgenticError(agentsQuery.error, "Could not load agents.") : null;
 
