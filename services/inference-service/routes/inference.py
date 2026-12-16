@@ -762,10 +762,22 @@ async def chat(
 # assumes.
 # ─────────────────────────────────────────────────────────────────────────────
 
-_AUDIO_FILE_DESCRIPTION = (
-    "Audio file (flac/mp3/mp4/mpeg/mpga/m4a/ogg/wav/webm). "
-    f"Capped at {settings.AUDIO_MAX_UPLOAD_MB} MB."
-)
+# Upload cap setting of each audio upload endpoint.
+_AUDIO_MAX_UPLOAD_SETTINGS = {
+    "/audio/transcriptions": "AUDIO_TRANSCRIPTIONS_MAX_UPLOAD_MB",
+    "/audio/translations": "AUDIO_TRANSLATIONS_MAX_UPLOAD_MB",
+}
+
+
+def _max_upload_mb(path: str) -> int:
+    return getattr(settings, _AUDIO_MAX_UPLOAD_SETTINGS[path])
+
+
+def _audio_file_description(path: str) -> str:
+    return (
+        "Audio file (flac/mp3/mp4/mpeg/mpga/m4a/ogg/wav/webm). "
+        f"Capped at {_max_upload_mb(path)} MB."
+    )
 
 
 def _upload_size(file: UploadFile) -> int:
@@ -813,7 +825,7 @@ _AUDIO_RESPONSES: Dict[int | str, Dict[str, Any]] = {
             },
         },
     },
-    413: {"description": f"Uploaded file exceeds the {settings.AUDIO_MAX_UPLOAD_MB} MB cap."},
+    413: {"description": "Uploaded file exceeds the endpoint's size cap."},
     502: {"description": "Upstream LLM unreachable."},
     503: {"description": "No upstream LLM endpoint configured."},
 }
@@ -859,7 +871,8 @@ async def _proxy_audio_upload(
         _seed_audio_request_attrs(req_attrs, request, task_type)
 
         file_size = _upload_size(file)
-        if file_size > settings.AUDIO_MAX_UPLOAD_MB * 1024 * 1024:
+        max_upload_mb = _max_upload_mb(upstream_path)
+        if file_size > max_upload_mb * 1024 * 1024:
             with traced_span("model") as model_attrs:
                 OpenAIProxyService._seed_model_attrs(
                     model_attrs, data.get("model", "") or "", failure_status_code=413,
@@ -869,7 +882,7 @@ async def _proxy_audio_upload(
             response: Response = _openai_error(
                 413,
                 message=(
-                    f"File exceeds the {settings.AUDIO_MAX_UPLOAD_MB} MB limit "
+                    f"File exceeds the {max_upload_mb} MB limit "
                     f"(received {file_size} bytes)."
                 ),
                 param="file",
@@ -939,7 +952,7 @@ def _build_form_data(**fields: Any) -> Dict[str, Any]:
 async def audio_transcriptions(
     request: Request,
     file: UploadFile = File(
-        ..., description=_AUDIO_FILE_DESCRIPTION,
+        ..., description=_audio_file_description("/audio/transcriptions"),
     ),
     model: str = Form(
         ...,
@@ -993,7 +1006,7 @@ async def audio_transcriptions(
 async def audio_translations(
     request: Request,
     file: UploadFile = File(
-        ..., description=_AUDIO_FILE_DESCRIPTION,
+        ..., description=_audio_file_description("/audio/translations"),
     ),
     model: str = Form(
         ...,

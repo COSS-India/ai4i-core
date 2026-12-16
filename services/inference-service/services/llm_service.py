@@ -294,6 +294,14 @@ class UpstreamStreamError(Exception):
         self.body = body
 
 
+# Response timeout setting of each audio endpoint.
+_AUDIO_TIMEOUT_SETTINGS = {
+    "/audio/transcriptions": "AUDIO_TRANSCRIPTIONS_TIMEOUT",
+    "/audio/translations": "AUDIO_TRANSLATIONS_TIMEOUT",
+    "/audio/speech": "AUDIO_SPEECH_TIMEOUT",
+}
+
+
 class OpenAIProxyService:
     """
     Thin proxy to an OpenAI-compatible upstream LLM server.
@@ -305,15 +313,23 @@ class OpenAIProxyService:
     """
 
     def __init__(self) -> None:
-        self.timeout = float(settings.LLM_INFERENCE_TIMEOUT)
-        # /audio/* calls. Connecting keeps the shorter limit, so an
-        # unreachable model still moves to its fallback quickly.
-        self.audio_timeout = httpx.Timeout(
-            float(settings.AUDIO_INFERENCE_TIMEOUT), connect=self.timeout
-        )
+        # Response timeout of the chat routes; /audio/* have their own.
+        self.timeout = float(settings.CHAT_COMPLETIONS_TIMEOUT or settings.LLM_INFERENCE_TIMEOUT)
         # Why the last upstream call failed (timeout / unreachable / upstream_5xx),
         # for the service_failover log line; the client always gets a 502.
         self._failure_reason: Optional[str] = None
+
+    @staticmethod
+    def _connect_timeout(timeout: float) -> float:
+        """Limit on connecting: LLM_INFERENCE_TIMEOUT unless the endpoint's own
+        timeout is shorter, so a long response timeout doesn't also delay the
+        fallback from an unreachable model."""
+        return min(timeout, float(settings.LLM_INFERENCE_TIMEOUT))
+
+    def _audio_timeout(self, path: str) -> httpx.Timeout:
+        """Timeout of the audio endpoint at ``path``."""
+        seconds = float(getattr(settings, _AUDIO_TIMEOUT_SETTINGS[path]))
+        return httpx.Timeout(seconds, connect=self._connect_timeout(seconds))
 
     async def resolve_upstream_url(self, service_id: str, path: str) -> Tuple[str, Dict[str, Any]]:
         """
@@ -368,7 +384,8 @@ class OpenAIProxyService:
         ``{"raw": <text>}``.
         """
         headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        timeout = httpx.Timeout(self.timeout, connect=self._connect_timeout(self.timeout))
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 upstream_url,
                 json=payload,
@@ -401,7 +418,7 @@ class OpenAIProxyService:
         (SpeechAudio, bytes and headers untouched), an error body is parsed
         like ``forward`` does."""
         headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
-        async with httpx.AsyncClient(timeout=self.audio_timeout) as client:
+        async with httpx.AsyncClient(timeout=self._audio_timeout("/audio/speech")) as client:
             response = await client.post(upstream_url, json=payload, headers=headers)
 
         if response.status_code < 400 and _is_json_content_type(response.headers.get("content-type")):
@@ -896,7 +913,9 @@ class OpenAIProxyService:
         and the request can still fail over.
         """
         client = httpx.AsyncClient(
-            timeout=httpx.Timeout(connect=self.timeout, read=None, write=self.timeout, pool=self.timeout)
+            timeout=httpx.Timeout(
+                connect=self._connect_timeout(self.timeout), read=None, write=self.timeout, pool=self.timeout,
+            )
         )
         headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
         request = client.build_request(
@@ -1505,7 +1524,7 @@ class OpenAIProxyService:
         # already set one — _build_headers only ever adds Authorization.
         headers = self._build_headers(service_info)
         try:
-            async with httpx.AsyncClient(timeout=self.audio_timeout) as client:
+            async with httpx.AsyncClient(timeout=self._audio_timeout(path)) as client:
                 response = await client.post(url, files=files, data=data, headers=headers)
         except httpx.RequestError as exc:
             logger.warning(
