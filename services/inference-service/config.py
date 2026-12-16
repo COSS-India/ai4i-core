@@ -75,9 +75,9 @@ class Settings(BaseSettings):
     # Endpoint resolution is handled via MMS (model management service) using
     # the serviceId from the request payload — no static endpoint config needed.
     # Limit on connecting to any OpenAI-compatible upstream, and the chat
-    # response timeout when CHAT_COMPLETIONS_TIMEOUT is not set.
-    LLM_INFERENCE_TIMEOUT: int = Field(60, description="LLM upstream HTTP timeout in seconds")
-    CHAT_COMPLETIONS_TIMEOUT: Optional[int] = Field(
+    # response timeout when TIMEOUT_CHAT_COMPLETIONS_API is not set.
+    LLM_INFERENCE_TIMEOUT: int = Field(600, description="LLM upstream HTTP timeout in seconds")
+    TIMEOUT_CHAT_COMPLETIONS_API: Optional[int] = Field(
         None, gt=0,
         description="/chat/completions and /chat upstream HTTP timeout in seconds (default: LLM_INFERENCE_TIMEOUT)",
     )
@@ -85,20 +85,20 @@ class Settings(BaseSettings):
     # OpenAI-compatible audio routes, one timeout per endpoint. Separate from
     # LLM_INFERENCE_TIMEOUT, so long audio can be allowed without also making
     # chat wait longer on a hung model.
-    AUDIO_TRANSCRIPTIONS_TIMEOUT: int = Field(
+    TIMEOUT_AUDIO_TRANSCRIPTIONS_API: int = Field(
         600, gt=0, description="/audio/transcriptions upstream HTTP timeout in seconds"
     )
-    AUDIO_TRANSLATIONS_TIMEOUT: int = Field(
+    TIMEOUT_AUDIO_TRANSLATIONS_API: int = Field(
         600, gt=0, description="/audio/translations upstream HTTP timeout in seconds"
     )
-    AUDIO_SPEECH_TIMEOUT: int = Field(
+    TIMEOUT_AUDIO_SPEECH_API: int = Field(
         600, gt=0, description="/audio/speech upstream HTTP timeout in seconds"
     )
     # /audio/speech takes text, so it has no upload limit.
-    AUDIO_TRANSCRIPTIONS_MAX_UPLOAD_MB: int = Field(
+    MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API: int = Field(
         500, gt=0, description="Largest audio file /audio/transcriptions accepts, in MB"
     )
-    AUDIO_TRANSLATIONS_MAX_UPLOAD_MB: int = Field(
+    MAX_UPLOAD_MB_AUDIO_TRANSLATIONS_API: int = Field(
         500, gt=0, description="Largest audio file /audio/translations accepts, in MB"
     )
 

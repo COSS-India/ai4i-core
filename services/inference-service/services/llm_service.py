@@ -296,9 +296,9 @@ class UpstreamStreamError(Exception):
 
 # Response timeout setting of each audio endpoint.
 _AUDIO_TIMEOUT_SETTINGS = {
-    "/audio/transcriptions": "AUDIO_TRANSCRIPTIONS_TIMEOUT",
-    "/audio/translations": "AUDIO_TRANSLATIONS_TIMEOUT",
-    "/audio/speech": "AUDIO_SPEECH_TIMEOUT",
+    "/audio/transcriptions": "TIMEOUT_AUDIO_TRANSCRIPTIONS_API",
+    "/audio/translations": "TIMEOUT_AUDIO_TRANSLATIONS_API",
+    "/audio/speech": "TIMEOUT_AUDIO_SPEECH_API",
 }
 
 
@@ -314,7 +314,7 @@ class OpenAIProxyService:
 
     def __init__(self) -> None:
         # Response timeout of the chat routes; /audio/* have their own.
-        self.timeout = float(settings.CHAT_COMPLETIONS_TIMEOUT or settings.LLM_INFERENCE_TIMEOUT)
+        self.timeout = float(settings.TIMEOUT_CHAT_COMPLETIONS_API or settings.LLM_INFERENCE_TIMEOUT)
         # Why the last upstream call failed (timeout / unreachable / upstream_5xx),
         # for the service_failover log line; the client always gets a 502.
         self._failure_reason: Optional[str] = None

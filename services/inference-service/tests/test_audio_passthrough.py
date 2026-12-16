@@ -216,7 +216,7 @@ async def test_upstream_400_passes_through() -> None:
 
 
 async def test_file_too_large_returns_413() -> None:
-    """A file over AUDIO_TRANSCRIPTIONS_MAX_UPLOAD_MB short-circuits BEFORE the upstream call."""
+    """A file over MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API short-circuits BEFORE the upstream call."""
     upstream_called = {"yes": False}
 
     from config import settings
@@ -226,10 +226,10 @@ async def test_file_too_large_returns_413() -> None:
         return 200, {"text": "should not reach here"}
 
     client = _build_client(stub)
-    cap_patch = patch.object(settings, "AUDIO_TRANSCRIPTIONS_MAX_UPLOAD_MB", 1)
+    cap_patch = patch.object(settings, "MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API", 1)
     cap_patch.start()
     try:
-        oversized = b"\x00" * (settings.AUDIO_TRANSCRIPTIONS_MAX_UPLOAD_MB * 1024 * 1024 + 1)
+        oversized = b"\x00" * (settings.MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API * 1024 * 1024 + 1)
         resp = client.post(
             "/api/v1/audio/transcriptions",
             files={"file": ("big.wav", oversized, "audio/wav")},

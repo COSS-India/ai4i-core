@@ -48,12 +48,12 @@ def upstream():
 
 
 @pytest.mark.parametrize("name, default", [
-    ("CHAT_COMPLETIONS_TIMEOUT", None),
-    ("AUDIO_TRANSCRIPTIONS_TIMEOUT", 600),
-    ("AUDIO_TRANSLATIONS_TIMEOUT", 600),
-    ("AUDIO_SPEECH_TIMEOUT", 600),
-    ("AUDIO_TRANSCRIPTIONS_MAX_UPLOAD_MB", 500),
-    ("AUDIO_TRANSLATIONS_MAX_UPLOAD_MB", 500),
+    ("TIMEOUT_CHAT_COMPLETIONS_API", None),
+    ("TIMEOUT_AUDIO_TRANSCRIPTIONS_API", 600),
+    ("TIMEOUT_AUDIO_TRANSLATIONS_API", 600),
+    ("TIMEOUT_AUDIO_SPEECH_API", 600),
+    ("MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API", 500),
+    ("MAX_UPLOAD_MB_AUDIO_TRANSLATIONS_API", 500),
 ])
 def test_default_and_env_override(monkeypatch, name, default):
     assert Settings.model_fields[name].default == default
@@ -64,10 +64,10 @@ def test_default_and_env_override(monkeypatch, name, default):
 @pytest.mark.asyncio
 async def test_each_endpoint_uses_its_own_timeout(monkeypatch, upstream):
     monkeypatch.setattr(settings, "LLM_INFERENCE_TIMEOUT", 60)
-    monkeypatch.setattr(settings, "CHAT_COMPLETIONS_TIMEOUT", 400)
-    monkeypatch.setattr(settings, "AUDIO_TRANSCRIPTIONS_TIMEOUT", 100)
-    monkeypatch.setattr(settings, "AUDIO_TRANSLATIONS_TIMEOUT", 200)
-    monkeypatch.setattr(settings, "AUDIO_SPEECH_TIMEOUT", 300)
+    monkeypatch.setattr(settings, "TIMEOUT_CHAT_COMPLETIONS_API", 400)
+    monkeypatch.setattr(settings, "TIMEOUT_AUDIO_TRANSCRIPTIONS_API", 100)
+    monkeypatch.setattr(settings, "TIMEOUT_AUDIO_TRANSLATIONS_API", 200)
+    monkeypatch.setattr(settings, "TIMEOUT_AUDIO_SPEECH_API", 300)
     proxy = OpenAIProxyService()
     files = {"file": ("a.wav", b"x", "audio/wav")}
 
@@ -84,7 +84,7 @@ async def test_each_endpoint_uses_its_own_timeout(monkeypatch, upstream):
 @pytest.mark.asyncio
 async def test_chat_uses_llm_timeout_when_its_own_is_unset(monkeypatch, upstream):
     monkeypatch.setattr(settings, "LLM_INFERENCE_TIMEOUT", 180)
-    monkeypatch.setattr(settings, "CHAT_COMPLETIONS_TIMEOUT", None)
+    monkeypatch.setattr(settings, "TIMEOUT_CHAT_COMPLETIONS_API", None)
     await OpenAIProxyService().forward("http://m/v1/chat/completions", {}, {})
     assert upstream[0].timeout["read"] == 180
 
@@ -93,7 +93,7 @@ async def test_chat_uses_llm_timeout_when_its_own_is_unset(monkeypatch, upstream
 async def test_streamed_chat_start_is_limited_by_the_chat_timeout(monkeypatch):
     """LLM_INFERENCE_TIMEOUT is far longer, so only the chat setting can end this."""
     monkeypatch.setattr(settings, "LLM_INFERENCE_TIMEOUT", 60)
-    monkeypatch.setattr(settings, "CHAT_COMPLETIONS_TIMEOUT", 0.05)
+    monkeypatch.setattr(settings, "TIMEOUT_CHAT_COMPLETIONS_API", 0.05)
 
     async def hang(request):
         await asyncio.sleep(5)
@@ -109,7 +109,7 @@ async def test_streamed_chat_start_is_limited_by_the_chat_timeout(monkeypatch):
 @pytest.mark.asyncio
 async def test_connecting_never_outlasts_a_shorter_endpoint_timeout(monkeypatch, upstream):
     monkeypatch.setattr(settings, "LLM_INFERENCE_TIMEOUT", 180)
-    monkeypatch.setattr(settings, "AUDIO_SPEECH_TIMEOUT", 30)
+    monkeypatch.setattr(settings, "TIMEOUT_AUDIO_SPEECH_API", 30)
     await OpenAIProxyService().forward_audio("http://m/v1/audio/speech", {"input": "hi"}, {})
     assert upstream[0].timeout["connect"] == 30
 
@@ -132,8 +132,8 @@ async def test_file_object_is_sent_whole_on_every_attempt_and_billed(upstream):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path, capped, other", [
-    ("/audio/transcriptions", "AUDIO_TRANSCRIPTIONS_MAX_UPLOAD_MB", "AUDIO_TRANSLATIONS_MAX_UPLOAD_MB"),
-    ("/audio/translations", "AUDIO_TRANSLATIONS_MAX_UPLOAD_MB", "AUDIO_TRANSCRIPTIONS_MAX_UPLOAD_MB"),
+    ("/audio/transcriptions", "MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API", "MAX_UPLOAD_MB_AUDIO_TRANSLATIONS_API"),
+    ("/audio/translations", "MAX_UPLOAD_MB_AUDIO_TRANSLATIONS_API", "MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API"),
 ])
 @pytest.mark.parametrize("extra_bytes, expected", [(0, 200), (1, 413)])
 async def test_each_upload_endpoint_uses_its_own_cap(monkeypatch, path, capped, other, extra_bytes, expected):

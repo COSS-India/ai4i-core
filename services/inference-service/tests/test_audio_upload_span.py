@@ -60,7 +60,7 @@ def capture_finalize_span():
 async def test_oversized_upload_emits_model_span_before_returning_413(
     capture_finalize_span, monkeypatch,
 ):
-    monkeypatch.setattr(inference_routes.settings, "AUDIO_TRANSCRIPTIONS_MAX_UPLOAD_MB", 1)
+    monkeypatch.setattr(inference_routes.settings, "MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API", 1)
     fake_request = _fake_request()
     oversized_file = _fake_upload(1024 * 1024 + 1)
 
