@@ -189,7 +189,8 @@ async def test_invalid_arguments(env):
     body = (await env.call("say", {"text": 5})).json()
     assert body["status"] == "error"
     assert body["error_code"] == "INVALID_ARGUMENTS"
-    assert "text" in body["content"] and "string" in body["content"]
+    assert "text" in body["content"]
+    assert "string" in body["content"]
     assert env.mcp.requests == []
 
 
@@ -391,7 +392,8 @@ async def test_cross_origin_redirect_drops_credential(env):
     assert body["status"] == "ok"
     first, second = env.upstream_log
     assert first["headers"]["x-api-key"] == "k"
-    assert second["host"] == "other.tools.test" and second["url"].startswith("https://93.184.216.36/")
+    assert second["host"] == "other.tools.test"
+    assert second["url"].startswith("https://93.184.216.36/")
     assert "x-api-key" not in second["headers"]
 
 
@@ -433,7 +435,8 @@ async def test_execute_tool_span(env):
     assert attrs["ai4i.run_id"] == RUN_ID
     assert attrs["ai4i.tenant_id"] == TENANT_ID
     # Required for KafkaSpanExporter to export the span at all.
-    assert attrs["correlation_id"] and attrs["tenantId"] == str(TENANT_ID)
+    assert attrs["correlation_id"]
+    assert attrs["tenantId"] == str(TENANT_ID)
     assert "error.type" not in attrs
     assert "secret-arg" not in json.dumps(attrs)
 
@@ -475,11 +478,14 @@ async def test_registry_error_is_503_and_nothing_is_called(env, status):
 async def test_contract_mismatch_is_503_and_logged(env, caplog):
     binding = make_binding()
     binding["approval_mode"] = 7
+    binding["credential"] = {"kind": "bearer", "secret": ["s3cr3t-value"]}  # invalid: the error is about the secret
     env.internal.bindings["say"] = binding
     resp = await env.call("say", {"text": "hi"})
     assert resp.status_code == 503
     assert env.mcp.requests == []
     assert any("approval_mode" in r.getMessage() for r in caplog.records if r.levelname == "ERROR")
+    assert "Traceback" in caplog.text
+    assert "s3cr3t-value" not in caplog.text
 
 
 # ── OpenAPI path safety ──

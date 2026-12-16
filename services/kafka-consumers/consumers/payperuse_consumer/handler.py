@@ -551,6 +551,61 @@ def _tool_call_pricing() -> ServicePricing:
     )
 
 
+def _exhaustion_flags(
+    ctx: BillingContext,
+    pricing: ServicePricing,
+    write: BillingWriteResult,
+    inference_type_id: Optional[int],
+    billed_units: Decimal,
+) -> tuple[bool, bool]:
+    """(wallet_exhausted, quota_exhausted) after the billing write."""
+    if write.tier_id is None:
+        # deduct_balance_and_update_quota already logged the warning; no
+        # active assignment means nothing was written to either table. The
+        # tenant can't be served this tasktype right now — mark quota (not
+        # wallet) exhausted so quota_guard blocks further requests, the same
+        # signal used for any other quota-exhausted case.
+        # Tool-call quota fails open: no tier grants tool_call quota until
+        # product prices it, and auth-service would 429 every tool call.
+        return False, not ctx.tool_call
+
+    logger.debug(
+        "Balance deducted | tenant=%s tier_id=%s budget_used=%s exhausted=%s",
+        ctx.tenant_id, write.tier_id, write.api_key_budget_used, write.budget_exhausted,
+    )
+
+    if not pricing.task_type or inference_type_id is None:
+        # Two ways to get here, both "we cannot judge this tenant's quota":
+        # the service has no task_type configured, or its task_type is not in
+        # the catalogue. Fail OPEN. Reading the absent quota row as
+        # exhaustion would 429 every tenant on an otherwise-working tier,
+        # which is the regression this branch exists to prevent. The budget
+        # deduction above still ran, so nothing is billed for free — only the
+        # quota ceiling goes unenforced, and _bill_usage's ERROR says so.
+        logger.debug(
+            "Quota update skipped | tenant=%s tier_id=%s task_type=%r type_id=%s",
+            ctx.tenant_id, write.tier_id, pricing.task_type, inference_type_id,
+        )
+        return write.budget_exhausted, False
+
+    if write.quota_recorded:
+        logger.debug(
+            "Quota usage upserted | tenant=%s inference=%s billing_month=%s"
+            " units=%s quota_exhausted=%s",
+            ctx.tenant_id, pricing.task_type, ctx.billing_month, billed_units, write.quota_exhausted,
+        )
+        return write.budget_exhausted, write.quota_exhausted
+
+    # Not mapped to the tier: "not entitled", except tool_call (fails open, above).
+    quota_exhausted = write.quota_exhausted and not ctx.tool_call
+    logger.debug(
+        "Quota check: tasktype not mapped to tier | tenant=%s tier_id=%s"
+        " inference=%s quota_exhausted=%s",
+        ctx.tenant_id, write.tier_id, pricing.task_type, quota_exhausted,
+    )
+    return write.budget_exhausted, quota_exhausted
+
+
 async def _bill_usage(db, ctx: BillingContext) -> Optional[BillingOutcome]:
     pricing: ServicePricing | None = (
         _tool_call_pricing() if ctx.tool_call else await get_service_pricing(db, ctx.service_id)
@@ -648,51 +703,7 @@ async def _bill_usage(db, ctx: BillingContext) -> Optional[BillingOutcome]:
     # the budget/quota writes above (committed below). Never raises.
     await record_usage_event(db, _usage_event(ctx, pricing, inference_type_id, billed_units, cost, llm_cost))
 
-    if write.tier_id is None:
-        # deduct_balance_and_update_quota already logged the warning; no
-        # active assignment means nothing was written to either table. The
-        # tenant can't be served this tasktype right now — mark quota (not
-        # wallet) exhausted so quota_guard blocks further requests, the same
-        # signal used for any other quota-exhausted case.
-        wallet_exhausted = False
-        # Tool-call quota fails open: no tier grants tool_call quota until
-        # product prices it, and auth-service would 429 every tool call.
-        quota_exhausted = not ctx.tool_call
-    else:
-        logger.debug(
-            "Balance deducted | tenant=%s tier_id=%s budget_used=%s exhausted=%s",
-            ctx.tenant_id, write.tier_id, write.api_key_budget_used, write.budget_exhausted,
-        )
-        wallet_exhausted = write.budget_exhausted
-
-        if not pricing.task_type or inference_type_id is None:
-            # Two ways to get here, both "we cannot judge this tenant's quota":
-            # the service has no task_type configured, or its task_type is not in
-            # the catalogue. Fail OPEN. Reading the absent quota row as
-            # exhaustion would 429 every tenant on an otherwise-working tier,
-            # which is the regression this branch exists to prevent. The budget
-            # deduction above still ran, so nothing is billed for free — only the
-            # quota ceiling goes unenforced, and the ERROR above says so.
-            logger.debug(
-                "Quota update skipped | tenant=%s tier_id=%s task_type=%r type_id=%s",
-                ctx.tenant_id, write.tier_id, pricing.task_type, inference_type_id,
-            )
-            quota_exhausted = False
-        elif write.quota_recorded:
-            logger.debug(
-                "Quota usage upserted | tenant=%s inference=%s billing_month=%s"
-                " units=%s quota_exhausted=%s",
-                ctx.tenant_id, pricing.task_type, ctx.billing_month, billed_units, write.quota_exhausted,
-            )
-            quota_exhausted = write.quota_exhausted
-        else:
-            # Not mapped to the tier: "not entitled", except tool_call (fails open, above).
-            quota_exhausted = write.quota_exhausted and not ctx.tool_call
-            logger.debug(
-                "Quota check: tasktype not mapped to tier | tenant=%s tier_id=%s"
-                " inference=%s quota_exhausted=%s",
-                ctx.tenant_id, write.tier_id, pricing.task_type, quota_exhausted,
-            )
+    wallet_exhausted, quota_exhausted = _exhaustion_flags(ctx, pricing, write, inference_type_id, billed_units)
 
     # Commit DB changes before any HTTP calls to avoid holding row locks
     # across slow or failing auth-service requests. A no-op (no rows touched)

@@ -356,7 +356,6 @@ def gateway_settings(**overrides: Any) -> Settings:
 @pytest.fixture(autouse=True)
 def _reset_spans():
     SPAN_EXPORTER.clear()
-    yield
 
 
 @pytest.fixture

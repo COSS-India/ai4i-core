@@ -67,7 +67,8 @@ async def test_agent_card(harness):
         r = await http.get(f"{agent_base(agent)}/.well-known/agent-card.json")
     assert r.status_code == 200, r.text
     card = r.json()
-    assert card["name"] == agent["name"] and card["version"] == "1"
+    assert card["name"] == agent["name"]
+    assert card["version"] == "1"
     assert card["url"] == agent_base(agent)  # A2A 0.3 field
     assert {(i["url"], i["protocolVersion"]) for i in card["supportedInterfaces"]} == {
         (agent_base(agent), "1.0"), (agent_base(agent), "0.3")}
@@ -107,7 +108,8 @@ async def test_v03_send_blocking_then_follow_up_in_same_context(harness):
         body = r.json()
         assert "error" not in body, body
         task = body["result"]
-        assert task["kind"] == "task" and task["status"]["state"] == "completed"
+        assert task["kind"] == "task"
+        assert task["status"]["state"] == "completed"
         assert task["artifacts"][0]["parts"][0]["text"] == ANSWER
         assert "message" not in task["status"]
         assert litellm_text(body) == ANSWER
@@ -121,7 +123,8 @@ async def test_v03_send_blocking_then_follow_up_in_same_context(harness):
         r = await http.post(agent_base(agent), json=rpc(
             "message/send", {"message": message_03("sure?", contextId=task["contextId"])}))
         follow_up = r.json()["result"]
-        assert follow_up["contextId"] == task["contextId"] and follow_up["id"] != task["id"]
+        assert follow_up["contextId"] == task["contextId"]
+        assert follow_up["id"] != task["id"]
         assert follow_up["artifacts"][0]["parts"][0]["text"] == "Still 42."
 
 
@@ -139,7 +142,8 @@ async def test_v03_client_generated_context_starts_then_continues_a_thread(harne
             return body
 
         first, second = await send("one"), await send("two")
-    assert litellm_text(first) == "re: one" and litellm_text(second) == "re: two"
+    assert litellm_text(first) == "re: one"
+    assert litellm_text(second) == "re: two"
     assert first["result"]["contextId"] == second["result"]["contextId"]
     if context_id != "trace-not-a-uuid":
         assert first["result"]["contextId"] == context_id
@@ -159,13 +163,16 @@ async def test_v03_context_in_use_elsewhere_is_rejected(harness):
     async with a2a_http(harness) as http:
         assert (await send(http, agent))["result"]["contextId"] == context_id
         error = (await send(http, other_agent))["error"]
-        assert error["code"] == -32602 and error["data"]["code"] == "THREAD_AGENT_MISMATCH"
+        assert error["code"] == -32602
+        assert error["data"]["code"] == "THREAD_AGENT_MISMATCH"
     async with a2a_http(harness, tenant_id=2) as http:
         error = (await send(http, foreign_agent))["error"]
-        assert error["code"] == -32602 and error["data"]["code"] == "NOT_FOUND"
+        assert error["code"] == -32602
+        assert error["data"]["code"] == "NOT_FOUND"
     async with a2a_http(harness, **{"X-API-Key-ID": "99"}) as http:  # same tenant, another key
         error = (await send(http, agent))["error"]
-        assert error["code"] == -32602 and error["data"]["code"] == "NOT_FOUND"
+        assert error["code"] == -32602
+        assert error["data"]["code"] == "NOT_FOUND"
 
 
 async def test_v03_concurrent_first_messages_share_one_thread(harness):

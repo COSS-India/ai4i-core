@@ -162,7 +162,7 @@ class RunsRequestHandler(RequestHandler):
             async for _ in follow_events(
                 rt.store, rt.redis, row.id, 0, rt.settings.sse_wait_s, rt.settings.sse_keepalive_s
             ):
-                pass
+                pass  # Only waits for the run to end; its result is read below.
             row = await rt.store.get_run(row.id)
         return mapping.run_task(row, (request_message,))
 

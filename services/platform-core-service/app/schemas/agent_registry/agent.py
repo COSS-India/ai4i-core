@@ -114,8 +114,8 @@ class BindingItem(BaseModel):
 
     tool_version_id: UUID
     exposed_name: str
-    approval_mode: Optional[Literal["never"]]
-    arg_constraints: Optional[Dict[str, Any]]
+    approval_mode: Optional[Literal["never"]] = None
+    arg_constraints: Optional[Dict[str, Any]] = None
 
 
 class AgentVersionSummary(BaseModel):
@@ -124,15 +124,15 @@ class AgentVersionSummary(BaseModel):
     id: UUID
     version: int
     status: str
-    spec_hash: Optional[str]
-    published_at: Optional[datetime]
+    spec_hash: Optional[str] = None
+    published_at: Optional[datetime] = None
 
 
 class AgentVersionItem(AgentVersionSummary):
     agent_id: UUID
     spec: Dict[str, Any]
     model_service_id: str
-    published_by: Optional[str]
+    published_by: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     bindings: List[BindingItem]
@@ -153,8 +153,8 @@ class AgentListItem(AgentItem):
     """A list row: the agent plus its highest published version (what a run
     without ``version`` uses) and that version's model service."""
 
-    latest_published_version: Optional[int]
-    model_service_id: Optional[str]
+    latest_published_version: Optional[int] = None
+    model_service_id: Optional[str] = None
 
 
 class AgentDetail(AgentItem):
@@ -228,12 +228,12 @@ class ResolvedServer(BaseModel):
     status: Literal["active", "suspended", "retired"]
     source_type: Literal["mcp_remote", "openapi"]
     endpoint_url: str
-    protocol_version: Optional[str]
+    protocol_version: Optional[str] = None
 
 
 class ResolvedCredential(BaseModel):
     kind: Literal["api_key_header", "bearer", "basic"]
-    header_name: Optional[str]
+    header_name: Optional[str] = None
     secret: str
 
 
@@ -249,12 +249,12 @@ class ResolvedToolBinding(BaseModel):
     tool_version_status: str
     upstream_name: str
     input_schema: Dict[str, Any]
-    output_schema: Optional[Dict[str, Any]]
-    http_binding: Optional[Dict[str, Any]]
+    output_schema: Optional[Dict[str, Any]] = None
+    http_binding: Optional[Dict[str, Any]] = None
     side_effect: Literal["read", "write"]
     timeout_ms: int
     max_output_bytes: int
-    approval_mode: Optional[Literal["never"]]
-    arg_constraints: Optional[Dict[str, Any]]
+    approval_mode: Optional[Literal["never"]] = None
+    arg_constraints: Optional[Dict[str, Any]] = None
     server: ResolvedServer
-    credential: Optional[ResolvedCredential]
+    credential: Optional[ResolvedCredential] = None

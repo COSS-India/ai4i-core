@@ -45,7 +45,8 @@ class BindingServer(BaseModel):
 
 
 class Binding(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    # hide_input_in_errors: a validation error may be logged, and the input holds the credential.
+    model_config = ConfigDict(extra="ignore", hide_input_in_errors=True)
 
     agent_id: str
     agent_status: str

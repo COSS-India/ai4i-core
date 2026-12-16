@@ -52,9 +52,9 @@ class ToolCredentialItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    tenant_id: Optional[int]
+    tenant_id: Optional[int] = None
     kind: CredentialKind
-    header_name: Optional[str]
+    header_name: Optional[str] = None
     rotated_at: datetime
     created_at: datetime
 
@@ -116,7 +116,7 @@ class ToolItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    tenant_id: Optional[int]
+    tenant_id: Optional[int] = None
     tool_server_id: UUID
     name: str
     status: str
@@ -126,12 +126,12 @@ class ToolServerItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    tenant_id: Optional[int]
+    tenant_id: Optional[int] = None
     name: str
     source_type: SourceType
     endpoint_url: str
-    protocol_version: Optional[str]
-    credential_id: Optional[UUID]
+    protocol_version: Optional[str] = None
+    credential_id: Optional[UUID] = None
     status: ServerStatus
     created_at: datetime
     updated_at: datetime
@@ -145,7 +145,7 @@ class ToolServerListItem(ToolServerItem):
 
 
 class ToolServerDetail(ToolServerItem):
-    openapi_doc: Optional[Dict[str, Any]]
+    openapi_doc: Optional[Dict[str, Any]] = None
     tools: List[ToolItem]
 
 
@@ -160,15 +160,15 @@ class ToolVersionItem(BaseModel):
     upstream_name: str
     description: str
     input_schema: Dict[str, Any]
-    output_schema: Optional[Dict[str, Any]]
-    http_binding: Optional[Dict[str, Any]]
+    output_schema: Optional[Dict[str, Any]] = None
+    http_binding: Optional[Dict[str, Any]] = None
     side_effect: SideEffect
     definition_hash: str
     timeout_ms: int
     max_output_bytes: int
     status: str
-    published_at: Optional[datetime]
-    published_by: Optional[str]
+    published_at: Optional[datetime] = None
+    published_by: Optional[str] = None
     created_at: datetime
 
 
@@ -182,7 +182,7 @@ class BindableToolVersion(BaseModel):
     tool_status: str
     tool_server_id: UUID
     tool_server_name: str
-    tenant_id: Optional[int]
+    tenant_id: Optional[int] = None
     version: int
     status: str
     upstream_name: str
@@ -266,7 +266,7 @@ class ToolCapabilityData(BaseModel):
     model_id: str
     supports_tools: bool
     supports_parallel_tool_calls: bool
-    tool_call_parser: Optional[str]
+    tool_call_parser: Optional[str] = None
 
 
 # ── Route response envelopes ────────────────────────────────────────────────
