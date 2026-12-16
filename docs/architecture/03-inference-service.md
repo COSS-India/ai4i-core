@@ -172,7 +172,7 @@ so they never carry this block.
 | Service | `SERVICE_NAME`, `HOST`, `PORT`, `WORKERS`, `API_PREFIX` (`/api/v1`), `LOG_LEVEL`, `DEBUG` |
 | platform-core | `MODEL_MANAGEMENT_SERVICE_URL`, `MODEL_MANAGEMENT_SERVICE_TIMEOUT` |
 | SmartModelRouter | `SMR_SERVICE_URL`, `SMR_SERVICE_TIMEOUT` |
-| LLM proxy | `LLM_DEFAULT_ENDPOINT`, `LLM_MODEL_ENDPOINTS` (JSON map), `LLM_INFERENCE_TIMEOUT` (connecting; also the chat timeout when the next is unset), `TIMEOUT_CHAT_COMPLETIONS_API` (`/chat/completions`, `/chat`) |
+| LLM proxy | `LLM_DEFAULT_ENDPOINT`, `LLM_MODEL_ENDPOINTS` (JSON map), `TIMEOUT_LLM_INFERENCE_API` (connecting; also the chat timeout when the next is unset), `TIMEOUT_CHAT_COMPLETIONS_API` (`/chat/completions`, `/chat`) |
 | OpenAI-compatible audio (`/audio/*`) | `TIMEOUT_AUDIO_TRANSCRIPTIONS_API`, `TIMEOUT_AUDIO_TRANSLATIONS_API`, `TIMEOUT_AUDIO_SPEECH_API` (default 600 s); `MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API`, `MAX_UPLOAD_MB_AUDIO_TRANSLATIONS_API` (default 500) |
 | Backend | `DEFAULT_TRITON_TIMEOUT` |
 | Cache / DB | `REDIS_URL`, `REDIS_PASSWORD`, `CACHE_TTL_SECONDS`; `DATABASE_URL`, `POSTGRES_*` (optional) |

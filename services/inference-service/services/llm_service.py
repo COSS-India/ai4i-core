@@ -314,17 +314,17 @@ class OpenAIProxyService:
 
     def __init__(self) -> None:
         # Response timeout of the chat routes; /audio/* have their own.
-        self.timeout = float(settings.TIMEOUT_CHAT_COMPLETIONS_API or settings.LLM_INFERENCE_TIMEOUT)
+        self.timeout = float(settings.TIMEOUT_CHAT_COMPLETIONS_API or settings.TIMEOUT_LLM_INFERENCE_API)
         # Why the last upstream call failed (timeout / unreachable / upstream_5xx),
         # for the service_failover log line; the client always gets a 502.
         self._failure_reason: Optional[str] = None
 
     @staticmethod
     def _connect_timeout(timeout: float) -> float:
-        """Limit on connecting: LLM_INFERENCE_TIMEOUT unless the endpoint's own
+        """Limit on connecting: TIMEOUT_LLM_INFERENCE_API unless the endpoint's own
         timeout is shorter, so a long response timeout doesn't also delay the
         fallback from an unreachable model."""
-        return min(timeout, float(settings.LLM_INFERENCE_TIMEOUT))
+        return min(timeout, float(settings.TIMEOUT_LLM_INFERENCE_API))
 
     def _audio_timeout(self, path: str) -> httpx.Timeout:
         """Timeout of the audio endpoint at ``path``."""
