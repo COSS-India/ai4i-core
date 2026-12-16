@@ -6,14 +6,15 @@ skill version is never edited here: ``publish_version`` accepts a draft only
 """
 
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.models.agent_registry.agent import AgentVersion
-from app.models.agent_registry.skill import AgentSkillBinding, Skill, SkillVersion
+from app.models.agent_registry.skill import AgentSkillBinding, Skill, SkillStatus, SkillVersion
 from app.models.agent_registry.tool import RegistryVersionStatus
 from app.repositories.agent_registry.errors import version_immutable
 from app.repositories.agent_registry.tool_repository import _visible_to
@@ -40,8 +41,9 @@ class SkillRepository:
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
     async def get_skill_by_name(self, tenant_id: Optional[int], name: str) -> Optional[Skill]:
+        """The active skill of that name; a retired one has given its name up."""
         tenant_match = Skill.tenant_id.is_(None) if tenant_id is None else Skill.tenant_id == tenant_id
-        stmt = select(Skill).where(tenant_match, Skill.name == name)
+        stmt = select(Skill).where(tenant_match, Skill.name == name, Skill.status == SkillStatus.ACTIVE.value)
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
     async def list_skills(self, tenant_id: Optional[int], status: Optional[str]) -> List[Skill]:
@@ -69,9 +71,16 @@ class SkillRepository:
 
     # ── versions ──
 
-    async def list_versions(self, skill_id: UUID) -> List[SkillVersion]:
-        stmt = select(SkillVersion).where(SkillVersion.skill_id == skill_id).order_by(SkillVersion.version)
-        return list((await self._db.execute(stmt)).scalars().all())
+    async def list_version_rows(self, skill_id: UUID) -> List[Tuple[SkillVersion, int]]:
+        """Every version with its content size in bytes, oldest first. The
+        content itself is not read: its attribute must not be touched."""
+        stmt = (
+            select(SkillVersion, func.octet_length(SkillVersion.content))
+            .options(defer(SkillVersion.content))
+            .where(SkillVersion.skill_id == skill_id)
+            .order_by(SkillVersion.version)
+        )
+        return [(row, int(size)) for row, size in (await self._db.execute(stmt)).all()]
 
     async def version_summaries(self, skill_ids: List[UUID]) -> Dict[UUID, List[tuple]]:
         """(version, status, description) of every version, per skill, without

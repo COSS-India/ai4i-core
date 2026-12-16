@@ -46,9 +46,17 @@ def upgrade() -> None:
         *_audit_columns(),
         sa.CheckConstraint("name ~ '^[a-z0-9-]{1,64}$'", name="ck_skills_name"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("tenant_id", "name", name="uq_skills_tenant_name", postgresql_nulls_not_distinct=True),
     )
     op.create_index("ix_skills_tenant_id", "skills", ["tenant_id"])
+    # Unique among active skills only, so retiring a skill frees its name.
+    op.create_index(
+        "uq_skills_tenant_name_active",
+        "skills",
+        ["tenant_id", "name"],
+        unique=True,
+        postgresql_where=sa.text("status = 'active'"),
+        postgresql_nulls_not_distinct=True,
+    )
 
     op.create_table(
         "skill_versions",

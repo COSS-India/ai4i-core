@@ -40,7 +40,14 @@ class SkillStatus(str, enum.Enum):
 class Skill(_Audited, Base):
     __tablename__ = "skills"
     __table_args__ = (
-        UniqueConstraint("tenant_id", "name", name="uq_skills_tenant_name", postgresql_nulls_not_distinct=True),
+        Index(
+            "uq_skills_tenant_name_active",
+            "tenant_id",
+            "name",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+            postgresql_nulls_not_distinct=True,
+        ),
         CheckConstraint(f"name ~ '{SKILL_NAME_PATTERN}'", name="ck_skills_name"),
     )
     __mapper_args__ = {"eager_defaults": True}

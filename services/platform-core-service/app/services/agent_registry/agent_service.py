@@ -89,9 +89,15 @@ async def _version_or_404(repo: AgentRepository, agent_id: UUID, version: int, *
     return row
 
 
-async def _version_item(repo: AgentRepository, row: AgentVersion) -> AgentVersionItem:
+async def _version_item(session: AsyncSession, repo: AgentRepository, row: AgentVersion) -> AgentVersionItem:
     bindings = await repo.get_bindings(row.id)
-    skills = await repo.get_skill_bindings(row.id)
+    skills = []
+    skills_repo = SkillRepository(session)
+    for b, sv, skill in await repo.get_skill_bindings(row.id):
+        # A pin_latest binding follows the skill's latest published version, as publish does.
+        if b.pin_latest:
+            sv = await skills_repo.latest_published_version(skill.id) or sv
+        skills.append((b, sv, skill))
     return AgentVersionItem(
         **AgentVersionSummary.model_validate(row).model_dump(),
         agent_id=row.agent_id,
@@ -234,7 +240,7 @@ async def create_agent(session: AsyncSession, scope: CallerScope, body: AgentCre
             actor=actor,
             after={"name": body.name},
         )
-        data = AgentCreatedData(agent=AgentItem.model_validate(agent), version=await _version_item(repo, version))
+        data = AgentCreatedData(agent=AgentItem.model_validate(agent), version=await _version_item(session, repo, version))
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
@@ -283,7 +289,7 @@ async def get_agent_version(session: AsyncSession, scope: CallerScope, agent_id:
     require_read(scope)
     repo = AgentRepository(session)
     await _visible_agent(repo, scope, agent_id)
-    return await _version_item(repo, await _version_or_404(repo, agent_id, version))
+    return await _version_item(session, repo, await _version_or_404(repo, agent_id, version))
 
 
 async def update_agent_version(
@@ -301,7 +307,7 @@ async def update_agent_version(
     await repo.update_draft(row, spec=body.spec.model_dump(), model_service_id=body.model_service_id, actor=scope.user_id)
     await repo.replace_bindings(row, _binding_values(body.bindings), scope.user_id)
     await repo.replace_skill_bindings(row, skill_values, scope.user_id)
-    item = await _version_item(repo, row)
+    item = await _version_item(session, repo, row)
     await session.commit()
     return item
 
@@ -356,7 +362,7 @@ async def create_agent_version(
         actor=actor,
         after={"version": row.version, "from_version": body.from_version},
     )
-    item = await _version_item(repo, row)
+    item = await _version_item(session, repo, row)
     await session.commit()
     return item
 
@@ -411,7 +417,9 @@ async def publish_agent_version(
                 side_effect=_value(tv.side_effect),
             )
         )
-    skill_rows = await repo.get_skill_bindings(row.id)
+    # Share-lock the skills so delete_skill can't retire one between this check
+    # and the commit; it waits, then sees this version as a live binding (409).
+    skill_rows = await repo.get_skill_bindings(row.id, lock_skills=True)
     skills_repo = SkillRepository(session)
     bound_skills: List[BoundSkill] = []
     pinned: List[dict] = []
@@ -463,7 +471,7 @@ async def publish_agent_version(
         actor=actor,
         after={"version": version, "spec_hash": digest, "bindings": rows, **({"skills": skill_hash_rows} if skill_hash_rows else {})},
     )
-    item = await _version_item(repo, row)
+    item = await _version_item(session, repo, row)
     await session.commit()
     return item
 
@@ -494,6 +502,6 @@ async def step_agent_version_status(
         before={"status": before},
         after={"status": target, "version": version},
     )
-    item = await _version_item(repo, row)
+    item = await _version_item(session, repo, row)
     await session.commit()
     return item

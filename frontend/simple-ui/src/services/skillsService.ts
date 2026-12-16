@@ -5,6 +5,7 @@ import {
   skillDeleteResponseSchema,
   skillDetailResponseSchema,
   skillListResponseSchema,
+  skillVersionDetailResponseSchema,
   skillVersionResponseSchema,
   type SkillDetail,
   type SkillItem,
@@ -18,6 +19,7 @@ export type {
   SkillListItem,
   SkillStatus,
   SkillVersionItem,
+  SkillVersionSummary,
 } from "./dto/schemas/agentic";
 
 const ep = apiEndpoints.agentRegistry;
@@ -25,13 +27,14 @@ const ep = apiEndpoints.agentRegistry;
 export const skillsKeys = {
   all: ["skills"] as const,
   detail: (id: string) => ["skills", id] as const,
+  version: (id: string, version: number) => ["skills", id, "version", version] as const,
 };
 
-/** What an upload sends: the parsed file. `content` is the instructions, without front matter. */
-export interface SkillUploadBody {
-  name: string;
-  description: string;
-  content: string;
+/** The .md file as a multipart `file` part, so the backend parses the front matter itself. */
+function skillFileForm(file: File): FormData {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return form;
 }
 
 /** Skills the tenant can see (its own and global), without content. Retired ones are left out. */
@@ -40,21 +43,27 @@ export async function listSkills(): Promise<SkillListItem[]> {
   return skillListResponseSchema.parse(response.data).data.items;
 }
 
-/** The skill with every version, content included. */
+/** The skill with every version's metadata. Content comes from `getSkillVersion`. */
 export async function getSkill(skillId: string): Promise<SkillDetail> {
   const response = await apiClient.get(ep.skill(skillId));
   return skillDetailResponseSchema.parse(response.data).data;
 }
 
+/** One version with its content. */
+export async function getSkillVersion(skillId: string, version: number): Promise<SkillVersionItem> {
+  const response = await apiClient.get(ep.skillVersion(skillId, version));
+  return skillVersionDetailResponseSchema.parse(response.data).data;
+}
+
 /** Creates the skill and its version 1 as a draft. 409 if the name is taken. */
-export async function createSkill(body: SkillUploadBody): Promise<{ skill: SkillItem; version: SkillVersionItem }> {
-  const response = await apiClient.post(ep.skills, body);
+export async function createSkill(file: File): Promise<{ skill: SkillItem; version: SkillVersionItem }> {
+  const response = await apiClient.post(ep.skills, skillFileForm(file));
   return skillCreateResponseSchema.parse(response.data).data;
 }
 
 /** Adds a new draft version. The name must match the skill's. */
-export async function addSkillVersion(skillId: string, body: SkillUploadBody): Promise<SkillVersionItem> {
-  const response = await apiClient.put(ep.skill(skillId), body);
+export async function addSkillVersion(skillId: string, file: File): Promise<SkillVersionItem> {
+  const response = await apiClient.put(ep.skill(skillId), skillFileForm(file));
   return skillVersionResponseSchema.parse(response.data).data;
 }
 

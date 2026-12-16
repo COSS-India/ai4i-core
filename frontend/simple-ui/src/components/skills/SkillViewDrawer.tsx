@@ -14,6 +14,7 @@ import {
   deleteSkill,
   deprecateSkillVersion,
   getSkill,
+  getSkillVersion,
   publishSkillVersion,
   skillsKeys,
   type SkillListItem,
@@ -52,6 +53,17 @@ export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<
   );
 
   const current = versions.find((v) => v.version === selectedVersion) ?? versions[0];
+
+  // Only the selected version's content is fetched; a version's content never changes.
+  const contentQuery = useQuery({
+    queryKey: skillsKeys.version(skillId, current?.version ?? 0),
+    queryFn: () => getSkillVersion(skillId, current!.version),
+    enabled: skillId !== "" && current !== undefined,
+    staleTime: Infinity,
+  });
+  const contentError = contentQuery.isError
+    ? parseAgenticError(contentQuery.error, "Could not load the instructions.")
+    : null;
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: skillsKeys.all });
@@ -162,7 +174,14 @@ export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<
               name={detail.name}
               description={current.description}
               sizeBytes={current.size_bytes}
-              body={current.content}
+              body={contentQuery.data?.content}
+              bodyPlaceholder={
+                contentError ? (
+                  <ApiErrorAlert error={contentError} title="Could not load the instructions" />
+                ) : (
+                  <LoadingSpinner size="md" label="Loading instructions..." />
+                )
+              }
               extraFields={
                 <>
                   <ReadOnlyField label="Status">

@@ -95,10 +95,42 @@ class TestFrontMatter:
             parse('---\nname: ok\ndescription: "  "\n---\nbody')
         assert codes(exc) == ["SKILL_DESCRIPTION_REQUIRED"]
 
-    def test_non_string_name_is_rejected(self):
+    @pytest.mark.parametrize("value", ["123", "2024", "true", "1.5", "[a]"])
+    def test_non_string_name_is_invalid_not_missing(self, value):
         with pytest.raises(ValidationError) as exc:
-            parse("---\nname: 123\ndescription: d\n---\nbody")
+            parse(f"---\nname: {value}\ndescription: d\n---\nbody")
+        assert codes(exc) == ["SKILL_NAME_INVALID"]
+        assert "quotes" in exc.value.errors[0]["message"]
+
+    def test_quoted_numeric_name_is_accepted(self):
+        assert parse('---\nname: "2024"\ndescription: d\n---\nbody').name == "2024"
+
+    def test_empty_name_value_is_missing(self):
+        with pytest.raises(ValidationError) as exc:
+            parse("---\nname:\ndescription: d\n---\nbody")
         assert codes(exc) == ["SKILL_NAME_REQUIRED"]
+
+    @pytest.mark.parametrize("text", ["​", "​‌⁠", "﻿", " ​ "])
+    def test_invisible_only_description_counts_as_missing(self, text):
+        with pytest.raises(ValidationError) as exc:
+            build_skill("ok", text, "body", max_content_bytes=MAX)
+        assert codes(exc) == ["SKILL_DESCRIPTION_REQUIRED"]
+
+    def test_invisible_only_description_in_front_matter_is_missing(self):
+        with pytest.raises(ValidationError) as exc:
+            parse('---\nname: ok\ndescription: "\\u200b"\n---\nbody')
+        assert codes(exc) == ["SKILL_DESCRIPTION_REQUIRED"]
+
+    @pytest.mark.parametrize("text", ["a​b", "請求書を要約する"])
+    def test_visible_text_with_invisible_or_non_latin_characters_is_accepted(self, text):
+        assert build_skill("ok", text, "body", max_content_bytes=MAX).description == text
+
+    @pytest.mark.parametrize("value", ["2024", "yes"])
+    def test_non_string_description_is_invalid_not_missing(self, value):
+        with pytest.raises(ValidationError) as exc:
+            parse(f"---\nname: ok\ndescription: {value}\n---\nbody")
+        assert codes(exc) == ["SKILL_DESCRIPTION_INVALID"]
+        assert "quotes" in exc.value.errors[0]["message"]
 
     @pytest.mark.parametrize("name", ["Bad_Name", "UPPER", "has space", "under_score", "a" * 65, "dot.ted", "é"])
     def test_bad_name(self, name):
@@ -130,6 +162,16 @@ class TestFrontMatter:
             parse("---\nname: [unclosed\n---\nbody")
         assert exc.value.code == "SKILL_FRONT_MATTER_INVALID"
 
+    def test_impossible_date_is_invalid_front_matter(self):
+        with pytest.raises(ValidationError) as exc:
+            parse("---\nname: ok\ndescription: d\nupdated: 2026-02-30\n---\nbody")
+        assert exc.value.code == "SKILL_FRONT_MATTER_INVALID"
+
+    def test_deeply_nested_front_matter_is_invalid(self):
+        with pytest.raises(ValidationError) as exc:
+            parse("---\nname: ok\ndescription: d\nx: " + "[" * 5000 + "]" * 5000 + "\n---\nbody")
+        assert exc.value.code == "SKILL_FRONT_MATTER_INVALID"
+
     def test_front_matter_must_be_a_mapping(self):
         with pytest.raises(ValidationError) as exc:
             parse("---\n- a\n- b\n---\nbody")
@@ -158,9 +200,46 @@ class TestHtmlComments:
         assert "hidden" not in s.content and "multi" not in s.content and "<!--" not in s.content
         assert s.content.startswith("Before  after.") and s.content.endswith("End")
 
-    def test_unterminated_comment_hides_the_rest(self):
-        s = parse("---\nname: ok\ndescription: d\n---\nvisible\n<!-- never closed\nsecret text")
-        assert s.content == "visible"
+    def test_unterminated_comment_is_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            parse("---\nname: ok\ndescription: d\n---\nvisible\n<!-- never closed\nsecret text")
+        assert codes(exc) == ["SKILL_CONTENT_INVALID"]
+        assert exc.value.errors[0]["field"] == "content"
+
+    def test_unterminated_comment_in_the_description_is_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            parse("---\nname: ok\ndescription: Does a thing <!-- oops\n---\nbody")
+        assert codes(exc) == ["SKILL_DESCRIPTION_INVALID"]
+
+    def test_unterminated_comment_is_reported_with_other_problems(self):
+        with pytest.raises(ValidationError) as exc:
+            parse("---\nname: BAD\ndescription: d\n---\n<!-- open")
+        assert codes(exc) == ["SKILL_NAME_INVALID", "SKILL_CONTENT_INVALID"]
+
+    def test_comment_opener_in_an_inline_code_span_is_text(self):
+        s = parse("---\nname: ok\ndescription: d\n---\nWrite `<!--` to open a comment.\n"
+                  "```\nfence\n```\nStill here")
+        assert s.content == "Write `<!--` to open a comment.\n```\nfence\n```\nStill here"
+
+    def test_double_backtick_span_holds_a_single_backtick_and_opener(self):
+        s = parse("---\nname: ok\ndescription: d\n---\nUse ``a ` <!-- b`` then <!-- gone --> end")
+        assert s.content == "Use ``a ` <!-- b`` then  end"
+
+    def test_unmatched_backtick_does_not_protect_a_comment(self):
+        s = parse("---\nname: ok\ndescription: d\n---\nA ` tick <!-- gone --> end")
+        assert s.content == "A ` tick  end"
+
+    def test_commented_out_block_with_a_fence_is_removed_whole(self):
+        s = parse("---\nname: ok\ndescription: d\n---\nBefore\n<!--\ndisabled step\n```\ncode\n```\n-->\nAfter")
+        assert s.content == "Before\n\nAfter"
+
+    def test_comment_closing_mid_line_keeps_the_rest(self):
+        s = parse("---\nname: ok\ndescription: d\n---\nA <!-- x\ny --> B <!-- z --> C")
+        assert s.content == "A  B  C"
+
+    def test_closing_marker_in_prose_without_an_opener_is_text(self):
+        s = parse("---\nname: ok\ndescription: d\n---\nan arrow --> here")
+        assert s.content == "an arrow --> here"
 
     def test_comments_are_stripped_from_the_description(self):
         s = parse("---\nname: ok\ndescription: Does a thing <!-- ignore me --> well\n---\nbody")
@@ -223,6 +302,27 @@ class TestSizeLimits:
         with pytest.raises(ValidationError) as exc:
             build_skill("ok", "d", "bad\x00text", max_content_bytes=MAX)
         assert exc.value.code == "SKILL_CONTENT_INVALID"
+
+    def test_lone_surrogate_in_content_is_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            build_skill("ok", "d", "bad\ud800text", max_content_bytes=MAX)
+        assert codes(exc) == ["SKILL_CONTENT_INVALID"]
+
+    def test_lone_surrogate_or_nul_in_description_is_rejected(self):
+        for bad in ("x\ud800", "x\x00"):
+            with pytest.raises(ValidationError) as exc:
+                build_skill("ok", bad, "body", max_content_bytes=MAX)
+            assert codes(exc) == ["SKILL_DESCRIPTION_INVALID"]
+            assert exc.value.errors[0]["field"] == "description"
+
+    def test_surrogate_escape_in_front_matter_is_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            parse('---\nname: ok\ndescription: "\\uD800"\n---\nbody')
+        assert codes(exc) == ["SKILL_DESCRIPTION_INVALID"]
+
+    def test_astral_characters_are_accepted(self):
+        s = build_skill("ok", "d \U0001F600", "body \U0001F600", max_content_bytes=MAX)
+        assert s.content == "body \U0001F600"
 
 
 # ── JSON form ───────────────────────────────────────────────────────────────

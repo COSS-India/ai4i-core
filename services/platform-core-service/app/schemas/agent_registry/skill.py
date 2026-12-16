@@ -49,14 +49,15 @@ class SkillListItem(SkillItem):
     latest_published_version: Optional[int]
 
 
-class SkillVersionItem(BaseModel):
+class SkillVersionSummary(BaseModel):
+    """A version without its content (up to 20 KB each); GET /skills/{id}/versions/{n} has it."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     skill_id: UUID
     version: int
     description: str
-    content: str
     content_hash: str
     size_bytes: int
     status: SkillVersionStatusValue
@@ -66,8 +67,12 @@ class SkillVersionItem(BaseModel):
     updated_at: datetime
 
 
+class SkillVersionItem(SkillVersionSummary):
+    content: str
+
+
 class SkillDetail(SkillItem):
-    versions: List[SkillVersionItem]
+    versions: List[SkillVersionSummary]
 
 
 class SkillCreatedData(BaseModel):
@@ -84,6 +89,10 @@ class ListSkillResponse(SuccessResponse[SkillListData]):
 
 
 class GetSkillResponse(SuccessResponse[SkillDetail]):
+    pass
+
+
+class GetSkillVersionResponse(SuccessResponse[SkillVersionItem]):
     pass
 
 

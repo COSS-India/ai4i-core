@@ -162,9 +162,14 @@ class AgentRepository:
     # ── skill bindings ──
 
     async def get_skill_bindings(
-        self, agent_version_id: UUID
+        self, agent_version_id: UUID, *, lock_skills: bool = False
     ) -> List[Tuple[AgentSkillBinding, SkillVersion, Skill]]:
-        """The version's skill bindings with their skill version and skill, by skill name."""
+        """The version's skill bindings with their skill version and skill, by skill name.
+
+        ``lock_skills`` takes FOR SHARE on the skill rows until the transaction
+        ends: a concurrent retire (FOR UPDATE) then waits, and counts this agent
+        version once it commits. The skills are re-read, so a retire that
+        committed first is seen."""
         stmt = (
             select(AgentSkillBinding, SkillVersion, Skill)
             .join(SkillVersion, SkillVersion.id == AgentSkillBinding.skill_version_id)
@@ -172,6 +177,8 @@ class AgentRepository:
             .where(AgentSkillBinding.agent_version_id == agent_version_id)
             .order_by(AgentSkillBinding.skill_name)
         )
+        if lock_skills:
+            stmt = stmt.with_for_update(read=True, of=Skill).execution_options(populate_existing=True)
         return [tuple(r) for r in (await self._db.execute(stmt)).all()]
 
     async def replace_skill_bindings(

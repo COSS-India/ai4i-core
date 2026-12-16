@@ -43,7 +43,7 @@ type UploadSkillDrawerProps = {
   existing?: { id: string; name: string } | null;
 };
 
-type ParsedUpload = ParsedSkill & { content: string; fileName: string };
+type ParsedUpload = ParsedSkill & { content: string; fileName: string; file: File };
 
 const FILE_INPUT_ID = "skill-md-file";
 
@@ -115,19 +115,18 @@ export default function UploadSkillDrawer({
       setErrors([`name must stay "${existing.name}" to add a version to this skill.`]);
       return;
     }
-    setParsed({ ...result.skill, content, fileName: file.name });
+    setParsed({ ...result.skill, content, fileName: file.name, file });
   };
 
   const handleSave = async () => {
     if (!parsed) return;
     setIsSaving(true);
     try {
-      const body = { name: parsed.name, description: parsed.description, content: parsed.body };
       if (existing) {
-        const version = await addSkillVersion(existing.id, body);
+        const version = await addSkillVersion(existing.id, parsed.file);
         showToast({ type: "success", message: `Version ${version.version} of "${existing.name}" uploaded as a draft.` });
       } else {
-        const created = await createSkill(body);
+        const created = await createSkill(parsed.file);
         showToast({ type: "success", message: `Skill "${created.skill.name}" uploaded as a draft.` });
       }
       await queryClient.invalidateQueries({ queryKey: skillsKeys.all });

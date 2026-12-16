@@ -25,6 +25,7 @@ from app.schemas.agent_registry.skill import (
     CreateSkillResponse,
     DeleteSkillResponse,
     GetSkillResponse,
+    GetSkillVersionResponse,
     ListSkillResponse,
     SkillJSONBody,
     SkillListData,
@@ -152,9 +153,21 @@ async def list_skills(
 
 @router.get("/{skill_id}", response_model=GetSkillResponse, responses=error_responses(403, 404))
 async def get_skill(skill_id: UUID, request: Request, session: AsyncSession = Depends(get_db)) -> GetSkillResponse:
-    """The skill with all its versions, content included."""
+    """The skill with all its versions, without their content (see
+    GET /skills/{skill_id}/versions/{version})."""
     data = await skill_service.get_skill(session, caller_scope(request), skill_id)
     return GetSkillResponse(success=True, data=data)
+
+
+@router.get(
+    "/{skill_id}/versions/{version}", response_model=GetSkillVersionResponse, responses=error_responses(403, 404)
+)
+async def get_skill_version(
+    skill_id: UUID, request: Request, version: int = _VERSION, session: AsyncSession = Depends(get_db)
+) -> GetSkillVersionResponse:
+    """One version of the skill, with its content."""
+    data = await skill_service.get_skill_version(session, caller_scope(request), skill_id, version)
+    return GetSkillVersionResponse(success=True, data=data)
 
 
 @router.put(

@@ -182,13 +182,12 @@ export const skillListItemSchema = skillItemSchema.extend({
   latest_published_version: z.number().int().nullable(),
 });
 
-export const skillVersionItemSchema = z.object({
+/** A version without its content: what `GET /skills/{id}` lists. */
+export const skillVersionSummarySchema = z.object({
   id: z.string(),
   skill_id: z.string(),
   version: z.number().int(),
   description: z.string(),
-  /** The instructions, without front matter. */
-  content: z.string(),
   content_hash: z.string(),
   size_bytes: z.number().int(),
   status: skillVersionStatusSchema,
@@ -198,8 +197,13 @@ export const skillVersionItemSchema = z.object({
   updated_at: z.string(),
 });
 
+export const skillVersionItemSchema = skillVersionSummarySchema.extend({
+  /** The instructions, without front matter. */
+  content: z.string(),
+});
+
 export const skillDetailSchema = skillItemSchema.extend({
-  versions: z.array(skillVersionItemSchema),
+  versions: z.array(skillVersionSummarySchema),
 });
 
 export const skillListResponseSchema = z.object({
@@ -209,6 +213,10 @@ export const skillListResponseSchema = z.object({
 export const skillDetailResponseSchema = z.object({
   success: z.boolean(),
   data: skillDetailSchema,
+});
+export const skillVersionDetailResponseSchema = z.object({
+  success: z.boolean(),
+  data: skillVersionItemSchema,
 });
 export const skillCreateResponseSchema = z.object({
   success: z.boolean(),
@@ -412,6 +420,7 @@ export type ToolCapabilityData = z.infer<typeof toolCapabilityDataSchema>;
 export type SkillStatus = z.infer<typeof skillStatusSchema>;
 export type SkillItem = z.infer<typeof skillItemSchema>;
 export type SkillListItem = z.infer<typeof skillListItemSchema>;
+export type SkillVersionSummary = z.infer<typeof skillVersionSummarySchema>;
 export type SkillVersionItem = z.infer<typeof skillVersionItemSchema>;
 export type SkillDetail = z.infer<typeof skillDetailSchema>;
 export type SkillBindingItem = z.infer<typeof skillBindingItemSchema>;

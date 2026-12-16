@@ -27,6 +27,7 @@ from app.schemas.agent_registry.skill import (
     SkillItem,
     SkillListItem,
     SkillVersionItem,
+    SkillVersionSummary,
 )
 from app.services.agent_registry.scope import (
     CallerScope,
@@ -43,21 +44,26 @@ def _value(v: Any) -> Any:
     return getattr(v, "value", v)
 
 
-def version_item(row: SkillVersion) -> SkillVersionItem:
-    return SkillVersionItem(
+def version_summary(row: SkillVersion, size_bytes: int) -> SkillVersionSummary:
+    """Never reads ``row.content``: the list query leaves it unloaded."""
+    return SkillVersionSummary(
         id=row.id,
         skill_id=row.skill_id,
         version=row.version,
         description=row.description,
-        content=row.content,
         content_hash=row.content_hash,
-        size_bytes=len(row.content.encode("utf-8")),
+        size_bytes=size_bytes,
         status=_value(row.status),
         published_at=row.published_at,
         published_by=row.published_by,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
+
+
+def version_item(row: SkillVersion) -> SkillVersionItem:
+    size = len(row.content.encode("utf-8"))
+    return SkillVersionItem(**version_summary(row, size).model_dump(), content=row.content)
 
 
 async def _visible_skill(repo: SkillRepository, scope: CallerScope, skill_id: UUID, *, for_update=False) -> Skill:
@@ -120,10 +126,24 @@ async def get_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID) -
     require_read(scope)
     repo = SkillRepository(session)
     skill = await _visible_skill(repo, scope, skill_id)
-    versions = await repo.list_versions(skill_id)
+    rows = await repo.list_version_rows(skill_id)
     return SkillDetail(
-        **SkillItem.model_validate(skill).model_dump(), versions=[version_item(v) for v in versions]
+        **SkillItem.model_validate(skill).model_dump(),
+        versions=[version_summary(row, size) for row, size in rows],
     )
+
+
+async def get_skill_version(
+    session: AsyncSession, scope: CallerScope, skill_id: UUID, version: int
+) -> SkillVersionItem:
+    """One version with its content."""
+    require_read(scope)
+    repo = SkillRepository(session)
+    await _visible_skill(repo, scope, skill_id)
+    row = await repo.get_version(skill_id, version)
+    if row is None:
+        raise EntityNotFoundError(f"Skill {skill_id} version {version}")
+    return version_item(row)
 
 
 async def create_skill(
@@ -165,7 +185,7 @@ async def create_skill(
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        if "uq_skills_tenant_name" in str(exc.orig):
+        if "uq_skills_tenant_name_active" in str(exc.orig):
             raise DuplicateEntityError(f"Skill '{parsed.name}'", "name")
         raise
     return data

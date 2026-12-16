@@ -131,9 +131,23 @@ class TestSkillTriggers:
             await db.execute(insert, {"id": uuid.uuid4(), "t": TENANT_B})  # another tenant: fine
             await db.execute(insert, {"id": uuid.uuid4(), "t": None})
         for tenant in (TENANT_A, None):
-            with pytest.raises(IntegrityError, match="uq_skills_tenant_name"):
+            with pytest.raises(IntegrityError, match="uq_skills_tenant_name_active"):
                 async with db.begin_nested():
                     await db.execute(insert, {"id": uuid.uuid4(), "t": tenant})
+
+    async def test_retired_skill_frees_its_name(self, db):
+        old = await published_skill(db)
+        await skill_service.delete_skill(db, A, old.id, False)
+        again = await skill_service.create_skill(db, A, skill_input(), False)
+        assert again.skill.id != old.id and again.skill.status == "active" and again.version.version == 1
+        with pytest.raises(DuplicateEntityError):
+            await skill_service.create_skill(db, A, skill_input(), False)
+        with pytest.raises(AppError) as exc:
+            await skill_service.add_skill_version(db, A, old.id, skill_input())
+        assert exc.value.code == "SKILL_RETIRED"
+        # the retired one frees the name again when the replacement is retired too
+        await skill_service.delete_skill(db, A, again.skill.id, False)
+        assert (await skill_service.create_skill(db, A, skill_input(), False)).skill.status == "active"
 
     async def test_skill_bindings_are_frozen_with_their_agent_version(self, db):
         skill = await published_skill(db)
@@ -191,9 +205,34 @@ class TestSkillFlows:
         v3 = await skill_service.add_skill_version(db, A, skill.id, skill_input(content="v3 text"))
         assert (v2.version, v2.status, v3.version) == (2, "draft", 3)
         detail = await skill_service.get_skill(db, A, skill.id)
-        assert [(v.version, v.status, v.content) for v in detail.versions] == [
-            (1, "published", "v1 text"), (2, "draft", "v2 text"), (3, "draft", "v3 text"),
-        ]
+        assert [(v.version, v.status) for v in detail.versions] == [(1, "published"), (2, "draft"), (3, "draft")]
+        for v in detail.versions:
+            assert not hasattr(v, "content")
+            assert (await skill_service.get_skill_version(db, A, skill.id, v.version)).content == f"v{v.version} text"
+
+    async def test_detail_does_not_read_content_and_sizes_are_in_bytes(self, db):
+        skill = await published_skill(db, content="é" * 50)  # 2 bytes per character
+        statements = []
+        from sqlalchemy import event
+
+        conn = db.sync_session.get_bind()
+        listener = lambda _c, _cur, statement, *_a: statements.append(statement)  # noqa: E731
+        event.listen(conn, "before_cursor_execute", listener)
+        try:
+            detail = await skill_service.get_skill(db, A, skill.id)
+        finally:
+            event.remove(conn, "before_cursor_execute", listener)
+        assert detail.versions[0].size_bytes == 100
+        listing = next(s for s in statements if "FROM skill_versions" in s)
+        select_list = listing.split(" FROM ")[0]
+        assert "skill_versions.content," not in select_list and "octet_length(skill_versions.content)" in select_list
+
+    async def test_get_skill_version_is_404_for_unknown_version_and_other_tenants(self, db):
+        skill = await published_skill(db)
+        with pytest.raises(EntityNotFoundError):
+            await skill_service.get_skill_version(db, A, skill.id, 9)
+        with pytest.raises(EntityNotFoundError):
+            await skill_service.get_skill_version(db, B, skill.id, 1)
 
     async def test_a_skills_name_cannot_change(self, db):
         skill = await published_skill(db)
@@ -283,6 +322,10 @@ class TestAgentSkills:
         await skill_service.add_skill_version(db, A, skill.id, skill_input(content="second text"))
         await skill_service.publish_skill_version(db, A, skill.id, 2)
 
+        # The draft view already shows what publishing will pin.
+        seen = (await agent_service.get_agent_version(db, A, created.agent.id, 1)).skills[0]
+        assert (seen.version, seen.pin_latest) == (2, True)
+
         published = await agent_service.publish_agent_version(db, A, created.agent.id, 1)
         bound = published.skills[0]
         assert (bound.version, bound.pin_latest) == (2, False)
@@ -298,6 +341,35 @@ class TestAgentSkills:
         again = await internal_service.resolve_agent(db, created.agent.id, TENANT_A, None)
         assert again.skills[0].content == "second text"
         assert again.spec_hash == published.spec_hash
+
+    async def test_publish_share_locks_the_bound_skills(self, db):
+        from sqlalchemy import event
+
+        skill = await published_skill(db)
+        created, _ = await agent_with(db, [(skill.id, None)])
+        seen = []
+        conn = db.sync_session.get_bind()
+        listener = lambda _c, _cur, statement, *_a: seen.append(statement)  # noqa: E731
+        event.listen(conn, "before_cursor_execute", listener)
+        try:
+            await agent_service.publish_agent_version(db, A, created.agent.id, 1)
+        finally:
+            event.remove(conn, "before_cursor_execute", listener)
+        locking = [s for s in seen if "FOR SHARE OF skills" in s]
+        assert len(locking) == 1 and "agent_skill_bindings" in locking[0]
+
+    async def test_publish_sees_a_skill_retired_after_it_was_loaded(self, db):
+        skill = await published_skill(db)
+        created, _ = await agent_with(db, [(skill.id, None)])
+        from app.models.agent_registry.skill import Skill
+
+        loaded = await db.get(Skill, skill.id)  # held, so the session's identity map keeps it
+        assert loaded.status == "active"
+        # A retire that committed in between: the loaded row is stale.
+        await db.execute(text("UPDATE skills SET status = 'retired' WHERE id = :id"), {"id": skill.id})
+        assert loaded.status == "active"
+        with pytest.raises(ValidationError):
+            await agent_service.publish_agent_version(db, A, created.agent.id, 1)
 
     async def test_explicit_version_stays_pinned(self, db):
         skill = await published_skill(db, content="first text")

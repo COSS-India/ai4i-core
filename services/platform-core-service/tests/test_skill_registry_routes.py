@@ -305,6 +305,7 @@ def _version(skill, version=1, status="published", content="Read it.", descripti
 
 _PATHS = [
     ("get", "/skills/{id}", None),
+    ("get", "/skills/{id}/versions/1", None),
     ("put", "/skills/{id}", {"name": "invoice-summary", "description": "d", "content": "c"}),
     ("post", "/skills/{id}/versions/1/publish", None),
     ("post", "/skills/{id}/versions/1/deprecate", None),
@@ -334,11 +335,11 @@ class TestTenancyAndPermissions:
     def test_a_global_skill_is_readable_by_a_tenant(self, monkeypatch):
         skill = _skill(tenant=None)
         monkeypatch.setattr(SkillRepository, "get_skill", AsyncMock(return_value=skill))
-        monkeypatch.setattr(SkillRepository, "list_versions", AsyncMock(return_value=[_version(skill)]))
+        monkeypatch.setattr(SkillRepository, "list_version_rows", AsyncMock(return_value=[(_version(skill), 9)]))
         r = _client().get(f"/skills/{skill.id}", headers=_headers(roles="[2]"))
         assert r.status_code == 200 and r.json()["data"]["tenant_id"] is None
 
-    @pytest.mark.parametrize("method, path, body", _PATHS[1:])
+    @pytest.mark.parametrize("method, path, body", [p for p in _PATHS if p[0] != "get"])
     def test_a_tenant_admin_cannot_change_a_global_skill(self, monkeypatch, method, path, body):
         skill = _skill(tenant=None)
         monkeypatch.setattr(SkillRepository, "get_skill", AsyncMock(return_value=skill))
@@ -457,18 +458,37 @@ class TestReads:
     def test_list_rejects_an_unknown_status(self):
         assert _client().get("/skills?status=bogus", headers=_headers()).status_code == 422
 
-    def test_detail_includes_versions_with_content(self, monkeypatch):
+    def test_detail_lists_versions_without_content(self, monkeypatch):
         skill = _skill()
         monkeypatch.setattr(SkillRepository, "get_skill", AsyncMock(return_value=skill))
-        monkeypatch.setattr(
-            SkillRepository, "list_versions",
-            AsyncMock(return_value=[_version(skill, 1, content="first"), _version(skill, 2, "draft", "second")]),
-        )
+        # The list query leaves content unloaded; reading it would raise.
+        v1, v2 = _version(skill, 1, content="first"), _version(skill, 2, "draft", "second")
+        del v1.content, v2.content
+        monkeypatch.setattr(SkillRepository, "list_version_rows", AsyncMock(return_value=[(v1, 5), (v2, 6)]))
         r = _client().get(f"/skills/{skill.id}", headers=_headers())
+        assert r.status_code == 200
         data = r.json()["data"]
-        assert [(v["version"], v["status"], v["content"], v["size_bytes"]) for v in data["versions"]] == [
-            (1, "published", "first", 5), (2, "draft", "second", 6)
+        assert [(v["version"], v["status"], v["size_bytes"]) for v in data["versions"]] == [
+            (1, "published", 5), (2, "draft", 6)
         ]
+        assert all("content" not in v for v in data["versions"])
+
+    def test_version_endpoint_returns_one_version_with_content(self, monkeypatch):
+        skill = _skill()
+        monkeypatch.setattr(SkillRepository, "get_skill", AsyncMock(return_value=skill))
+        get_version = AsyncMock(return_value=_version(skill, 2, "draft", "second"))
+        monkeypatch.setattr(SkillRepository, "get_version", get_version)
+        r = _client().get(f"/skills/{skill.id}/versions/2", headers=_headers())
+        assert r.status_code == 200
+        assert get_version.await_args.args == (skill.id, 2)
+        data = r.json()["data"]
+        assert (data["version"], data["content"], data["size_bytes"]) == (2, "second", 6)
+
+    def test_unknown_version_is_404(self, monkeypatch):
+        skill = _skill()
+        monkeypatch.setattr(SkillRepository, "get_skill", AsyncMock(return_value=skill))
+        monkeypatch.setattr(SkillRepository, "get_version", AsyncMock(return_value=None))
+        assert _client().get(f"/skills/{skill.id}/versions/9", headers=_headers()).status_code == 404
 
 
 # ── skills in the agent version and the resolved agent ──────────────────────
@@ -562,12 +582,34 @@ class TestResolvedAgentSkills:
         )
         import asyncio
 
-        item = asyncio.run(agent_service._version_item(AgentRepository(MagicMock()), av))
+        monkeypatch.setattr(SkillRepository, "latest_published_version", AsyncMock(return_value=None))
+        item = asyncio.run(agent_service._version_item(MagicMock(), AgentRepository(MagicMock()), av))
         dumped = item.model_dump_json()
         assert "SECRET-BODY" not in dumped and "content" not in item.skills[0].model_dump()
         assert item.skills[0].model_dump() == {
             "skill_id": sk.id, "skill_version_id": sv.id, "name": "alpha", "version": 1, "pin_latest": True,
         }
+
+    def test_pin_latest_binding_shows_the_latest_published_version(self, monkeypatch):
+        import asyncio
+
+        from app.services.agent_registry import agent_service
+
+        agent = _agent()
+        av = _agent_version(agent, status="draft")
+        sk = _skill(name="alpha")
+        v1, v2 = _version(sk, version=1), _version(sk, version=2)
+        monkeypatch.setattr(AgentRepository, "get_bindings", AsyncMock(return_value=[]))
+        monkeypatch.setattr(
+            AgentRepository,
+            "get_skill_bindings",
+            AsyncMock(return_value=[(_binding(av, v1, "alpha", True), v1, sk), (_binding(av, v1, "beta", False), v1, sk)]),
+        )
+        monkeypatch.setattr(SkillRepository, "latest_published_version", AsyncMock(return_value=v2))
+        item = asyncio.run(agent_service._version_item(MagicMock(), AgentRepository(MagicMock()), av))
+        pinned, explicit = item.skills
+        assert (pinned.version, pinned.skill_version_id, pinned.pin_latest) == (2, v2.id, True)
+        assert (explicit.version, explicit.skill_version_id) == (1, v1.id)
 
     def test_internal_route_still_needs_the_service_token(self):
         r = _client().get(

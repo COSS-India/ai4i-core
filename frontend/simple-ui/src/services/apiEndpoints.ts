@@ -294,6 +294,8 @@ export const apiEndpoints = {
     toolCapabilityMarker: "/tool-capability",
     skills: `${API_V1}/skills`,
     skill: (skillId: string) => `${API_V1}/skills/${skillId}`,
+    /** GET — one version with its content. */
+    skillVersion: (skillId: string, version: number) => `${API_V1}/skills/${skillId}/versions/${version}`,
     /** `step` is `publish` (draft → published) or `deprecate` (published → deprecated). */
     skillVersionStep: (skillId: string, version: number, step: "publish" | "deprecate") =>
       `${API_V1}/skills/${skillId}/versions/${version}/${step}`,

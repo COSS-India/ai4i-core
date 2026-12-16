@@ -287,12 +287,29 @@ function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>)
                   ))}
               </Select>
               {error ? <FormErrorMessage>{error}</FormErrorMessage> : null}
-              {skill ? (
+              {skill && draft.version === undefined ? (
                 <FieldHint mt={2}>
-                  {draft.version === undefined
-                    ? `Follows the latest published version (v${skill.latest_published_version}); publishing the agent pins it.`
-                    : `Pinned to v${draft.version}.`}
+                  {`Follows the latest published version (v${skill.latest_published_version}); publishing the agent pins it.`}
                 </FieldHint>
+              ) : null}
+              {skill && draft.version !== undefined ? (
+                <HStack mt={2} spacing={2} align="baseline" flexWrap="wrap">
+                  <FieldHint>
+                    {skill.latest_published_version !== null && skill.latest_published_version !== draft.version
+                      ? `Pinned to v${draft.version}; the latest published version is v${skill.latest_published_version}.`
+                      : `Pinned to v${draft.version}.`}
+                  </FieldHint>
+                  <Button
+                    size="xs"
+                    variant="link"
+                    colorScheme="blue"
+                    onClick={() =>
+                      onChange(skills.map((d) => (d.key === draft.key ? { key: d.key, skillId: d.skillId } : d)))
+                    }
+                  >
+                    Use latest version
+                  </Button>
+                </HStack>
               ) : null}
             </FormControl>
           </Box>
