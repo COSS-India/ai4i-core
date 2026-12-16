@@ -43,6 +43,7 @@ export type {
   BindableToolVersion,
   BindingItem,
   RefreshData,
+  SkillBindingItem,
   ToolCapabilityData,
   ToolCredentialKind,
   ToolItem,
@@ -186,10 +187,17 @@ export interface BindingBody {
   arg_constraints?: Record<string, unknown>;
 }
 
+export interface SkillBindingBody {
+  skill_id: string;
+  /** Omitted: follows the skill's latest published version and is pinned to it on publish. */
+  version?: number;
+}
+
 export interface AgentVersionBody {
   model_service_id: string;
   spec: AgentSpec;
   bindings: BindingBody[];
+  skills: SkillBindingBody[];
 }
 
 export async function listAgents(): Promise<AgentListItem[]> {
@@ -220,7 +228,7 @@ export async function getAgentVersion(agentId: string, version: number): Promise
   return agentVersionResponseSchema.parse(response.data).data;
 }
 
-/** Replaces a draft version's model service, spec and bindings. */
+/** Replaces a draft version's model service, spec, bindings and skills. */
 export async function updateAgentVersion(
   agentId: string,
   version: number,

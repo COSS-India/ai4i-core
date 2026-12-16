@@ -1,6 +1,6 @@
-"""Repository for agents, agent_versions and agent_tool_bindings, plus the
-lookups agent publish and internal resolution need (bound tool versions,
-model service capability).
+"""Repository for agents, agent_versions, agent_tool_bindings and
+agent_skill_bindings, plus the lookups agent publish and internal resolution
+need (bound tool versions, model service capability).
 
 Writes only flush; the calling service owns the transaction. Version
 content and bindings change only while the version is a draft
@@ -16,6 +16,7 @@ from sqlalchemy import delete, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent_registry.agent import Agent, AgentToolBinding, AgentVersion
+from app.models.agent_registry.skill import AgentSkillBinding, Skill, SkillVersion
 from app.models.agent_registry.tool import (
     RegistryVersionStatus,
     Tool,
@@ -157,6 +158,37 @@ class AgentRepository:
 
     async def get_binding(self, agent_version_id: UUID, exposed_name: str) -> Optional[AgentToolBinding]:
         return await self._db.get(AgentToolBinding, (agent_version_id, exposed_name))
+
+    # ── skill bindings ──
+
+    async def get_skill_bindings(
+        self, agent_version_id: UUID, *, lock_skills: bool = False
+    ) -> List[Tuple[AgentSkillBinding, SkillVersion, Skill]]:
+        """The version's skill bindings with their skill version and skill, by skill name.
+
+        ``lock_skills`` takes FOR SHARE on the skill rows until the transaction
+        ends: a concurrent retire (FOR UPDATE) then waits, and counts this agent
+        version once it commits. The skills are re-read, so a retire that
+        committed first is seen."""
+        stmt = (
+            select(AgentSkillBinding, SkillVersion, Skill)
+            .join(SkillVersion, SkillVersion.id == AgentSkillBinding.skill_version_id)
+            .join(Skill, Skill.id == SkillVersion.skill_id)
+            .where(AgentSkillBinding.agent_version_id == agent_version_id)
+            .order_by(AgentSkillBinding.skill_name)
+        )
+        if lock_skills:
+            stmt = stmt.with_for_update(read=True, of=Skill).execution_options(populate_existing=True)
+        return [tuple(r) for r in (await self._db.execute(stmt)).all()]
+
+    async def replace_skill_bindings(
+        self, row: AgentVersion, bindings: List[Dict[str, Any]], actor: Optional[str]
+    ) -> None:
+        _assert_draft(row)
+        await self._db.execute(delete(AgentSkillBinding).where(AgentSkillBinding.agent_version_id == row.id))
+        for b in bindings:
+            self._db.add(AgentSkillBinding(agent_version_id=row.id, created_by=actor, updated_by=actor, **b))
+        await self._db.flush()
 
     # ── lookups across the registry ──
 

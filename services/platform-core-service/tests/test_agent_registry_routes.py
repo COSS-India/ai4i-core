@@ -80,6 +80,13 @@ def _crypto_key():
     crypto.configure_key(None)
 
 
+@pytest.fixture(autouse=True)
+def _no_skills_by_default(monkeypatch):
+    """Agent versions in these tests have no skills; the skill tests override this."""
+    monkeypatch.setattr(AgentRepository, "get_skill_bindings", AsyncMock(return_value=[]))
+    monkeypatch.setattr(AgentRepository, "replace_skill_bindings", AsyncMock())
+
+
 def _session():
     s = MagicMock()
     s.commit = AsyncMock()
@@ -491,7 +498,7 @@ class TestAgentPublish:
 
 _RESOLVED_KEYS = {
     "agent_id", "tenant_id", "name", "status", "agent_version_id", "version", "spec", "spec_hash",
-    "model_service_id", "supports_parallel_tool_calls", "tools",
+    "model_service_id", "supports_parallel_tool_calls", "tools", "skills",
 }
 _TOOL_KEYS = {
     "agent_id", "agent_status", "agent_version_status", "tool_version_id", "tool_id", "tool_status",
@@ -535,6 +542,7 @@ class TestInternalResolution:
         assert body["tools"] == [
             {"exposed_name": "get_usage", "description": "Usage", "input_schema": tv.input_schema, "side_effect": "read"}
         ]
+        assert body["skills"] == []
         _no_secret(body)
 
     def test_resolved_agent_other_tenant_is_404(self, monkeypatch):

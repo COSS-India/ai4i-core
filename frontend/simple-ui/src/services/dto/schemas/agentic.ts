@@ -159,6 +159,82 @@ export const toolCapabilityResponseSchema = z.object({
   meta: messageMetaSchema,
 });
 
+// ── Skill registry ──────────────────────────────────────────────────────────
+
+export const skillStatusSchema = z.enum(["active", "retired"]);
+export const skillVersionStatusSchema = z.enum(["draft", "published", "deprecated", "retired"]);
+
+export const skillItemSchema = z.object({
+  id: z.string(),
+  /** null for a platform-global skill. */
+  tenant_id: z.number().int().nullable(),
+  name: z.string(),
+  status: skillStatusSchema,
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+/** `GET /skills` row: no content. */
+export const skillListItemSchema = skillItemSchema.extend({
+  description: z.string().nullable(),
+  latest_version: z.number().int().nullable(),
+  /** Newest published version: what an agent binds when it names none. */
+  latest_published_version: z.number().int().nullable(),
+});
+
+/** A version without its content: what `GET /skills/{id}` lists. */
+export const skillVersionSummarySchema = z.object({
+  id: z.string(),
+  skill_id: z.string(),
+  version: z.number().int(),
+  description: z.string(),
+  content_hash: z.string(),
+  size_bytes: z.number().int(),
+  status: skillVersionStatusSchema,
+  published_at: z.string().nullable(),
+  published_by: z.string().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+export const skillVersionItemSchema = skillVersionSummarySchema.extend({
+  /** The instructions, without front matter. */
+  content: z.string(),
+});
+
+export const skillDetailSchema = skillItemSchema.extend({
+  versions: z.array(skillVersionSummarySchema),
+});
+
+export const skillListResponseSchema = z.object({
+  success: z.boolean(),
+  data: z.object({ items: z.array(skillListItemSchema) }),
+});
+export const skillDetailResponseSchema = z.object({
+  success: z.boolean(),
+  data: skillDetailSchema,
+});
+export const skillVersionDetailResponseSchema = z.object({
+  success: z.boolean(),
+  data: skillVersionItemSchema,
+});
+export const skillCreateResponseSchema = z.object({
+  success: z.boolean(),
+  data: z.object({ skill: skillItemSchema, version: skillVersionItemSchema }),
+  meta: messageMetaSchema,
+});
+/** New version, publish and deprecate all answer with the version. */
+export const skillVersionResponseSchema = z.object({
+  success: z.boolean(),
+  data: skillVersionItemSchema,
+  meta: messageMetaSchema,
+});
+export const skillDeleteResponseSchema = z.object({
+  success: z.boolean(),
+  data: skillItemSchema,
+  meta: messageMetaSchema,
+});
+
 // ── Agent registry ──────────────────────────────────────────────────────────
 
 export const agentStatusSchema = z.enum(["active", "suspended", "retired"]);
@@ -168,6 +244,15 @@ export const bindingItemSchema = z.object({
   exposed_name: z.string(),
   approval_mode: z.literal("never").nullable(),
   arg_constraints: jsonObject.nullable(),
+});
+
+export const skillBindingItemSchema = z.object({
+  skill_id: z.string(),
+  skill_version_id: z.string(),
+  name: z.string(),
+  version: z.number().int(),
+  /** True while the binding follows the skill's latest published version; publish pins it. */
+  pin_latest: z.boolean(),
 });
 
 export const agentVersionSummarySchema = z.object({
@@ -186,6 +271,7 @@ export const agentVersionItemSchema = agentVersionSummarySchema.extend({
   created_at: z.string(),
   updated_at: z.string(),
   bindings: z.array(bindingItemSchema),
+  skills: z.array(skillBindingItemSchema).default([]),
 });
 
 export const agentItemSchema = z.object({
@@ -331,6 +417,13 @@ export type ToolVersionItem = z.infer<typeof toolVersionItemSchema>;
 export type ToolCredentialItem = z.infer<typeof toolCredentialItemSchema>;
 export type RefreshData = z.infer<typeof refreshDataSchema>;
 export type ToolCapabilityData = z.infer<typeof toolCapabilityDataSchema>;
+export type SkillStatus = z.infer<typeof skillStatusSchema>;
+export type SkillItem = z.infer<typeof skillItemSchema>;
+export type SkillListItem = z.infer<typeof skillListItemSchema>;
+export type SkillVersionSummary = z.infer<typeof skillVersionSummarySchema>;
+export type SkillVersionItem = z.infer<typeof skillVersionItemSchema>;
+export type SkillDetail = z.infer<typeof skillDetailSchema>;
+export type SkillBindingItem = z.infer<typeof skillBindingItemSchema>;
 export type AgentStatus = z.infer<typeof agentStatusSchema>;
 export type BindingItem = z.infer<typeof bindingItemSchema>;
 export type AgentVersionSummary = z.infer<typeof agentVersionSummarySchema>;

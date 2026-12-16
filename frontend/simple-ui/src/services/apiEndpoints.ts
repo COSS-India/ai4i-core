@@ -292,6 +292,13 @@ export const apiEndpoints = {
     modelToolCapability: (modelId: string) =>
       `${API_V1}/models/${encodeURIComponent(modelId)}/tool-capability`,
     toolCapabilityMarker: "/tool-capability",
+    skills: `${API_V1}/skills`,
+    skill: (skillId: string) => `${API_V1}/skills/${skillId}`,
+    /** GET — one version with its content. */
+    skillVersion: (skillId: string, version: number) => `${API_V1}/skills/${skillId}/versions/${version}`,
+    /** `step` is `publish` (draft → published) or `deprecate` (published → deprecated). */
+    skillVersionStep: (skillId: string, version: number, step: "publish" | "deprecate") =>
+      `${API_V1}/skills/${skillId}/versions/${version}/${step}`,
     agents: `${API_V1}/agents`,
     agent: (agentId: string) => `${API_V1}/agents/${agentId}`,
     agentVersions: (agentId: string) => `${API_V1}/agents/${agentId}/versions`,

@@ -135,6 +135,7 @@ const SERVICE_BASE_PATHS = [
   apiEndpoints.agentRegistry.toolVersionsCatalog,
   apiEndpoints.agentRegistry.toolCredentials,
   apiEndpoints.agentRegistry.toolCapabilityMarker,
+  apiEndpoints.agentRegistry.skills,
   apiEndpoints.agentRegistry.agents,
   apiEndpoints.harness.runs,
   apiEndpoints.harness.threadsBase,

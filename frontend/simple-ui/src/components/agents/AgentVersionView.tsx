@@ -114,6 +114,26 @@ export default function AgentVersionView({ version, modelName, byVersionId }: Re
           })
         )}
       </FormSection>
+      <FormSection title="Skills">
+        {version.skills.length === 0 ? (
+          <Text fontSize="sm" color="ink.500">
+            No skills added.
+          </Text>
+        ) : (
+          version.skills.map((s) => (
+            <Box key={s.skill_id} borderWidth="1px" borderColor="ink.200" borderRadius="md" p={3}>
+              <HStack spacing={2} flexWrap="wrap">
+                <Text fontSize="sm" fontWeight="600" fontFamily="mono">
+                  {s.name}
+                </Text>
+                <Text fontSize="xs" color="ink.500">
+                  {s.pin_latest ? `Follows the latest published version (now v${s.version})` : `Pinned to v${s.version}`}
+                </Text>
+              </HStack>
+            </Box>
+          ))
+        )}
+      </FormSection>
     </VStack>
   );
 }

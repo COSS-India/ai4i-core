@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 
-import { bindableToolVersions } from "../../src/components/agents/agentForm";
+import { bindableToolVersions, bodyFromForm, emptyAgentForm } from "../../src/components/agents/agentForm";
 import type { BindableToolVersion } from "../../src/services/agentRegistryService";
 
 const version = (id: string, status: string, toolStatus: string) =>
@@ -16,5 +16,18 @@ describe("bindableToolVersions", () => {
       version("deprecated", "deprecated", "active"),
     ];
     expect(bindableToolVersions(catalog).map((v) => v.id)).toEqual(["ok"]);
+  });
+});
+
+describe("bodyFromForm skills", () => {
+  it("sends the picked skills, with a version only when one is pinned", () => {
+    const form = {
+      ...emptyAgentForm(),
+      skills: [
+        { key: "a", skillId: "skill-1" },
+        { key: "b", skillId: "skill-2", version: 3 },
+      ],
+    };
+    expect(bodyFromForm(form).skills).toEqual([{ skill_id: "skill-1" }, { skill_id: "skill-2", version: 3 }]);
   });
 });

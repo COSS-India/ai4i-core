@@ -183,7 +183,7 @@ class Upstreams:
 
     def add_agent(self, *, tenant_id: int = 1, tools: Optional[list] = None, limits: Optional[dict] = None,
                   llm: Optional[dict] = None, output_schema: Optional[dict] = None,
-                  supports_parallel: bool = True, status: str = "active") -> dict:
+                  supports_parallel: bool = True, status: str = "active", skills: Optional[list] = None) -> dict:
         agent_id = str(uuid.uuid4())
         spec = {
             "instructions": "You are a test agent.",
@@ -208,6 +208,7 @@ class Upstreams:
                  "input_schema": {"type": "object", "properties": {"title": {"type": "string"}}},
                  "side_effect": "write"},
             ],
+            "skills": skills or [],
         }
         self.agents[agent_id] = agent
         return agent

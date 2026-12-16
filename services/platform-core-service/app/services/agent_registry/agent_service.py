@@ -1,10 +1,11 @@
 """Agent registry: agents, draft versions, publish, deprecate and retire.
 
 Agents are always tenant-scoped; an agent of another tenant is 404. A
-draft's bindings may name only tool versions the agent's tenant can see
-(its own or global), checked when the draft is written and again at
-publish (publish_validation.py). Each function owns its transaction and
-commits once.
+draft's tool bindings and skills may name only versions the agent's tenant
+can see (its own or global), checked when the draft is written and again at
+publish (publish_validation.py). A skill bound without a version follows the
+skill's latest published version until publish pins it. Each function owns
+its transaction and commits once.
 """
 
 from typing import List, Optional
@@ -14,11 +15,13 @@ import httpx
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.exceptions import AppError, DuplicateEntityError, EntityNotFoundError, ValidationError
 from app.models.agent_registry.agent import Agent, AgentStatus, AgentVersion, RegistryAuditAction
 from app.models.agent_registry.tool import RegistryVersionStatus
 from app.repositories.agent_registry.agent_repository import AgentRepository
 from app.repositories.agent_registry.audit_repository import RegistryAuditRepository
+from app.repositories.agent_registry.skill_repository import SkillRepository
 from app.repositories.agent_registry.version_status import step_version_status
 from app.services.agent_registry.auth_client import set_agent_revoked
 from app.schemas.agent_registry.agent import (
@@ -34,9 +37,12 @@ from app.schemas.agent_registry.agent import (
     AgentVersionSummary,
     BindingIn,
     BindingItem,
+    SkillBindingIn,
+    SkillBindingItem,
 )
-from app.services.agent_registry.hashing import binding_row, spec_hash
+from app.services.agent_registry.hashing import binding_row, skill_binding_row, spec_hash
 from app.services.agent_registry.publish_validation import (
+    BoundSkill,
     BoundTool,
     ModelServiceInfo,
     validate_agent_publish,
@@ -83,8 +89,15 @@ async def _version_or_404(repo: AgentRepository, agent_id: UUID, version: int, *
     return row
 
 
-async def _version_item(repo: AgentRepository, row: AgentVersion) -> AgentVersionItem:
+async def _version_item(session: AsyncSession, repo: AgentRepository, row: AgentVersion) -> AgentVersionItem:
     bindings = await repo.get_bindings(row.id)
+    skills = []
+    skills_repo = SkillRepository(session)
+    for b, sv, skill in await repo.get_skill_bindings(row.id):
+        # A pin_latest binding follows the skill's latest published version, as publish does.
+        if b.pin_latest:
+            sv = await skills_repo.latest_published_version(skill.id) or sv
+        skills.append((b, sv, skill))
     return AgentVersionItem(
         **AgentVersionSummary.model_validate(row).model_dump(),
         agent_id=row.agent_id,
@@ -94,6 +107,16 @@ async def _version_item(repo: AgentRepository, row: AgentVersion) -> AgentVersio
         created_at=row.created_at,
         updated_at=row.updated_at,
         bindings=[BindingItem.model_validate(b) for b in bindings],
+        skills=[
+            SkillBindingItem(
+                skill_id=skill.id,
+                skill_version_id=sv.id,
+                name=b.skill_name,
+                version=sv.version,
+                pin_latest=b.pin_latest,
+            )
+            for b, sv, skill in skills
+        ],
     )
 
 
@@ -105,6 +128,41 @@ async def _check_bindings_visible(repo: AgentRepository, tenant_id: int, binding
         pair = found.get(b.tool_version_id)
         if pair is None or pair[1].tenant_id not in (tenant_id, None):
             raise EntityNotFoundError(f"Tool version {b.tool_version_id}")
+
+
+async def _resolve_skills(session: AsyncSession, tenant_id: int, skills: List[SkillBindingIn]) -> List[dict]:
+    """Binding rows for a draft's skills. Every skill and version must exist
+    and be the tenant's own or global; anything else is 404, so a draft can't
+    probe another tenant's ids. A skill named without a version is bound to
+    its latest published version (else its newest draft) and marked
+    ``pin_latest``: publish re-points it at the latest published version."""
+    cap = settings.agent_max_skills
+    if len(skills) > cap:
+        raise ValidationError(
+            message=f"An agent version can bind at most {cap} skills; {len(skills)} given.",
+            code="TOO_MANY_SKILLS",
+        )
+    repo = SkillRepository(session)
+    values: List[dict] = []
+    names = set()
+    for b in skills:
+        skill = await repo.get_skill(b.skill_id)
+        if skill is None or skill.tenant_id not in (tenant_id, None):
+            raise EntityNotFoundError(f"Skill {b.skill_id}")
+        if b.version is not None:
+            version = await repo.get_version(skill.id, b.version)
+        else:
+            version = await repo.latest_published_version(skill.id) or await repo.latest_version(skill.id)
+        if version is None:
+            raise EntityNotFoundError(f"Skill {b.skill_id} version {b.version}")
+        if skill.name in names:
+            raise ValidationError(
+                message=f"A skill named '{skill.name}' is bound twice; names must be unique in an agent version.",
+                code="DUPLICATE_SKILL_NAME",
+            )
+        names.add(skill.name)
+        values.append({"skill_version_id": version.id, "skill_name": skill.name, "pin_latest": b.version is None})
+    return values
 
 
 def _binding_values(bindings: List[BindingIn]) -> List[dict]:
@@ -156,6 +214,7 @@ async def create_agent(session: AsyncSession, scope: CallerScope, body: AgentCre
     if await repo.get_agent_by_name(tenant_id, body.name) is not None:
         raise DuplicateEntityError(f"Agent '{body.name}'")
     await _check_bindings_visible(repo, tenant_id, body.bindings)
+    skill_values = await _resolve_skills(session, tenant_id, body.skills)
 
     actor = scope.user_id
     agent = Agent(tenant_id=tenant_id, name=body.name, status=AgentStatus.ACTIVE.value, created_by=actor, updated_by=actor)
@@ -172,6 +231,7 @@ async def create_agent(session: AsyncSession, scope: CallerScope, body: AgentCre
         )
         await repo.add(version)
         await repo.replace_bindings(version, _binding_values(body.bindings), actor)
+        await repo.replace_skill_bindings(version, skill_values, actor)
         await RegistryAuditRepository(session).record(
             entity_type="agent",
             entity_id=agent.id,
@@ -180,7 +240,7 @@ async def create_agent(session: AsyncSession, scope: CallerScope, body: AgentCre
             actor=actor,
             after={"name": body.name},
         )
-        data = AgentCreatedData(agent=AgentItem.model_validate(agent), version=await _version_item(repo, version))
+        data = AgentCreatedData(agent=AgentItem.model_validate(agent), version=await _version_item(session, repo, version))
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
@@ -229,13 +289,13 @@ async def get_agent_version(session: AsyncSession, scope: CallerScope, agent_id:
     require_read(scope)
     repo = AgentRepository(session)
     await _visible_agent(repo, scope, agent_id)
-    return await _version_item(repo, await _version_or_404(repo, agent_id, version))
+    return await _version_item(session, repo, await _version_or_404(repo, agent_id, version))
 
 
 async def update_agent_version(
     session: AsyncSession, scope: CallerScope, agent_id: UUID, version: int, body: AgentVersionBody
 ) -> AgentVersionItem:
-    """Replace a draft's spec, model service and bindings; 409 for any
+    """Replace a draft's spec, model service, bindings and skills; 409 for any
     other status."""
     require_write(scope)
     repo = AgentRepository(session)
@@ -243,9 +303,11 @@ async def update_agent_version(
     _writable_agent_status(agent)
     row = await _version_or_404(repo, agent_id, version, for_update=True)
     await _check_bindings_visible(repo, agent.tenant_id, body.bindings)
+    skill_values = await _resolve_skills(session, agent.tenant_id, body.skills)
     await repo.update_draft(row, spec=body.spec.model_dump(), model_service_id=body.model_service_id, actor=scope.user_id)
     await repo.replace_bindings(row, _binding_values(body.bindings), scope.user_id)
-    item = await _version_item(repo, row)
+    await repo.replace_skill_bindings(row, skill_values, scope.user_id)
+    item = await _version_item(session, repo, row)
     await session.commit()
     return item
 
@@ -261,6 +323,7 @@ async def create_agent_version(
     _writable_agent_status(agent)
     source = await _version_or_404(repo, agent_id, body.from_version)
     source_bindings = await repo.get_bindings(source.id)
+    source_skills = await repo.get_skill_bindings(source.id)
 
     actor = scope.user_id
     row = AgentVersion(
@@ -286,6 +349,11 @@ async def create_agent_version(
         ],
         actor,
     )
+    await repo.replace_skill_bindings(
+        row,
+        [{"skill_version_id": sv.id, "skill_name": b.skill_name, "pin_latest": b.pin_latest} for b, sv, _s in source_skills],
+        actor,
+    )
     await RegistryAuditRepository(session).record(
         entity_type="agent_version",
         entity_id=row.id,
@@ -294,7 +362,7 @@ async def create_agent_version(
         actor=actor,
         after={"version": row.version, "from_version": body.from_version},
     )
-    item = await _version_item(repo, row)
+    item = await _version_item(session, repo, row)
     await session.commit()
     return item
 
@@ -314,7 +382,8 @@ async def _model_service_info(repo: AgentRepository, service_id: str) -> Optiona
 async def publish_agent_version(
     session: AsyncSession, scope: CallerScope, agent_id: UUID, version: int
 ) -> AgentVersionItem:
-    """Validate (publish_validation.py), set spec_hash and freeze the draft."""
+    """Validate (publish_validation.py), pin skills bound without a version to
+    their latest published version, set spec_hash and freeze the draft."""
     require_write(scope)
     repo = AgentRepository(session)
     agent = await _visible_agent(repo, scope, agent_id)
@@ -348,12 +417,38 @@ async def publish_agent_version(
                 side_effect=_value(tv.side_effect),
             )
         )
+    # Share-lock the skills so delete_skill can't retire one between this check
+    # and the commit; it waits, then sees this version as a live binding (409).
+    skill_rows = await repo.get_skill_bindings(row.id, lock_skills=True)
+    skills_repo = SkillRepository(session)
+    bound_skills: List[BoundSkill] = []
+    pinned: List[dict] = []
+    skill_hash_rows: List[dict] = []
+    for b, sv, skill in skill_rows:
+        target = sv
+        if b.pin_latest:
+            target = await skills_repo.latest_published_version(skill.id) or sv
+        bound_skills.append(
+            BoundSkill(
+                name=b.skill_name,
+                skill_id=skill.id,
+                skill_version_id=target.id,
+                version=target.version,
+                skill_tenant_id=skill.tenant_id,
+                skill_status=_value(skill.status),
+                version_status=_value(target.status),
+            )
+        )
+        pinned.append({"skill_version_id": target.id, "skill_name": b.skill_name, "pin_latest": False})
+        skill_hash_rows.append(skill_binding_row(b.skill_name, target.id, target.content_hash))
     problems = validate_agent_publish(
         agent_tenant_id=agent.tenant_id,
         model_service_id=row.model_service_id,
         service=await _model_service_info(repo, row.model_service_id),
         spec=row.spec,
         bindings=bound,
+        skills=bound_skills,
+        max_skills=settings.agent_max_skills,
     )
     if problems:
         raise ValidationError(
@@ -363,8 +458,10 @@ async def publish_agent_version(
         )
 
     rows = [binding_row(b.exposed_name, b.tool_version_id, _value(b.approval_mode), b.arg_constraints) for b in bindings]
-    digest = spec_hash(row.spec, row.model_service_id, rows)
+    digest = spec_hash(row.spec, row.model_service_id, rows, skill_hash_rows)
     actor = scope.user_id
+    if any(b.pin_latest for b, _sv, _skill in skill_rows):
+        await repo.replace_skill_bindings(row, pinned, actor)
     await repo.publish_version(row, digest, actor)
     await RegistryAuditRepository(session).record(
         entity_type="agent_version",
@@ -372,9 +469,9 @@ async def publish_agent_version(
         tenant_id=agent.tenant_id,
         action=RegistryAuditAction.PUBLISH.value,
         actor=actor,
-        after={"version": version, "spec_hash": digest, "bindings": rows},
+        after={"version": version, "spec_hash": digest, "bindings": rows, **({"skills": skill_hash_rows} if skill_hash_rows else {})},
     )
-    item = await _version_item(repo, row)
+    item = await _version_item(session, repo, row)
     await session.commit()
     return item
 
@@ -405,6 +502,6 @@ async def step_agent_version_status(
         before={"status": before},
         after={"status": target, "version": version},
     )
-    item = await _version_item(repo, row)
+    item = await _version_item(session, repo, row)
     await session.commit()
     return item
