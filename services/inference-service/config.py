@@ -74,7 +74,33 @@ class Settings(BaseSettings):
     # OpenAI-compatible LLM proxy configuration
     # Endpoint resolution is handled via MMS (model management service) using
     # the serviceId from the request payload — no static endpoint config needed.
-    LLM_INFERENCE_TIMEOUT: int = Field(60, description="LLM upstream HTTP timeout in seconds")
+    # Limit on connecting to any OpenAI-compatible upstream, and the chat
+    # response timeout when TIMEOUT_CHAT_COMPLETIONS_API is not set.
+    TIMEOUT_LLM_INFERENCE: int = Field(600, description="LLM upstream HTTP timeout in seconds")
+    TIMEOUT_CHAT_COMPLETIONS_API: Optional[int] = Field(
+        None, gt=0,
+        description="/chat/completions and /chat upstream HTTP timeout in seconds (default: TIMEOUT_LLM_INFERENCE)",
+    )
+
+    # OpenAI-compatible audio routes, one timeout per endpoint. Separate from
+    # TIMEOUT_LLM_INFERENCE, so long audio can be allowed without also making
+    # chat wait longer on a hung model.
+    TIMEOUT_AUDIO_TRANSCRIPTIONS_API: int = Field(
+        600, gt=0, description="/audio/transcriptions upstream HTTP timeout in seconds"
+    )
+    TIMEOUT_AUDIO_TRANSLATIONS_API: int = Field(
+        600, gt=0, description="/audio/translations upstream HTTP timeout in seconds"
+    )
+    TIMEOUT_AUDIO_SPEECH_API: int = Field(
+        600, gt=0, description="/audio/speech upstream HTTP timeout in seconds"
+    )
+    # /audio/speech takes text, so it has no upload limit.
+    MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API: int = Field(
+        500, gt=0, description="Largest audio file /audio/transcriptions accepts, in MB"
+    )
+    MAX_UPLOAD_MB_AUDIO_TRANSLATIONS_API: int = Field(
+        500, gt=0, description="Largest audio file /audio/translations accepts, in MB"
+    )
 
     # Telemetry/Observability
     OTEL_EXPORTER_OTLP_ENDPOINT: Optional[str] = Field(

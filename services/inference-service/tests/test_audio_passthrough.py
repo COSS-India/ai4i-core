@@ -13,7 +13,7 @@ Coverage mirrors the matrix in DESIGN_audio_llm_endpoints.md §5:
   3. upstream 200 JSON  → passed through as JSONResponse
   4. upstream 200 text  → passed through as PlainTextResponse
   5. upstream 400 (OpenAI envelope) → passed through unchanged
-  6. > 25 MB body         → 413 file_too_large BEFORE upstream call
+  6. body over the cap   → 413 file_too_large BEFORE upstream call
   7. missing `file` field → 400 with param=file
   8. transport error      → 502 with OpenAI error envelope
   9. misconfigured upstream → 503 with OpenAI error envelope
@@ -88,7 +88,9 @@ async def test_forwards_file_bytes_unchanged() -> None:
 
     async def stub(path, *, files, data=None, request=None, task_type=None):
         captured["path"] = path
-        captured["files"] = files
+        filename, file_obj, content_type = files["file"]
+        # Read here: the upload is closed once the response is sent.
+        captured["file"] = (filename, file_obj.read(), content_type)
         captured["data"] = data
         return 200, {"text": "hello world"}
 
@@ -105,8 +107,7 @@ async def test_forwards_file_bytes_unchanged() -> None:
             f"upstream path should be /audio/transcriptions (no /v1/ prefix per "
             f"the deployed vLLM server's URL design); got {captured['path']!r}"
         )
-        # files entry is (filename, bytes, content_type) — bytes must match.
-        _, fwd_bytes, fwd_ctype = captured["files"]["file"]
+        _, fwd_bytes, fwd_ctype = captured["file"]
         assert fwd_bytes == wav, "file bytes were modified in transit"
         assert fwd_ctype == "audio/wav"
         logger.info("   [PASS] file bytes forwarded byte-for-byte")
@@ -215,16 +216,20 @@ async def test_upstream_400_passes_through() -> None:
 
 
 async def test_file_too_large_returns_413() -> None:
-    """A Content-Length over 25 MB short-circuits BEFORE the upstream call."""
+    """A file over MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API short-circuits BEFORE the upstream call."""
     upstream_called = {"yes": False}
+
+    from config import settings
 
     async def stub(path, *, files, data=None, request=None, task_type=None):
         upstream_called["yes"] = True
         return 200, {"text": "should not reach here"}
 
     client = _build_client(stub)
+    cap_patch = patch.object(settings, "MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API", 1)
+    cap_patch.start()
     try:
-        oversized = b"\x00" * (26 * 1024 * 1024)  # 26 MB
+        oversized = b"\x00" * (settings.MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API * 1024 * 1024 + 1)
         resp = client.post(
             "/api/v1/audio/transcriptions",
             files={"file": ("big.wav", oversized, "audio/wav")},
@@ -235,8 +240,9 @@ async def test_file_too_large_returns_413() -> None:
         assert err["code"] == "file_too_large"
         assert err["param"] == "file"
         assert upstream_called["yes"] is False, "upstream must not be called for 413"
-        logger.info("   [PASS] >25 MB body returns 413 file_too_large; upstream not called")
+        logger.info("   [PASS] oversized body returns 413 file_too_large; upstream not called")
     finally:
+        cap_patch.stop()
         client._patcher.stop()
 
 
