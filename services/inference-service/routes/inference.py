@@ -762,10 +762,13 @@ async def chat(
 # assumes.
 # ─────────────────────────────────────────────────────────────────────────────
 
+_TRANSCRIPTIONS_PATH = "/audio/transcriptions"
+_TRANSLATIONS_PATH = "/audio/translations"
+
 # Upload cap setting of each audio upload endpoint.
 _AUDIO_MAX_UPLOAD_SETTINGS = {
-    "/audio/transcriptions": "AUDIO_TRANSCRIPTIONS_MAX_UPLOAD_MB",
-    "/audio/translations": "AUDIO_TRANSLATIONS_MAX_UPLOAD_MB",
+    _TRANSCRIPTIONS_PATH: "AUDIO_TRANSCRIPTIONS_MAX_UPLOAD_MB",
+    _TRANSLATIONS_PATH: "AUDIO_TRANSLATIONS_MAX_UPLOAD_MB",
 }
 
 
@@ -940,7 +943,7 @@ def _build_form_data(**fields: Any) -> Dict[str, Any]:
 
 
 @router.post(
-    "/audio/transcriptions",
+    _TRANSCRIPTIONS_PATH,
     summary="OpenAI-compatible speech-to-text (same language as audio).",
     description=(
         "Multipart passthrough to the upstream LLM at "
@@ -952,7 +955,7 @@ def _build_form_data(**fields: Any) -> Dict[str, Any]:
 async def audio_transcriptions(
     request: Request,
     file: UploadFile = File(
-        ..., description=_audio_file_description("/audio/transcriptions"),
+        ..., description=_audio_file_description(_TRANSCRIPTIONS_PATH),
     ),
     model: str = Form(
         ...,
@@ -990,11 +993,11 @@ async def audio_transcriptions(
     )
     if timestamp_granularities:
         data["timestamp_granularities[]"] = timestamp_granularities
-    return await _proxy_audio_upload(request, file, data, "/audio/transcriptions", task_type="ASR")
+    return await _proxy_audio_upload(request, file, data, _TRANSCRIPTIONS_PATH, task_type="ASR")
 
 
 @router.post(
-    "/audio/translations",
+    _TRANSLATIONS_PATH,
     summary="OpenAI-compatible audio → English translation.",
     description=(
         "Multipart passthrough to the upstream LLM at "
@@ -1006,7 +1009,7 @@ async def audio_transcriptions(
 async def audio_translations(
     request: Request,
     file: UploadFile = File(
-        ..., description=_audio_file_description("/audio/translations"),
+        ..., description=_audio_file_description(_TRANSLATIONS_PATH),
     ),
     model: str = Form(
         ...,
@@ -1034,7 +1037,7 @@ async def audio_translations(
         response_format=response_format,
         temperature=temperature,
     )
-    return await _proxy_audio_upload(request, file, data, "/audio/translations")
+    return await _proxy_audio_upload(request, file, data, _TRANSLATIONS_PATH)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
