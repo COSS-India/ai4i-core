@@ -187,7 +187,8 @@ class TestMint:
         for name in ("tenant_id", "user_id", "application_id", "api_key_id", "tier_id",
                      "agent_id", "agent_name", "agent_version_id", "run_id"):
             assert claims[name] == body[name]
-        assert claims["jti"] and claims["iat"]
+        assert claims["jti"]
+        assert claims["iat"]
         expires_at = datetime.fromisoformat(resp.json()["expires_at"].replace("Z", "+00:00"))
         assert int(expires_at.timestamp()) == claims["exp"]
 

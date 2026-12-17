@@ -148,23 +148,28 @@ class McpSession:
             total += len(line) + 1
             if total > self._max_response_bytes:
                 raise McpError("MCP response exceeds the size limit")
-            if line == "":
-                if data_lines:
-                    found = _find_response(_loads("\n".join(data_lines).encode()), request_id)
-                    data_lines = []
-                    if found is not None:
-                        return found
+            if line:
+                value = _sse_data(line)
+                if value is not None:
+                    data_lines.append(value)
                 continue
-            if line.startswith(":"):
-                continue
-            field, _, value = line.partition(":")
-            if value.startswith(" "):
-                value = value[1:]
-            if field == "data":
-                data_lines.append(value)
-        if data_lines:
-            return _find_response(_loads("\n".join(data_lines).encode()), request_id)
+            found = _find_in_event(data_lines, request_id)
+            data_lines = []
+            if found is not None:
+                return found
+        return _find_in_event(data_lines, request_id)
+
+
+def _sse_data(line: str) -> Optional[str]:
+    """The value of an SSE ``data`` line; None for comments and other fields."""
+    field, _, value = line.partition(":")
+    return value.removeprefix(" ") if field == "data" else None
+
+
+def _find_in_event(data_lines: list[str], request_id: int) -> Optional[dict[str, Any]]:
+    if not data_lines:
         return None
+    return _find_response(_loads("\n".join(data_lines).encode()), request_id)
 
 
 def _loads(raw: bytes) -> Any:

@@ -2,7 +2,7 @@
 published → deprecated → retired, one step at a time (the
 ``registry_published_immutable`` trigger allows the same steps only)."""
 
-from typing import Optional, Union
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +18,7 @@ PREVIOUS_STATUS = {
 
 
 async def step_version_status(
-    db: AsyncSession, entity: str, row: Union[ToolVersion, AgentVersion], target: str, actor: Optional[str]
+    db: AsyncSession, entity: str, row: ToolVersion | AgentVersion, target: str, actor: Optional[str]
 ) -> None:
     """Move ``row`` to ``target``; 409 unless it is in the one status that
     precedes ``target``."""

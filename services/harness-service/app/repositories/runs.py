@@ -18,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from app.core.errors import THREAD_BUSY, Conflict, ThreadIdTaken
 from app.models import ACTIVE_STATUSES, run_events, run_steps, runs, threads
 
-TERMINAL_EVENTS = ("run.completed", "run.failed", "run.cancelled")
+RUN_CANCELLED_EVENT = "run.cancelled"
+TERMINAL_EVENTS = ("run.completed", "run.failed", RUN_CANCELLED_EVENT)
 
 
 def events_channel(run_id: Any) -> str:
@@ -266,7 +267,7 @@ class RunStore:
                 )
             ).first()
             if row is not None:
-                await _emit(conn, run_id, "run.cancelled", {"run_id": str(run_id)})
+                await _emit(conn, run_id, RUN_CANCELLED_EVENT, {"run_id": str(run_id)})
         if row is not None:
             await self._publish(run_id)
         return row
@@ -352,7 +353,7 @@ class RunStore:
             values["output"] = output
         if totals is not None:
             values.update(totals.values())
-        event_type = {"completed": "run.completed", "cancelled": "run.cancelled"}.get(status, "run.failed")
+        event_type = {"completed": "run.completed", "cancelled": RUN_CANCELLED_EVENT}.get(status, "run.failed")
         async with self.engine.begin() as conn:
             row = (
                 await conn.execute(

@@ -59,13 +59,14 @@ class BindingResolver:
             binding = Binding.model_validate(response.json())
         except ValidationError as exc:
             # A contract mismatch with platform-core, not an outage: log where it is.
-            logger.error(
+            # Binding hides input values in errors, so the traceback has no credential.
+            logger.exception(
                 "platform-core returned a binding that does not match the contract: %s",
                 [(".".join(map(str, e["loc"])), e["type"]) for e in exc.errors()],
             )
             raise RegistryUnavailable() from exc
         except ValueError as exc:
-            logger.error("platform-core returned a non-JSON binding response")
+            logger.exception("platform-core returned a non-JSON binding response")
             raise RegistryUnavailable() from exc
         self._cache[key] = binding
         return binding

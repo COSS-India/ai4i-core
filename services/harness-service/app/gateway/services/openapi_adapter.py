@@ -33,6 +33,38 @@ def _scalar(value: Any) -> str:
     return str(value)
 
 
+def _path_segment(name: str, value: Any) -> str:
+    if value is None:
+        raise OpenApiBindingError(f"Missing path parameter '{name}'")
+    raw = _scalar(value)
+    # quote() leaves '.' alone, URL normalisation turns '..' into a step up
+    # the path, and an upstream that decodes %2F before routing would see a
+    # '../' hidden behind encoded slashes: any dot segment is refused.
+    if raw == "" or any(part in (".", "..") for part in re.split(r"[/\\]", raw)):
+        raise OpenApiBindingError(f"Path parameter '{name}' must not be empty or contain '.' or '..' segments")
+    return quote(raw, safe="")
+
+
+def _bind_params(
+    params: dict[str, str], arguments: dict[str, Any], path: str
+) -> tuple[str, dict[str, str], list[tuple[str, str]]]:
+    """Place each argument where its parameter goes. Returns (path, headers, query)."""
+    headers: dict[str, str] = {}
+    query: list[tuple[str, str]] = []
+    for name, location in params.items():
+        value = arguments.get(name)
+        if location == "path":
+            path = path.replace("{" + name + "}", _path_segment(name, value))
+        elif value is None:
+            continue
+        elif location == "query":
+            values = value if isinstance(value, list) else [value]
+            query.extend((name, _scalar(v)) for v in values)
+        elif location == "header" and name.lower() not in _RESERVED_HEADERS:
+            headers[name] = _scalar(value)
+    return path, headers, query
+
+
 def build_request(
     http_binding: dict[str, Any], arguments: dict[str, Any]
 ) -> tuple[str, str, dict[str, str], list[tuple[str, str]], bytes | None]:
@@ -43,42 +75,18 @@ def build_request(
     if not base_url:
         raise OpenApiBindingError("http_binding has no base_url")
 
-    headers: dict[str, str] = {}
-    query: list[tuple[str, str]] = []
-    for name, location in (http_binding.get("params") or {}).items():
-        placeholder = "{" + name + "}"
-        if location == "path":
-            if name not in arguments or arguments[name] is None:
-                raise OpenApiBindingError(f"Missing path parameter '{name}'")
-            raw = _scalar(arguments[name])
-            # quote() leaves '.' alone, URL normalisation turns '..' into a step up
-            # the path, and an upstream that decodes %2F before routing would see a
-            # '../' hidden behind encoded slashes: any dot segment is refused.
-            if raw == "" or any(part in (".", "..") for part in re.split(r"[/\\]", raw)):
-                raise OpenApiBindingError(f"Path parameter '{name}' must not be empty or contain '.' or '..' segments")
-            segment = quote(raw, safe="")
-            path = path.replace(placeholder, segment)
-            continue
-        if name not in arguments or arguments[name] is None:
-            continue
-        value = arguments[name]
-        if location == "query":
-            if isinstance(value, list):
-                query.extend((name, _scalar(v)) for v in value)
-            else:
-                query.append((name, _scalar(value)))
-        elif location == "header" and name.lower() not in _RESERVED_HEADERS:
-            headers[name] = _scalar(value)
+    path, headers, query = _bind_params(http_binding.get("params") or {}, arguments, path)
 
     body = None
     if http_binding.get("body") and arguments.get("body") is not None:
         body = json.dumps(arguments["body"], ensure_ascii=False).encode()
         headers["Content-Type"] = "application/json"
-    url = base_url + (path if path.startswith("/") else "/" + path)
+    if not path.startswith("/"):
+        path = "/" + path
+    url = base_url + path
     # Defence in depth: the request must target exactly the path built here.
-    if httpx.URL(url).raw_path.decode().split("?", 1)[0] != httpx.URL(base_url).raw_path.decode().rstrip("/") + (
-        path if path.startswith("/") else "/" + path
-    ):
+    base_path = httpx.URL(base_url).raw_path.decode().rstrip("/")
+    if httpx.URL(url).raw_path.decode().split("?", 1)[0] != base_path + path:
         raise OpenApiBindingError("The resolved URL leaves the bound operation path")
     return method, url, headers, query, body
 

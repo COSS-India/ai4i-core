@@ -44,6 +44,26 @@ class ToolTask(TypedDict):
     invalid: bool
 
 
+_TOOL_COMPLETED = "step.tool.completed"
+
+
+def tool_completed_event(
+    call_id: str, name: str, status: str, error_code: str | None, latency_ms: int | None = 0, **extra: Any
+) -> tuple[str, dict]:
+    """The event that closes a tool step; ``extra`` adds fields only some tools report."""
+    return (
+        _TOOL_COMPLETED,
+        {
+            "tool_call_id": call_id,
+            "exposed_name": name,
+            "status": status,
+            "error_code": error_code,
+            "latency_ms": latency_ms,
+            **extra,
+        },
+    )
+
+
 def tool_error(code: str, message: str) -> str:
     return f"ERROR {code}: {message}"
 
@@ -242,11 +262,69 @@ class ReactGraph:
             tool_call_id=call_id,
             error_code=code,
             latency_ms=0,
-            event=(
-                "step.tool.completed",
-                {"tool_call_id": call_id, "exposed_name": name, "status": status, "error_code": code, "latency_ms": 0},
-            ),
+            event=tool_completed_event(call_id, name, status, code),
         )
+
+    def _claim_call(self, key: tuple[str, str], *, retry: bool) -> bool:
+        """Count the call against the run's limits; False when it repeats too often.
+
+        Must stay free of awaits: parallel tasks check and increment atomically
+        on the one event loop."""
+        gs = self.b.guard.state
+        if not retry and repeat_blocked(gs, key):
+            return False
+        check_tool_limits(gs)
+        gs.totals.tool_calls += 1
+        if not retry:
+            gs.call_counts[key] = gs.call_counts.get(key, 0) + 1
+        return True
+
+    def _load_skill(self, args: dict) -> tuple[ToolResult, ResolvedSkill | None]:
+        wanted = args.get("name")
+        skill = self.skills.get(wanted) if isinstance(wanted, str) else None
+        if skill is None:
+            return ToolResult("error", SKILL_NOT_FOUND_TEXT, False, errors.SKILL_NOT_FOUND, 0), None
+        return ToolResult("ok", skill.content, False, None, 0), skill
+
+    async def _call_gateway(self, seq: int, call_id: str, name: str, args: dict) -> ToolResult:
+        """Run the tool through the gateway; a failed request closes the step and ends the run."""
+        b = self.b
+        body = {"run_id": str(b.run_id), "tool_call_id": call_id, "exposed_name": name, "arguments": args}
+        try:
+            result = await b.clients.call_tool(b.token, body, b.root_context)
+        except HTTPFailure as failure:
+            error_code = (failure.code or errors.UPSTREAM_ERROR)[:64]
+            await b.store.finish_step(
+                b.run_id, seq, status="error", error_code=error_code, totals=b.guard.state.totals,
+                events=(tool_completed_event(call_id, name, "error", error_code),),
+            )
+            await self._auth_or_upstream_failure(failure, "Tool call")
+        return result
+
+    @staticmethod
+    def _result_text(result: ToolResult) -> str:
+        """What the model sees of a gateway result; a suspended agent ends the run."""
+        if result.error_code == errors.AGENT_SUSPENDED:
+            raise RunTerminated("failed", errors.AGENT_SUSPENDED, "Agent was suspended.")
+        if result.status == "ok":
+            return result.content
+        return tool_error(result.error_code or errors.UPSTREAM_ERROR, result.content)
+
+    async def _result_lost(self, call_id: str, name: str, side_effect: str, prior: list) -> bool:
+        """Close the steps a dead worker left unfinished; True when the call must not be repeated."""
+        b = self.b
+        if not prior:
+            return False
+        # Started on a worker that died with no saved result: never repeat a write;
+        # a read gets one retry.
+        if side_effect == "write" or len(prior) >= 2:
+            await b.store.close_unfinished_tool_steps(
+                b.run_id, call_id, "unknown", errors.TOOL_RESULT_UNKNOWN,
+                event=tool_completed_event(call_id, name, "unknown", errors.TOOL_RESULT_UNKNOWN),
+            )
+            return True
+        await b.store.close_unfinished_tool_steps(b.run_id, call_id, "abandoned", None)
+        return False
 
     async def tool_node(self, task: ToolTask) -> dict:
         b = self.b
@@ -273,41 +351,18 @@ class ReactGraph:
 
         key = (name, args_hash(call["args"]))
         prior = [r for r in await b.store.tool_steps_for_call(b.run_id, call_id) if r.status != "blocked"]
-        if prior and (side_effect == "write" or len(prior) >= 2):
-            # Started on a worker that died with no saved result: never repeat a write;
-            # a read gets one retry.
-            await b.store.close_unfinished_tool_steps(
-                b.run_id, call_id, "unknown", errors.TOOL_RESULT_UNKNOWN,
-                event=("step.tool.completed",
-                       {"tool_call_id": call_id, "exposed_name": name, "status": "unknown",
-                        "error_code": errors.TOOL_RESULT_UNKNOWN, "latency_ms": 0}),
-            )
+        if await self._result_lost(call_id, name, side_effect, prior):
             return reply(tool_error(
                 errors.TOOL_RESULT_UNKNOWN,
                 "This tool call was started but its result was lost. It was not repeated; "
                 "its effect is unknown.",
             ))
-        if prior:
-            await b.store.close_unfinished_tool_steps(b.run_id, call_id, "abandoned", None)
 
-        # No await from here to the counter updates: parallel tasks check and
-        # increment atomically on the one event loop.
-        if not prior and repeat_blocked(gs, key):
-            blocked = True
-        else:
-            blocked = False
-            check_tool_limits(gs)
-            gs.totals.tool_calls += 1
-            if not prior:
-                gs.call_counts[key] = gs.call_counts.get(key, 0) + 1
-
-        if blocked:
+        if not self._claim_call(key, retry=bool(prior)):
             await b.store.start_step(
                 b.run_id, "tool", status="blocked", exposed_name=name, tool_call_id=call_id,
                 args_hash=key[1], error_code=errors.LIMIT_REPEAT, latency_ms=0,
-                event=("step.tool.completed",
-                       {"tool_call_id": call_id, "exposed_name": name, "status": "blocked",
-                        "error_code": errors.LIMIT_REPEAT, "latency_ms": 0}),
+                event=tool_completed_event(call_id, name, "blocked", errors.LIMIT_REPEAT),
             )
             return reply(tool_error(
                 errors.LIMIT_REPEAT,
@@ -319,42 +374,19 @@ class ReactGraph:
             b.run_id, "tool", totals=gs.totals, exposed_name=name, tool_call_id=call_id, args_hash=key[1],
             event=("step.tool.started", {"tool_call_id": call_id, "exposed_name": name, "status": "started"}),
         )
-        skill = None
+        extra: dict = {}
         if loads_skill:
-            wanted = call["args"].get("name")
-            skill = self.skills.get(wanted) if isinstance(wanted, str) else None
-            result = (
-                ToolResult("ok", skill.content, False, None, 0)
-                if skill
-                else ToolResult("error", SKILL_NOT_FOUND_TEXT, False, errors.SKILL_NOT_FOUND, 0)
-            )
+            result, skill = self._load_skill(call["args"])
+            extra["skill"] = skill.name if skill else None
         else:
-            body = {"run_id": str(b.run_id), "tool_call_id": call_id, "exposed_name": name, "arguments": call["args"]}
-            try:
-                result = await b.clients.call_tool(b.token, body, b.root_context)
-            except HTTPFailure as failure:
-                await b.store.finish_step(
-                    b.run_id, seq, status="error", error_code=(failure.code or errors.UPSTREAM_ERROR)[:64],
-                    totals=gs.totals,
-                    events=(("step.tool.completed",
-                             {"tool_call_id": call_id, "exposed_name": name, "status": "error",
-                              "error_code": (failure.code or errors.UPSTREAM_ERROR)[:64], "latency_ms": 0}),),
-                )
-                await self._auth_or_upstream_failure(failure, "Tool call")
+            result = await self._call_gateway(seq, call_id, name, call["args"])
         status = "ok" if result.status == "ok" else "error"
-        completed = {"tool_call_id": call_id, "exposed_name": name, "status": status,
-                     "error_code": result.error_code, "latency_ms": result.latency_ms}
-        if loads_skill:
-            completed["skill"] = skill.name if skill else None
         await b.store.finish_step(
             b.run_id, seq, status=status, error_code=result.error_code, latency_ms=result.latency_ms,
-            totals=gs.totals, events=(("step.tool.completed", completed),),
+            totals=gs.totals,
+            events=(tool_completed_event(call_id, name, status, result.error_code, result.latency_ms, **extra),),
         )
         if loads_skill:
-            logger.info("Run %s loaded skill %s", b.run_id, skill.name if skill else "(unknown name)")
+            logger.info("Run %s loaded skill %s", b.run_id, extra["skill"] or "(unknown name)")
             return reply(result.content)
-        if result.error_code == errors.AGENT_SUSPENDED:
-            raise RunTerminated("failed", errors.AGENT_SUSPENDED, "Agent was suspended.")
-        if status == "ok":
-            return reply(result.content)
-        return reply(tool_error(result.error_code or errors.UPSTREAM_ERROR, result.content))
+        return reply(self._result_text(result))

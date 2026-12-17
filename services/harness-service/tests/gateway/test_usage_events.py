@@ -51,7 +51,8 @@ async def test_ok_call_emits_one_event(billed_auth):
         "gen_ai.tool.call.id": "call-9",
     }
     assert record["context"]["trace_id"] == attrs["correlation_id"]
-    assert record["context"]["span_id"].startswith("0x") and record["context"]["span_id"] != "0x" + "0" * 16
+    assert record["context"]["span_id"].startswith("0x")
+    assert record["context"]["span_id"] != "0x" + "0" * 16
     assert 0 < record["start_time"] <= record["end_time"]
 
 
@@ -172,7 +173,8 @@ async def test_producer_unavailable_at_startup_is_retried_and_drops_are_logged(c
         now[0] += 10  # inside the retry interval: dropped and logged, no new attempt
         emitter.emit({"attributes": {}, "n": 2})
         await emitter.flush()
-    assert attempts == [100.0] and producer.sent == []
+    assert attempts == [100.0]
+    assert producer.sent == []
     assert sum("not published" in r.getMessage() for r in caplog.records) == 2
 
     now[0] += 30

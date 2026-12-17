@@ -56,10 +56,11 @@ def test_allow_list_host_and_port():
 
 def test_scheme_checks():
     policy = EgressPolicy(allow_hosts=["local.test:80"])
+    plain_http, ftp = httpx.URL("http://example.com/"), httpx.URL("ftp://example.com/")
     with pytest.raises(EgressDenied):
-        policy.check_url(httpx.URL("http://example.com/"))
+        policy.check_url(plain_http)
     with pytest.raises(EgressDenied):
-        policy.check_url(httpx.URL("ftp://example.com/"))
+        policy.check_url(ftp)
     policy.check_url(httpx.URL("http://local.test/"))
     policy.check_url(httpx.URL("https://example.com/"))
 
@@ -177,4 +178,5 @@ async def test_real_socket_pinned_connect_and_open_sse(live_mcp_server):
             assert await session.initialize() == "2025-11-25"
             text, is_error = await session.call_tool("t", {"q": "ok"})
     assert (text, is_error) == ("live:ok", False)
-    assert seen_hosts and all(h == f"tool.example.test:{port}" for h in seen_hosts)
+    assert seen_hosts
+    assert all(h == f"tool.example.test:{port}" for h in seen_hosts)

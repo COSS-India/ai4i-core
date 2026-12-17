@@ -14,6 +14,20 @@ from app.runtime.worker import enqueue
 logger = logging.getLogger(__name__)
 
 
+async def _resolve_active_agent(rt: Runtime, identity: Identity, agent_id: uuid.UUID, version: Optional[int]):
+    try:
+        agent = await rt.clients.resolve_agent(str(agent_id), identity.tenant_id, version)
+    except TransientError as exc:
+        raise UpstreamUnavailable("Agent registry is unavailable.") from exc
+    if agent is None:
+        if version is not None:
+            raise NotFound("Published agent version", errors.AGENT_VERSION_NOT_PUBLISHED)
+        raise NotFound("Agent", errors.AGENT_NOT_FOUND)
+    if agent.status != "active":
+        raise Conflict(f"Agent status is {agent.status}.", errors.AGENT_SUSPENDED)
+    return agent
+
+
 async def start_run(
     rt: Runtime,
     identity: Identity,
@@ -29,16 +43,7 @@ async def start_run(
 
     A ``thread_id`` the caller cannot see is NotFound. With ``create_missing_thread``
     an unused one starts a new thread; one another caller uses is still NotFound."""
-    try:
-        agent = await rt.clients.resolve_agent(str(agent_id), identity.tenant_id, version)
-    except TransientError as exc:
-        raise UpstreamUnavailable("Agent registry is unavailable.") from exc
-    if agent is None:
-        if version is not None:
-            raise NotFound("Published agent version", errors.AGENT_VERSION_NOT_PUBLISHED)
-        raise NotFound("Agent", errors.AGENT_NOT_FOUND)
-    if agent.status != "active":
-        raise Conflict(f"Agent status is {agent.status}.", errors.AGENT_SUSPENDED)
+    agent = await _resolve_active_agent(rt, identity, agent_id, version)
 
     async def thread_exists() -> bool:
         thread = await rt.store.get_thread(thread_id, identity)
@@ -75,7 +80,7 @@ async def start_run(
         try:
             await enqueue(rt.redis, rt.settings.run_stream, row.id)
         except Exception as exc:
-            logger.error("Enqueue failed for run %s: %s", row.id, type(exc).__name__)
+            logger.exception("Enqueue failed for run %s", row.id)
             await rt.store.fail_unqueued(row.id, "Run queue unavailable.")
             raise UpstreamUnavailable("Run queue is unavailable.") from exc
     return row

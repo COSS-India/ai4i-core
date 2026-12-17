@@ -173,30 +173,46 @@ def parse_openapi(doc: dict[str, Any], base_url: str) -> list[DiscoveredTool]:
     return tools
 
 
-def _operation_tool(
-    op: dict[str, Any], method: str, path: str, shared: list[Any], base_url: str
-) -> Optional[DiscoveredTool]:
+def _merge_parameters(op: dict[str, Any], shared: list[Any]) -> dict[tuple[str, str], dict[str, Any]]:
+    """Path-level then operation-level parameters by (name, in); the operation's win."""
     merged: dict[tuple[str, str], dict[str, Any]] = {}
     for param in [*shared, *(op.get("parameters") or [])]:
         if isinstance(param, dict) and param.get("name") and param.get("in"):
             merged[(param["name"], param["in"])] = param
+    return merged
 
+
+def _parameter_schema(param: dict[str, Any]) -> dict[str, Any]:
+    schema = param.get("schema")
+    if not isinstance(schema, dict):
+        schema = _json_schema(param.get("content")) or {}
+    schema = dict(schema)
+    if param.get("description") and "description" not in schema:
+        schema["description"] = param["description"]
+    return schema
+
+
+def _operation_inputs(
+    op: dict[str, Any], shared: list[Any]
+) -> tuple[dict[str, Any], list[str], dict[str, str]]:
+    """The operation's path, query and header parameters: (properties, required, locations)."""
     properties: dict[str, Any] = {}
     required: list[str] = []
-    params: dict[str, str] = {}
-    for (name, location), param in merged.items():
+    locations: dict[str, str] = {}
+    for (name, location), param in _merge_parameters(op, shared).items():
         if location not in _PARAM_LOCATIONS:
             continue
-        schema = param.get("schema")
-        if not isinstance(schema, dict):
-            schema = _json_schema(param.get("content")) or {}
-        schema = dict(schema)
-        if param.get("description") and "description" not in schema:
-            schema["description"] = param["description"]
-        properties[name] = schema
-        params[name] = location
+        properties[name] = _parameter_schema(param)
+        locations[name] = location
         if location == "path" or param.get("required"):
             required.append(name)
+    return properties, required, locations
+
+
+def _operation_tool(
+    op: dict[str, Any], method: str, path: str, shared: list[Any], base_url: str
+) -> Optional[DiscoveredTool]:
+    properties, required, params = _operation_inputs(op, shared)
 
     request_body = op.get("requestBody") or {}
     body_schema = _json_schema(request_body.get("content"))

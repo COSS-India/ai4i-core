@@ -53,6 +53,17 @@ def to_openai(messages: Iterable[AnyMessage], instructions: str) -> list[dict]:
     return out
 
 
+def _parse_arguments(arguments: Any) -> dict | None:
+    """Tool call arguments as a dict; None when they are not a JSON object."""
+    if isinstance(arguments, dict):
+        return arguments
+    try:
+        parsed = json.loads(arguments) if arguments else {}
+    except (TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def from_openai_assistant(message: dict, id_prefix: str) -> AIMessage:
     """Build the checkpointed AIMessage.
 
@@ -67,14 +78,8 @@ def from_openai_assistant(message: dict, id_prefix: str) -> AIMessage:
         call_id = f"{id_prefix}{raw.get('id') or f'call{index}'}"
         name = fn.get("name") or ""
         arguments = fn.get("arguments")
-        if isinstance(arguments, dict):
-            tool_calls.append({"id": call_id, "name": name, "args": arguments, "type": "tool_call"})
-            continue
-        try:
-            parsed = json.loads(arguments) if arguments else {}
-        except (TypeError, ValueError):
-            parsed = None
-        if isinstance(parsed, dict):
+        parsed = _parse_arguments(arguments)
+        if parsed is not None:
             tool_calls.append({"id": call_id, "name": name, "args": parsed, "type": "tool_call"})
         else:
             invalid.append({"id": call_id, "name": name, "args": arguments if isinstance(arguments, str) else "",

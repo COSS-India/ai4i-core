@@ -408,6 +408,58 @@ async def _validate_run_api_key(
         return None
 
 
+async def _authorize_run_api_key(
+    raw: dict, request: Request, api_key_svc: APIKeyService, cache_svc: CacheService
+) -> tuple[Response | None, dict | None, list[str] | None]:
+    """Gate a run on its originating API key: the key must be live, allowed on
+    the route and within its tier/budget/quota. Returns (rejection, key data,
+    exhausted services); the last two only mean something without a rejection."""
+    run_id = raw["run_id"]
+    api_key_id = raw["api_key_id"]
+    ttl_seconds = max(int(raw.get("exp", 0)) - int(time.time()), 1)
+    api_key_value = await api_key_svc.run_api_key_value(run_id, int(api_key_id), ttl_seconds=ttl_seconds)
+    if not api_key_value:
+        return _unauthenticated("RUN_API_KEY_UNKNOWN"), None, None
+    result = await _validate_run_api_key(api_key_svc, run_id, int(api_key_id), api_key_value, ttl_seconds)
+    if result is None or result.get("valid") is False or str(result.get("id")) != str(api_key_id):
+        return _unauthenticated("INVALID_API_KEY"), None, None
+    # The run can reach no route the originating key itself could not.
+    if not _check_endpoint_permission(request, result.get("permissions") or result.get("permission_ids") or []):
+        return _forbidden(), None, None
+    rejection, _, exhausted_services = await _enforce_api_key_ppu(result, request, cache_svc)
+    return rejection, result, exhausted_services
+
+
+def _set_run_headers(
+    response: Response, raw: dict, key_data: dict | None, exhausted_services: list[str] | None
+) -> None:
+    """Identity headers for an accepted run token."""
+    if raw.get("user_id"):
+        response.headers["X-User-ID"] = str(raw["user_id"])
+    for header, claim in (
+        ("X-Application-ID", "application_id"),
+        ("X-API-Key-ID", "api_key_id"),
+        ("X-Tier-ID", "tier_id"),
+    ):
+        if raw.get(claim) is not None:
+            response.headers[header] = str(raw[claim])
+    if key_data is not None and key_data.get("tier_id"):
+        # The key's current tier, the one the tier gate above checked, so quota is
+        # charged to the same tier it was checked against even if it changed mid-run.
+        response.headers["X-Tier-ID"] = str(key_data["tier_id"])
+    if exhausted_services is not None:
+        response.headers["X-Quota-Exhausted-Services"] = ",".join(exhausted_services)
+    response.headers["X-Auth-Type"] = TokenType.RUN
+    response.headers["X-Permission-IDS"] = "[]"
+    response.headers["X-Agent-ID"] = str(raw["agent_id"])
+    if raw.get("agent_name"):
+        response.headers["X-Agent-Name"] = str(raw["agent_name"])
+    response.headers["X-Agent-Version-ID"] = str(raw.get("agent_version_id") or "")
+    response.headers["X-Run-ID"] = str(raw["run_id"])
+    # The gateway's own run rate class, not the caller's tier limit.
+    response.headers["X-Rate-Limit"] = str(settings.run_rate_limit)
+
+
 async def _validate_run(
     claims: AuthClaims,
     request: Request,
@@ -439,46 +491,14 @@ async def _validate_run(
     if not _run_route_allowed(request):
         return _forbidden()
 
+    key_data = None
     exhausted_services = None
     if api_key_id is not None:
-        ttl_seconds = max(int(raw.get("exp", 0)) - int(time.time()), 1)
-        api_key_value = await api_key_svc.run_api_key_value(run_id, int(api_key_id), ttl_seconds=ttl_seconds)
-        if not api_key_value:
-            return _unauthenticated("RUN_API_KEY_UNKNOWN")
-        result = await _validate_run_api_key(api_key_svc, run_id, int(api_key_id), api_key_value, ttl_seconds)
-        if result is None or result.get("valid") is False or str(result.get("id")) != str(api_key_id):
-            return _unauthenticated("INVALID_API_KEY")
-        # The run can reach no route the originating key itself could not.
-        if not _check_endpoint_permission(request, result.get("permissions") or result.get("permission_ids") or []):
-            return _forbidden()
-        rejection, _, exhausted_services = await _enforce_api_key_ppu(result, request, cache_svc)
+        rejection, key_data, exhausted_services = await _authorize_run_api_key(raw, request, api_key_svc, cache_svc)
         if rejection is not None:
             return rejection
 
-    if user_id:
-        response.headers["X-User-ID"] = str(user_id)
-    for header, claim in (
-        ("X-Application-ID", "application_id"),
-        ("X-API-Key-ID", "api_key_id"),
-        ("X-Tier-ID", "tier_id"),
-    ):
-        if raw.get(claim) is not None:
-            response.headers[header] = str(raw[claim])
-    if api_key_id is not None and result.get("tier_id"):
-        # The key's current tier, the one the tier gate above checked, so quota is
-        # charged to the same tier it was checked against even if it changed mid-run.
-        response.headers["X-Tier-ID"] = str(result["tier_id"])
-    if exhausted_services is not None:
-        response.headers["X-Quota-Exhausted-Services"] = ",".join(exhausted_services)
-    response.headers["X-Auth-Type"] = TokenType.RUN
-    response.headers["X-Permission-IDS"] = "[]"
-    response.headers["X-Agent-ID"] = str(agent_id)
-    if raw.get("agent_name"):
-        response.headers["X-Agent-Name"] = str(raw["agent_name"])
-    response.headers["X-Agent-Version-ID"] = str(raw.get("agent_version_id") or "")
-    response.headers["X-Run-ID"] = str(run_id)
-    # The gateway's own run rate class, not the caller's tier limit.
-    response.headers["X-Rate-Limit"] = str(settings.run_rate_limit)
+    _set_run_headers(response, raw, key_data, exhausted_services)
     tenant_id = raw.get("tenant_id")
     if tenant_id is not None:
         _set_tenant_headers(response, tenant_id)

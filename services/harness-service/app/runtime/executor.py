@@ -222,70 +222,76 @@ class RunExecutor:
                 span.set_status(Status(StatusCode.ERROR))
             span.end()
 
+    async def _mint_token(self, row, agent, deadline: datetime) -> str:
+        ttl = int((deadline - datetime.now(timezone.utc)).total_seconds()) + self.settings.run_token_ttl_grace_s
+        try:
+            return await self.clients.mint_run_token(
+                {
+                    "tenant_id": row.tenant_id,
+                    "user_id": str(row.user_id) if row.user_id else None,
+                    "application_id": row.application_id,
+                    "api_key_id": row.api_key_id,
+                    "tier_id": row.tier_id,
+                    "agent_id": agent.agent_id,
+                    "agent_name": agent.name,
+                    "agent_version_id": agent.agent_version_id,
+                    "run_id": str(row.id),
+                    "run_created_at": row.created_at.isoformat(),
+                    "ttl_seconds": max(ttl, 1),
+                }
+            )
+        except HTTPFailure as failure:
+            if failure.status_code == 401:
+                raise RunTerminated(
+                    "failed", errors.USER_SESSION_REVOKED, "The user who started the run was signed out."
+                ) from failure
+            raise RunTerminated("failed", errors.UPSTREAM_ERROR, f"Run token mint failed: {failure}") from failure
+
+    async def _run_graph(self, row, token: str, guard: Guard, root_context, trace_id) -> dict:
+        """Run the graph to its end, from the run's checkpoint if it has one. Returns the final state."""
+        run_id = row.id
+        config = {
+            "configurable": {"thread_id": langgraph_thread_id(row.tenant_id, row.thread_id)},
+            "metadata": {"run_id": str(run_id)},
+        }
+        latest = await self.checkpointer.aget_tuple(config)
+        resuming = latest is not None and (latest.metadata or {}).get("run_id") == str(run_id)
+        bindings = RunBindings(
+            run_id=run_id,
+            token=token,
+            store=self.store,
+            clients=self.clients,
+            guard=guard,
+            root_context=root_context,
+            trace_id=trace_id,
+            input_pending=not resuming,
+        )
+        graph = ReactGraph(bindings).compile(self.checkpointer)
+        if resuming:
+            snapshot = await graph.aget_state(config)
+            if not snapshot.next:
+                return snapshot.values
+            graph_input = None
+        else:
+            # Committed history only: new input discards an unfinished turn's pending writes.
+            history = (latest.checkpoint["channel_values"].get("messages") or []) if latest else []
+            graph_input = {
+                "messages": close_dangling_tool_calls(
+                    history, "ERROR RUN_ENDED: the run ended before this tool call was executed."
+                )
+                + input_to_messages(row.input["messages"])
+            }
+        return await graph.ainvoke(graph_input, config, durability="sync")
+
     async def _execute(self, row, first_start, agent, state: GuardState, guard: Guard, root_context, trace_id) -> str:
         run_id = row.id
         try:
-            ttl = int((state.deadline - datetime.now(timezone.utc)).total_seconds()) + self.settings.run_token_ttl_grace_s
-            try:
-                token = await self.clients.mint_run_token(
-                    {
-                        "tenant_id": row.tenant_id,
-                        "user_id": str(row.user_id) if row.user_id else None,
-                        "application_id": row.application_id,
-                        "api_key_id": row.api_key_id,
-                        "tier_id": row.tier_id,
-                        "agent_id": agent.agent_id,
-                        "agent_name": agent.name,
-                        "agent_version_id": agent.agent_version_id,
-                        "run_id": str(run_id),
-                        "run_created_at": row.created_at.isoformat(),
-                        "ttl_seconds": max(ttl, 1),
-                    }
-                )
-            except HTTPFailure as failure:
-                if failure.status_code == 401:
-                    raise RunTerminated(
-                        "failed", errors.USER_SESSION_REVOKED, "The user who started the run was signed out."
-                    ) from failure
-                raise RunTerminated("failed", errors.UPSTREAM_ERROR, f"Run token mint failed: {failure}") from failure
-
+            token = await self._mint_token(row, agent, state.deadline)
             if not first_start:
                 await self.store.abandon_llm_steps(run_id)
             state.call_counts = await self.store.executed_call_counts(run_id)
 
-            config = {
-                "configurable": {"thread_id": langgraph_thread_id(row.tenant_id, row.thread_id)},
-                "metadata": {"run_id": str(run_id)},
-            }
-            latest = await self.checkpointer.aget_tuple(config)
-            resuming = latest is not None and (latest.metadata or {}).get("run_id") == str(run_id)
-            bindings = RunBindings(
-                run_id=run_id,
-                token=token,
-                store=self.store,
-                clients=self.clients,
-                guard=guard,
-                root_context=root_context,
-                trace_id=trace_id,
-                input_pending=not resuming,
-            )
-            graph = ReactGraph(bindings).compile(self.checkpointer)
-            if resuming:
-                graph_input = None
-            else:
-                # Committed history only: new input discards an unfinished turn's pending writes.
-                history = (latest.checkpoint["channel_values"].get("messages") or []) if latest else []
-                graph_input = {
-                    "messages": close_dangling_tool_calls(
-                        history, "ERROR RUN_ENDED: the run ended before this tool call was executed."
-                    )
-                    + input_to_messages(row.input["messages"])
-                }
-            if resuming and not (await graph.aget_state(config)).next:
-                result = (await graph.aget_state(config)).values
-            else:
-                result = await graph.ainvoke(graph_input, config, durability="sync")
-
+            result = await self._run_graph(row, token, guard, root_context, trace_id)
             output = build_output(agent.spec, last_assistant_text(result["messages"]))
             await self.store.finalize(run_id, status="completed", error=None, output=output, totals=state.totals)
             return "completed"

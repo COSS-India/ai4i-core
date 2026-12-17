@@ -169,7 +169,7 @@ async def notify_tier_reactivated(
 # ── Agent run tokens (harness-service) ──────────────────────────────
 
 
-async def _require_internal_service_token(
+def _require_internal_service_token(
     x_internal_service_token: str = Header(default=""),
 ) -> None:
     """Shared-secret gate for the run-token endpoints. Fails closed when
