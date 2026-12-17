@@ -4,7 +4,7 @@
 # (linux/amd64), and add every package `pip freeze` lists that is missing here.
 
 # ── Shared platform library (consolidated) ──
-ai4i-core==1.0.59
+ai4i-core==1.0.60
 
 # ── Core ──
 fastapi==0.165.0

@@ -103,11 +103,12 @@ def test_spec_is_state_with_key_expiry_subject(name, subject):
 def test_grace_subject_needs_both_the_rotation_and_its_end():
     # expires_at (the grace end) makes an extension a new subject, so its
     # reminders are sent again; rotated_at keeps rotations apart.
+    spec = get_spec(NAME)
     with pytest.raises(InvalidSubject):
-        validate_subject(get_spec(NAME), EXPIRING_SUBJECT)
+        validate_subject(spec, EXPIRING_SUBJECT)
     without_rotation = {k: v for k, v in VALID_SUBJECT.items() if k != "rotated_at"}
     with pytest.raises(InvalidSubject):
-        validate_subject(get_spec(NAME), without_rotation)
+        validate_subject(spec, without_rotation)
 
 
 @pytest.mark.parametrize(

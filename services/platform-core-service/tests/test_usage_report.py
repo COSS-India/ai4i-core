@@ -549,7 +549,8 @@ class TestCollector:
         repo.data_from = datetime(2026, 9, 20, 18, 30, tzinfo=UTC)  # 21 Sep 00:00 IST
         collector, _, _ = self._collector()
         ps = (await collector.collect(SEP, now=AFTER_SEP)).period_spend
-        assert ps.since == repo.data_from and ps.amount == Decimal(30)
+        assert ps.since == repo.data_from
+        assert ps.amount == Decimal(30)
 
     @pytest.mark.asyncio
     async def test_burn_rate_of_a_whole_day_report_reads_its_last_day_from_daily_usage(
@@ -584,7 +585,8 @@ class TestCollector:
         repo.period_usage = usage
         collector, _, _ = self._collector()
         d = await collector.collect(SEP, now=AFTER_SEP)
-        assert d.failed == ["burn_rate"] and d.trailing_spend is None
+        assert d.failed == ["burn_rate"]
+        assert d.trailing_spend is None
         assert d.period_spend.amount == Decimal(30)
 
 
@@ -976,7 +978,8 @@ class TestReportHtml:
                      "Trailing 24 hours · as of 1 Oct 00:00 IST", "Report period: 1–30 Sep 2026", "In September"):
             assert real in html, real
         # Providers are not tracked, so not shown; nor is the untracked FY allocation.
-        assert "Providers" not in html and "Financial year" not in html
+        assert "Providers" not in html
+        assert "Financial year" not in html
 
     def test_budget_status_is_kept_apart_from_period_spend(self):
         # AI4IDS-3683: period spend sat between Allocated and Remaining, so
@@ -985,8 +988,10 @@ class TestReportHtml:
         html = render_report_html(_full_data())
         status, activity = html.split("Current budget status")[1].split("Spending activity")
         for balance in ("Allocated", "Spent to date", "Remaining"):
-            assert balance in status and balance not in activity
-        assert "Spend in period" in activity and "Spend in period" not in status
+            assert balance in status
+            assert balance not in activity
+        assert "Spend in period" in activity
+        assert "Spend in period" not in status
         b = report_context(_full_data())["budget"]
         assert [(c["label"], c["value"]) for c in b["status_cards"]] == [
             ("Allocated", "₹500"), ("Spent to date", "₹215"), ("Remaining", "₹285")]
@@ -1054,8 +1059,8 @@ class TestReportHtml:
         assert ctx["budget"]["top_spend_empty"] == "Not available"
         b = ctx["budget"]
         assert [c["value"] for c in b["status_cards"]] == ["Not available"] * 3
-        assert (b["exhausted"]["count"], b["nearing"]["count"], b["burn"]["value"], b["period_spend"]["value"]) == (
-            "Not available",) * 4
+        shown = [b["exhausted"]["count"], b["nearing"]["count"], b["burn"]["value"], b["period_spend"]["value"]]
+        assert shown == ["Not available"] * 4
         # Not "Not available institutions".
         assert "Not available</span> institution" not in html
 

@@ -4,7 +4,7 @@ Handles all inference requests regardless of task type.
 Integrates orchestration, factory, and telemetry.
 """
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ai4i_core.context import (
     get_llm_usage_cached_input_tokens,
@@ -23,7 +23,7 @@ from ai4i_core.observability import set_billed_state, set_metric_labels
 
 from models.common import ChatCompletionResponse, GenericInferenceResponse
 from orchestrator import Orchestrator
-from services.llm_service import OpenAIProxyService
+from services.llm_service import OpenAIProxyService, SpeechAudio, openai_error_body
 from services.service_fallback import fallback_span_attrs
 from trace.request_span import traced_span, get_context_attributes
 from utils.failover import AllServicesUnavailableError
@@ -522,7 +522,7 @@ def _bridge_llm_usage_to_request(request: Request) -> None:
     )
 
 
-def _seed_llm_request_attrs(req_attrs: dict, request: Request) -> None:
+def _seed_llm_request_attrs(req_attrs: dict, request: Request, task_type: str = "llm") -> None:
     """The LLM "request" span's own attributes: url, method, the request
     context, and the service and task it was for — set on every path
     (success, upstream error, tag rejection) so a failed request still
@@ -533,7 +533,7 @@ def _seed_llm_request_attrs(req_attrs: dict, request: Request) -> None:
     req_attrs["method"] = request.method
     req_attrs.update(get_context_attributes())
     req_attrs["service_id"] = getattr(request.state, "service_id", "") or ""
-    req_attrs["task_type"] = "llm"
+    req_attrs["task_type"] = task_type
     _apply_llm_fallback_attrs(req_attrs, request)
 
 
@@ -553,6 +553,8 @@ def _llm_error_description(status_code: int, body: Any) -> str:
         error = body.get("error")
         if isinstance(error, dict) and error.get("message"):
             return str(error["message"])
+        if isinstance(error, str) and error:
+            return error
         detail = body.get("detail")
         if detail:
             if isinstance(detail, dict) and detail.get("message"):
@@ -561,12 +563,17 @@ def _llm_error_description(status_code: int, body: Any) -> str:
     return f"LLM upstream error {status_code}"
 
 
-async def _run_llm_chat_consolidated(request: Request, payload: Dict[str, Any], path: str) -> JSONResponse:
+async def _run_llm_chat_consolidated(
+    request: Request, payload: Dict[str, Any], path: str, task_type: str = "LLM",
+) -> Response:
+    """``task_type`` classifies the spans and billing (default "LLM",
+    unchanged for the chat routes); /audio/speech passes "TTS" and gets the
+    audio back as is."""
     with traced_span("request", root=True, classify_status=True) as req_attrs:
-        _seed_llm_request_attrs(req_attrs, request)
+        _seed_llm_request_attrs(req_attrs, request, task_type=task_type.lower())
 
         status_code, body = await OpenAIProxyService().proxy_traced(
-            path=path, payload=payload, request=request,
+            path=path, payload=payload, request=request, task_type=task_type,
         )
         # A configured fallback may have answered (request.state.service_id
         # is updated by proxy_traced): the request span names the service
@@ -584,6 +591,11 @@ async def _run_llm_chat_consolidated(request: Request, payload: Dict[str, Any], 
             req_attrs["status_code"] = status_code
             req_attrs["_error_description"] = _llm_error_description(status_code, body)
 
+    if isinstance(body, SpeechAudio):
+        return Response(content=body.content, status_code=status_code, headers=body.headers)
+    if task_type == "TTS" and status_code >= 400:
+        # /audio/speech follows OpenAI: errors are {"error": {...}}.
+        body = openai_error_body(status_code, body)
     return JSONResponse(status_code=status_code, content=body)
 
 
@@ -794,60 +806,93 @@ _AUDIO_RESPONSES: Dict[int | str, Dict[str, Any]] = {
 }
 
 
+def _seed_audio_request_attrs(req_attrs: dict, request: Request, task_type: str) -> None:
+    """The audio-upload "request" span's own attributes — same contract as
+    _seed_llm_request_attrs, so /audio/* requests get a request/failure count
+    on the Usage Dashboard and a service label on Prometheus, like every
+    other inference route."""
+    req_attrs["url"] = request.url.path
+    req_attrs["method"] = request.method
+    req_attrs.update(get_context_attributes())
+    req_attrs["service_id"] = getattr(request.state, "service_id", "") or ""
+    req_attrs["task_type"] = task_type.lower()
+    _apply_llm_fallback_attrs(req_attrs, request)
+
+
 async def _proxy_audio_upload(
     request: Request,
     file: UploadFile,
     data: Dict[str, Any],
     upstream_path: str,
+    task_type: str = "LLM",
 ) -> Response:
     """Edge cap + multipart forwarding + response shaping. Each route owns
     its own form-field set and supplies the ``data`` dict; this helper only
     handles the mechanics shared between transcriptions and translations.
 
+    ``task_type`` classifies this call's spans/billing (default "LLM",
+    unchanged for routes that don't pass it) — transcriptions passes "ASR"
+    so its traces and billed units line up with the native ASR pipeline.
+
     httpx emits each list value in ``data`` as a repeated form field, which
     is how OpenAI's array form fields (`timestamp_granularities[]`,
     `include[]`, etc.) are serialised on the wire."""
-    file_bytes = await file.read()
-    if len(file_bytes) > _AUDIO_MAX_BYTES:
-        # This returns before OpenAIProxyService().proxy_multipart() is ever
-        # called — the only place in this flow that creates any span — so
-        # without emitting one here, an oversized upload produces zero trace
-        # rows at all (not even a mismarked one). service_id comes straight
-        # off the form data, same field proxy_multipart() itself reads it
-        # from; no "request" span is opened here, matching proxy_multipart's
-        # own rejection branches, which have never had one either.
-        with traced_span("model") as model_attrs:
-            OpenAIProxyService._seed_model_attrs(
-                model_attrs, data.get("model", "") or "", failure_status_code=413,
+    # Set before anything can fail, same as _run_llm_chat: the client's
+    # `model` form field is the service ID used for MMS resolution and PPU
+    # billing, and ObservabilityMiddleware reads it off request.state.
+    request.state.service_id = data.get("model", "") or ""
+
+    with traced_span("request", root=True, classify_status=True) as req_attrs:
+        _seed_audio_request_attrs(req_attrs, request, task_type)
+
+        file_bytes = await file.read()
+        if len(file_bytes) > _AUDIO_MAX_BYTES:
+            with traced_span("model") as model_attrs:
+                OpenAIProxyService._seed_model_attrs(
+                    model_attrs, data.get("model", "") or "", failure_status_code=413,
+                )
+            req_attrs["status"] = "failure"
+            req_attrs["status_code"] = 413
+            response: Response = _openai_error(
+                413,
+                message=(
+                    f"File exceeds the 25 MB limit "
+                    f"(received {len(file_bytes)} bytes)."
+                ),
+                param="file",
+                code="file_too_large",
             )
-        return _openai_error(
-            413,
-            message=(
-                f"File exceeds the 25 MB limit "
-                f"(received {len(file_bytes)} bytes)."
-            ),
-            param="file",
-            code="file_too_large",
-        )
+        else:
+            files = {
+                "file": (
+                    file.filename,
+                    file_bytes,
+                    file.content_type or "application/octet-stream",
+                )
+            }
 
-    files = {
-        "file": (
-            file.filename,
-            file_bytes,
-            file.content_type or "application/octet-stream",
-        )
-    }
+            status_code, body = await OpenAIProxyService().proxy_multipart(
+                path=upstream_path, files=files, data=data, request=request, task_type=task_type,
+            )
+            # A configured fallback may have answered (request.state.service_id
+            # is updated by proxy_multipart): the request span names the
+            # service that actually served it, like the JSON chat route.
+            req_attrs["service_id"] = getattr(request.state, "service_id", "") or req_attrs["service_id"]
+            _apply_llm_fallback_attrs(req_attrs, request)
+            _bridge_llm_usage_to_request(request)
+            if status_code >= 400:
+                req_attrs["status"] = "failure"
+                req_attrs["status_code"] = status_code
 
-    status_code, body = await OpenAIProxyService().proxy_multipart(
-        path=upstream_path, files=files, data=data, request=request,
-    )
+            # Body shape decides response type: dict → JSON, str → text/plain.
+            # Preserves both response_format=json and =text behaviours without
+            # peeking at the form field ourselves.
+            if isinstance(body, dict):
+                response = JSONResponse(status_code=status_code, content=body)
+            else:
+                response = PlainTextResponse(status_code=status_code, content=body or "")
 
-    # Body shape decides response type: dict → JSON, str → text/plain.
-    # Preserves both response_format=json and =text behaviours without
-    # peeking at the form field ourselves.
-    if isinstance(body, dict):
-        return JSONResponse(status_code=status_code, content=body)
-    return PlainTextResponse(status_code=status_code, content=body or "")
+    return response
 
 
 def _build_form_data(**fields: Any) -> Dict[str, Any]:
@@ -899,6 +944,13 @@ async def audio_transcriptions(
     temperature: Optional[float] = Form(
         0.0, ge=0.0, le=1.0, description="Sampling temperature, 0.0–1.0.",
     ),
+    timestamp_granularities: Optional[List[str]] = Form(
+        None, alias="timestamp_granularities[]",
+        description="word/segment; only honoured when response_format=verbose_json.",
+    ),
+    stream: Optional[bool] = Form(
+        None, description="SSE streaming of partial results (model-dependent).",
+    ),
 ) -> Response:
     data = _build_form_data(
         model=model,
@@ -906,8 +958,11 @@ async def audio_transcriptions(
         prompt=prompt,
         response_format=response_format,
         temperature=temperature,
+        stream=stream,
     )
-    return await _proxy_audio_upload(request, file, data, "/audio/transcriptions")
+    if timestamp_granularities:
+        data["timestamp_granularities[]"] = timestamp_granularities
+    return await _proxy_audio_upload(request, file, data, "/audio/transcriptions", task_type="ASR")
 
 
 @router.post(
@@ -952,6 +1007,93 @@ async def audio_translations(
         temperature=temperature,
     )
     return await _proxy_audio_upload(request, file, data, "/audio/translations")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# OpenAI-compatible text-to-speech — JSON in, raw audio bytes out.
+#
+# The model's service must be a tts service whose upstream serves OpenAI's
+# /v1/audio/speech, registered with its /v1 base like the /audio/transcriptions
+# services (e.g. http://host:8010/v1); /audio/speech is appended to it. The request body is forwarded unchanged (bar `model`,
+# swapped for the upstream model name), and the audio bytes and headers
+# (Content-Type, X-Sample-Rate, ...) come back unchanged. Billed per input
+# character under the tts inference type, like /tts/inference.
+# ─────────────────────────────────────────────────────────────────────────────
+
+_SPEECH_EXAMPLE = {
+    "model": "your-tts-service-id",
+    "input": "नमस्ते, आप कैसे हैं?",
+    "voice": "alloy",
+    "response_format": "mp3",
+    "speed": 1.0,
+}
+
+_SPEECH_RESPONSES: Dict[int | str, Dict[str, Any]] = {
+    200: {
+        "description": "The generated audio, as returned by the model.",
+        "content": {
+            "audio/mpeg": {"schema": {"type": "string", "format": "binary"}},
+            "audio/wav": {"schema": {"type": "string", "format": "binary"}},
+        },
+    },
+    400: {"description": "Invalid request (e.g. empty `input`, or `model` is not a text-to-speech model)."},
+    403: {"description": "The model is not available for the caller's tier."},
+    404: {"description": "Model not found or not published."},
+    502: {"description": "Upstream speech model unreachable."},
+}
+
+
+def _speech_request_error(payload: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """``(param, message)`` when the request must not reach the model, else None."""
+    model = payload.get("model")
+    if not isinstance(model, str) or not model.strip():
+        return "model", "'model' is required."
+    text = payload.get("input")
+    if not isinstance(text, str):
+        return "input", "'input' must be a string."
+    if not text.strip():
+        return "input", "'input' must not be empty."
+    return None
+
+
+@router.post(
+    "/audio/speech",
+    summary="OpenAI-compatible text-to-speech.",
+    description=(
+        "Generates audio from the input text with a text-to-speech model, "
+        "following OpenAI's /v1/audio/speech. The response body is the "
+        "audio itself, with the model's Content-Type and headers."
+    ),
+    response_class=Response,
+    responses=_SPEECH_RESPONSES,
+)
+async def audio_speech(
+    request: Request,
+    payload: Dict[str, Any] = Body(..., examples=[_SPEECH_EXAMPLE]),
+) -> Response:
+    service_id = payload.get("model", "")
+    request.state.service_id = service_id if isinstance(service_id, str) else ""
+
+    # Checked before anything is proxied, so never billed; like the chat
+    # routes' tag rejection it still emits request + model spans.
+    invalid = _speech_request_error(payload)
+    if invalid is not None:
+        param, message = invalid
+        with traced_span("request", root=True, classify_status=True) as req_attrs:
+            _seed_llm_request_attrs(req_attrs, request, task_type="tts")
+            req_attrs["status"] = "failure"
+            req_attrs["status_code"] = 400
+            req_attrs["_error_description"] = message
+            with traced_span("model") as model_attrs:
+                OpenAIProxyService._seed_model_attrs(
+                    model_attrs, request.state.service_id, task_type="TTS", failure_status_code=400,
+                )
+        set_billed_state(request, billed_input=0)
+        return _openai_error(400, message=message, param=param)
+
+    # The chat flow with task_type TTS, as /audio/transcriptions runs the
+    # multipart flow with ASR.
+    return await _run_llm_chat_consolidated(request, payload, "/audio/speech", task_type="TTS")
 
 
 @router.get(
