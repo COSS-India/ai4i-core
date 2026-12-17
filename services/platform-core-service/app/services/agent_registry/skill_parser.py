@@ -26,8 +26,8 @@ from app.core.exceptions import ValidationError
 from app.models.agent_registry.skill import SKILL_DESCRIPTION_MAX_CHARS, SKILL_NAME_PATTERN
 
 _NAME_RE = re.compile(SKILL_NAME_PATTERN)
-# An inline code span (a backtick run closed by a run of the same length) or a comment opener.
-_SPAN_OR_COMMENT = re.compile(r"(?P<code>(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`))|(?P<open><!--)")
+_TICKS = re.compile(r"`+")
+_TICKS_OR_COMMENT = re.compile(r"`+|<!--")
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 
@@ -57,25 +57,33 @@ def _fail(problems: List[Dict[str, str]]) -> ValidationError:
     )
 
 
-def _scan_line(line: str) -> tuple:
+def _after_ticks(line: str, opening: re.Match[str]) -> int:
+    """Where an inline code span ends: after the next backtick run of the same
+    length as the opening one. With no such run, the opening run is plain text."""
+    for run in _TICKS.finditer(line, opening.end()):
+        if run.group() == opening.group():
+            return run.end()
+    return opening.end()
+
+
+def _scan_line(line: str) -> Tuple[str, bool]:
     """The line without its comments, and whether it ends inside an unclosed one.
     Inline code spans are left as written, so a ``<!--`` inside one is text."""
     kept: List[str] = []
     pos = 0
-    while True:
-        found = _SPAN_OR_COMMENT.search(line, pos)
-        if found is None:
-            kept.append(line[pos:])
-            return "".join(kept), False
-        if found.group("open") is None:
-            kept.append(line[pos : found.end()])
-            pos = found.end()
+    while found := _TICKS_OR_COMMENT.search(line, pos):
+        if found.group() != "<!--":
+            end = _after_ticks(line, found)
+            kept.append(line[pos:end])
+            pos = end
             continue
         kept.append(line[pos : found.start()])
         end = line.find("-->", found.end())
         if end == -1:
             return "".join(kept), True
         pos = end + 3
+    kept.append(line[pos:])
+    return "".join(kept), False
 
 
 class _CommentStripper:
