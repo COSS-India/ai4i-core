@@ -35,6 +35,9 @@ Public routes, under `/api/v1` (v1_router):
 | POST | `/tools/{tool_id}/versions/{version}/publish` | write |
 | POST | `/tools/{tool_id}/versions/{version}/deprecate`, `/retire` | write; `published→deprecated`, `deprecated→retired`, else 409 `INVALID_STATUS_TRANSITION` |
 | POST | `/tool-credentials` | write |
+| POST/GET | `/skills` | write / read |
+| GET/PUT/DELETE | `/skills/{id}` | read / write / write. PUT adds a draft version; DELETE is a soft delete (`?force=true`, ADMIN only, overrides 409 `SKILL_IN_USE`) |
+| POST | `/skills/{id}/versions/{version}/publish`, `/deprecate` | write; permission `tools.publish` |
 | POST/GET | `/agents` | write / read |
 | GET/PATCH | `/agents/{id}` | read / write (`status` only) |
 | GET/PUT | `/agents/{id}/versions/{version}` | read / write (draft only) |
@@ -57,6 +60,10 @@ Agent create body:
 ```
 PUT on a draft version takes the same body minus `name`.
 
+Agent create and draft PUT also take `"skills": [{"skill_id": "uuid", "version": 2}]` (`version` optional: the latest published version, pinned at publish). Agent version responses list `skills: [{skill_id, skill_version_id, name, version, pin_latest}]` without content.
+
+Skill upload (`POST /skills`, `PUT /skills/{id}`): `multipart/form-data` with one `.md` file in part `file` (and optional `global`), or `application/json` `{"name", "description", "content", "global"?}`. A file starts with YAML front matter holding `name` (`^[a-z0-9-]{1,64}$`) and `description` (≤ 1024 chars), then the instructions. HTML comments are removed from the body and description (not from fenced code blocks), the description is folded to one line, and the instructions must fit `SKILL_CONTENT_MAX_BYTES` (default 20480) after that. Another content type is 415; a file far over the limit is 413. A bad upload is 422 listing every problem as `{code, message, field}` (`SKILL_NAME_REQUIRED`, `SKILL_NAME_INVALID`, `SKILL_DESCRIPTION_REQUIRED`, `SKILL_DESCRIPTION_TOO_LONG`, `SKILL_FRONT_MATTER_MISSING`, `SKILL_FRONT_MATTER_INVALID`, `SKILL_CONTENT_REQUIRED`, `SKILL_CONTENT_TOO_LARGE`, `SKILL_CONTENT_INVALID`, `SKILL_FILE_INVALID`, `SKILL_REQUEST_INVALID`).
+
 Internal routes (prefix `/internal`, gated by `X-Internal-Service-Token`):
 
 **`GET /internal/agents/{agent_id}/resolved?tenant_id={int}&version={int?}`**, for harness-service. Omitting `version` means the highest published version. Returns 404 when the tenant doesn't match, the agent isn't found, or no published version exists. No secrets.
@@ -64,8 +71,10 @@ Internal routes (prefix `/internal`, gated by `X-Internal-Service-Token`):
 { "agent_id": "uuid", "tenant_id": 1, "name": "usage-helper", "status": "active",
   "agent_version_id": "uuid", "version": 3, "spec": { }, "spec_hash": "…",
   "model_service_id": "…", "supports_parallel_tool_calls": true,
-  "tools": [ { "exposed_name": "get_usage", "description": "…", "input_schema": { }, "side_effect": "read" } ] }
+  "tools": [ { "exposed_name": "get_usage", "description": "…", "input_schema": { }, "side_effect": "read" } ],
+  "skills": [ { "name": "invoice-summary", "description": "…", "content": "…" } ] }
 ```
+`skills` is the one place skill content leaves the registry. It lists the bound versions by name; a retired skill or version is left out. It is `[]` for an agent without skills.
 
 **`GET /internal/agent-versions/{agent_version_id}/tools/{exposed_name}?tenant_id={int}`**, for the tool gateway. Returns 404 if it isn't bound or the tenant doesn't match.
 ```json
@@ -80,6 +89,8 @@ Internal routes (prefix `/internal`, gated by `X-Internal-Service-Token`):
 `credential`, when one is set, is `{ "kind": "api_key_header"|"bearer"|"basic", "header_name": "X-Api-Key"|null, "secret": "plaintext" }`.
 
 Migration: one file in `infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_core/`, revision `a9e1c0d2b3f4`, `down_revision = 'c7ddfad3eb71'`. It creates the registry tables and adds the `mm_models` columns.
+
+Skills migration: `d7a3c9e5b1f8`, `down_revision = '54d7fcf3a374'`. It creates `skills`, `skill_versions` and `agent_skill_bindings` and attaches the existing `registry_published_immutable()` and `registry_bindings_immutable()` triggers to them. Settings: `SKILL_CONTENT_MAX_BYTES` (20480) and `AGENT_MAX_SKILLS` (20). The upload needs `python-multipart`.
 
 ## 2. auth-service run tokens
 
@@ -157,7 +168,7 @@ Public (behind forward-auth; reads the identity headers):
 Run flow:
 - Resolve the agent via platform-core `/internal/agents/{id}/resolved`.
 - Mint a run token via auth-service `/internal/run-tokens`.
-- LLM calls go to `POST {LLM_BASE_URL}/chat/completions` with the run token as Bearer and `model = model_service_id`.
+- LLM calls go to `POST {LLM_BASE_URL}/chat/completions` with the run token as Bearer and `model = model_service_id`. For an agent with skills the system message ends with an `<available_skills>` block (`- {name}: {description}` per skill, then one line telling the model to call `load_skill(name)` before answering) and `tools` gains one `load_skill` function with an enum of the skill names. A `load_skill` call is answered in-process with the skill's content as the `tool` message (`Skill not found` for an unknown name), counts as a read tool call toward the limits, and never reaches the gateway. See `design.md` §6.3.
 - Tool calls run through the in-process gateway (`run_tool_call`, §3.1); there is no gateway URL to configure.
 - On cancel, call auth-service `/internal/runs/{run_id}/revoke`.
 

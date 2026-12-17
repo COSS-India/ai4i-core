@@ -77,12 +77,29 @@ class BindingIn(_Strict):
     arg_constraints: Optional[Dict[str, Any]] = None
 
 
+class SkillBindingIn(_Strict):
+    skill_id: UUID
+    # Omitted: the binding follows the skill's latest published version and is
+    # pinned to it when the agent version is published.
+    version: Optional[int] = Field(None, gt=0, le=2_147_483_647)
+
+
 class AgentVersionBody(_Strict):
     """PUT /agents/{id}/versions/{v}: replaces a draft's content."""
 
     model_service_id: str = Field(..., min_length=1, max_length=255)
     spec: AgentSpec
     bindings: List[BindingIn] = Field(default_factory=list)
+    skills: List[SkillBindingIn] = Field(default_factory=list)
+
+    @field_validator("skills")
+    @classmethod
+    def unique_skill_ids(cls, v: List[SkillBindingIn]) -> List[SkillBindingIn]:
+        ids = [str(b.skill_id) for b in v]
+        dupes = sorted({i for i in ids if ids.count(i) > 1})
+        if dupes:
+            raise ValueError(f"a skill can be bound once; duplicated: {', '.join(dupes)}")
+        return v
 
     @field_validator("bindings")
     @classmethod
@@ -118,6 +135,16 @@ class BindingItem(BaseModel):
     arg_constraints: Optional[Dict[str, Any]] = None
 
 
+class SkillBindingItem(BaseModel):
+    skill_id: UUID
+    skill_version_id: UUID
+    name: str
+    version: int
+    # True while the binding follows the skill's latest published version;
+    # publish pins it.
+    pin_latest: bool
+
+
 class AgentVersionSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -136,6 +163,7 @@ class AgentVersionItem(AgentVersionSummary):
     created_at: datetime
     updated_at: datetime
     bindings: List[BindingItem]
+    skills: List[SkillBindingItem] = Field(default_factory=list)
 
 
 class AgentItem(BaseModel):
@@ -207,6 +235,15 @@ class ResolvedTool(BaseModel):
     side_effect: Literal["read", "write"]
 
 
+class ResolvedSkill(BaseModel):
+    """A bound skill with its content: the one place content leaves the
+    registry for an agent run."""
+
+    name: str
+    description: str
+    content: str
+
+
 class ResolvedAgent(BaseModel):
     """GET /internal/agents/{agent_id}/resolved."""
 
@@ -221,6 +258,7 @@ class ResolvedAgent(BaseModel):
     model_service_id: str
     supports_parallel_tool_calls: bool
     tools: List[ResolvedTool]
+    skills: List[ResolvedSkill] = Field(default_factory=list)
 
 
 class ResolvedServer(BaseModel):

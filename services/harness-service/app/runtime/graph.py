@@ -18,7 +18,7 @@ from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.trace import SpanKind, Status, StatusCode
 
-from app.clients import Clients, HTTPFailure, ResolvedTool
+from app.clients import Clients, HTTPFailure, ResolvedSkill, ResolvedTool, ToolResult
 from app.core import errors, semconv
 from app.core.errors import RunTerminated
 from app.repositories.runs import RunStore
@@ -27,6 +27,12 @@ from app.runtime.messages import args_hash, from_openai_assistant, to_openai
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(semconv.TRACER_NAME)
+
+
+# Built-in function the harness gives an agent that has skills; it never goes
+# through the tool gateway.
+LOAD_SKILL = "load_skill"
+SKILL_NOT_FOUND_TEXT = "Skill not found"
 
 
 class AgentState(TypedDict):
@@ -42,8 +48,9 @@ _TOOL_COMPLETED = "step.tool.completed"
 
 
 def tool_completed_event(
-    call_id: str, name: str, status: str, error_code: str | None, latency_ms: int | None = 0
+    call_id: str, name: str, status: str, error_code: str | None, latency_ms: int | None = 0, **extra: Any
 ) -> tuple[str, dict]:
+    """The event that closes a tool step; ``extra`` adds fields only some tools report."""
     return (
         _TOOL_COMPLETED,
         {
@@ -52,6 +59,7 @@ def tool_completed_event(
             "status": status,
             "error_code": error_code,
             "latency_ms": latency_ms,
+            **extra,
         },
     )
 
@@ -84,6 +92,38 @@ def tools_payload(tools: list[ResolvedTool]) -> list[dict]:
     ]
 
 
+def skills_block(skills: list[ResolvedSkill]) -> str:
+    """One line per skill (name and description only), and when to load one."""
+    lines = "\n".join(f"- {s.name}: {' '.join(s.description.split())}" for s in skills)
+    return (
+        f"<available_skills>\n{lines}\n</available_skills>\n"
+        f"When a task matches one of these skills, call {LOAD_SKILL}(name) to load its "
+        "instructions before answering."
+    )
+
+
+def system_prompt(instructions: str, skills: list[ResolvedSkill]) -> str:
+    if not skills:
+        return instructions
+    return f"{instructions}\n\n{skills_block(skills)}" if instructions else skills_block(skills)
+
+
+def load_skill_function(skills: list[ResolvedSkill]) -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": LOAD_SKILL,
+            "description": "Load the full instructions of one of the available skills.",
+            "parameters": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "enum": [s.name for s in skills]}},
+                "required": ["name"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
 def build_llm_payload(bindings: RunBindings, messages: list[AnyMessage]) -> dict:
     state = bindings.guard.state
     agent = state.agent
@@ -92,14 +132,17 @@ def build_llm_payload(bindings: RunBindings, messages: list[AnyMessage]) -> dict
     max_tokens = min(int(llm["max_tokens"]), remaining_output) if llm.get("max_tokens") else remaining_output
     payload: dict = {
         "model": agent.model_service_id,
-        "messages": to_openai(messages, agent.spec.get("instructions") or ""),
+        "messages": to_openai(messages, system_prompt(agent.spec.get("instructions") or "", agent.skills)),
         "max_tokens": max_tokens,
         "stream": False,
     }
     if llm.get("temperature") is not None:
         payload["temperature"] = llm["temperature"]
-    if agent.tools:
-        payload["tools"] = tools_payload(agent.tools)
+    tools = tools_payload(agent.tools)
+    if agent.skills:
+        tools.append(load_skill_function(agent.skills))
+    if tools:
+        payload["tools"] = tools
         if agent.supports_parallel_tool_calls:
             payload["parallel_tool_calls"] = bool(llm.get("parallel_tool_calls", False))
     return payload
@@ -118,6 +161,7 @@ class ReactGraph:
     def __init__(self, bindings: RunBindings):
         self.b = bindings
         self.tools = {t.exposed_name: t for t in bindings.guard.state.agent.tools}
+        self.skills = {s.name: s for s in bindings.guard.state.agent.skills}
 
     def compile(self, checkpointer):
         graph = StateGraph(AgentState)
@@ -235,6 +279,53 @@ class ReactGraph:
             gs.call_counts[key] = gs.call_counts.get(key, 0) + 1
         return True
 
+    def _load_skill(self, args: dict) -> tuple[ToolResult, ResolvedSkill | None]:
+        wanted = args.get("name")
+        skill = self.skills.get(wanted) if isinstance(wanted, str) else None
+        if skill is None:
+            return ToolResult("error", SKILL_NOT_FOUND_TEXT, False, errors.SKILL_NOT_FOUND, 0), None
+        return ToolResult("ok", skill.content, False, None, 0), skill
+
+    async def _call_gateway(self, seq: int, call_id: str, name: str, args: dict) -> ToolResult:
+        """Run the tool through the gateway; a failed request closes the step and ends the run."""
+        b = self.b
+        body = {"run_id": str(b.run_id), "tool_call_id": call_id, "exposed_name": name, "arguments": args}
+        try:
+            result = await b.clients.call_tool(b.token, body, b.root_context)
+        except HTTPFailure as failure:
+            error_code = (failure.code or errors.UPSTREAM_ERROR)[:64]
+            await b.store.finish_step(
+                b.run_id, seq, status="error", error_code=error_code, totals=b.guard.state.totals,
+                events=(tool_completed_event(call_id, name, "error", error_code),),
+            )
+            await self._auth_or_upstream_failure(failure, "Tool call")
+        return result
+
+    @staticmethod
+    def _result_text(result: ToolResult) -> str:
+        """What the model sees of a gateway result; a suspended agent ends the run."""
+        if result.error_code == errors.AGENT_SUSPENDED:
+            raise RunTerminated("failed", errors.AGENT_SUSPENDED, "Agent was suspended.")
+        if result.status == "ok":
+            return result.content
+        return tool_error(result.error_code or errors.UPSTREAM_ERROR, result.content)
+
+    async def _result_lost(self, call_id: str, name: str, side_effect: str, prior: list) -> bool:
+        """Close the steps a dead worker left unfinished; True when the call must not be repeated."""
+        b = self.b
+        if not prior:
+            return False
+        # Started on a worker that died with no saved result: never repeat a write;
+        # a read gets one retry.
+        if side_effect == "write" or len(prior) >= 2:
+            await b.store.close_unfinished_tool_steps(
+                b.run_id, call_id, "unknown", errors.TOOL_RESULT_UNKNOWN,
+                event=tool_completed_event(call_id, name, "unknown", errors.TOOL_RESULT_UNKNOWN),
+            )
+            return True
+        await b.store.close_unfinished_tool_steps(b.run_id, call_id, "abandoned", None)
+        return False
+
     async def tool_node(self, task: ToolTask) -> dict:
         b = self.b
         gs = b.guard.state
@@ -249,27 +340,23 @@ class ReactGraph:
         if task["invalid"]:
             await self._record_local(call_id, name, "error", errors.INVALID_ARGUMENTS)
             return reply(tool_error(errors.INVALID_ARGUMENTS, "Tool arguments must be a JSON object."))
-        tool = self.tools.get(name)
-        if tool is None:
+        # load_skill counts as a read tool call (same limits, repeat guard and
+        # crash handling) but is answered here, not by the tool gateway.
+        loads_skill = name == LOAD_SKILL and bool(self.skills)
+        tool = None if loads_skill else self.tools.get(name)
+        if tool is None and not loads_skill:
             await self._record_local(call_id, name, "error", errors.TOOL_NOT_BOUND)
             return reply(tool_error(errors.TOOL_NOT_BOUND, f"No tool named '{name}' is available."))
+        side_effect = "read" if loads_skill else tool.side_effect
 
         key = (name, args_hash(call["args"]))
         prior = [r for r in await b.store.tool_steps_for_call(b.run_id, call_id) if r.status != "blocked"]
-        if prior and (tool.side_effect == "write" or len(prior) >= 2):
-            # Started on a worker that died with no saved result: never repeat a write;
-            # a read gets one retry.
-            await b.store.close_unfinished_tool_steps(
-                b.run_id, call_id, "unknown", errors.TOOL_RESULT_UNKNOWN,
-                event=tool_completed_event(call_id, name, "unknown", errors.TOOL_RESULT_UNKNOWN),
-            )
+        if await self._result_lost(call_id, name, side_effect, prior):
             return reply(tool_error(
                 errors.TOOL_RESULT_UNKNOWN,
                 "This tool call was started but its result was lost. It was not repeated; "
                 "its effect is unknown.",
             ))
-        if prior:
-            await b.store.close_unfinished_tool_steps(b.run_id, call_id, "abandoned", None)
 
         if not self._claim_call(key, retry=bool(prior)):
             await b.store.start_step(
@@ -287,24 +374,19 @@ class ReactGraph:
             b.run_id, "tool", totals=gs.totals, exposed_name=name, tool_call_id=call_id, args_hash=key[1],
             event=("step.tool.started", {"tool_call_id": call_id, "exposed_name": name, "status": "started"}),
         )
-        body = {"run_id": str(b.run_id), "tool_call_id": call_id, "exposed_name": name, "arguments": call["args"]}
-        try:
-            result = await b.clients.call_tool(b.token, body, b.root_context)
-        except HTTPFailure as failure:
-            error_code = (failure.code or errors.UPSTREAM_ERROR)[:64]
-            await b.store.finish_step(
-                b.run_id, seq, status="error", error_code=error_code, totals=gs.totals,
-                events=(tool_completed_event(call_id, name, "error", error_code),),
-            )
-            await self._auth_or_upstream_failure(failure, "Tool call")
+        extra: dict = {}
+        if loads_skill:
+            result, skill = self._load_skill(call["args"])
+            extra["skill"] = skill.name if skill else None
+        else:
+            result = await self._call_gateway(seq, call_id, name, call["args"])
         status = "ok" if result.status == "ok" else "error"
         await b.store.finish_step(
             b.run_id, seq, status=status, error_code=result.error_code, latency_ms=result.latency_ms,
             totals=gs.totals,
-            events=(tool_completed_event(call_id, name, status, result.error_code, result.latency_ms),),
+            events=(tool_completed_event(call_id, name, status, result.error_code, result.latency_ms, **extra),),
         )
-        if result.error_code == errors.AGENT_SUSPENDED:
-            raise RunTerminated("failed", errors.AGENT_SUSPENDED, "Agent was suspended.")
-        if status == "ok":
+        if loads_skill:
+            logger.info("Run %s loaded skill %s", b.run_id, extra["skill"] or "(unknown name)")
             return reply(result.content)
-        return reply(tool_error(result.error_code or errors.UPSTREAM_ERROR, result.content))
+        return reply(self._result_text(result))

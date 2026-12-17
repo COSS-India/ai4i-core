@@ -14,7 +14,9 @@
 
 export const SKILL_FILE_EXTENSION = ".md";
 export const SKILL_MAX_BYTES = 32 * 1024;
-export const SKILL_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+export const SKILL_NAME_PATTERN = /^[a-z0-9-]{1,64}$/;
+/** Largest instructions text the platform accepts (platform-core SKILL_CONTENT_MAX_BYTES). */
+export const SKILL_CONTENT_MAX_BYTES = 20 * 1024;
 export const SKILL_DESCRIPTION_MAX_CHARS = 1024;
 
 export interface ParsedSkill {
@@ -86,7 +88,7 @@ export function parseSkillMarkdown(content: string): SkillParseResult {
     errors.push("name is missing from the front matter.");
   } else if (!SKILL_NAME_PATTERN.test(name)) {
     errors.push(
-      "name must be 1–64 characters: letters, numbers, hyphens (-) and underscores (_), starting with a letter or number.",
+      "name must be 1–64 characters: lowercase letters, numbers and hyphens (-).",
     );
   }
   if (!description) {
@@ -94,7 +96,11 @@ export function parseSkillMarkdown(content: string): SkillParseResult {
   } else if (description.length > SKILL_DESCRIPTION_MAX_CHARS) {
     errors.push(`description must be at most ${SKILL_DESCRIPTION_MAX_CHARS} characters.`);
   }
-  if (!body) errors.push("The file has no instructions after the front matter.");
+  if (!body) {
+    errors.push("The file has no instructions after the front matter.");
+  } else if (utf8ByteLength(body) > SKILL_CONTENT_MAX_BYTES) {
+    errors.push(`The instructions are larger than ${SKILL_CONTENT_MAX_BYTES / 1024} KB.`);
+  }
 
   return errors.length ? { ok: false, errors } : { ok: true, skill: { name, description, body } };
 }
@@ -102,36 +108,29 @@ export function parseSkillMarkdown(content: string): SkillParseResult {
 export const SAMPLE_SKILL_FILE_NAME = "sample-skill.md";
 
 export const SAMPLE_SKILL_MD = `---
-name: llm-prompt-review
-description: Review a prompt written for a large language model and suggest a clearer, more reliable version. Use when the user shares a prompt or system instructions and asks how to improve them.
+name: model-selection-guide
+description: Recommend which AI4I model service fits a task and language. Use when the user asks which model to use for translation, speech recognition, text to speech, OCR or chat.
 ---
-
-# LLM prompt review
+# Model selection guide
 
 ## When to use
 
-Use this skill when the user shares a prompt, system instructions or few-shot examples for an LLM and wants them improved, or asks why the model's answers are inconsistent.
+Use this skill when the user describes a task, such as translating text, transcribing audio or reading a scanned page, and wants to know which model service to use.
 
 ## Steps
 
-1. Work out the goal: what the model should produce, for whom, and in what format.
-2. Check the prompt for common problems:
-   - **Ambiguity:** instructions that can be read more than one way.
-   - **Missing context:** facts, audience or constraints the model would have to guess.
-   - **Conflicts:** instructions that contradict each other.
-   - **Output format:** no clear format, length or structure for the answer.
-   - **Examples:** too few, too similar, or not matching the instructions.
-   - **Safety:** requests for personal data, or room for the model to make up facts.
-3. Rewrite the prompt to fix each problem, keeping the user's intent and wording where it already works.
-4. Suggest two or three test inputs, including an edge case, to check the new prompt against.
+1. Identify the task type: NMT (translation), ASR (speech to text), TTS (text to speech), OCR (image to text), NER (entity extraction) or LLM (chat and reasoning).
+2. Ask for the source and target language if they are not stated.
+3. Pick a published service for that task type that supports the language. If several fit, prefer the one the user's organization already uses.
+4. If no published service fits, say so. Do not suggest a model that is not in the list.
 
 ## Output
 
 Reply with:
 
-- **Issues found:** a short list, most important first
-- **Improved prompt:** the full rewritten prompt in a code block
-- **Test inputs:** the inputs to try, and what a good answer should look like
+- **Task type:** the one you identified
+- **Recommended service:** its name and why it fits
+- **Alternatives:** other services that also fit, if any
 `;
 
 /** "812 B" or "4.2 KB". */

@@ -7,6 +7,10 @@
 5. Every write-tool binding has approval_mode='never' set explicitly.
 6. The spec validates against AgentSpec, limits are within platform maxima,
    and llm.parallel_tool_calls needs supports_parallel_tool_calls.
+7. Every bound skill version is published and its skill active, and belongs
+   to the agent's tenant or is global; skill names are unique, there are at
+   most ``max_skills`` of them, and no tool is exposed as ``load_skill``
+   (the name the harness gives the skill loader).
 
 A bound tool version that is missing or belongs to another tenant is
 reported the same way (TOOL_VERSION_NOT_FOUND), so publish never reveals
@@ -14,7 +18,7 @@ another tenant's rows.
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 from uuid import UUID
 
 from pydantic import ValidationError as PydanticValidationError
@@ -40,6 +44,23 @@ class BoundTool:
     version_status: Optional[str] = None
     tool_status: Optional[str] = None
     side_effect: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class BoundSkill:
+    """A skill binding as publish sees it: the version it will be pinned to."""
+
+    name: str
+    skill_id: UUID
+    skill_version_id: UUID
+    version: int
+    skill_tenant_id: Optional[int]
+    skill_status: str
+    version_status: str
+
+
+# Exposed name of the harness's built-in skill loader tool.
+LOAD_SKILL_TOOL_NAME = "load_skill"
 
 
 @dataclass(frozen=True)
@@ -120,6 +141,50 @@ def _binding_problems(b: BoundTool, agent_tenant_id: int) -> List[Problem]:
     return problems
 
 
+def _skill_problems(sk: BoundSkill, agent_tenant_id: int) -> List[Problem]:
+    field = f"skills.{sk.name}"
+    if sk.skill_tenant_id is not None and sk.skill_tenant_id != agent_tenant_id:
+        return [Problem("SKILL_VERSION_NOT_FOUND", f"Skill '{sk.name}' not found.", field)]
+    problems: List[Problem] = []
+    if sk.version_status != "published":
+        problems.append(
+            Problem(
+                "SKILL_VERSION_NOT_PUBLISHED",
+                f"Skill '{sk.name}' version {sk.version} is {sk.version_status}, not published.",
+                field,
+            )
+        )
+    if sk.skill_status != "active":
+        problems.append(Problem("SKILL_NOT_ACTIVE", f"Skill '{sk.name}' is {sk.skill_status}.", field))
+    return problems
+
+
+def _skill_set_problems(
+    skills: Sequence[BoundSkill], max_skills: Optional[int], exposed_names: List[str]
+) -> List[Problem]:
+    """Problems of the skills taken together: names, count, and the loader's reserved name."""
+    problems: List[Problem] = []
+    skill_names = [sk.name for sk in skills]
+    skill_dupes = sorted({n for n in skill_names if skill_names.count(n) > 1})
+    if skill_dupes:
+        problems.append(
+            Problem("DUPLICATE_SKILL_NAME", f"Skill name duplicated: {', '.join(skill_dupes)}.", "skills")
+        )
+    if max_skills is not None and len(skills) > max_skills:
+        problems.append(
+            Problem("TOO_MANY_SKILLS", f"{len(skills)} skills bound; at most {max_skills} are allowed.", "skills")
+        )
+    if skills and LOAD_SKILL_TOOL_NAME in exposed_names:
+        problems.append(
+            Problem(
+                "RESERVED_TOOL_NAME",
+                f"'{LOAD_SKILL_TOOL_NAME}' is reserved for loading skills; expose the tool under another name.",
+                _binding_field(LOAD_SKILL_TOOL_NAME),
+            )
+        )
+    return problems
+
+
 def _schema_problem(err: Any) -> Problem:
     path = ".".join(str(part) for part in err["loc"])
     return Problem("INVALID_AGENT_SPEC", err["msg"], f"spec.{path}" if path else "spec")
@@ -162,6 +227,8 @@ def validate_agent_publish(
     service: Optional[ModelServiceInfo],
     spec: Dict[str, Any],
     bindings: List[BoundTool],
+    skills: Sequence[BoundSkill] = (),
+    max_skills: Optional[int] = None,
 ) -> List[Problem]:
     # 1. model service
     problems = _service_problems(model_service_id, service)
@@ -177,6 +244,11 @@ def validate_agent_publish(
         problems.append(
             Problem("DUPLICATE_EXPOSED_NAME", f"exposed_name duplicated: {', '.join(dupes)}.", "bindings")
         )
+
+    # 7. skills
+    for sk in skills:
+        problems.extend(_skill_problems(sk, agent_tenant_id))
+    problems.extend(_skill_set_problems(skills, max_skills, names))
 
     # 6. spec: one problem per schema error
     problems.extend(_spec_problems(spec, model_service_id, service))

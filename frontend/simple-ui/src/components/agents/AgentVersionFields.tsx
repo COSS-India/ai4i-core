@@ -223,10 +223,10 @@ type SkillsEditorProps = {
   errors: AgentFormErrors;
 };
 
-/** Pick skills uploaded on the Skills page. Kept in the form only: not sent to the backend yet. */
+/** Pick skills from the Skills page. Only skills with a published version can be bound. */
 function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>) {
   const skillsQuery = useQuery({ queryKey: skillsKeys.all, queryFn: listSkills });
-  const available = skillsQuery.data ?? [];
+  const available = (skillsQuery.data ?? []).filter((s) => s.latest_published_version !== null);
   const byId = new Map(available.map((s) => [s.id, s]));
 
   return (
@@ -239,7 +239,7 @@ function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>)
       ) : null}
       {!skillsQuery.isLoading && !skillsQuery.isError && available.length === 0 ? (
         <Text fontSize="sm" color="ink.500">
-          No skills yet. Upload a skill on the Skills page to add it.
+          No published skills yet. Upload a skill on the Skills page and publish a version to add it.
         </Text>
       ) : null}
       {skills.map((draft, index) => {
@@ -266,7 +266,11 @@ function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>)
               <Select
                 value={draft.skillId}
                 onChange={(e) =>
-                  onChange(skills.map((d) => (d.key === draft.key ? { ...d, skillId: e.target.value } : d)))
+                  onChange(
+                    skills.map((d) =>
+                      d.key === draft.key ? { key: d.key, skillId: e.target.value } : d,
+                    ),
+                  )
                 }
                 placeholder={skillsQuery.isLoading ? "Loading skills..." : "Select a skill"}
                 isDisabled={skillsQuery.isLoading}
@@ -283,6 +287,30 @@ function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>)
                   ))}
               </Select>
               {error ? <FormErrorMessage>{error}</FormErrorMessage> : null}
+              {skill && draft.version === undefined ? (
+                <FieldHint mt={2}>
+                  {`Follows the latest published version (v${skill.latest_published_version}); publishing the agent pins it.`}
+                </FieldHint>
+              ) : null}
+              {skill && draft.version !== undefined ? (
+                <HStack mt={2} spacing={2} align="baseline" flexWrap="wrap">
+                  <FieldHint>
+                    {skill.latest_published_version !== null && skill.latest_published_version !== draft.version
+                      ? `Pinned to v${draft.version}; the latest published version is v${skill.latest_published_version}.`
+                      : `Pinned to v${draft.version}.`}
+                  </FieldHint>
+                  <Button
+                    size="xs"
+                    variant="link"
+                    colorScheme="blue"
+                    onClick={() =>
+                      onChange(skills.map((d) => (d.key === draft.key ? { key: d.key, skillId: d.skillId } : d)))
+                    }
+                  >
+                    Use latest version
+                  </Button>
+                </HStack>
+              ) : null}
             </FormControl>
           </Box>
         );

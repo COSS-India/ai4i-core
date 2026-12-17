@@ -139,7 +139,7 @@ The tool gateway runs inside the harness-service process, so there is no separat
 | `version` | int | Unique (`agent_id`, `version`) |
 | `spec` | jsonb | §5.5 |
 | `model_service_id` | varchar(255) | `mm_services.service_id`. The service must be published and its model flagged tool-capable |
-| `spec_hash` | char(64) | SHA-256 of canonical `spec` + `model_service_id` + sorted binding rows |
+| `spec_hash` | char(64) | SHA-256 of canonical `spec` + `model_service_id` + sorted binding rows. When the version has skills, the sorted skill binding rows (`name`, `skill_version_id`, `content_hash`) are included too; an agent without skills keeps the hash it always had |
 | `status` | enum `draft`, `published`, `deprecated`, `retired` | |
 | `published_at`, `published_by` | | |
 
@@ -155,7 +155,42 @@ The tool gateway runs inside the harness-service process, so there is no separat
 
 There is no binding row for "all tools". An empty binding set means the agent has no tools.
 
-**`registry_audit`** (append-only): `entity_type`, `entity_id`, `tenant_id`, `action` (`create`, `publish`, `deprecate`, `retire`, `suspend`, `block`, `unblock`), `actor`, `before`, `after`, `at`.
+**`skills`**
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `tenant_id` | int NULL | NULL = platform-global (ADMIN only) |
+| `name` | varchar(64) | `^[a-z0-9-]{1,64}$` (DB check). Unique (`tenant_id`, `name`, NULLs equal). Never changes |
+| `status` | enum `active`, `retired` | `retired` is the soft delete |
+
+**`skill_versions`**
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `skill_id` | UUID FK | |
+| `version` | int | Unique (`skill_id`, `version`) |
+| `description` | varchar(1024) | one line: HTML comments removed, whitespace folded |
+| `content` | text | the instructions without the front matter, HTML comments removed (outside fenced code). At most `SKILL_CONTENT_MAX_BYTES` (default 20 KiB) |
+| `content_hash` | char(64) | SHA-256 of `content` |
+| `status` | enum `draft`, `published`, `deprecated`, `retired` | the `registry_version_status` type of tool and agent versions |
+| `published_at`, `published_by` | | |
+
+A published skill version is immutable: the same `registry_published_immutable` trigger as `tool_versions` allows only the status steps `published → deprecated → retired` and refuses deletes.
+
+**`agent_skill_bindings`**
+
+| Column | Type | Notes |
+|---|---|---|
+| `agent_version_id` | UUID FK | |
+| `skill_version_id` | UUID FK | PK (`agent_version_id`, `skill_version_id`) |
+| `skill_name` | varchar(64) | `skills.name`, copied so the database keeps names unique within one agent version (Unique (`agent_version_id`, `skill_name`)) |
+| `pin_latest` | bool | true while the draft named no version; publish re-points the binding at the skill's latest published version and clears it |
+
+The `registry_bindings_immutable` trigger of `agent_tool_bindings` also guards this table: bindings change only while the agent version is a `draft`.
+
+**`registry_audit`** (append-only): `entity_type` (`tool_version`, `agent`, `agent_version`, `skill`, `skill_version`, …), `entity_id`, `tenant_id`, `action` (`create`, `publish`, `deprecate`, `retire`, `suspend`, `block`, `unblock`), `actor`, `before`, `after`, `at`.
 
 **`mm_models` additions:** `supports_tools` bool default false, `supports_parallel_tool_calls` bool default false, `tool_call_parser` varchar(32) NULL. Only platform admins set them, after the model passes the §3 harness.
 
@@ -181,8 +216,13 @@ All routes are under `/api/v1`. Tenant scope comes from `X-Tenant-ID`. A tenant-
 | POST | `/agents/{id}/versions/{v}/deprecate`, `/retire` | `agents.publish` | `published → deprecated → retired`, one step per call; a retired version does not run |
 | PATCH | `/agents/{id}` | `agents.write` | `status` |
 | GET | `/agents`, `/agents/{id}`, `/agents/{id}/versions/{v}` | `agents.read` | |
+| POST | `/skills` | `tools.write` | create a skill and its version 1 `draft` from one uploaded `.md` file (multipart, part `file`) or JSON `{name, description, content}`; `"global": true` (ADMIN) creates a platform-global skill. 409 if the name is taken in the tenant |
+| GET | `/skills?status=`, `/skills/{id}` | `tools.read` | own tenant + platform-global. The list carries no content; the detail carries every version with its content |
+| PUT | `/skills/{id}` | `tools.write` | upload again (file or JSON): a new `draft` version. A published version is never edited. The name must stay the same (422 `SKILL_NAME_MISMATCH`); 409 `SKILL_RETIRED` for a retired skill |
+| POST | `/skills/{id}/versions/{v}/publish`, `/deprecate` | `tools.publish` | `draft → published`, `published → deprecated` |
+| DELETE | `/skills/{id}` | `tools.write` | soft delete (`status=retired`). 409 `SKILL_IN_USE` while a published or deprecated agent version is bound to it, unless an ADMIN passes `?force=true` (403 for anyone else) |
 
-These permissions are rows in `permissions` (ids 150–155; resource `tools`/`agents`, actions `read`, `write`, `publish`) mapped to endpoints in auth-service `api_permissions.json`. `agents.run` (156) gates the runs and threads routes (§6.2). `PATCH /models/{id}/tool-capability` requires `model.update` (56) at the edge and ADMIN in platform-core; USAGE VIEWER, which holds the admin sentinel (1) but not 56, is refused. Grants: ADMIN and TENANT ADMIN hold all seven; MODERATOR and USER hold `tools.read`, `agents.read` and `agents.run`; GUEST and USAGE VIEWER hold none. An API key starts runs only if it carries `agents.run`, which the API-key create catalog (`GET /api/v1/auth/inference/permissions`) offers alongside the inference permissions. Access tokens pick up new grants at their next refresh, which re-reads role permissions (access-token lifetime 60 min); no re-login is needed.
+These permissions are rows in `permissions` (ids 150–155; resource `tools`/`agents`, actions `read`, `write`, `publish`) mapped to endpoints in auth-service `api_permissions.json`. The skills routes reuse `tools.read`, `tools.write` and `tools.publish`, so whoever manages tools manages skills; no permission rows were added. `agents.run` (156) gates the runs and threads routes (§6.2). `PATCH /models/{id}/tool-capability` requires `model.update` (56) at the edge and ADMIN in platform-core; USAGE VIEWER, which holds the admin sentinel (1) but not 56, is refused. Grants: ADMIN and TENANT ADMIN hold all seven; MODERATOR and USER hold `tools.read`, `agents.read` and `agents.run`; GUEST and USAGE VIEWER hold none. An API key starts runs only if it carries `agents.run`, which the API-key create catalog (`GET /api/v1/auth/inference/permissions`) offers alongside the inference permissions. Access tokens pick up new grants at their next refresh, which re-reads role permissions (access-token lifetime 60 min); no re-login is needed.
 
 ### 5.4 Drift
 
@@ -226,6 +266,9 @@ A tool is unblocked only by publishing a version. Existing agent versions stay p
 4. `exposed_name` values are unique.
 5. Every `write` tool binding has `approval_mode=never` set explicitly (§6.4).
 6. The spec validates against the spec JSON Schema, and limits are within platform maxima.
+7. Every bound skill version is `published` and its skill `active`, and the skill belongs to the agent's tenant or is global. A skill of another tenant is reported as `SKILL_VERSION_NOT_FOUND`. Skill names are unique in the version (`DUPLICATE_SKILL_NAME`), there are at most `AGENT_MAX_SKILLS` (default 20, `TOO_MANY_SKILLS`), and no tool is exposed as `load_skill` (`RESERVED_TOOL_NAME`). A skill bound without a version is pinned to its latest published version first.
+
+A draft names its skills in the agent body, next to `bindings`: `"skills": [{"skill_id": "uuid", "version": 2}]`. `version` is optional; omitted, the binding follows the skill's latest published version until publish pins it (`pin_latest`). Editing a draft replaces its skills; a new draft copies them.
 
 ## 6. Runs (harness-service)
 
@@ -273,8 +316,8 @@ Only one run per thread is `running` at a time; a second `POST` on a busy thread
 2. Insert the `runs` row as `queued`; enqueue it on a Redis stream consumed by runtime workers. The HTTP handler does not execute the graph.
 3. The worker mints a run token (§7), compiles the spec into a LangGraph ReAct graph, and sets `running`.
 4. Before every LLM call and tool call, the guard checks: limits, `runs.status` (cancel), `agents.status`, and wall clock. Any breach ends the run as `failed` with code `LIMIT_<name>` or `expired`.
-5. LLM call: `POST {APISIX}/api/v1/chat/completions` with the run token, `model={model_service_id}`, the bound tools as `tools[]` under their `exposed_name`.
-6. Tool call: the in-process tool gateway's `run_tool_call` (§6.4), the same logic as `POST /internal/v1/tool-calls`, with no network hop.
+5. LLM call: `POST {APISIX}/api/v1/chat/completions` with the run token, `model={model_service_id}`, the bound tools as `tools[]` under their `exposed_name`. When the agent has skills, the system message is the instructions followed by an `<available_skills>` block, one `- {name}: {description}` line per skill plus one line telling the model to call `load_skill(name)` before answering when a task matches; and `tools[]` gets one more function, `load_skill`, whose `name` parameter is an enum of the bound skill names. Skills are not separate `tools[]` entries and their content is not in the request. An agent without skills gets neither.
+6. Tool call: the in-process tool gateway's `run_tool_call` (§6.4), the same logic as `POST /internal/v1/tool-calls`, with no network hop. `load_skill` is answered by the harness itself: the skill's `content` becomes the `role: tool` message (an unknown name returns `Skill not found`, step error `SKILL_NOT_FOUND`); nothing goes to the gateway. It is a `read` tool call for every guard: it counts toward `max_tool_calls` and the repeat guard, and the LLM turn it causes counts toward `max_steps`. Each load is logged (`Run {id} loaded skill {name}`) and its `step.tool.completed` event carries `skill` (the name, or null when unknown).
 7. Repeated identical calls (same `exposed_name` and `args_hash`) beyond `max_same_call_repeats` are returned to the model as an error result rather than executed.
 8. Terminal: write totals, close the root span, emit the final SSE event.
 
@@ -365,7 +408,7 @@ Span tree per run (semconv-genai v0.1.0 names, held in one constants module):
 
 ## 12. Error codes
 
-`AGENT_NOT_FOUND`, `AGENT_SUSPENDED`, `AGENT_VERSION_NOT_PUBLISHED`, `THREAD_BUSY`, `TOOL_NOT_BOUND`, `TOOL_BLOCKED`, `TOOL_SUSPENDED`, `INVALID_ARGUMENTS`, `UPSTREAM_TIMEOUT`, `UPSTREAM_ERROR`, `EGRESS_DENIED`, `TOOL_RESULT_UNKNOWN`, `LIMIT_MAX_STEPS`, `LIMIT_MAX_TOOL_CALLS`, `LIMIT_TOKENS`, `LIMIT_REPEAT`, `RUN_EXPIRED`, `BUDGET_EXHAUSTED`, `MODEL_NOT_TOOL_CAPABLE`, `REGISTRY_UNAVAILABLE` (gateway HTTP 503), `TOOL_GATEWAY_UNAVAILABLE` (run failure after retries).
+`AGENT_NOT_FOUND`, `AGENT_SUSPENDED`, `AGENT_VERSION_NOT_PUBLISHED`, `THREAD_BUSY`, `TOOL_NOT_BOUND`, `SKILL_NOT_FOUND`, `TOOL_BLOCKED`, `TOOL_SUSPENDED`, `INVALID_ARGUMENTS`, `UPSTREAM_TIMEOUT`, `UPSTREAM_ERROR`, `EGRESS_DENIED`, `TOOL_RESULT_UNKNOWN`, `LIMIT_MAX_STEPS`, `LIMIT_MAX_TOOL_CALLS`, `LIMIT_TOKENS`, `LIMIT_REPEAT`, `RUN_EXPIRED`, `BUDGET_EXHAUSTED`, `MODEL_NOT_TOOL_CAPABLE`, `REGISTRY_UNAVAILABLE` (gateway HTTP 503), `TOOL_GATEWAY_UNAVAILABLE` (run failure after retries).
 
 ## 13. Delivery slices
 

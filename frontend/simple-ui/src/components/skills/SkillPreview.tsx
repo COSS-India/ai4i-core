@@ -8,11 +8,14 @@ import { formatSkillSize } from "../../utils/skillMarkdown";
 type SkillPreviewProps = {
   name: string;
   description: string;
-  fileName: string;
+  /** Shown on upload review; a saved skill has no file name. */
+  fileName?: string;
   sizeBytes: number;
-  /** The instructions after the front matter. */
-  body: string;
-  /** Extra read-only fields after File and Size (e.g. Uploaded). */
+  /** The instructions after the front matter. Leave undefined while they load and pass `bodyPlaceholder`. */
+  body?: string;
+  /** Shown in place of the instructions while `body` is undefined (loading or failed). */
+  bodyPlaceholder?: React.ReactNode;
+  /** Extra read-only fields after Size (e.g. Status). */
   extraFields?: React.ReactNode;
 };
 
@@ -23,6 +26,7 @@ export default function SkillPreview({
   fileName,
   sizeBytes,
   body,
+  bodyPlaceholder,
   extraFields,
 }: Readonly<SkillPreviewProps>) {
   return (
@@ -30,7 +34,7 @@ export default function SkillPreview({
       <FormSection title="Details">
         <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
           <ReadOnlyField label="Name">{name}</ReadOnlyField>
-          <ReadOnlyField label="File">{fileName}</ReadOnlyField>
+          {fileName ? <ReadOnlyField label="File">{fileName}</ReadOnlyField> : null}
           <ReadOnlyField label="Description" fullWidth>
             {description}
           </ReadOnlyField>
@@ -39,20 +43,24 @@ export default function SkillPreview({
         </SimpleGrid>
       </FormSection>
       <FormSection title="Instructions">
-        <Box
-          borderWidth="1px"
-          borderColor="ink.200"
-          borderRadius="md"
-          bg="white"
-          px={4}
-          py={3}
-          maxH="28rem"
-          overflowY="auto"
-          tabIndex={0}
-          aria-label="Skill instructions"
-        >
-          <Markdown>{body}</Markdown>
-        </Box>
+        {body === undefined ? (
+          bodyPlaceholder
+        ) : (
+          <Box
+            borderWidth="1px"
+            borderColor="ink.200"
+            borderRadius="md"
+            bg="white"
+            px={4}
+            py={3}
+            maxH="28rem"
+            overflowY="auto"
+            tabIndex={0}
+            aria-label="Skill instructions"
+          >
+            <Markdown>{body}</Markdown>
+          </Box>
+        )}
       </FormSection>
     </VStack>
   );
