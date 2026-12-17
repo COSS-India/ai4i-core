@@ -1,7 +1,6 @@
 """Opaque page cursors over (created_at, id), newest first."""
 
 import base64
-import binascii
 import uuid
 from datetime import datetime
 
@@ -20,5 +19,5 @@ def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
         if parsed.tzinfo is None:
             raise ValueError("naive timestamp")
         return parsed, uuid.UUID(run_id)
-    except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
+    except ValueError as exc:  # includes bad base64 and bad UTF-8
         raise InvalidParameter("cursor is not a value returned as next_cursor.", errors.INVALID_CURSOR) from exc
