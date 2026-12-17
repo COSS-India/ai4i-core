@@ -109,7 +109,8 @@ class TestToolCallContext:
 
     def test_ok_call_has_no_error_code(self, monkeypatch):
         ctx = _prepare(monkeypatch, "tool-call", _tool_call(status="ok", error_code=None))
-        assert ctx.metadata["status"] == "ok" and "error_code" not in ctx.metadata
+        assert ctx.metadata["status"] == "ok"
+        assert "error_code" not in ctx.metadata
 
     @pytest.mark.parametrize("attrs", [{"authType": "api_key"}, {"authType": None}, {"api_key_id": ""}])
     def test_only_runs_started_from_an_api_key_are_billed(self, monkeypatch, attrs):
@@ -175,7 +176,8 @@ class TestBillToolCall:
 
     def test_default_price_zero_is_still_recorded_and_counted(self, monkeypatch):
         captured, outcome, db, _ = self._run(monkeypatch)
-        assert outcome is not None and outcome.cost == Decimal(0)
+        assert outcome is not None
+        assert outcome.cost == Decimal(0)
         assert captured["resolve_arg"] == "tool_call"
         assert (captured["units"], captured["cost"], captured["inference_type_id"]) == (Decimal("1.0"), 0, 13)
         event = captured["event"]

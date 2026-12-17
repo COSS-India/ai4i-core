@@ -1,6 +1,7 @@
 """POST /internal/v1/discover (impl-contract.md §3.2), for platform-core registration/refresh."""
 
 import secrets
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse
@@ -28,7 +29,7 @@ def require_internal_caller(
     response_model=DiscoverResponse,
     dependencies=[Depends(require_internal_caller)],
 )
-async def discover(body: DiscoverRequest, state: GatewayState = Depends(get_state)):
+async def discover(body: DiscoverRequest, state: Annotated[GatewayState, Depends(get_state)]):
     try:
         return await state.discoverer.discover(body)
     except EgressDenied as exc:

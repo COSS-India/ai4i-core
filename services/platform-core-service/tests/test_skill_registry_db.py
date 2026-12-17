@@ -43,6 +43,12 @@ ADMIN = CallerScope(tenant_id=TENANT_A, is_admin=True, can_write=True, user_id="
 MAX = 20 * 1024
 
 
+async def _in_savepoint(session, statement, params):
+    """Run one statement in its own savepoint, so a failure doesn't end the test's transaction."""
+    async with session.begin_nested():
+        await session.execute(statement, params)
+
+
 @pytest_asyncio.fixture()
 async def db(session):
     if await session.scalar(text("SELECT to_regclass('skills')")) is None:
@@ -81,9 +87,9 @@ class TestSkillTriggers:
         skill = await published_skill(db)
         v = (await skill_service.get_skill(db, A, skill.id)).versions[0]
         for column in ("content", "description", "content_hash"):
+            statement = text(f"UPDATE skill_versions SET {column} = 'x' WHERE id = :id")
             with pytest.raises(DBAPIError, match="only the status steps"):
-                async with db.begin_nested():
-                    await db.execute(text(f"UPDATE skill_versions SET {column} = 'x' WHERE id = :id"), {"id": v.id})
+                await _in_savepoint(db, statement, {"id": v.id})
 
     async def test_draft_skill_version_is_editable_and_deletable(self, db):
         created = await skill_service.create_skill(db, A, skill_input(), False)
@@ -94,9 +100,9 @@ class TestSkillTriggers:
 
     async def test_published_skill_version_cannot_be_deleted(self, db):
         skill = await published_skill(db)
+        statement = text("DELETE FROM skill_versions WHERE skill_id = :id")
         with pytest.raises(DBAPIError, match="only draft versions can be deleted"):
-            async with db.begin_nested():
-                await db.execute(text("DELETE FROM skill_versions WHERE skill_id = :id"), {"id": skill.id})
+            await _in_savepoint(db, statement, {"id": skill.id})
 
     async def test_status_steps_published_deprecated_retired(self, db):
         skill = await published_skill(db)
@@ -105,24 +111,20 @@ class TestSkillTriggers:
         )
         for bad in ("retired", "draft"):
             with pytest.raises(DBAPIError):
-                async with db.begin_nested():
-                    await db.execute(set_status, {"s": bad, "id": skill.id})
+                await _in_savepoint(db, set_status, {"s": bad, "id": skill.id})
         async with db.begin_nested():
             await db.execute(set_status, {"s": "deprecated", "id": skill.id})
         with pytest.raises(DBAPIError):
-            async with db.begin_nested():
-                await db.execute(set_status, {"s": "published", "id": skill.id})
+            await _in_savepoint(db, set_status, {"s": "published", "id": skill.id})
         async with db.begin_nested():
             await db.execute(set_status, {"s": "retired", "id": skill.id})
 
     async def test_name_pattern_is_enforced_by_the_database(self, db):
         for bad in ("Upper", "has_underscore", "has space", ""):
+            statement = text("INSERT INTO skills (id, tenant_id, name) VALUES (:id, :t, :n)")
+            params = {"id": uuid.uuid4(), "t": TENANT_A, "n": bad}
             with pytest.raises(IntegrityError, match="ck_skills_name"):
-                async with db.begin_nested():
-                    await db.execute(
-                        text("INSERT INTO skills (id, tenant_id, name) VALUES (:id, :t, :n)"),
-                        {"id": uuid.uuid4(), "t": TENANT_A, "n": bad},
-                    )
+                await _in_savepoint(db, statement, params)
 
     async def test_name_is_unique_per_tenant_including_global(self, db):
         insert = text("INSERT INTO skills (id, tenant_id, name) VALUES (:id, :t, 'same')")
@@ -131,19 +133,23 @@ class TestSkillTriggers:
             await db.execute(insert, {"id": uuid.uuid4(), "t": TENANT_B})  # another tenant: fine
             await db.execute(insert, {"id": uuid.uuid4(), "t": None})
         for tenant in (TENANT_A, None):
+            params = {"id": uuid.uuid4(), "t": tenant}
             with pytest.raises(IntegrityError, match="uq_skills_tenant_name_active"):
-                async with db.begin_nested():
-                    await db.execute(insert, {"id": uuid.uuid4(), "t": tenant})
+                await _in_savepoint(db, insert, params)
 
     async def test_retired_skill_frees_its_name(self, db):
         old = await published_skill(db)
         await skill_service.delete_skill(db, A, old.id, False)
         again = await skill_service.create_skill(db, A, skill_input(), False)
-        assert again.skill.id != old.id and again.skill.status == "active" and again.version.version == 1
+        assert again.skill.id != old.id
+        assert again.skill.status == "active"
+        assert again.version.version == 1
+        upload = skill_input()
         with pytest.raises(DuplicateEntityError):
-            await skill_service.create_skill(db, A, skill_input(), False)
+            await skill_service.create_skill(db, A, upload, False)
+        upload = skill_input()
         with pytest.raises(AppError) as exc:
-            await skill_service.add_skill_version(db, A, old.id, skill_input())
+            await skill_service.add_skill_version(db, A, old.id, upload)
         assert exc.value.code == "SKILL_RETIRED"
         # the retired one frees the name again when the replacement is retired too
         await skill_service.delete_skill(db, A, again.skill.id, False)
@@ -159,21 +165,18 @@ class TestSkillTriggers:
             "DELETE FROM agent_skill_bindings WHERE agent_version_id = :av",
             "INSERT INTO agent_skill_bindings (agent_version_id, skill_version_id, skill_name) VALUES (:av, :sv, 'x')",
         ):
+            statement = text(sql)
             with pytest.raises(DBAPIError, match="bindings cannot change"):
-                async with db.begin_nested():
-                    await db.execute(text(sql), {"av": av.id, "sv": sv})
+                await _in_savepoint(db, statement, {"av": av.id, "sv": sv})
 
     async def test_skill_name_is_unique_within_an_agent_version(self, db):
         alpha = await published_skill(db, name="alpha")
         created, _ = await agent_with(db, [(alpha.id, 1)])
         beta = await skill_service.create_skill(db, A, skill_input("beta"), False)
+        statement = text("INSERT INTO agent_skill_bindings (agent_version_id, skill_version_id, skill_name)"
+                         " VALUES (:av, :sv, 'alpha')")
         with pytest.raises(IntegrityError, match="uq_agent_skill_bindings_name"):
-            async with db.begin_nested():
-                await db.execute(
-                    text("INSERT INTO agent_skill_bindings (agent_version_id, skill_version_id, skill_name)"
-                         " VALUES (:av, :sv, 'alpha')"),
-                    {"av": created.version.id, "sv": beta.version.id},
-                )
+            await _in_savepoint(db, statement, {"av": created.version.id, "sv": beta.version.id})
 
 
 # ── skill CRUD ──────────────────────────────────────────────────────────────
@@ -186,7 +189,8 @@ class TestSkillFlows:
         assert (created.skill.tenant_id, created.skill.status) == (TENANT_A, "active")
         v = created.version
         assert (v.version, v.status, v.content, v.size_bytes) == (1, "draft", "Do it.", 6)
-        assert len(v.content_hash) == 64 and v.published_at is None
+        assert len(v.content_hash) == 64
+        assert v.published_at is None
         actions = (await db.execute(
             select(RegistryAudit.entity_type, RegistryAudit.action)
             .where(RegistryAudit.entity_id.in_([created.skill.id, v.id]))
@@ -195,8 +199,9 @@ class TestSkillFlows:
 
     async def test_duplicate_name_is_409(self, db):
         await skill_service.create_skill(db, A, skill_input(), False)
+        upload = skill_input()
         with pytest.raises(DuplicateEntityError):
-            await skill_service.create_skill(db, A, skill_input(), False)
+            await skill_service.create_skill(db, A, upload, False)
         await skill_service.create_skill(db, B, skill_input(), False)  # another tenant
 
     async def test_upload_again_creates_a_new_draft_and_never_edits_a_published_one(self, db):
@@ -225,7 +230,8 @@ class TestSkillFlows:
         assert detail.versions[0].size_bytes == 100
         listing = next(s for s in statements if "FROM skill_versions" in s)
         select_list = listing.split(" FROM ")[0]
-        assert "skill_versions.content," not in select_list and "octet_length(skill_versions.content)" in select_list
+        assert "skill_versions.content," not in select_list
+        assert "octet_length(skill_versions.content)" in select_list
 
     async def test_get_skill_version_is_404_for_unknown_version_and_other_tenants(self, db):
         skill = await published_skill(db)
@@ -236,8 +242,9 @@ class TestSkillFlows:
 
     async def test_a_skills_name_cannot_change(self, db):
         skill = await published_skill(db)
+        upload = skill_input(name="other-name")
         with pytest.raises(AppError) as exc:
-            await skill_service.add_skill_version(db, A, skill.id, skill_input(name="other-name"))
+            await skill_service.add_skill_version(db, A, skill.id, upload)
         assert exc.value.code == "SKILL_NAME_MISMATCH"
 
     async def test_publish_and_deprecate_steps(self, db):
@@ -280,8 +287,9 @@ class TestSkillFlows:
         assert (await skill_service.get_skill(db, A, skill.id)).id == skill.id
 
     async def test_global_skills_are_readable_by_all_and_writable_by_admin_only(self, db):
+        upload = skill_input()
         with pytest.raises(InsufficientPermissionsError):
-            await skill_service.create_skill(db, A, skill_input(), True)
+            await skill_service.create_skill(db, A, upload, True)
         created = await skill_service.create_skill(db, ADMIN, skill_input("shared"), True)
         assert created.skill.tenant_id is None
         await skill_service.publish_skill_version(db, ADMIN, created.skill.id, 1)
@@ -297,14 +305,16 @@ class TestSkillFlows:
                 await call
 
     async def test_a_reader_without_a_tenant_is_refused(self, db):
+        scope = CallerScope(None, False, False, "u")
         with pytest.raises(InsufficientPermissionsError):
-            await skill_service.list_skills(db, CallerScope(None, False, False, "u"), None)
+            await skill_service.list_skills(db, scope, None)
 
     async def test_retired_skill_takes_no_new_versions(self, db):
         skill = await published_skill(db)
         await skill_service.delete_skill(db, A, skill.id, False)
+        upload = skill_input()
         with pytest.raises(AppError) as exc:
-            await skill_service.add_skill_version(db, A, skill.id, skill_input())
+            await skill_service.add_skill_version(db, A, skill.id, upload)
         assert exc.value.code == "SKILL_RETIRED"
 
 
@@ -356,7 +366,8 @@ class TestAgentSkills:
         finally:
             event.remove(conn, "before_cursor_execute", listener)
         locking = [s for s in seen if "FOR SHARE OF skills" in s]
-        assert len(locking) == 1 and "agent_skill_bindings" in locking[0]
+        assert len(locking) == 1
+        assert "agent_skill_bindings" in locking[0]
 
     async def test_publish_sees_a_skill_retired_after_it_was_loaded(self, db):
         skill = await published_skill(db)
@@ -415,31 +426,36 @@ class TestAgentSkills:
     async def test_other_tenants_skill_is_404_when_binding(self, db):
         theirs = await published_skill(db, scope=B)
         service_id = await _tool_capable_service(db)
+        body = agent_body(service_id, [(theirs.id, None)])
         with pytest.raises(EntityNotFoundError):
-            await agent_service.create_agent(db, A, agent_body(service_id, [(theirs.id, None)]))
+            await agent_service.create_agent(db, A, body)
+        body = agent_body(service_id, [(uuid.uuid4(), None)])
         with pytest.raises(EntityNotFoundError):
-            await agent_service.create_agent(db, A, agent_body(service_id, [(uuid.uuid4(), None)]))
+            await agent_service.create_agent(db, A, body)
 
     async def test_missing_version_is_404_when_binding(self, db):
         skill = await published_skill(db)
         service_id = await _tool_capable_service(db)
+        body = agent_body(service_id, [(skill.id, 7)])
         with pytest.raises(EntityNotFoundError):
-            await agent_service.create_agent(db, A, agent_body(service_id, [(skill.id, 7)]))
+            await agent_service.create_agent(db, A, body)
 
     async def test_two_skills_with_the_same_name_are_rejected(self, db):
         mine = await published_skill(db, name="same")
         shared = await published_skill(db, scope=ADMIN, name="same", is_global=True)
         service_id = await _tool_capable_service(db)
+        body = agent_body(service_id, [(mine.id, None), (shared.id, None)])
         with pytest.raises(ValidationError) as exc:
-            await agent_service.create_agent(db, A, agent_body(service_id, [(mine.id, None), (shared.id, None)]))
+            await agent_service.create_agent(db, A, body)
         assert exc.value.code == "DUPLICATE_SKILL_NAME"
 
     async def test_skill_count_cap(self, db, monkeypatch):
         monkeypatch.setattr(agent_service.settings, "agent_max_skills", 2)
         skills = [await published_skill(db, name=f"s{i}") for i in range(3)]
         service_id = await _tool_capable_service(db)
+        body = agent_body(service_id, [(s.id, None) for s in skills])
         with pytest.raises(ValidationError) as exc:
-            await agent_service.create_agent(db, A, agent_body(service_id, [(s.id, None) for s in skills]))
+            await agent_service.create_agent(db, A, body)
         assert exc.value.code == "TOO_MANY_SKILLS"
         await agent_service.create_agent(db, A, agent_body(service_id, [(s.id, None) for s in skills[:2]]))
 
@@ -452,7 +468,8 @@ class TestAgentSkills:
         assert exc.value.errors[0]["field"] == "skills.draft-only"
         # nothing was frozen
         again = await agent_service.get_agent_version(db, A, created.agent.id, 1)
-        assert again.status == "draft" and again.skills[0].pin_latest is True
+        assert again.status == "draft"
+        assert again.skills[0].pin_latest is True
 
         await skill_service.publish_skill_version(db, A, draft_only.skill.id, 1)
         assert (await agent_service.publish_agent_version(db, A, created.agent.id, 1)).status == "published"
@@ -536,7 +553,8 @@ class TestAgentSkills:
         audit = (await db.execute(
             select(RegistryAudit.after).where(RegistryAudit.entity_id == live.id, RegistryAudit.action == "retire")
         )).scalar_one()
-        assert audit["forced"] is True and audit["bound_agent_versions"] == 1
+        assert audit["forced"] is True
+        assert audit["bound_agent_versions"] == 1
 
         # A retired skill is left out of what the agent resolves.
         resolved = await internal_service.resolve_agent(db, created.agent.id, TENANT_A, None)

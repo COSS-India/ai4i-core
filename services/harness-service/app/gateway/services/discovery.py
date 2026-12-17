@@ -52,16 +52,15 @@ class Discoverer:
 
     async def _discover_mcp(self, request: DiscoverRequest) -> DiscoverResponse:
         try:
-            async with asyncio.timeout(self._timeout_s):
-                async with self._egress_factory(self._timeout_s) as egress:
-                    session = McpSession(
-                        egress,
-                        request.endpoint_url,
-                        credential_headers(request.credential),
-                        self._max_response_bytes,
-                    )
-                    version = await session.initialize()
-                    raw_tools = await session.list_tools()
+            async with asyncio.timeout(self._timeout_s), self._egress_factory(self._timeout_s) as egress:
+                session = McpSession(
+                    egress,
+                    request.endpoint_url,
+                    credential_headers(request.credential),
+                    self._max_response_bytes,
+                )
+                version = await session.initialize()
+                raw_tools = await session.list_tools()
         except EgressDenied:
             raise
         except (TimeoutError, httpx.TimeoutException) as exc:

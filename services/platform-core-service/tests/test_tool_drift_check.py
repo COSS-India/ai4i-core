@@ -74,7 +74,8 @@ class TestRunCheck:
         result = await drift_check.run_check(_FakeSession, http_client=None)
 
         assert refresh_mock.await_count == 3
-        assert result.checked == 1 and result.blocked == 1
+        assert result.checked == 1
+        assert result.blocked == 1
         assert result.failed == [down.id, broken.id]
 
     async def test_refresh_runs_as_system_actor_in_server_tenant(self, servers, monkeypatch):
@@ -87,7 +88,8 @@ class TestRunCheck:
         for s in servers:
             scope = scopes[s.id]
             assert scope.tenant_id == s.tenant_id
-            assert scope.is_admin and scope.can_write
+            assert scope.is_admin
+            assert scope.can_write
             assert scope.user_id == drift_check.SYSTEM_ACTOR
 
 

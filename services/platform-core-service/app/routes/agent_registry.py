@@ -35,7 +35,7 @@ router = APIRouter(prefix="/agents", tags=["Agent Registry"])
 _VERSION = Path(..., gt=0, le=2_147_483_647)
 
 
-@router.get("", response_model=ListAgentResponse, responses=error_responses(403))
+@router.get("", responses=error_responses(403))
 async def list_agents(request: Request, session: AsyncSession = Depends(get_db)) -> ListAgentResponse:
     items = await agent_service.list_agents(session, caller_scope(request))
     return ListAgentResponse(success=True, data=AgentListData(items=items))
@@ -43,7 +43,6 @@ async def list_agents(request: Request, session: AsyncSession = Depends(get_db))
 
 @router.post(
     "",
-    response_model=CreateAgentResponse,
     status_code=status.HTTP_201_CREATED,
     responses=error_responses(403, 404, 409),
 )
@@ -58,13 +57,13 @@ async def create_agent(
     )
 
 
-@router.get("/{agent_id}", response_model=GetAgentResponse, responses=error_responses(403, 404))
+@router.get("/{agent_id}", responses=error_responses(403, 404))
 async def get_agent(agent_id: UUID, request: Request, session: AsyncSession = Depends(get_db)) -> GetAgentResponse:
     data = await agent_service.get_agent(session, caller_scope(request), agent_id)
     return GetAgentResponse(success=True, data=data)
 
 
-@router.patch("/{agent_id}", response_model=UpdateAgentResponse, responses=error_responses(403, 404, 409))
+@router.patch("/{agent_id}", responses=error_responses(403, 404, 409))
 async def update_agent(
     agent_id: UUID, payload: AgentStatusUpdate, request: Request, session: AsyncSession = Depends(get_db)
 ) -> UpdateAgentResponse:
@@ -80,7 +79,6 @@ async def update_agent(
 
 @router.post(
     "/{agent_id}/versions",
-    response_model=AgentVersionResponse,
     status_code=status.HTTP_201_CREATED,
     responses=error_responses(403, 404, 409),
 )
@@ -95,7 +93,7 @@ async def create_agent_version(
 
 
 @router.get(
-    "/{agent_id}/versions/{version}", response_model=GetAgentVersionResponse, responses=error_responses(403, 404)
+    "/{agent_id}/versions/{version}", responses=error_responses(403, 404)
 )
 async def get_agent_version(
     agent_id: UUID, request: Request, version: int = _VERSION, session: AsyncSession = Depends(get_db)
@@ -106,7 +104,6 @@ async def get_agent_version(
 
 @router.put(
     "/{agent_id}/versions/{version}",
-    response_model=AgentVersionResponse,
     responses=error_responses(403, 404, 409),
 )
 async def update_agent_version(
@@ -126,7 +123,6 @@ async def update_agent_version(
 
 @router.post(
     "/{agent_id}/versions/{version}/publish",
-    response_model=AgentVersionResponse,
     responses=error_responses(403, 404, 409),
 )
 async def publish_agent_version(
@@ -144,7 +140,6 @@ async def publish_agent_version(
 
 @router.post(
     "/{agent_id}/versions/{version}/deprecate",
-    response_model=AgentVersionResponse,
     responses=error_responses(403, 404, 409),
 )
 async def deprecate_agent_version(
@@ -163,7 +158,6 @@ async def deprecate_agent_version(
 
 @router.post(
     "/{agent_id}/versions/{version}/retire",
-    response_model=AgentVersionResponse,
     responses=error_responses(403, 404, 409),
 )
 async def retire_agent_version(

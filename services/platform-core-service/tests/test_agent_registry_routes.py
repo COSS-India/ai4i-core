@@ -210,7 +210,8 @@ class TestTenantIsolation:
         monkeypatch.setattr(ToolRepository, "get_server", AsyncMock(return_value=server))
         monkeypatch.setattr(ToolRepository, "list_tools", AsyncMock(return_value=[]))
         r = _client().get(f"/tool-servers/{server.id}", headers=_headers())
-        assert r.status_code == 200 and r.json()["data"]["tenant_id"] is None
+        assert r.status_code == 200
+        assert r.json()["data"]["tenant_id"] is None
 
     def test_tenant_admin_cannot_change_global_server(self, monkeypatch):
         monkeypatch.setattr(ToolRepository, "get_server", AsyncMock(return_value=_server(tenant=None)))
@@ -256,7 +257,8 @@ class TestTenantIsolation:
         list_agents = AsyncMock()
         monkeypatch.setattr(AgentRepository, "list_agents_with_latest_published", list_agents)
         r = _client().get("/agents", headers=_headers(tenant=None, roles="[1]"))
-        assert r.status_code == 200 and r.json()["data"]["items"] == []
+        assert r.status_code == 200
+        assert r.json()["data"]["items"] == []
         list_agents.assert_not_called()
 
     def test_binding_another_tenants_tool_version_is_404(self, monkeypatch):
@@ -300,7 +302,8 @@ class TestPublishedImmutability:
             json={"model_service_id": "other", "spec": SPEC, "bindings": []},
             headers=_headers(),
         )
-        assert r.status_code == 409 and r.json()["detail"]["code"] == "VERSION_IMMUTABLE"
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "VERSION_IMMUTABLE"
         assert av.model_service_id == "svc-llm"
         session.execute.assert_not_called()  # bindings never touched
         session.commit.assert_not_called()
@@ -311,7 +314,8 @@ class TestPublishedImmutability:
         monkeypatch.setattr(AgentRepository, "get_agent", AsyncMock(return_value=agent))
         monkeypatch.setattr(AgentRepository, "get_version", AsyncMock(return_value=_agent_version(agent, status=status)))
         r = _client().post(f"/agents/{agent.id}/versions/1/publish", headers=_headers())
-        assert r.status_code == 409 and r.json()["detail"]["code"] == "VERSION_IMMUTABLE"
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "VERSION_IMMUTABLE"
 
     def test_republish_tool_version_is_409(self, monkeypatch):
         tool = _tool(_server())
@@ -319,7 +323,8 @@ class TestPublishedImmutability:
         monkeypatch.setattr(ToolRepository, "get_version", AsyncMock(return_value=_tool_version(tool)))
         session = _session()
         r = _client(session).post(f"/tools/{tool.id}/versions/1/publish", headers=_headers())
-        assert r.status_code == 409 and r.json()["detail"]["code"] == "VERSION_IMMUTABLE"
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "VERSION_IMMUTABLE"
         session.commit.assert_not_called()
 
     @pytest.mark.asyncio
@@ -333,8 +338,10 @@ class TestPublishedImmutability:
             await repo.replace_bindings(row, [], None)
         with pytest.raises(AppError):
             await repo.publish_version(row, "h", None)
+        repository = ToolRepository(_session())
+        version = _tool_version(_tool(_server()))
         with pytest.raises(AppError):
-            await ToolRepository(_session()).publish_version(_tool_version(_tool(_server())), None)
+            await repository.publish_version(version, None)
 
     def test_publishing_older_draft_of_blocked_tool_is_409(self, monkeypatch):
         tool = _tool(_server(), status="blocked")
@@ -342,7 +349,8 @@ class TestPublishedImmutability:
         monkeypatch.setattr(ToolRepository, "get_version", AsyncMock(return_value=_tool_version(tool, 2, "draft")))
         monkeypatch.setattr(ToolRepository, "latest_version_number", AsyncMock(return_value=3))
         r = _client().post(f"/tools/{tool.id}/versions/2/publish", headers=_headers())
-        assert r.status_code == 409 and r.json()["detail"]["code"] == "TOOL_VERSION_SUPERSEDED"
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "TOOL_VERSION_SUPERSEDED"
 
     def test_publishing_latest_draft_unblocks(self, monkeypatch):
         tool = _tool(_server(), status="blocked")
@@ -404,8 +412,11 @@ class TestRefreshDrift:
             ("old_tool", "removed_upstream"),
         }
         assert data["new_versions"] == [{"tool_id": str(kept.id), "name": "get_usage", "version": 2}]
-        assert kept.status == "blocked" and gone.status == "blocked"
-        assert len(added) == 1 and added[0].status == "draft" and added[0].version == 2
+        assert kept.status == "blocked"
+        assert gone.status == "blocked"
+        assert len(added) == 1
+        assert added[0].status == "draft"
+        assert added[0].version == 2
         block_rows = [c.kwargs for c in audit.await_args_list if c.kwargs["action"] == "block"]
         assert {row["entity_id"] for row in block_rows} == {kept.id, gone.id}
         session.commit.assert_awaited_once()
@@ -422,8 +433,10 @@ class TestRefreshDrift:
         server, kept, gone, added, audit = self._setup(monkeypatch, [same, same_old])
         r = _client().post(f"/tool-servers/{server.id}/refresh", headers=_headers())
         assert r.status_code == 200
-        assert r.json()["data"]["blocked"] == [] and r.json()["data"]["new_versions"] == []
-        assert kept.status == "active" and added == []
+        assert r.json()["data"]["blocked"] == []
+        assert r.json()["data"]["new_versions"] == []
+        assert kept.status == "active"
+        assert added == []
 
     def test_gateway_discovery_error_passes_through(self, monkeypatch):
         server = _server()
@@ -434,7 +447,8 @@ class TestRefreshDrift:
             AsyncMock(side_effect=AppError("blocked address", code="EGRESS_DENIED", status_code=422)),
         )
         r = _client().post(f"/tool-servers/{server.id}/refresh", headers=_headers())
-        assert r.status_code == 422 and r.json()["detail"]["code"] == "EGRESS_DENIED"
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == "EGRESS_DENIED"
 
 
 # ── agent publish validation through the route ──────────────────────────────
@@ -476,21 +490,25 @@ class TestAgentPublish:
         agent, av = self._setup(monkeypatch, **kw)
         session = _session()
         r = _client(session).post(f"/agents/{agent.id}/versions/1/publish", headers=_headers())
-        assert r.status_code == 422 and r.json()["detail"]["code"] == code
-        assert av.status == "draft" and av.spec_hash is None
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == code
+        assert av.status == "draft"
+        assert av.spec_hash is None
         session.commit.assert_not_called()
 
     def test_missing_model_service(self, monkeypatch):
         agent, _ = self._setup(monkeypatch)
         monkeypatch.setattr(AgentRepository, "model_service_capability", AsyncMock(return_value=None))
         r = _client().post(f"/agents/{agent.id}/versions/1/publish", headers=_headers())
-        assert r.status_code == 422 and r.json()["detail"]["code"] == "MODEL_SERVICE_NOT_FOUND"
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == "MODEL_SERVICE_NOT_FOUND"
 
     def test_valid_publish_freezes_with_spec_hash(self, monkeypatch):
         agent, av = self._setup(monkeypatch, side_effect="write", approval_mode="never")
         r = _client().post(f"/agents/{agent.id}/versions/1/publish", headers=_headers())
         assert r.status_code == 200
-        assert av.status == "published" and len(av.spec_hash) == 64
+        assert av.status == "published"
+        assert len(av.spec_hash) == 64
         assert r.json()["data"]["spec_hash"] == av.spec_hash
 
 
@@ -537,7 +555,8 @@ class TestInternalResolution:
         assert r.status_code == 200
         body = r.json()
         assert set(body) == _RESOLVED_KEYS
-        assert body["agent_version_id"] == str(av.id) and body["version"] == 3
+        assert body["agent_version_id"] == str(av.id)
+        assert body["version"] == 3
         assert body["supports_parallel_tool_calls"] is True
         assert body["tools"] == [
             {"exposed_name": "get_usage", "description": "Usage", "input_schema": tv.input_schema, "side_effect": "read"}
@@ -566,16 +585,18 @@ class TestInternalResolution:
     async def test_explicit_draft_version_is_not_resolvable(self, monkeypatch):
         agent, _, _ = self._resolved_setup(monkeypatch)
         monkeypatch.setattr(AgentRepository, "get_version", AsyncMock(return_value=_agent_version(agent, status="draft")))
+        session = _session()
         with pytest.raises(EntityNotFoundError):
-            await internal_service.resolve_agent(_session(), agent.id, TENANT_A, 1)
+            await internal_service.resolve_agent(session, agent.id, TENANT_A, 1)
 
     @pytest.mark.asyncio
     async def test_explicit_retired_version_is_not_resolvable(self, monkeypatch):
         agent, _, _ = self._resolved_setup(monkeypatch)
         retired = _agent_version(agent, version=2, status="retired", spec_hash="a" * 64)
         monkeypatch.setattr(AgentRepository, "get_version", AsyncMock(return_value=retired))
+        session = _session()
         with pytest.raises(EntityNotFoundError):
-            await internal_service.resolve_agent(_session(), agent.id, TENANT_A, 2)
+            await internal_service.resolve_agent(session, agent.id, TENANT_A, 2)
 
     @pytest.mark.asyncio
     async def test_explicit_deprecated_version_still_resolves(self, monkeypatch):
@@ -627,9 +648,11 @@ class TestInternalResolution:
             "endpoint_url": "https://crm.example", "protocol_version": "2025-11-25",
         }
         assert body["credential"] == {"kind": "api_key_header", "header_name": "X-Api-Key", "secret": SECRET}
-        assert body["approval_mode"] == "never" and body["arg_constraints"] == {"tenant_id": 7}
+        assert body["approval_mode"] == "never"
+        assert body["arg_constraints"] == {"tenant_id": 7}
         assert (body["timeout_ms"], body["max_output_bytes"]) == (30000, 32768)
-        assert body["tool_version_status"] == "published" and body["agent_version_status"] == "published"
+        assert body["tool_version_status"] == "published"
+        assert body["agent_version_status"] == "published"
 
     def test_bound_tool_without_credential(self, monkeypatch):
         av, *_ = self._tool_setup(monkeypatch, with_cred=False)
@@ -637,7 +660,8 @@ class TestInternalResolution:
             f"/internal/agent-versions/{av.id}/tools/get_usage", params={"tenant_id": TENANT_A},
             headers={"X-Internal-Service-Token": "tok"},
         )
-        assert r.status_code == 200 and r.json()["credential"] is None
+        assert r.status_code == 200
+        assert r.json()["credential"] is None
 
     @pytest.mark.parametrize("kw", [{"agent_tenant": TENANT_B}, {"binding": False}])
     def test_bound_tool_404s(self, monkeypatch, kw):
@@ -671,7 +695,8 @@ class TestCredentialNeverReturned:
         assert r.status_code == 201
         _no_secret(r.json())
         stored = added[0].secret_enc
-        assert stored.startswith("enc:v1:") and SECRET not in stored
+        assert stored.startswith("enc:v1:")
+        assert SECRET not in stored
         assert crypto.decrypt(stored, crypto.TOOL_CREDENTIAL_CONTEXT) == SECRET
 
     def test_server_detail_and_list_have_no_secret(self, monkeypatch):
@@ -723,7 +748,9 @@ class TestCredentialNeverReturned:
         _no_secret(r.json())
         assert [t["name"] for t in r.json()["data"]["tools"]] == ["get_usage"]
         versions = [row for row in rows if type(row).__name__ == "ToolVersion"]
-        assert len(versions) == 1 and versions[0].status == "draft" and versions[0].version == 1
+        assert len(versions) == 1
+        assert versions[0].status == "draft"
+        assert versions[0].version == 1
 
     def test_other_tenants_credential_cannot_be_attached(self, monkeypatch):
         cred = SimpleNamespace(id=uuid.uuid4(), tenant_id=TENANT_B)
@@ -841,7 +868,9 @@ class TestLists:
         r = _client().get("/tool-servers", headers=_headers())
         assert r.status_code == 200
         item = r.json()["data"]["items"][0]
-        assert item["id"] == str(server.id) and item["tool_count"] == 3 and item["blocked_count"] == 1
+        assert item["id"] == str(server.id)
+        assert item["tool_count"] == 3
+        assert item["blocked_count"] == 1
 
     def test_agent_list_carries_latest_published_version(self, monkeypatch):
         published, draft_only = _agent(), _agent()
@@ -917,7 +946,8 @@ class TestVersionLifecycle:
         session = _session()
         r = _client(session).post(f"/tools/{tool.id}/versions/1/{action}", headers=_headers())
         assert r.status_code == 200, r.text
-        assert r.json()["data"]["status"] == after and tv.status == after
+        assert r.json()["data"]["status"] == after
+        assert tv.status == after
         kw = record.await_args.kwargs
         assert (kw["entity_type"], kw["entity_id"], kw["action"]) == ("tool_version", tv.id, action)
         assert kw["before"] == {"status": before}
@@ -929,7 +959,8 @@ class TestVersionLifecycle:
         record = self._audit(monkeypatch, agent_service)
         r = _client().post(f"/agents/{agent.id}/versions/1/{action}", headers=_headers())
         assert r.status_code == 200, r.text
-        assert r.json()["data"]["status"] == after and av.status == after
+        assert r.json()["data"]["status"] == after
+        assert av.status == after
         kw = record.await_args.kwargs
         assert (kw["entity_type"], kw["entity_id"], kw["action"]) == ("agent_version", av.id, action)
 
@@ -947,8 +978,10 @@ class TestVersionLifecycle:
         client = _client(session)
         for path in (f"/tools/{tool.id}/versions/1/{action}", f"/agents/{agent.id}/versions/1/{action}"):
             r = client.post(path, headers=_headers())
-            assert r.status_code == 409 and r.json()["detail"]["code"] == "INVALID_STATUS_TRANSITION", path
-        assert tv.status == status and av.status == status
+            assert r.status_code == 409, path
+            assert r.json()["detail"]["code"] == "INVALID_STATUS_TRANSITION", path
+        assert tv.status == status
+        assert av.status == status
         session.commit.assert_not_awaited()
 
     def test_other_tenants_versions_are_404(self, monkeypatch):
@@ -961,7 +994,8 @@ class TestVersionLifecycle:
     def test_tenant_admin_cannot_step_global_tool_version(self, monkeypatch):
         tool, tv = self._tool_setup(monkeypatch, "published", tenant=None)
         r = _client().post(f"/tools/{tool.id}/versions/1/deprecate", headers=_headers())
-        assert r.status_code == 403 and tv.status == "published"
+        assert r.status_code == 403
+        assert tv.status == "published"
 
     def test_readers_cannot_step(self, monkeypatch):
         tool, _ = self._tool_setup(monkeypatch, "published")
@@ -988,10 +1022,10 @@ class TestStructuredPublishErrors:
         monkeypatch.setattr(AgentRepository, "get_bindings", AsyncMock(return_value=[_binding(av, tv)]))
         monkeypatch.setattr(AgentRepository, "tool_versions_with_tools", AsyncMock(return_value={tv.id: (tv, tool)}))
         monkeypatch.setattr(AgentRepository, "model_service_capability", AsyncMock(return_value=None))
+        session = _session()
+        scope = CallerScope(TENANT_A, False, True, "u")
         with pytest.raises(ValidationError) as exc:
-            await agent_service.publish_agent_version(
-                _session(), CallerScope(TENANT_A, False, True, "u"), agent.id, 1
-            )
+            await agent_service.publish_agent_version(session, scope, agent.id, 1)
         assert exc.value.code == "MODEL_SERVICE_NOT_FOUND"
         assert exc.value.errors == [
             {"code": "MODEL_SERVICE_NOT_FOUND", "message": "Model service 'svc-llm' not found.", "field": "model_service_id"},

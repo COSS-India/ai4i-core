@@ -28,16 +28,19 @@ async def test_unknown_or_foreign_agent_is_404(harness):
     agent = harness.up.add_agent(tenant_id=2)
     body = {"agent_id": agent["agent_id"], "input": {"messages": [{"role": "user", "content": "x"}]}}
     r = await harness.api.post("/api/v1/runs", json=body, headers=harness.headers(1))
-    assert r.status_code == 404 and r.json()["detail"]["code"] == errors.AGENT_NOT_FOUND
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == errors.AGENT_NOT_FOUND
     r = await harness.api.post("/api/v1/runs", json={**body, "version": 3}, headers=harness.headers(1))
-    assert r.status_code == 404 and r.json()["detail"]["code"] == errors.AGENT_VERSION_NOT_PUBLISHED
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == errors.AGENT_VERSION_NOT_PUBLISHED
 
 
 async def test_suspended_agent_rejects_new_runs(harness):
     agent = harness.up.add_agent(status="suspended")
     body = {"agent_id": agent["agent_id"], "input": {"messages": [{"role": "user", "content": "x"}]}}
     r = await harness.api.post("/api/v1/runs", json=body, headers=harness.headers(1))
-    assert r.status_code == 409 and r.json()["detail"]["code"] == errors.AGENT_SUSPENDED
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == errors.AGENT_SUSPENDED
 
 
 async def test_unknown_thread_is_404(harness):
@@ -48,7 +51,8 @@ async def test_unknown_thread_is_404(harness):
               "input": {"messages": [{"role": "user", "content": "x"}]}},
         headers=harness.headers(),
     )
-    assert r.status_code == 404 and r.json()["detail"]["code"] == "NOT_FOUND"
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "NOT_FOUND"
 
 
 async def test_tenant_isolation_404_on_every_read(harness):
@@ -74,7 +78,8 @@ async def test_tenant_isolation_404_on_every_read(harness):
     r = await harness.api.get(f"/api/v1/runs/{run_id}", headers=harness.headers(1))
     assert r.status_code == 200
     body = r.json()
-    assert body["status"] == "completed" and body["output"] == "done"
+    assert body["status"] == "completed"
+    assert body["output"] == "done"
     assert body["totals"] == {"input_tokens": 10, "output_tokens": 5, "tool_calls": 0, "steps": 1}
 
 
@@ -82,7 +87,8 @@ async def test_idempotency_key_returns_existing_run(harness):
     agent = harness.up.add_agent()
     a = await harness.start_run(agent, idempotency_key="k-1")
     b = await harness.start_run(agent, idempotency_key="k-1")
-    assert a["run_id"] == b["run_id"] and a["thread_id"] == b["thread_id"]
+    assert a["run_id"] == b["run_id"]
+    assert a["thread_id"] == b["thread_id"]
     assert await harness.redis.xlen(harness.settings.run_stream) == 1
     other_tenant_agent = harness.up.add_agent(tenant_id=2)
     c = await harness.start_run(other_tenant_agent, tenant_id=2, idempotency_key="k-1")
@@ -98,7 +104,8 @@ async def test_thread_busy(harness):
               "input": {"messages": [{"role": "user", "content": "x"}]}},
         headers=harness.headers(),
     )
-    assert r.status_code == 409 and r.json()["detail"]["code"] == errors.THREAD_BUSY
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == errors.THREAD_BUSY
     await harness.run_to_end(first["run_id"])
     second = await harness.start_run(agent, thread_id=first["thread_id"])
     assert second["thread_id"] == first["thread_id"]
@@ -122,13 +129,15 @@ async def test_cancel_running_run_stops_at_next_step(harness):
     await asyncio.wait_for(in_tool.wait(), 5)
 
     r = await harness.api.post(f"/api/v1/runs/{created['run_id']}/cancel", headers=harness.headers())
-    assert r.status_code == 202 and r.json()["status"] == "cancelled"
+    assert r.status_code == 202
+    assert r.json()["status"] == "cancelled"
     assert up.revoked == [created["run_id"]]
     release.set()
     await asyncio.wait_for(task, 5)
 
     row = await harness.store.get_run(uuid.UUID(created["run_id"]))
-    assert row.status == "cancelled" and row.tool_calls == 1
+    assert row.status == "cancelled"
+    assert row.tool_calls == 1
     assert len(up.llm_requests) == 1  # no LLM call after the cancel
     events = await harness.events(created["run_id"])
     assert [e.type for e in events].count("run.cancelled") == 1
@@ -138,7 +147,8 @@ async def test_cancel_running_run_stops_at_next_step(harness):
     steps = await harness.store.tool_steps_for_call(uuid.UUID(created["run_id"]), "s1_c1")
     assert [s.status for s in steps] == ["ok"]
     r = await harness.api.post(f"/api/v1/runs/{created['run_id']}/cancel", headers=harness.headers())
-    assert r.status_code == 409 and r.json()["detail"]["code"] == errors.RUN_NOT_ACTIVE
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == errors.RUN_NOT_ACTIVE
 
 
 async def test_cancel_queued_run_never_executes(harness):
@@ -147,7 +157,8 @@ async def test_cancel_queued_run_never_executes(harness):
     r = await harness.api.post(f"/api/v1/runs/{created['run_id']}/cancel", headers=harness.headers())
     assert r.status_code == 202
     await harness.executor.process(uuid.UUID(created["run_id"]))
-    assert harness.up.llm_requests == [] and harness.up.minted == []
+    assert harness.up.llm_requests == []
+    assert harness.up.minted == []
 
 
 async def test_sse_replay_with_last_event_id(harness):
@@ -159,7 +170,8 @@ async def test_sse_replay_with_last_event_id(harness):
 
     full = parse_sse((await harness.api.get(url, headers=harness.headers())).text)
     assert [int(e["id"]) for e in full] == list(range(1, len(full) + 1))
-    assert full[0]["event"] == "run.started" and full[-1]["event"] == "run.completed"
+    assert full[0]["event"] == "run.started"
+    assert full[-1]["event"] == "run.completed"
 
     r = await harness.api.get(url, headers={**harness.headers(), "Last-Event-ID": "3"})
     assert r.headers["content-type"].startswith("text/event-stream")
@@ -178,10 +190,12 @@ async def test_post_with_stream_returns_sse_until_terminal(harness):
         json={"agent_id": agent["agent_id"], "stream": True, "input": {"messages": [{"role": "user", "content": "x"}]}},
         headers=harness.headers(),
     )
-    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
     events = parse_sse(r.text)
     names = [e["event"] for e in events]
-    assert names[0] == "run.started" and names[-1] == "run.completed"
+    assert names[0] == "run.started"
+    assert names[-1] == "run.completed"
     assert {"step.llm.completed", "step.tool.started", "step.tool.completed", "message.delta"} <= set(names)
     assert '"output":"streamed"' in events[-1]["data"]
 
@@ -205,13 +219,16 @@ async def test_list_runs_newest_first_with_keyset_pages(harness):
         headers=harness.headers(),
     )
     page2 = second.json()
-    assert [r["run_id"] for r in page2["items"]] == [created[0]["run_id"]] and page2["next_cursor"] is None
+    assert [r["run_id"] for r in page2["items"]] == [created[0]["run_id"]]
+    assert page2["next_cursor"] is None
 
     done = page2["items"][0]
     assert set(done) == {
         "run_id", "thread_id", "agent_id", "version", "status", "totals", "error_code", "created_at", "ended_at",
     }
-    assert done["status"] == "completed" and done["version"] == 1 and done["ended_at"]
+    assert done["status"] == "completed"
+    assert done["version"] == 1
+    assert done["ended_at"]
     assert done["totals"] == {"input_tokens": 10, "output_tokens": 5, "tool_calls": 0, "steps": 1}
 
     everything = (await harness.api.get(url, headers=harness.headers())).json()["items"]
@@ -230,7 +247,8 @@ async def test_list_runs_filters_by_thread_and_status(harness):
     assert [x["run_id"] for x in r.json()["items"]] == [a["run_id"]]
     r = await harness.api.get("/api/v1/runs", params={"status": "failed"}, headers=harness.headers())
     items = r.json()["items"]
-    assert [x["run_id"] for x in items] == [b["run_id"]] and items[0]["error_code"] == "SERVICE_UNAVAILABLE"
+    assert [x["run_id"] for x in items] == [b["run_id"]]
+    assert items[0]["error_code"] == "SERVICE_UNAVAILABLE"
     r = await harness.api.get("/api/v1/runs", params={"status": "queued"}, headers=harness.headers())
     assert [x["run_id"] for x in r.json()["items"]] == [a["run_id"]]
 
@@ -238,7 +256,8 @@ async def test_list_runs_filters_by_thread_and_status(harness):
 async def test_list_runs_rejects_bad_parameters(harness):
     h = harness.headers()
     r = await harness.api.get("/api/v1/runs", params={"cursor": "not-a-cursor"}, headers=h)
-    assert r.status_code == 422 and r.json()["detail"]["code"] == errors.INVALID_CURSOR
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == errors.INVALID_CURSOR
     for params in ({"limit": 0}, {"limit": 101}, {"status": "requires_action"}, {"agent_id": "x"}):
         assert (await harness.api.get("/api/v1/runs", params=params, headers=h)).status_code == 422, params
     assert (await harness.api.get("/api/v1/runs")).status_code == 401
@@ -307,5 +326,6 @@ async def test_idempotency_key_of_another_caller_conflicts_without_leaking(harne
     run_a = await _run_as(harness, agent, USER_A, idempotency_key="shared-key")
     payload = {"agent_id": agent["agent_id"], "idempotency_key": "shared-key", "input": {"messages": [{"role": "user", "content": "x"}]}}
     r = await harness.api.post("/api/v1/runs", json=payload, headers=harness.headers(**USER_B))
-    assert r.status_code == 409 and "IDEMPOTENCY_KEY_CONFLICT" in r.text
+    assert r.status_code == 409
+    assert "IDEMPOTENCY_KEY_CONFLICT" in r.text
     assert run_a["run_id"] not in r.text

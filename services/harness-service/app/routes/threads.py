@@ -1,6 +1,7 @@
 """Thread history (design §6.2): messages from the latest checkpoint."""
 
 import uuid
+from typing import Annotated
 
 from fastapi import APIRouter, Depends
 
@@ -18,8 +19,8 @@ router = APIRouter(prefix="/threads", tags=["threads"])
 @router.get("/{thread_id}/messages", response_model=ThreadMessages)
 async def thread_messages(
     thread_id: uuid.UUID,
-    identity: Identity = Depends(get_identity),
-    rt: Runtime = Depends(get_runtime),
+    identity: Annotated[Identity, Depends(get_identity)],
+    rt: Annotated[Runtime, Depends(get_runtime)],
 ):
     # Visibility check before any checkpoint read (checkpoints carry no tenant column).
     thread = await rt.store.get_thread(thread_id, identity)

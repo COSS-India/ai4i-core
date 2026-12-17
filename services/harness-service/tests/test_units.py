@@ -73,22 +73,26 @@ def test_effective_limits_caps_at_platform_maxima_and_fills_defaults():
 
 
 def test_llm_guard_max_steps():
+    run_state = state(steps=3)
     with pytest.raises(RunTerminated) as exc:
-        check_llm_limits(state(steps=3))
-    assert exc.value.code == errors.LIMIT_MAX_STEPS and exc.value.status == "failed"
+        check_llm_limits(run_state)
+    assert exc.value.code == errors.LIMIT_MAX_STEPS
+    assert exc.value.status == "failed"
     check_llm_limits(state(steps=2))
 
 
 @pytest.mark.parametrize("totals", [{"input_tokens": 100}, {"output_tokens": 50}])
 def test_llm_guard_tokens(totals):
+    run_state = state(**totals)
     with pytest.raises(RunTerminated) as exc:
-        check_llm_limits(state(**totals))
+        check_llm_limits(run_state)
     assert exc.value.code == errors.LIMIT_TOKENS
 
 
 def test_tool_guard_max_tool_calls():
+    run_state = state(tool_calls=2)
     with pytest.raises(RunTerminated) as exc:
-        check_tool_limits(state(tool_calls=2))
+        check_tool_limits(run_state)
     assert exc.value.code == errors.LIMIT_MAX_TOOL_CALLS
     check_tool_limits(state(tool_calls=1))
 
@@ -97,7 +101,8 @@ def test_wall_clock_expires_run():
     s = state()
     with pytest.raises(RunTerminated) as exc:
         check_wall_clock(s, s.deadline)
-    assert exc.value.status == "expired" and exc.value.code == errors.RUN_EXPIRED
+    assert exc.value.status == "expired"
+    assert exc.value.code == errors.RUN_EXPIRED
 
 
 def test_repeat_guard_allows_one_plus_max_repeats():
@@ -114,8 +119,9 @@ def test_agent_check_codes():
     with pytest.raises(RunTerminated) as exc:
         check_agent(None)
     assert exc.value.code == errors.AGENT_NOT_FOUND
+    suspended = agent(status="suspended")
     with pytest.raises(RunTerminated) as exc:
-        check_agent(agent(status="suspended"))
+        check_agent(suspended)
     assert exc.value.code == errors.AGENT_SUSPENDED
     check_agent(agent())
 
@@ -139,10 +145,12 @@ class _Clients:
 
 
 async def test_guard_cancelled_and_not_running():
+    guard = Guard(state(), _Store("cancelled"), _Clients(agent()), 30)
     with pytest.raises(RunCancelled):
-        await Guard(state(), _Store("cancelled"), _Clients(agent()), 30).check_run()
+        await guard.check_run()
+    guard = Guard(state(), _Store("failed"), _Clients(agent()), 30)
     with pytest.raises(LeaseLost):
-        await Guard(state(), _Store("failed"), _Clients(agent()), 30).check_run()
+        await guard.check_run()
 
 
 async def test_guard_refreshes_agent_status_at_most_every_interval():
@@ -224,10 +232,13 @@ def test_payload_sends_parallel_flag_only_when_model_supports_it():
     p = build_llm_payload(_bindings(agent()), [HumanMessage("hi")])
     assert p["parallel_tool_calls"] is True
     assert p["tools"][0]["function"]["name"] == "lookup"
-    assert p["model"] == "m1" and p["temperature"] == 0.1 and p["max_tokens"] == 40
+    assert p["model"] == "m1"
+    assert p["temperature"] == 0.1
+    assert p["max_tokens"] == 40
     assert "parallel_tool_calls" not in build_llm_payload(_bindings(agent(supports_parallel=False)), [])
     no_tools = build_llm_payload(_bindings(agent(tools=False)), [])
-    assert "tools" not in no_tools and "parallel_tool_calls" not in no_tools
+    assert "tools" not in no_tools
+    assert "parallel_tool_calls" not in no_tools
 
 
 def test_payload_max_tokens_bounded_by_remaining_output_budget():
@@ -275,10 +286,12 @@ def test_identity_headers():
     uid = uuid.uuid4()
     ident = get_identity(_request({"X-Tenant-Id": "4", "X-User-ID": str(uid), "X-API-Key-ID": "9", "X-Tier-ID": "t"}))
     assert (ident.tenant_id, ident.user_id, ident.api_key_id, ident.application_id, ident.tier_id) == (4, uid, 9, None, "t")
+    request = _request({})
     with pytest.raises(AuthenticationRequiredError):
-        get_identity(_request({}))
+        get_identity(request)
+    request = _request({"X-Tenant-ID": "abc"})
     with pytest.raises(AuthenticationRequiredError):
-        get_identity(_request({"X-Tenant-ID": "abc"}))
+        get_identity(request)
 
 
 @pytest.mark.parametrize(
@@ -319,15 +332,17 @@ def _egress_settings(environment, **values):
 def test_startup_refuses_non_local_environment_without_egress_proxy():
     from app.main import check_egress_settings
 
+    egress = _egress_settings("staging")
     with pytest.raises(RuntimeError, match="EGRESS_PROXY_URL is required"):
-        check_egress_settings(_egress_settings("staging"))
+        check_egress_settings(egress)
 
 
 def test_startup_opt_out_still_requires_deny_cidrs():
     from app.main import check_egress_settings
 
+    egress = _egress_settings("staging", egress_proxy_required=False)
     with pytest.raises(RuntimeError, match="EGRESS_DENY_CIDRS is required"):
-        check_egress_settings(_egress_settings("staging", egress_proxy_required=False))
+        check_egress_settings(egress)
 
 
 def test_startup_opt_out_with_deny_cidrs_warns(caplog):

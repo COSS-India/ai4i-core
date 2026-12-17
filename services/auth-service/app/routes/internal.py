@@ -184,7 +184,6 @@ def _require_internal_service_token(
 
 @router.post(
     "/run-tokens",
-    response_model=RunTokenResponse,
     dependencies=[Depends(_require_internal_service_token)],
 )
 async def mint_run_token(

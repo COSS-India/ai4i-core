@@ -52,39 +52,51 @@ async def test_react_loop_with_parallel_tool_turn(harness):
     for req in up.tool_requests:
         assert req["body"]["run_id"] == run_id
     mint = up.minted[0]
-    assert mint["run_id"] == run_id and mint["tenant_id"] == 1 and mint["api_key_id"] == 12
-    assert mint["application_id"] == 7 and mint["tier_id"] == "gold"
+    assert mint["run_id"] == run_id
+    assert mint["tenant_id"] == 1
+    assert mint["api_key_id"] == 12
+    assert mint["application_id"] == 7
+    assert mint["tier_id"] == "gold"
     assert mint["agent_name"] == agent["name"]
     assert mint["ttl_seconds"] <= 60 + 60
 
     steps = await harness.steps(run_id)
     assert [(s.type, s.status) for s in steps] == [("llm", "ok"), ("tool", "ok"), ("tool", "ok"), ("llm", "ok")]
     assert all(s.span_id for s in steps if s.type == "llm")
-    assert steps[1].args_hash and steps[1].exposed_name == "lookup"
+    assert steps[1].args_hash
+    assert steps[1].exposed_name == "lookup"
 
     events = await harness.events(run_id)
     types = [e.type for e in events]
-    assert types[0] == "run.started" and types[-1] == "run.completed"
-    assert types.count("step.tool.started") == 2 and types.count("step.tool.completed") == 2
-    assert types.count("step.llm.completed") == 2 and "message.delta" in types
+    assert types[0] == "run.started"
+    assert types[-1] == "run.completed"
+    assert types.count("step.tool.started") == 2
+    assert types.count("step.tool.completed") == 2
+    assert types.count("step.llm.completed") == 2
+    assert "message.delta" in types
     assert [e.seq for e in events] == list(range(1, len(events) + 1))
     for e in events:
         if e.type.startswith("step.tool."):
             assert set(e.data) <= {"tool_call_id", "exposed_name", "status", "error_code", "latency_ms"}
-            assert SECRET_ARG not in json.dumps(e.data) and SECRET_CONTENT not in json.dumps(e.data)
+            assert SECRET_ARG not in json.dumps(e.data)
+            assert SECRET_CONTENT not in json.dumps(e.data)
 
     spans = SPANS.get_finished_spans()
     root = next(s for s in spans if s.name == f"invoke_agent {agent['name']}")
     chats = [s for s in spans if s.name == "chat test-model"]
     assert root.attributes["gen_ai.agent.invocation.root"] is True
     # The platform attributes the Logs dashboard reads institution and application from.
-    assert root.attributes["tenantId"] == "1" and root.attributes["app_id"] == "7"
+    assert root.attributes["tenantId"] == "1"
+    assert root.attributes["app_id"] == "7"
     assert all(c.attributes["tenantId"] == "1" for c in chats)
-    assert root.attributes["ai4i.run_id"] == run_id and root.attributes["ai4i.tenant_id"] == 1
-    assert root.attributes["gen_ai.agent.id"] == agent["agent_id"] and root.attributes["gen_ai.agent.version"] == "1"
-    assert len(chats) == 2 and all(c.parent.span_id == root.context.span_id for c in chats)
+    assert root.attributes["ai4i.run_id"] == run_id
+    assert root.attributes["ai4i.tenant_id"] == 1
+    assert root.attributes["gen_ai.agent.id"] == agent["agent_id"]
+    assert root.attributes["gen_ai.agent.version"] == "1"
+    assert len(chats) == 2
+    assert all(c.parent.span_id == root.context.span_id for c in chats)
     assert sum(c.attributes["gen_ai.usage.input_tokens"] for c in chats) == row.input_tokens
-    assert f"{root.context.trace_id:032x}" == row.trace_id
+    assert row.trace_id == f"{root.context.trace_id:032x}"
     traceparent = up.llm_requests[0]["headers"]["traceparent"]
     assert traceparent.split("-")[1] == row.trace_id
     # Every outgoing call — including the in-process tool gateway — carries the run's trace id.
@@ -95,7 +107,9 @@ async def test_react_loop_with_parallel_tool_turn(harness):
     assert all(s.parent.span_id == root.context.span_id for s in tool_spans)
     assert all(s.attributes["correlation_id"] == row.trace_id and s.attributes["tenantId"] == "1" for s in tool_spans)
     flat = json.dumps([dict(s.attributes) for s in spans], default=str)
-    assert SECRET_ARG not in flat and SECRET_CONTENT not in flat and "final answer" not in flat
+    assert SECRET_ARG not in flat
+    assert SECRET_CONTENT not in flat
+    assert "final answer" not in flat
 
 
 async def test_worker_consumes_stream_and_thread_history(harness):
@@ -127,8 +141,10 @@ async def test_guard_max_steps(harness):
     harness.up.llm_script = [llm_reply("", [tool_call("c1", "lookup", {"q": "x"})])]
     row = await harness.run_to_end((await harness.start_run(agent))["run_id"])
     assert (row.status, row.error["code"]) == ("failed", errors.LIMIT_MAX_STEPS)
-    assert len(harness.up.llm_requests) == 1 and len(harness.up.tool_requests) == 1
-    assert row.steps == 1 and row.tool_calls == 1
+    assert len(harness.up.llm_requests) == 1
+    assert len(harness.up.tool_requests) == 1
+    assert row.steps == 1
+    assert row.tool_calls == 1
 
 
 async def test_guard_max_tool_calls(harness):
@@ -139,7 +155,8 @@ async def test_guard_max_tool_calls(harness):
     assert (row.status, row.error["code"]) == ("failed", errors.LIMIT_MAX_TOOL_CALLS)
     assert len(harness.up.tool_requests) <= 1
     events = await harness.events(created["run_id"])
-    assert events[-1].type == "run.failed" and events[-1].data["error"]["code"] == errors.LIMIT_MAX_TOOL_CALLS
+    assert events[-1].type == "run.failed"
+    assert events[-1].data["error"]["code"] == errors.LIMIT_MAX_TOOL_CALLS
 
 
 async def test_guard_tokens(harness):
@@ -160,7 +177,8 @@ async def test_guard_wall_clock_expires(harness):
     harness.up.tool_handlers["lookup"] = slow
     harness.up.llm_script = [llm_reply("", [tool_call("c1", "lookup", {"q": "x"})])]
     row = await harness.run_to_end((await harness.start_run(agent))["run_id"])
-    assert row.status == "expired" and row.error["code"] == errors.RUN_EXPIRED
+    assert row.status == "expired"
+    assert row.error["code"] == errors.RUN_EXPIRED
     assert len(harness.up.llm_requests) == 1
 
 
@@ -217,7 +235,8 @@ async def test_repeat_guard_returns_error_instead_of_executing(harness):
     assert len(harness.up.tool_requests) == 2
     assert row.tool_calls == 2
     last_tool = [m for m in harness.up.llm_requests[3]["body"]["messages"] if m["role"] == "tool"][-1]
-    assert orig(last_tool["tool_call_id"]) == "c3" and last_tool["content"].startswith("ERROR LIMIT_REPEAT")
+    assert orig(last_tool["tool_call_id"]) == "c3"
+    assert last_tool["content"].startswith("ERROR LIMIT_REPEAT")
     steps = await harness.steps(created["run_id"])
     assert [s.status for s in steps if s.type == "tool"] == ["ok", "ok", "blocked"]
     assert steps[-2].error_code == errors.LIMIT_REPEAT
@@ -242,7 +261,8 @@ async def test_output_schema(harness):
     agent = harness.up.add_agent(output_schema=schema)
     harness.up.llm_script = [llm_reply('{"answer": "42"}')]
     row = await harness.run_to_end((await harness.start_run(agent))["run_id"])
-    assert row.status == "completed" and row.output == {"answer": "42"}
+    assert row.status == "completed"
+    assert row.output == {"answer": "42"}
 
     agent2 = harness.up.add_agent(output_schema=schema)
     harness.up.llm_script = [llm_reply("not json")]
@@ -276,7 +296,8 @@ async def test_tool_call_ids_reused_across_turns_stay_distinct(harness):
     assert row.status == "completed"
     assert len(harness.up.tool_requests) == 2
     ids = [r["body"]["tool_call_id"] for r in harness.up.tool_requests]
-    assert len(set(ids)) == 2 and all(orig(i) == "call_0" for i in ids)
+    assert len(set(ids)) == 2
+    assert all(orig(i) == "call_0" for i in ids)
 
 
 async def test_gateway_503_is_retried_then_succeeds(harness):

@@ -188,7 +188,6 @@ async def internal_get_policy(
 @router.get(
     "/agents/{agent_id}/resolved",
     include_in_schema=False,
-    response_model=ResolvedAgent,
     dependencies=[Depends(_require_internal_caller)],
 )
 async def internal_resolve_agent(
@@ -207,7 +206,6 @@ async def internal_resolve_agent(
 @router.get(
     "/agent-versions/{agent_version_id}/tools/{exposed_name}",
     include_in_schema=False,
-    response_model=ResolvedToolBinding,
     dependencies=[Depends(_require_internal_caller)],
 )
 async def internal_resolve_bound_tool(

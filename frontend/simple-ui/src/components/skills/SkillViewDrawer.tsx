@@ -18,6 +18,7 @@ import {
   publishSkillVersion,
   skillsKeys,
   type SkillListItem,
+  type SkillVersionSummary,
 } from "../../services/skillsService";
 import { parseAgenticError } from "../../utils/agenticErrors";
 import { showError } from "../../utils/errorHandler";
@@ -30,6 +31,86 @@ type SkillViewDrawerProps = {
   canManage: boolean;
 };
 
+type VersionStep = "publish" | "deprecate";
+
+type DrawerFooterProps = {
+  current: SkillVersionSummary | undefined;
+  canManage: boolean;
+  busyStep: VersionStep | null;
+  onClose: () => void;
+  onStep: (step: VersionStep) => void;
+  onUpload: () => void;
+  onRetire: () => void;
+};
+
+function DrawerFooter({
+  current,
+  canManage,
+  busyStep,
+  onClose,
+  onStep,
+  onUpload,
+  onRetire,
+}: Readonly<DrawerFooterProps>) {
+  return (
+    <HStack justify="space-between" w="full" flexWrap="wrap" spacing={2}>
+      <Button variant="outline" onClick={onClose}>
+        Close
+      </Button>
+      {canManage ? (
+        <HStack spacing={2} flexWrap="wrap">
+          {current?.status === "draft" ? (
+            <Button
+              colorScheme="blue"
+              onClick={() => onStep("publish")}
+              isLoading={busyStep === "publish"}
+              loadingText="Publishing..."
+            >
+              Publish v{current.version}
+            </Button>
+          ) : null}
+          {current?.status === "published" ? (
+            <Button
+              variant="outline"
+              onClick={() => onStep("deprecate")}
+              isLoading={busyStep === "deprecate"}
+              loadingText="Deprecating..."
+            >
+              Deprecate v{current.version}
+            </Button>
+          ) : null}
+          <Button variant="outline" onClick={onUpload}>
+            Upload new version
+          </Button>
+          <Button colorScheme="red" variant="outline" onClick={onRetire}>
+            Retire
+          </Button>
+        </HStack>
+      ) : null}
+    </HStack>
+  );
+}
+
+type VersionFieldsProps = {
+  tenantId: SkillListItem["tenant_id"];
+  version: SkillVersionSummary;
+};
+
+function VersionFields({ tenantId, version }: Readonly<VersionFieldsProps>) {
+  return (
+    <>
+      <ReadOnlyField label="Status">
+        <StatusBadge status={version.status} />
+      </ReadOnlyField>
+      <ReadOnlyField label="Scope">{tenantId === null ? "Global" : "This organization"}</ReadOnlyField>
+      <ReadOnlyField label="Uploaded">{fmtDate(version.created_at)}</ReadOnlyField>
+      <ReadOnlyField label="Published">
+        {version.published_at ? fmtDate(version.published_at) : "Not published"}
+      </ReadOnlyField>
+    </>
+  );
+}
+
 export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<SkillViewDrawerProps>) {
   const queryClient = useQueryClient();
   const skillId = skill?.id ?? "";
@@ -39,7 +120,7 @@ export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<
   const [isConfirmOpen, setConfirmOpen] = useState(false);
   const [isUploadOpen, setUploadOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [busyStep, setBusyStep] = useState<"publish" | "deprecate" | null>(null);
+  const [busyStep, setBusyStep] = useState<VersionStep | null>(null);
 
   const detailQuery = useQuery({
     queryKey: skillsKeys.detail(skillId),
@@ -69,7 +150,7 @@ export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<
     await queryClient.invalidateQueries({ queryKey: skillsKeys.all });
   };
 
-  const handleStep = async (step: "publish" | "deprecate") => {
+  const handleStep = async (step: VersionStep) => {
     if (!skill || !current) return;
     setBusyStep(step);
     try {
@@ -115,41 +196,15 @@ export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<
         title={skill?.name ?? "Skill"}
         description={current?.description ?? skill?.description ?? undefined}
         footer={
-          <HStack justify="space-between" w="full" flexWrap="wrap" spacing={2}>
-            <Button variant="outline" onClick={onClose}>
-              Close
-            </Button>
-            {canManage ? (
-              <HStack spacing={2} flexWrap="wrap">
-                {current?.status === "draft" ? (
-                  <Button
-                    colorScheme="blue"
-                    onClick={() => void handleStep("publish")}
-                    isLoading={busyStep === "publish"}
-                    loadingText="Publishing..."
-                  >
-                    Publish v{current.version}
-                  </Button>
-                ) : null}
-                {current?.status === "published" ? (
-                  <Button
-                    variant="outline"
-                    onClick={() => void handleStep("deprecate")}
-                    isLoading={busyStep === "deprecate"}
-                    loadingText="Deprecating..."
-                  >
-                    Deprecate v{current.version}
-                  </Button>
-                ) : null}
-                <Button variant="outline" onClick={() => setUploadOpen(true)}>
-                  Upload new version
-                </Button>
-                <Button colorScheme="red" variant="outline" onClick={() => setConfirmOpen(true)}>
-                  Retire
-                </Button>
-              </HStack>
-            ) : null}
-          </HStack>
+          <DrawerFooter
+            current={current}
+            canManage={canManage}
+            busyStep={busyStep}
+            onClose={onClose}
+            onStep={(step) => void handleStep(step)}
+            onUpload={() => setUploadOpen(true)}
+            onRetire={() => setConfirmOpen(true)}
+          />
         }
       >
         {detailQuery.isLoading ? <LoadingSpinner size="lg" label="Loading skill..." /> : null}
@@ -182,18 +237,7 @@ export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<
                   <LoadingSpinner size="md" label="Loading instructions..." />
                 )
               }
-              extraFields={
-                <>
-                  <ReadOnlyField label="Status">
-                    <StatusBadge status={current.status} />
-                  </ReadOnlyField>
-                  <ReadOnlyField label="Scope">{detail.tenant_id === null ? "Global" : "This organization"}</ReadOnlyField>
-                  <ReadOnlyField label="Uploaded">{fmtDate(current.created_at)}</ReadOnlyField>
-                  <ReadOnlyField label="Published">
-                    {current.published_at ? fmtDate(current.published_at) : "Not published"}
-                  </ReadOnlyField>
-                </>
-              }
+              extraFields={<VersionFields tenantId={detail.tenant_id} version={current} />}
             />
           </VStack>
         ) : null}
