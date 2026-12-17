@@ -6,6 +6,7 @@ import { OverviewKpiCards, ConsumptionOverviewSection } from "./OverviewSections
 import ModelConsumptionTab from "./ModelConsumptionTab";
 import ApplicationsTab from "../usage-applications/ApplicationsTab";
 import BudgetTab from "../usage-budget/BudgetTab";
+import InstitutionOverviewTab from "../institution-overview/InstitutionOverviewTab";
 
 type MeteringDashboardState = ReturnType<typeof useMeteringDashboard>;
 
@@ -32,8 +33,6 @@ export const TenantDashboardHeader: React.FC<TenantHeaderProps> = ({
 interface TenantPanelsProps {
   subTab: MeteringDashboardState["subTab"];
   period: MeteringDashboardState["period"];
-  overview: MeteringDashboardState["overview"];
-  requestVolumeSection: React.ReactNode;
   modelQuery: MeteringDashboardState["modelQuery"];
   parseQueryError: MeteringDashboardState["parseQueryError"];
   tenantId?: string | null;
@@ -43,20 +42,15 @@ interface TenantPanelsProps {
 export const TenantDashboardPanels: React.FC<TenantPanelsProps> = ({
   subTab,
   period,
-  overview,
-  requestVolumeSection,
   modelQuery,
   parseQueryError,
   tenantId,
   refreshNonce,
 }) => (
   <Box pt={2}>
-    {subTab === METERING.SUB_TAB.OVERVIEW && overview ? (
-      <VStack align="stretch" spacing={6}>
-        <OverviewKpiCards data={overview} isPlatformWide={false} showFallbackRequests />
-        {requestVolumeSection}
-      </VStack>
-    ) : null}
+    {subTab === METERING.SUB_TAB.OVERVIEW && (
+      <InstitutionOverviewTab period={period} tenantId={tenantId ?? null} refreshNonce={refreshNonce} />
+    )}
     {subTab === METERING.SUB_TAB.MODEL && (
       <ModelConsumptionTab
         data={modelQuery.data}

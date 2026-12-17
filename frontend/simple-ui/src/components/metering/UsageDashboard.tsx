@@ -102,8 +102,6 @@ const UsageDashboard: React.FC<UsageDashboardProps> = (props) => {
         <TenantDashboardPanels
           subTab={subTab}
           period={period}
-          overview={overview}
-          requestVolumeSection={requestVolumeSection}
           modelQuery={modelQuery}
           parseQueryError={parseQueryError}
           tenantId={effectiveTenantId}

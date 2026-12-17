@@ -53,14 +53,16 @@ const RequestVolumeSection: React.FC<{
   title?: string;
   subtitle?: string;
   emptyMessage?: string;
-}> = ({ graph, scope, title, subtitle, emptyMessage }) => {
+  /** Shown at the right of the card header, e.g. a period summary. */
+  action?: React.ReactNode;
+}> = ({ graph, scope, title, subtitle, emptyMessage, action }) => {
   const colors = useMeteringChartColors();
   const section = METERING.SECTIONS.REQUEST_VOLUME;
   const scale = useMemo(() => resolveMeteringChartScale(scope), [scope]);
   const chartData = useMemo(() => buildRequestVolumeChartData(graph, scale), [graph, scale]);
 
   return (
-    <MeteringSectionCard title={title ?? section.TITLE} subtitle={subtitle ?? section.SUBTITLE} sectionLabel>
+    <MeteringSectionCard title={title ?? section.TITLE} subtitle={subtitle ?? section.SUBTITLE} sectionLabel action={action}>
       {chartData.length === 0 ? (
         <MeteringEmptyState message={emptyMessage} />
       ) : (
