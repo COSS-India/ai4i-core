@@ -33,7 +33,7 @@ class SkillItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    tenant_id: Optional[int]
+    tenant_id: Optional[int] = None
     name: str
     status: SkillStatusValue
     created_at: datetime
@@ -44,9 +44,9 @@ class SkillListItem(SkillItem):
     """A list row: the skill plus its newest version's description and the
     newest published version (the one an agent binds when it names none)."""
 
-    description: Optional[str]
-    latest_version: Optional[int]
-    latest_published_version: Optional[int]
+    description: Optional[str] = None
+    latest_version: Optional[int] = None
+    latest_published_version: Optional[int] = None
 
 
 class SkillVersionSummary(BaseModel):
@@ -61,8 +61,8 @@ class SkillVersionSummary(BaseModel):
     content_hash: str
     size_bytes: int
     status: SkillVersionStatusValue
-    published_at: Optional[datetime]
-    published_by: Optional[str]
+    published_at: Optional[datetime] = None
+    published_by: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

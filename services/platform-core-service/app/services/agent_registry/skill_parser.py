@@ -18,7 +18,7 @@ import hashlib
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
@@ -26,7 +26,6 @@ from app.core.exceptions import ValidationError
 from app.models.agent_registry.skill import SKILL_DESCRIPTION_MAX_CHARS, SKILL_NAME_PATTERN
 
 _NAME_RE = re.compile(SKILL_NAME_PATTERN)
-_FRONT_MATTER = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)
 # An inline code span (a backtick run closed by a run of the same length) or a comment opener.
 _SPAN_OR_COMMENT = re.compile(r"(?P<code>(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`))|(?P<open><!--)")
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -79,44 +78,57 @@ def _scan_line(line: str) -> tuple:
         pos = end + 3
 
 
+class _CommentStripper:
+    """Line-by-line state of strip_html_comments."""
+
+    def __init__(self, fences: bool) -> None:
+        self.out: List[str] = []
+        self.in_comment = False
+        self._fences = fences
+        self._fence: Optional[str] = None
+        self._pending = ""  # text before a comment that is still open
+
+    def feed(self, line: str) -> None:
+        if self.in_comment:
+            end = line.find("-->")
+            if end != -1:
+                self._text(line[end + 3 :])
+        elif self._fence is not None:
+            self.out.append(line)
+            if self._closes_fence(line):
+                self._fence = None
+        elif not self._opens_fence(line):
+            self._text(line)
+
+    def _text(self, line: str) -> None:
+        cleaned, self.in_comment = _scan_line(line)
+        self._pending += cleaned
+        if not self.in_comment:
+            self.out.append(self._pending)
+            self._pending = ""
+
+    def _opens_fence(self, line: str) -> bool:
+        opened = _FENCE_OPEN.match(line) if self._fences else None
+        if opened is None:
+            return False
+        self._fence = opened.group(1)
+        self.out.append(line)
+        return True
+
+    def _closes_fence(self, line: str) -> bool:
+        closed = _FENCE_CLOSE.match(line)
+        return bool(closed) and closed.group(1)[0] == self._fence[0] and len(closed.group(1)) >= len(self._fence)
+
+
 def strip_html_comments(text: str, field: str = "content", *, fences: bool = True) -> str:
     """Remove ``<!-- ... -->``. A comment may span lines and fenced code blocks.
     Fenced code and inline code spans are kept as written, since a comment there
     is visible content (e.g. an HTML example). A comment that is never closed
     raises a 422 instead of hiding the rest of the text."""
-    out: List[str] = []
-    pending = ""  # text before a comment that is still open
-    in_comment = False
-    fence = None
+    stripper = _CommentStripper(fences)
     for line in text.split("\n"):
-        if in_comment:
-            end = line.find("-->")
-            if end == -1:
-                continue
-            line = line[end + 3 :]
-            cleaned, in_comment = _scan_line(line)
-            pending += cleaned
-            if not in_comment:
-                out.append(pending)
-                pending = ""
-            continue
-        if fence is not None:
-            out.append(line)
-            closed = _FENCE_CLOSE.match(line)
-            if closed and closed.group(1)[0] == fence[0] and len(closed.group(1)) >= len(fence):
-                fence = None
-            continue
-        opened = _FENCE_OPEN.match(line) if fences else None
-        if opened:
-            fence = opened.group(1)
-            out.append(line)
-            continue
-        cleaned, in_comment = _scan_line(line)
-        if in_comment:
-            pending = cleaned
-        else:
-            out.append(cleaned)
-    if in_comment:
+        stripper.feed(line)
+    if stripper.in_comment:
         raise _fail(
             [
                 _problem(
@@ -126,9 +138,10 @@ def strip_html_comments(text: str, field: str = "content", *, fences: bool = Tru
                 )
             ]
         )
-    return "\n".join(out)
+    return "\n".join(stripper.out)
 
 
+_NO_INSTRUCTIONS_MESSAGE = "The skill has no instructions."
 _UNUSABLE_TEXT_MESSAGE = "Text must be valid UTF-8 and must not contain NUL characters."
 
 
@@ -153,98 +166,86 @@ def _fold(description: str) -> str:
     return " ".join(strip_html_comments(description, "description", fences=False).split())
 
 
+# A checked field: its cleaned value, and the problems found in it.
+_Checked = Tuple[str, List[Dict[str, str]]]
+
+
+def _check_name(name: Any) -> _Checked:
+    if name is not None and not isinstance(name, str):
+        # YAML reads an unquoted 2024 or yes as a number or boolean.
+        message = 'name must be text. Put the value in quotes, e.g. name: "2024".'
+        return "", [_problem("SKILL_NAME_INVALID", message, "name")]
+    name = (name or "").strip()
+    if not name:
+        return "", [_problem("SKILL_NAME_REQUIRED", "name is required.", "name")]
+    if not _NAME_RE.fullmatch(name):
+        message = "name must be 1-64 characters: lowercase letters, digits and hyphens."
+        return name, [_problem("SKILL_NAME_INVALID", message, "name")]
+    return name, []
+
+
+def _check_description(description: Any) -> _Checked:
+    if description is not None and not isinstance(description, str):
+        message = 'description must be text. Put the value in quotes, e.g. description: "2024".'
+        return "", [_problem("SKILL_DESCRIPTION_INVALID", message, "description")]
+    description = description or ""
+    if _unusable_text(description):
+        return "", [_problem("SKILL_DESCRIPTION_INVALID", _UNUSABLE_TEXT_MESSAGE, "description")]
+    try:
+        folded = _fold(description)
+    except ValidationError as exc:
+        return "", exc.errors
+    if not _has_visible_char(folded):
+        return "", [_problem("SKILL_DESCRIPTION_REQUIRED", "description is required.", "description")]
+    if len(folded) > SKILL_DESCRIPTION_MAX_CHARS:
+        message = f"description must be at most {SKILL_DESCRIPTION_MAX_CHARS} characters."
+        return folded, [_problem("SKILL_DESCRIPTION_TOO_LONG", message, "description")]
+    return folded, []
+
+
+def _check_content(content: Any, max_content_bytes: int) -> _Checked:
+    if not isinstance(content, str):
+        return "", [_problem("SKILL_CONTENT_REQUIRED", _NO_INSTRUCTIONS_MESSAGE, "content")]
+    if _unusable_text(content):
+        return "", [_problem("SKILL_CONTENT_INVALID", _UNUSABLE_TEXT_MESSAGE, "content")]
+    try:
+        content = strip_html_comments(content.replace("\r\n", "\n").replace("\r", "\n")).strip()
+    except ValidationError as exc:
+        return "", exc.errors
+    if not content:
+        return "", [_problem("SKILL_CONTENT_REQUIRED", _NO_INSTRUCTIONS_MESSAGE, "content")]
+    if len(content.encode("utf-8")) > max_content_bytes:
+        message = f"The instructions exceed {max_content_bytes} bytes."
+        return content, [_problem("SKILL_CONTENT_TOO_LARGE", message, "content")]
+    return content, []
+
+
 def build_skill(name: Any, description: Any, content: Any, *, max_content_bytes: int) -> ParsedSkill:
     """Check the three fields, clean the description and body, and report
     every problem found at once (422)."""
-    problems: List[Dict[str, str]] = []
-
-    if name is not None and not isinstance(name, str):
-        # YAML reads an unquoted 2024 or yes as a number or boolean.
-        problems.append(
-            _problem("SKILL_NAME_INVALID", 'name must be text. Put the value in quotes, e.g. name: "2024".', "name")
-        )
-        name = ""
-    elif name is None or not name.strip():
-        problems.append(_problem("SKILL_NAME_REQUIRED", "name is required.", "name"))
-        name = ""
-    else:
-        name = name.strip()
-        if not _NAME_RE.fullmatch(name):
-            problems.append(
-                _problem(
-                    "SKILL_NAME_INVALID",
-                    "name must be 1-64 characters: lowercase letters, digits and hyphens.",
-                    "name",
-                )
-            )
-
-    folded = ""
-    if description is not None and not isinstance(description, str):
-        problems.append(
-            _problem(
-                "SKILL_DESCRIPTION_INVALID",
-                'description must be text. Put the value in quotes, e.g. description: "2024".',
-                "description",
-            )
-        )
-        description = ""
-    elif isinstance(description, str) and _unusable_text(description):
-        problems.append(_problem("SKILL_DESCRIPTION_INVALID", _UNUSABLE_TEXT_MESSAGE, "description"))
-        description = ""
-    elif isinstance(description, str):
-        try:
-            folded = _fold(description)
-            if not _has_visible_char(folded):
-                folded = ""
-        except ValidationError as exc:
-            problems.extend(exc.errors)
-            description = ""
-    if not folded:
-        if not any(p["field"] == "description" for p in problems):
-            problems.append(_problem("SKILL_DESCRIPTION_REQUIRED", "description is required.", "description"))
-        description = ""
-    else:
-        description = folded
-        if len(description) > SKILL_DESCRIPTION_MAX_CHARS:
-            problems.append(
-                _problem(
-                    "SKILL_DESCRIPTION_TOO_LONG",
-                    f"description must be at most {SKILL_DESCRIPTION_MAX_CHARS} characters.",
-                    "description",
-                )
-            )
-
-    if not isinstance(content, str):
-        problems.append(_problem("SKILL_CONTENT_REQUIRED", "The skill has no instructions.", "content"))
-        content = ""
-    elif _unusable_text(content):
-        problems.append(_problem("SKILL_CONTENT_INVALID", _UNUSABLE_TEXT_MESSAGE, "content"))
-        content = ""
-    else:
-        try:
-            content = strip_html_comments(content.replace("\r\n", "\n").replace("\r", "\n")).strip()
-        except ValidationError as exc:
-            problems.extend(exc.errors)
-            content = None
-        if content is None:
-            content = ""
-        elif not content:
-            problems.append(_problem("SKILL_CONTENT_REQUIRED", "The skill has no instructions.", "content"))
-        elif len(content.encode("utf-8")) > max_content_bytes:
-            problems.append(
-                _problem(
-                    "SKILL_CONTENT_TOO_LARGE",
-                    f"The instructions exceed {max_content_bytes} bytes.",
-                    "content",
-                )
-            )
-
+    name, name_problems = _check_name(name)
+    description, description_problems = _check_description(description)
+    content, content_problems = _check_content(content, max_content_bytes)
+    problems = name_problems + description_problems + content_problems
     if problems:
         raise _fail(problems)
     return ParsedSkill(name=name, description=description, content=content)
 
 
-def parse_skill_markdown(raw: Union[bytes, str], *, max_content_bytes: int) -> ParsedSkill:
+def _split_front_matter(text: str) -> Optional[Tuple[str, str]]:
+    """The text between the opening and closing ``---`` lines and the text after
+    them; None when the file doesn't start with such a block."""
+    lines = text.split("\n")
+    if lines[0].rstrip(" \t") != "---":
+        return None
+    # A closing line comes after at least one front matter line.
+    for i in range(2, len(lines)):
+        if lines[i].rstrip(" \t") == "---":
+            return "\n".join(lines[1:i]), "\n".join(lines[i + 1 :])
+    return None
+
+
+def parse_skill_markdown(raw: bytes | str, *, max_content_bytes: int) -> ParsedSkill:
     """A skill file: front matter with ``name`` and ``description``, then the
     instructions."""
     if isinstance(raw, bytes):
@@ -254,8 +255,8 @@ def parse_skill_markdown(raw: Union[bytes, str], *, max_content_bytes: int) -> P
             raise _fail([_problem("SKILL_FILE_INVALID", "The file must be UTF-8 text.", "file")])
     text = raw.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
-    match = _FRONT_MATTER.match(text)
-    if match is None:
+    parts = _split_front_matter(text)
+    if parts is None:
         raise _fail(
             [
                 _problem(
@@ -266,8 +267,9 @@ def parse_skill_markdown(raw: Union[bytes, str], *, max_content_bytes: int) -> P
                 )
             ]
         )
+    front_matter, body = parts
     try:
-        fields = yaml.safe_load(match.group(1))
+        fields = yaml.safe_load(front_matter)
     except (yaml.YAMLError, ValueError, RecursionError):
         # ValueError: an impossible date (2026-02-30); RecursionError: deeply nested input.
         raise _fail([_problem("SKILL_FRONT_MATTER_INVALID", "The front matter is not valid YAML.", "front_matter")])
@@ -278,6 +280,6 @@ def parse_skill_markdown(raw: Union[bytes, str], *, max_content_bytes: int) -> P
     return build_skill(
         fields.get("name"),
         fields.get("description"),
-        text[match.end():],
+        body,
         max_content_bytes=max_content_bytes,
     )

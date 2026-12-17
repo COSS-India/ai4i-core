@@ -293,6 +293,7 @@ class ResolvedToolBinding(BaseModel):
     timeout_ms: int
     max_output_bytes: int
     approval_mode: Optional[Literal["never"]] = None
-    arg_constraints: Optional[Dict[str, Any]] = None
+    # No default: a resolver that leaves it out must fail, not run the tool without its pinned arguments.
+    arg_constraints: Optional[Dict[str, Any]]  # NOSONAR(python:S8396)
     server: ResolvedServer
     credential: Optional[ResolvedCredential] = None
