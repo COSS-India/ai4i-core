@@ -4,7 +4,7 @@ import { USAGE_BUDGET, type BudgetLevelCopy } from "../../config/usageBudgetCons
 import type { BudgetLevel, LineTierSpend } from "../../types/usageBudget";
 import type { BudgetRow } from "../../utils/usageBudgetModel";
 import type { DataTableColumn } from "../common/table";
-import { Amount, NUM, StatusUtilisationCell, UsedRemainingCell } from "./BudgetPrimitives";
+import { Amount, ApiKeyLifecycleBadge, NUM, StatusUtilisationCell, UsedRemainingCell } from "./BudgetPrimitives";
 
 const { COPY } = USAGE_BUDGET;
 
@@ -48,11 +48,7 @@ function nameColumn({ level, copy, isRowClickable }: BudgetColumnOptions): DataT
               <Text fontSize="sm" fontWeight="medium" color="gray.800">
                 {line.name}
               </Text>
-              {line.isActive ? null : (
-                <Badge colorScheme="gray" fontSize="10px" textTransform="none">
-                  {COPY.KEY_INACTIVE}
-                </Badge>
-              )}
+              <ApiKeyLifecycleBadge apiKey={line} />
             </HStack>
             <Text fontSize="xs" color="gray.500" sx={NUM}>
               {line.maskedKey}

@@ -1,7 +1,8 @@
-import { Box, Card, CardBody, Flex, HStack, Heading, Text, Tooltip } from "@chakra-ui/react";
+import { Badge, Box, Card, CardBody, Flex, HStack, Heading, Text, Tooltip } from "@chakra-ui/react";
 import React from "react";
 import { USAGE_BUDGET } from "../../config/usageBudgetConstants";
 import type { BudgetStatus } from "../../types/usageBudget";
+import { apiKeyLifecycle } from "../../utils/usageApplicationsModel";
 import { formatInr, formatInrFull, formatPct } from "../../utils/usageBudgetFormat";
 import type { BudgetUtilisation } from "../../utils/usageBudgetModel";
 
@@ -57,6 +58,17 @@ export const StatusMarker: React.FC<{ status: BudgetStatus; fontSize?: string }>
     <Text as="span">{STATUS_LABELS[status]}</Text>
   </HStack>
 );
+
+/** "Revoked" or "Expired" beside an API Key's name; nothing for a current key. */
+export const ApiKeyLifecycleBadge: React.FC<{ apiKey: { isActive: boolean; isCurrent?: boolean } }> = ({ apiKey }) => {
+  const lifecycle = apiKeyLifecycle(apiKey);
+  if (lifecycle === "current") return null;
+  return (
+    <Badge colorScheme="gray" fontSize="10px" textTransform="none" flex="none">
+      {COPY.KEY_LIFECYCLE[lifecycle]}
+    </Badge>
+  );
+};
 
 // ---------------------------------------------------------------- money
 
