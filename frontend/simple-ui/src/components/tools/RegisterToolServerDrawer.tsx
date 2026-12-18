@@ -20,6 +20,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import FieldHint from "../common/FieldHint";
 import FieldLabel from "../common/FieldLabel";
+import FileInputField from "../common/FileInputField";
 import FormActions from "../common/FormActions";
 import FormDrawer from "../common/FormDrawer";
 import FormSection from "../common/FormSection";
@@ -39,6 +40,9 @@ import { showToast } from "../../utils/toast";
 const HINTS = FIELD_HINTS.toolServer;
 const SERVER_NAME_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
+// Upload cap for a custom Python tool script. Keep in step with platform-core.
+const PYTHON_FILE_MAX_BYTES = 256 * 1024;
+const PYTHON_FILE_INPUT_ID = "tool-server-python-file";
 
 const CREDENTIAL_KIND_LABELS: Record<ToolCredentialKind, string> = {
   api_key_header: "API key header",
@@ -53,6 +57,9 @@ interface FormState {
   sourceType: ToolSourceType;
   endpointUrl: string;
   openapiDoc: string;
+  /** Contents of the uploaded .py file (custom_python only). */
+  pythonCode: string;
+  pythonFileName: string;
   credentialMode: CredentialMode;
   credentialKind: ToolCredentialKind;
   headerName: string;
@@ -63,12 +70,27 @@ const INITIAL_FORM: FormState = {
   sourceType: "mcp_remote",
   endpointUrl: "",
   openapiDoc: "",
+  pythonCode: "",
+  pythonFileName: "",
   credentialMode: "none",
   credentialKind: "api_key_header",
   headerName: "",
 };
 
-type FieldErrors = Partial<Record<"name" | "endpointUrl" | "openapiDoc" | "headerName" | "secret", string>>;
+type FieldErrors = Partial<
+  Record<"name" | "endpointUrl" | "openapiDoc" | "pythonFile" | "headerName" | "secret", string>
+>;
+
+/** custom_python servers have no endpoint or credential: their tools run inside the platform. */
+const isCustomPython = (sourceType: ToolSourceType) => sourceType === "custom_python";
+
+/** Checks a picked file before it is read; returns an error message or undefined. */
+function pythonFileError(file: File): string | undefined {
+  if (!file.name.toLowerCase().endsWith(".py")) return "Choose a Python (.py) file.";
+  if (file.size === 0) return "The file is empty.";
+  if (file.size > PYTHON_FILE_MAX_BYTES) return `The file must be ${PYTHON_FILE_MAX_BYTES / 1024} KB or smaller.`;
+  return undefined;
+}
 
 function parseOpenapiDoc(text: string): { value?: Record<string, unknown>; error?: string } {
   if (!text.trim()) return { error: "Paste the OpenAPI document." };
@@ -100,11 +122,13 @@ function endpointUrlError(endpointUrl: string): string | undefined {
 }
 
 function validate(form: FormState, secret: string, reuseCredential: boolean): FieldErrors {
-  const needsCredential = form.credentialMode === "new" && !reuseCredential;
+  const custom = isCustomPython(form.sourceType);
+  const needsCredential = !custom && form.credentialMode === "new" && !reuseCredential;
   const checks: FieldErrors = {
     name: nameError(form.name),
-    endpointUrl: endpointUrlError(form.endpointUrl),
+    endpointUrl: custom ? undefined : endpointUrlError(form.endpointUrl),
     openapiDoc: form.sourceType === "openapi" ? parseOpenapiDoc(form.openapiDoc).error : undefined,
+    pythonFile: custom && !form.pythonCode.trim() ? "Upload the Python script." : undefined,
     headerName:
       needsCredential && form.credentialKind === "api_key_header" && !HEADER_NAME_RE.test(form.headerName)
         ? "Letters, digits and hyphens only."
@@ -118,6 +142,7 @@ function validate(form: FormState, secret: string, reuseCredential: boolean): Fi
 function discoveryErrorTitle(code: string | null): string {
   if (code === "EGRESS_DENIED") return "Endpoint not allowed";
   if (code === "DISCOVERY_FAILED") return "Tool discovery failed";
+  if (code === "INVALID_PYTHON_TOOL") return "Python script rejected";
   return "Could not register the server";
 }
 
@@ -131,6 +156,9 @@ async function registerServer(
   savedCredentialId: string | null,
   onCredentialSaved: (credentialId: string) => void,
 ): Promise<ToolServerDetail> {
+  if (isCustomPython(form.sourceType)) {
+    return createToolServer({ name: form.name, source_type: form.sourceType, python_code: form.pythonCode });
+  }
   let credentialId = savedCredentialId ?? undefined;
   if (form.credentialMode === "new" && !credentialId) {
     const credential = await createToolCredential({
@@ -164,7 +192,51 @@ type SectionProps = {
   update: UpdateField;
 };
 
-function ServerSection({ form, errors, update }: Readonly<SectionProps>) {
+type ServerSectionProps = SectionProps & {
+  onPythonFileChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+};
+
+function PythonFileField({ form, errors, onPythonFileChange }: Readonly<ServerSectionProps>) {
+  return (
+    <>
+      <FormControl isRequired isInvalid={!!errors.pythonFile}>
+        <FieldLabel hint={HINTS.pythonFile.tip} formLabelProps={{ htmlFor: PYTHON_FILE_INPUT_ID }}>
+          Python script
+        </FieldLabel>
+        <FileInputField
+          id={PYTHON_FILE_INPUT_ID}
+          accept=".py,text/x-python"
+          fileName={form.pythonFileName}
+          placeholder={HINTS.pythonFile.placeholder}
+          onChange={onPythonFileChange}
+          isInvalid={!!errors.pythonFile}
+        />
+        <FieldFeedback
+          error={errors.pythonFile}
+          hint={`Python (.py) only · up to ${PYTHON_FILE_MAX_BYTES / 1024} KB`}
+        />
+      </FormControl>
+      {form.pythonCode ? (
+        <FormControl>
+          <FieldLabel>Preview</FieldLabel>
+          <Textarea
+            value={form.pythonCode}
+            isReadOnly
+            fontFamily="mono"
+            fontSize="xs"
+            rows={14}
+            spellCheck={false}
+            bg="ink.50"
+            aria-label="Uploaded Python script"
+          />
+        </FormControl>
+      ) : null}
+    </>
+  );
+}
+
+function ServerSection(props: Readonly<ServerSectionProps>) {
+  const { form, errors, update } = props;
   return (
     <FormSection title="Server">
       <FormControl isRequired isInvalid={!!errors.name}>
@@ -186,20 +258,25 @@ function ServerSection({ form, errors, update }: Readonly<SectionProps>) {
         >
           <option value="mcp_remote">MCP (remote server)</option>
           <option value="openapi">OpenAPI</option>
+          <option value="custom_python">Custom tool (Python)</option>
         </Select>
       </FormControl>
-      <FormControl isRequired isInvalid={!!errors.endpointUrl}>
-        <FieldLabel hint={HINTS.endpointUrl.tip}>Endpoint URL</FieldLabel>
-        <Input
-          type="url"
-          value={form.endpointUrl}
-          onChange={(e) => update("endpointUrl", e.target.value.trim())}
-          placeholder={HINTS.endpointUrl.placeholder}
-          maxLength={500}
-          autoComplete="off"
-        />
-        <FieldFeedback error={errors.endpointUrl} hint={HINTS.endpointUrl.helper} />
-      </FormControl>
+      {isCustomPython(form.sourceType) ? (
+        <PythonFileField {...props} />
+      ) : (
+        <FormControl isRequired isInvalid={!!errors.endpointUrl}>
+          <FieldLabel hint={HINTS.endpointUrl.tip}>Endpoint URL</FieldLabel>
+          <Input
+            type="url"
+            value={form.endpointUrl}
+            onChange={(e) => update("endpointUrl", e.target.value.trim())}
+            placeholder={HINTS.endpointUrl.placeholder}
+            maxLength={500}
+            autoComplete="off"
+          />
+          <FieldFeedback error={errors.endpointUrl} hint={HINTS.endpointUrl.helper} />
+        </FormControl>
+      )}
       {form.sourceType === "openapi" ? (
         <FormControl isRequired isInvalid={!!errors.openapiDoc}>
           <FieldLabel hint={HINTS.openapiDoc.tip}>OpenAPI document</FieldLabel>
@@ -371,9 +448,15 @@ export default function RegisterToolServerDrawer({
   const [submitted, setSubmitted] = useState(false);
   const [isSubmitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState<AgenticApiError | null>(null);
+  // A problem with the picked .py file, shown until another file is picked.
+  const [pythonFileProblem, setPythonFileProblem] = useState<string | null>(null);
+  const custom = isCustomPython(form.sourceType);
 
   const reuseCredential = form.credentialMode === "new" && savedCredentialId !== null;
-  const errors = submitted ? validate(form, secret, reuseCredential) : {};
+  const validationErrors = submitted ? validate(form, secret, reuseCredential) : {};
+  const errors: FieldErrors = pythonFileProblem
+    ? { ...validationErrors, pythonFile: pythonFileProblem }
+    : validationErrors;
 
   const reset = () => {
     setForm(INITIAL_FORM);
@@ -382,6 +465,28 @@ export default function RegisterToolServerDrawer({
     setSavedCredentialId(null);
     setSubmitted(false);
     setApiError(null);
+    setPythonFileProblem(null);
+  };
+
+  const handlePythonFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const input = event.target;
+    const file = input.files?.[0];
+    // Clear the native value so picking the same file again still fires onChange.
+    input.value = "";
+    if (!file) return;
+    setPythonFileProblem(null);
+    setForm((prev) => ({ ...prev, pythonCode: "", pythonFileName: file.name }));
+    const problem = pythonFileError(file);
+    if (problem) {
+      setPythonFileProblem(problem);
+      return;
+    }
+    try {
+      const pythonCode = await file.text();
+      setForm((prev) => ({ ...prev, pythonCode }));
+    } catch {
+      setPythonFileProblem("The file could not be read.");
+    }
   };
 
   const handleClose = () => {
@@ -404,7 +509,7 @@ export default function RegisterToolServerDrawer({
   const handleSubmit = async () => {
     setSubmitted(true);
     setApiError(null);
-    if (Object.keys(validate(form, secret, reuseCredential)).length > 0) return;
+    if (pythonFileProblem || Object.keys(validate(form, secret, reuseCredential)).length > 0) return;
     setSubmitting(true);
     try {
       const server = await registerServer(form, secret, savedCredentialId, handleCredentialSaved);
@@ -432,14 +537,18 @@ export default function RegisterToolServerDrawer({
       size="wide"
       lockDismiss={isSubmitting}
       title="Register tool server"
-      description="The platform connects to the server and discovers its tools. Each tool starts as a draft version."
+      description={
+        custom
+          ? "The platform reads the script and registers each function as a tool. Each tool starts as a draft version."
+          : "The platform connects to the server and discovers its tools. Each tool starts as a draft version."
+      }
       footer={
         <FormActions
           submitLabel="Register server"
           onCancel={handleClose}
           onSubmit={() => void handleSubmit()}
           isLoading={isSubmitting}
-          loadingText="Discovering tools..."
+          loadingText={custom ? "Registering tools..." : "Discovering tools..."}
           justify="space-between"
           pt={0}
         />
@@ -447,17 +556,24 @@ export default function RegisterToolServerDrawer({
     >
       <VStack align="stretch" spacing={5}>
         {apiError ? <ApiErrorAlert error={apiError} title={discoveryErrorTitle(apiError.code)} /> : null}
-        <ServerSection form={form} errors={errors} update={update} />
-        <CredentialSection
+        <ServerSection
           form={form}
           errors={errors}
           update={update}
-          secret={secret}
-          onSecretChange={setSecret}
-          showSecret={showSecret}
-          onToggleShowSecret={() => setShowSecret((v) => !v)}
-          reuseCredential={reuseCredential}
+          onPythonFileChange={(e) => void handlePythonFileChange(e)}
         />
+        {custom ? null : (
+          <CredentialSection
+            form={form}
+            errors={errors}
+            update={update}
+            secret={secret}
+            onSecretChange={setSecret}
+            showSecret={showSecret}
+            onToggleShowSecret={() => setShowSecret((v) => !v)}
+            reuseCredential={reuseCredential}
+          />
+        )}
       </VStack>
     </FormDrawer>
   );

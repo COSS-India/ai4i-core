@@ -506,6 +506,10 @@ export const FIELD_HINTS = {
       tip: "Each operation with an operationId becomes a tool.",
       helper: "OpenAPI document as JSON",
     },
+    pythonFile: {
+      tip: "Each public function in the script becomes a tool. Its type hints and docstring describe the tool.",
+      placeholder: "Select a .py file",
+    },
     credential: { tip: "Sent with every call to this server. Stored encrypted." },
     credentialKind: { tip: "How the secret is sent to the server." },
     headerName: { placeholder: "e.g. X-Api-Key", tip: "Header that carries the key." },

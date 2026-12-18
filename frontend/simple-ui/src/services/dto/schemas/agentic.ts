@@ -13,7 +13,7 @@ const messageMetaSchema = z.object({ message: z.string() }).passthrough().option
 
 // ── Tool registry ───────────────────────────────────────────────────────────
 
-export const toolSourceTypeSchema = z.enum(["mcp_remote", "openapi"]);
+export const toolSourceTypeSchema = z.enum(["mcp_remote", "openapi", "custom_python"]);
 export const toolServerStatusSchema = z.enum(["active", "suspended", "retired"]);
 export const toolCredentialKindSchema = z.enum(["api_key_header", "bearer", "basic"]);
 export const toolSideEffectSchema = z.enum(["read", "write"]);
@@ -31,7 +31,8 @@ export const toolServerItemSchema = z.object({
   tenant_id: z.number().int().nullable(),
   name: z.string(),
   source_type: toolSourceTypeSchema,
-  endpoint_url: z.string(),
+  // Null for custom_python servers: their tools run in the platform, not at a URL.
+  endpoint_url: z.string().nullable(),
   protocol_version: z.string().nullable(),
   credential_id: z.string().nullable(),
   status: toolServerStatusSchema,

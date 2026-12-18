@@ -227,7 +227,7 @@ export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolS
     <Box>
       <ManagementPageHeader
         title={server.name}
-        description={server.endpoint_url}
+        description={server.endpoint_url ?? undefined}
         crumbs={crumbs}
         actions={
           canManage && !isRetired ? (

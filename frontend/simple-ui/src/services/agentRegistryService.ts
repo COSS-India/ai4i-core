@@ -73,8 +73,11 @@ export const agentRegistryKeys = {
 export interface ToolServerCreateBody {
   name: string;
   source_type: ToolSourceType;
-  endpoint_url: string;
+  /** Required for mcp_remote and openapi; omitted for custom_python. */
+  endpoint_url?: string;
   openapi_doc?: Record<string, unknown>;
+  /** Python source of the tool module; required for custom_python only. */
+  python_code?: string;
   credential_id?: string;
 }
 

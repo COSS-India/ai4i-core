@@ -7,7 +7,6 @@ import {
   Collapse,
   FormControl,
   HStack,
-  Input,
   Text,
   useDisclosure,
   VStack,
@@ -16,6 +15,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import React, { useRef, useState } from "react";
 import { FiChevronDown, FiDownload, FiInfo } from "react-icons/fi";
 import FieldHint from "../common/FieldHint";
+import FileInputField from "../common/FileInputField";
 import FieldLabel from "../common/FieldLabel";
 import FormActions from "../common/FormActions";
 import FormDrawer from "../common/FormDrawer";
@@ -199,61 +199,15 @@ export default function UploadSkillDrawer({
             >
               Upload Markdown File
             </FieldLabel>
-            <Box
-              position="relative"
-              h="40px"
-              borderWidth="1px"
-              borderColor="ink.200"
-              borderRadius="md"
-              bg="white"
-              opacity={isSaving ? 0.6 : 1}
-              _focusWithin={{
-                borderColor: "blue.500",
-                boxShadow: "0 0 0 1px var(--chakra-colors-blue-500)",
-              }}
-            >
-              <Input
-                id={FILE_INPUT_ID}
-                ref={fileInputRef}
-                type="file"
-                accept=".md,text/markdown"
-                onChange={(e) => void handleFileChange(e)}
-                disabled={isSaving}
-                position="absolute"
-                top={0}
-                left={0}
-                w="full"
-                h="full"
-                opacity={0}
-                p={0}
-                m={0}
-                cursor={isSaving ? "not-allowed" : "pointer"}
-                zIndex={1}
-                sx={{ "&::file-selector-button": { display: "none" } }}
-              />
-              <HStack h="full" px={2} spacing={3} pointerEvents="none">
-                <Text
-                  as="span"
-                  px={3}
-                  h="28px"
-                  display="inline-flex"
-                  alignItems="center"
-                  flexShrink={0}
-                  borderWidth="1px"
-                  borderColor="ink.200"
-                  borderRadius="md"
-                  bg="ink.50"
-                  fontSize="sm"
-                  fontWeight="600"
-                  color="ink.800"
-                >
-                  Browse
-                </Text>
-                <Text fontSize="sm" color={fileName ? "ink.800" : "ink.500"} noOfLines={1}>
-                  {fileName || "Select a .md file"}
-                </Text>
-              </HStack>
-            </Box>
+            <FileInputField
+              id={FILE_INPUT_ID}
+              inputRef={fileInputRef}
+              accept=".md,text/markdown"
+              fileName={fileName}
+              placeholder="Select a .md file"
+              onChange={(e) => void handleFileChange(e)}
+              isDisabled={isSaving}
+            />
             <FieldHint mt={2}>
               {`Markdown (.md) only · file up to ${SKILL_MAX_BYTES / 1024} KB · instructions up to ${SKILL_CONTENT_MAX_BYTES / 1024} KB`}
             </FieldHint>
