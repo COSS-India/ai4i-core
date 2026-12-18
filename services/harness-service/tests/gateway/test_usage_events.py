@@ -5,7 +5,17 @@ import logging
 import pytest
 
 from app.gateway.services.usage import UsageEmitter
-from tests.gateway.conftest import AGENT_ID, AGENT_VERSION_ID, RUN_ID, RUN_TOKEN, TENANT_ID, FakeKafkaProducer, make_binding, openapi_binding
+from tests.gateway.conftest import (
+    AGENT_ID,
+    AGENT_VERSION_ID,
+    RUN_ID,
+    RUN_TOKEN,
+    SPAN_EXPORTER,
+    TENANT_ID,
+    FakeKafkaProducer,
+    make_binding,
+    openapi_binding,
+)
 
 TIER_ID = "77777777-7777-7777-7777-777777777777"
 
@@ -152,7 +162,13 @@ async def test_record_joins_the_runtime_trace(billed_auth):
     (record,) = await env.usage_records()
     assert record["context"]["trace_id"] == trace_id
     assert record["context"]["otel_trace_id"] == f"0x{trace_id}"
-    assert record["context"]["parent_span_id"] == f"0x{parent}"
+    # Child of the execute_tool span (itself a child of the runtime's span), with its
+    # own id: both reach traces-*, so a shared id would duplicate the span there.
+    (span,) = [s for s in SPAN_EXPORTER.get_finished_spans()
+               if s.name.startswith("execute_tool") and s.context.trace_id == int(trace_id, 16)]
+    assert span.parent.span_id == int(parent, 16)
+    assert record["context"]["parent_span_id"] == f"0x{span.context.span_id:016x}"
+    assert record["context"]["span_id"] != f"0x{span.context.span_id:016x}"
 
 
 async def test_producer_unavailable_at_startup_is_retried_and_drops_are_logged(caplog):

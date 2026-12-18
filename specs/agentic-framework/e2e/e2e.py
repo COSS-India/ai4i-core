@@ -375,7 +375,8 @@ def scenario_billing_tracing(service_id):
                        and x["metadata"]["agent_version_id"] == res["agent_version_id"] for x in rows),
           json.dumps(rows[:2])[:300])
 
-    expected = 1 + 4 * totals["steps"] + totals["tool_calls"]  # root, chat+request+model+ai-inference per call, tool-call
+    # root, chat+request+model+ai-inference per LLM call, execute_tool + its tool-call usage record per tool call
+    expected = 1 + 4 * totals["steps"] + 2 * totals["tool_calls"]
     spans = poll(lambda: trace_spans(res["trace_id"]), lambda s: len(s) >= expected, timeout=90)
     ids = [x["context"]["span_id"] for x in spans]
     parent = lambda x: x["context"]["parent_span_id"]
@@ -410,10 +411,16 @@ def scenario_billing_tracing(service_id):
     inf = [x for x in spans if x["name"] in ("request", "model", "ai-inference")]
     check("trace: inference spans carry the run identity",
           inf and all(x["attributes"].get("ai4i.run_id") == rid and x["attributes"].get("authType") == "run" for x in inf))
+    execs = {x["attributes"].get("gen_ai.tool.call.id"): x for x in spans if x["name"].startswith("execute_tool ")}
+    check("trace: one execute_tool span per tool call, child of the root",
+          len(execs) == totals["tool_calls"] and all(parent(x) == rid_root for x in execs.values())
+          and sorted(execs) == sorted(e["tool_call_id"] for e in tool_events),
+          str([(k, parent(x)) for k, x in execs.items()]))
     tcs = [x for x in spans if x["name"] == "tool-call"]
-    check("trace: one tool-call record per tool call, child of the root, ids match the step events",
-          len(tcs) == totals["tool_calls"] and all(parent(x) == rid_root for x in tcs)
-          and sorted(x["attributes"]["gen_ai.tool.call.id"] for x in tcs) == sorted(e["tool_call_id"] for e in tool_events),
+    check("trace: one tool-call usage record per tool call, child of its execute_tool span",
+          len(tcs) == totals["tool_calls"]
+          and all(parent(x) == execs.get(x["attributes"].get("gen_ai.tool.call.id"), {}).get("context", {}).get("span_id")
+                  for x in tcs),
           str([(x["attributes"].get("gen_ai.tool.call.id"), parent(x)) for x in tcs]))
     check("trace: token usage summed from chat spans equals run totals",
           sum(x["attributes"].get("gen_ai.usage.input_tokens", 0) for x in chats) == totals["input_tokens"]

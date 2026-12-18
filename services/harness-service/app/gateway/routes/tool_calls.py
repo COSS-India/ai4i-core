@@ -110,8 +110,10 @@ async def run_tool_call(
                 response,
                 correlation_id=correlation_id,
                 trace_id=span_context.trace_id,
-                span_id=span_context.span_id,
-                parent_span_id=span.parent.span_id if span.parent else None,
+                # The record is exported to the same topic as the execute_tool
+                # span, so it gets its own id, as that span's child.
+                span_id=None,
+                parent_span_id=span_context.span_id,
                 tool_id=result.tool_id,
                 tool_version_id=result.tool_version_id,
                 start_time_ns=started_ns,
