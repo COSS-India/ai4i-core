@@ -372,7 +372,7 @@ export const METERING = {
         TOKEN_CONSUMPTION:
           "Consumption measured in the model's own billing unit (Native units).",
         SUCCESS_RATE: "Share of successful requests for this service.",
-        FAILURE_RATE: "Share of failed requests for this service (100 − success rate).",
+        FAILURE_RATE: "Share of failed requests for this service.",
       },
     },
     RANKED_SHARE: {
