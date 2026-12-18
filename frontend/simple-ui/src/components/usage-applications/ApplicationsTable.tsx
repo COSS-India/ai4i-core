@@ -32,7 +32,7 @@ function buildColumns(isAllInstitutions: boolean): DataTableColumn<ApplicationUs
       id: "name",
       header: COPY.COL_APPLICATION,
       sortable: true,
-      width: isAllInstitutions ? "22%" : "28%",
+      width: isAllInstitutions ? "26%" : "36%",
       cell: (r) => {
         const tag = applicationTag(r);
         return (
@@ -59,7 +59,7 @@ function buildColumns(isAllInstitutions: boolean): DataTableColumn<ApplicationUs
       id: "institution",
       header: COPY.COL_INSTITUTION,
       sortable: true,
-      width: "16%",
+      width: "18%",
       // Plain text: the whole row opens the application, so nothing here may look like a separate link.
       cell: (r) => (
         <Text fontSize="sm" color="gray.700" noOfLines={1} title={r.institutionName ?? undefined}>
@@ -90,33 +90,26 @@ function buildColumns(isAllInstitutions: boolean): DataTableColumn<ApplicationUs
       header: COPY.COL_HEALTH,
       tip: COPY.COL_HEALTH_TIP,
       sortable: true,
-      width: isAllInstitutions ? "22%" : "26%",
+      width: isAllInstitutions ? "28%" : "36%",
       cell: (r) => <RequestHealthCell successful={r.successful} failed={r.failed} />,
     },
     {
+      // Count over rate in one cell, like Total Requests; sorts on the count.
       id: "fallback",
       header: COPY.COL_FALLBACK,
       tip: COPY.COL_FALLBACK_TIP,
       sortable: true,
       align: "right",
-      width: "13%",
+      width: "14%",
       cell: (r) => (
-        <Text fontSize="sm" color="gray.800" sx={NUM}>
-          {formatCount(r.fallback.count)}
-        </Text>
-      ),
-    },
-    {
-      id: "fallbackRate",
-      header: COPY.COL_FALLBACK_RATE,
-      tip: COPY.COL_FALLBACK_RATE_TIP,
-      sortable: true,
-      align: "right",
-      width: "13%",
-      cell: (r) => (
-        <Text fontSize="sm" color="gray.800" sx={NUM}>
-          {r.requests.count > 0 ? formatPct(r.fallback.rate) : "—"}
-        </Text>
+        <Box textAlign="right" sx={NUM}>
+          <Text fontSize="sm" fontWeight="semibold" color="gray.800">
+            {formatCount(r.fallback.count)}
+          </Text>
+          <Text fontSize="xs" color="gray.500">
+            {r.requests.count > 0 ? COPY.FALLBACK_RATE(formatPct(r.fallback.rate)) : "—"}
+          </Text>
+        </Box>
       ),
     },
   );

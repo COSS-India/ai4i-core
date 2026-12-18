@@ -20,6 +20,7 @@ import {
 import { ChevronDownIcon } from "@chakra-ui/icons";
 import FieldLabel from "./FieldLabel";
 import DropdownSearchInput, { matchesDropdownSearch } from "./DropdownSearchInput";
+import { FIELD_FOCUS } from "../../theme";
 
 export type SearchableMultiSelectOption = {
   value: string;
@@ -96,11 +97,11 @@ export default function SearchableMultiSelect({
             borderWidth="1px"
             borderRadius="md"
             borderColor={borderColor}
-            boxShadow={isOpen ? "0 0 0 1px var(--chakra-colors-blue-500)" : undefined}
+            boxShadow={isOpen && !error ? FIELD_FOCUS.boxShadow : undefined}
             bg="white"
             cursor="pointer"
             _hover={{ borderColor: isOpen || error ? borderColor : "ink.300" }}
-            _focusVisible={{ borderColor: "blue.500", boxShadow: "0 0 0 1px var(--chakra-colors-blue-500)" }}
+            _focusVisible={error ? { boxShadow: "none" } : FIELD_FOCUS}
           >
             <Wrap flex="1" spacing={1.5}>
               {selected.length === 0 ? (
