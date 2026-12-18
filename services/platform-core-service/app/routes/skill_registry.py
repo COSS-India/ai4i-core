@@ -121,7 +121,6 @@ async def _read_skill_request(request: Request) -> Tuple[ParsedSkill, bool]:
 
 @router.post(
     "",
-    response_model=CreateSkillResponse,
     status_code=status.HTTP_201_CREATED,
     responses=error_responses(403, 409, 413, 415),
     openapi_extra=_UPLOAD_BODY,
@@ -138,7 +137,7 @@ async def create_skill(request: Request, session: AsyncSession = Depends(get_db)
     )
 
 
-@router.get("", response_model=ListSkillResponse, responses=error_responses(403))
+@router.get("", responses=error_responses(403))
 async def list_skills(
     request: Request,
     skill_status: Optional[Literal["active", "retired"]] = Query(
@@ -151,7 +150,7 @@ async def list_skills(
     return ListSkillResponse(success=True, data=SkillListData(items=items))
 
 
-@router.get("/{skill_id}", response_model=GetSkillResponse, responses=error_responses(403, 404))
+@router.get("/{skill_id}", responses=error_responses(403, 404))
 async def get_skill(skill_id: UUID, request: Request, session: AsyncSession = Depends(get_db)) -> GetSkillResponse:
     """The skill with all its versions, without their content (see
     GET /skills/{skill_id}/versions/{version})."""
@@ -160,7 +159,7 @@ async def get_skill(skill_id: UUID, request: Request, session: AsyncSession = De
 
 
 @router.get(
-    "/{skill_id}/versions/{version}", response_model=GetSkillVersionResponse, responses=error_responses(403, 404)
+    "/{skill_id}/versions/{version}", responses=error_responses(403, 404)
 )
 async def get_skill_version(
     skill_id: UUID, request: Request, version: int = _VERSION, session: AsyncSession = Depends(get_db)
@@ -172,7 +171,6 @@ async def get_skill_version(
 
 @router.put(
     "/{skill_id}",
-    response_model=SkillVersionResponse,
     responses=error_responses(403, 404, 409, 413, 415),
     openapi_extra=_UPLOAD_BODY,
 )
@@ -191,7 +189,6 @@ async def update_skill(
 
 @router.post(
     "/{skill_id}/versions/{version}/publish",
-    response_model=SkillVersionResponse,
     responses=error_responses(403, 404, 409),
 )
 async def publish_skill_version(
@@ -206,7 +203,6 @@ async def publish_skill_version(
 
 @router.post(
     "/{skill_id}/versions/{version}/deprecate",
-    response_model=SkillVersionResponse,
     responses=error_responses(403, 404, 409),
 )
 async def deprecate_skill_version(
@@ -220,7 +216,7 @@ async def deprecate_skill_version(
     )
 
 
-@router.delete("/{skill_id}", response_model=DeleteSkillResponse, responses=error_responses(403, 404, 409))
+@router.delete("/{skill_id}", responses=error_responses(403, 404, 409))
 async def delete_skill(
     skill_id: UUID,
     request: Request,

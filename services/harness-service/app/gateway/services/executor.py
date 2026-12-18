@@ -116,30 +116,29 @@ class ToolExecutor:
         creds = credential_headers(binding.credential)
         capped = False
         try:
-            async with asyncio.timeout(timeout_s):
-                async with self._egress_factory(timeout_s) as egress:
-                    if binding.server.source_type == "mcp_remote":
-                        session = McpSession(
-                            egress,
-                            binding.server.endpoint_url,
-                            creds,
-                            self._max_response_bytes,
-                            binding.server.protocol_version,
-                        )
-                        await session.initialize()
-                        text, is_error = await session.call_tool(binding.upstream_name, arguments)
-                        status, error_code = ("error", ec.UPSTREAM_ERROR) if is_error else ("ok", None)
+            async with asyncio.timeout(timeout_s), self._egress_factory(timeout_s) as egress:
+                if binding.server.source_type == "mcp_remote":
+                    session = McpSession(
+                        egress,
+                        binding.server.endpoint_url,
+                        creds,
+                        self._max_response_bytes,
+                        binding.server.protocol_version,
+                    )
+                    await session.initialize()
+                    text, is_error = await session.call_tool(binding.upstream_name, arguments)
+                    status, error_code = ("error", ec.UPSTREAM_ERROR) if is_error else ("ok", None)
+                else:
+                    if not binding.http_binding:
+                        return _error(ec.TOOL_MISCONFIGURED, "The tool has no HTTP binding.")
+                    code, text, capped = await call_operation(
+                        egress, binding.http_binding, arguments, creds, self._max_response_bytes
+                    )
+                    if 200 <= code < 300:
+                        status, error_code = "ok", None
                     else:
-                        if not binding.http_binding:
-                            return _error(ec.TOOL_MISCONFIGURED, "The tool has no HTTP binding.")
-                        code, text, capped = await call_operation(
-                            egress, binding.http_binding, arguments, creds, self._max_response_bytes
-                        )
-                        if 200 <= code < 300:
-                            status, error_code = "ok", None
-                        else:
-                            status, error_code = "error", ec.UPSTREAM_ERROR
-                            text = f"HTTP {code}: {text}"
+                        status, error_code = "error", ec.UPSTREAM_ERROR
+                        text = f"HTTP {code}: {text}"
         except (TimeoutError, httpx.TimeoutException):
             return _error(ec.UPSTREAM_TIMEOUT, f"The tool did not respond within {binding.timeout_ms} ms.")
         except EgressDenied as exc:

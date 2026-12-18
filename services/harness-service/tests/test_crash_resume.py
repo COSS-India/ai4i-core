@@ -57,7 +57,8 @@ async def test_started_write_tool_is_not_repeated_after_crash(harness):
         ("lookup", "ok"), ("create_ticket", "started")]
 
     row = await harness.run_to_end(run_id)
-    assert row.status == "completed" and row.output == "resumed and finished"
+    assert row.status == "completed"
+    assert row.output == "resumed and finished"
     assert calls == {"create_ticket": 1, "lookup": 1}
     assert len(up.minted) == 2  # a fresh run token for the resumed attempt
     results = tool_messages(up.llm_requests[-1])
@@ -66,8 +67,10 @@ async def test_started_write_tool_is_not_repeated_after_crash(harness):
     tool_steps = [(s.exposed_name, s.status, s.error_code) for s in await harness.steps(run_id) if s.type == "tool"]
     assert tool_steps == [("lookup", "ok", None), ("create_ticket", "unknown", errors.TOOL_RESULT_UNKNOWN)]
     events = [e.type for e in await harness.events(run_id)]
-    assert events.count("run.started") == 1 and events[-1] == "run.completed"
-    assert row.tool_calls == 2 and row.steps == 2
+    assert events.count("run.started") == 1
+    assert events[-1] == "run.completed"
+    assert row.tool_calls == 2
+    assert row.steps == 2
 
 
 async def test_started_read_tool_is_retried_once(harness):
@@ -112,7 +115,8 @@ async def test_crash_during_llm_call_reruns_the_llm_step(harness):
     run_id = uuid.UUID((await harness.start_run(agent))["run_id"])
     await crash(run_id, harness)
     row = await harness.run_to_end(run_id)
-    assert row.status == "completed" and row.output == "after resume"
+    assert row.status == "completed"
+    assert row.output == "after resume"
     assert [(s.type, s.status) for s in await harness.steps(run_id)] == [("llm", "abandoned"), ("llm", "ok")]
     assert [m["role"] for m in up.llm_requests[-1]["body"]["messages"]] == ["system", "user"]
 
@@ -152,7 +156,8 @@ async def test_reaper_reclaims_entry_of_dead_consumer(harness):
     await worker.drain()
 
     row = await harness.store.get_run(run_id)
-    assert row.status == "completed" and row.output == "reaped"
+    assert row.status == "completed"
+    assert row.output == "reaped"
     assert await harness.redis.xlen(stream) == 0
     assert tool_messages(up.llm_requests[-1])["c1"].startswith(f"ERROR {errors.TOOL_RESULT_UNKNOWN}")
 

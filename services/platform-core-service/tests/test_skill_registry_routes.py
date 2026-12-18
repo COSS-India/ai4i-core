@@ -129,7 +129,7 @@ def _created(name="invoice-summary", version=1):
 
 
 class TestCreateRequestParsing:
-    @pytest.fixture()
+    @pytest.fixture
     def create(self, monkeypatch):
         data, _ = _created()
         mock = AsyncMock(return_value=data)
@@ -140,7 +140,8 @@ class TestCreateRequestParsing:
         r = _client().post("/skills", headers=_headers(), **_upload())
         assert r.status_code == 201
         body = r.json()
-        assert body["success"] is True and body["data"]["skill"]["name"] == "invoice-summary"
+        assert body["success"] is True
+        assert body["data"]["skill"]["name"] == "invoice-summary"
         assert body["meta"]["message"] == "Skill 'invoice-summary' created."
         _scope, parsed, is_global = create.await_args.args[1:]
         assert (parsed.name, parsed.description) == ("invoice-summary", "Summarise an invoice.")
@@ -171,7 +172,8 @@ class TestCreateRequestParsing:
     def test_the_scope_comes_from_the_headers(self, create):
         _client().post("/skills", headers=_headers(tenant=TENANT_B), **_upload())
         scope = create.await_args.args[1]
-        assert scope.tenant_id == TENANT_B and scope.can_write is True
+        assert scope.tenant_id == TENANT_B
+        assert scope.can_write is True
 
     @pytest.mark.parametrize(
         "kwargs, code",
@@ -192,7 +194,8 @@ class TestCreateRequestParsing:
     )
     def test_bad_uploads_are_422_and_nothing_is_created(self, create, kwargs, code):
         r = _client().post("/skills", headers=_headers(), **kwargs)
-        assert r.status_code == 422 and r.json()["detail"]["code"] == code
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == code
         create.assert_not_called()
 
     def test_upload_without_a_file_part_is_422(self, create):
@@ -204,7 +207,8 @@ class TestCreateRequestParsing:
         monkeypatch.setattr(_skill_routes.settings, "skill_content_max_bytes", 50)
         text = "---\nname: ok\ndescription: d\n---\n" + "x" * 51
         r = _client().post("/skills", headers=_headers(), **_upload(text))
-        assert r.status_code == 422 and r.json()["detail"]["code"] == "SKILL_CONTENT_TOO_LARGE"
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == "SKILL_CONTENT_TOO_LARGE"
         r = _client().post("/skills", headers=_headers(), **_upload(text.replace("x" * 51, "x" * 50)))
         assert r.status_code == 201
 
@@ -212,7 +216,8 @@ class TestCreateRequestParsing:
         monkeypatch.setattr(_skill_routes.settings, "skill_content_max_bytes", 100)
         text = "---\nname: ok\ndescription: d\n---\nbody " + "x" * 100_000
         r = _client().post("/skills", headers=_headers(), **_upload(text))
-        assert r.status_code == 413 and r.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
+        assert r.status_code == 413
+        assert r.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
         create.assert_not_called()
 
     def test_comments_do_not_count_towards_the_size_limit(self, create, monkeypatch):
@@ -235,21 +240,24 @@ class TestCreateRequestParsing:
     )
     def test_bad_json_is_422(self, create, body, code):
         r = _client().post("/skills", headers=_headers(), json=body)
-        assert r.status_code == 422 and r.json()["detail"]["code"] == code
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == code
         create.assert_not_called()
 
     def test_json_that_is_not_json_is_422(self, create):
         r = _client().post(
             "/skills", headers={**_headers(), "Content-Type": "application/json"}, content=b"{not json"
         )
-        assert r.status_code == 422 and r.json()["detail"]["code"] == "SKILL_REQUEST_INVALID"
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == "SKILL_REQUEST_INVALID"
 
     def test_json_oversize_content_is_422(self, create, monkeypatch):
         monkeypatch.setattr(_skill_routes.settings, "skill_content_max_bytes", 10)
         r = _client().post(
             "/skills", headers=_headers(), json={"name": "ok", "description": "d", "content": "x" * 11}
         )
-        assert r.status_code == 422 and r.json()["detail"]["code"] == "SKILL_CONTENT_TOO_LARGE"
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == "SKILL_CONTENT_TOO_LARGE"
 
     def test_every_problem_is_listed(self, create):
         r = _client().post("/skills", headers=_headers(), json={"name": "BAD"})
@@ -258,7 +266,8 @@ class TestCreateRequestParsing:
 
     def test_other_content_types_are_415(self, create):
         r = _client().post("/skills", headers={**_headers(), "Content-Type": "text/plain"}, content=b"hi")
-        assert r.status_code == 415 and r.json()["detail"]["code"] == "UNSUPPORTED_MEDIA_TYPE"
+        assert r.status_code == 415
+        assert r.json()["detail"]["code"] == "UNSUPPORTED_MEDIA_TYPE"
         r = _client().post("/skills", headers=_headers())
         assert r.status_code == 415
         create.assert_not_called()
@@ -271,13 +280,15 @@ class TestUpdateRequestParsing:
         monkeypatch.setattr(skill_service, "add_skill_version", add)
         sid = uuid.uuid4()
         r = _client().put(f"/skills/{sid}", headers=_headers(), **_upload())
-        assert r.status_code == 200 and r.json()["meta"]["message"] == "Skill version 2 created."
+        assert r.status_code == 200
+        assert r.json()["meta"]["message"] == "Skill version 2 created."
         assert add.await_args.args[2:] == (sid, add.await_args.args[3])
         assert add.await_args.args[3].content == "# Steps\nRead it."
         r = _client().put(
             f"/skills/{sid}", headers=_headers(), json={"name": "invoice-summary", "description": "d", "content": "c"}
         )
-        assert r.status_code == 200 and add.await_count == 2
+        assert r.status_code == 200
+        assert add.await_count == 2
 
     def test_put_with_a_bad_file_is_422(self, monkeypatch):
         add = AsyncMock()
@@ -337,7 +348,8 @@ class TestTenancyAndPermissions:
         monkeypatch.setattr(SkillRepository, "get_skill", AsyncMock(return_value=skill))
         monkeypatch.setattr(SkillRepository, "list_version_rows", AsyncMock(return_value=[(_version(skill), 9)]))
         r = _client().get(f"/skills/{skill.id}", headers=_headers(roles="[2]"))
-        assert r.status_code == 200 and r.json()["data"]["tenant_id"] is None
+        assert r.status_code == 200
+        assert r.json()["data"]["tenant_id"] is None
 
     @pytest.mark.parametrize("method, path, body", [p for p in _PATHS if p[0] != "get"])
     def test_a_tenant_admin_cannot_change_a_global_skill(self, monkeypatch, method, path, body):
@@ -353,7 +365,8 @@ class TestTenancyAndPermissions:
         monkeypatch.setattr(SkillRepository, "get_skill", AsyncMock(return_value=skill))
         monkeypatch.setattr(SkillRepository, "get_version", AsyncMock(return_value=_version(skill, status="draft")))
         r = _client().post(f"/skills/{skill.id}/versions/1/publish", headers=_headers(roles="[1]"))
-        assert r.status_code == 200 and r.json()["data"]["status"] == "published"
+        assert r.status_code == 200
+        assert r.json()["data"]["status"] == "published"
 
     def test_reads_need_a_tenant_or_admin(self):
         assert _client().get("/skills", headers=_headers(tenant=None, roles="[2]")).status_code == 403
@@ -384,7 +397,8 @@ class TestTenancyAndPermissions:
         monkeypatch.setattr(SkillRepository, "get_skill", AsyncMock(return_value=skill))
         monkeypatch.setattr(SkillRepository, "get_version", AsyncMock(return_value=_version(skill, status="published")))
         r = _client().post(f"/skills/{skill.id}/versions/1/publish", headers=_headers())
-        assert r.status_code == 409 and r.json()["detail"]["code"] == "VERSION_IMMUTABLE"
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "VERSION_IMMUTABLE"
 
     @pytest.mark.parametrize("status", ["draft", "deprecated", "retired"])
     def test_only_a_published_version_can_be_deprecated(self, monkeypatch, status):
@@ -392,7 +406,8 @@ class TestTenancyAndPermissions:
         monkeypatch.setattr(SkillRepository, "get_skill", AsyncMock(return_value=skill))
         monkeypatch.setattr(SkillRepository, "get_version", AsyncMock(return_value=_version(skill, status=status)))
         r = _client().post(f"/skills/{skill.id}/versions/1/deprecate", headers=_headers())
-        assert r.status_code == 409 and r.json()["detail"]["code"] == "INVALID_STATUS_TRANSITION"
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "INVALID_STATUS_TRANSITION"
 
     def test_version_number_must_be_positive(self):
         assert _client().post(f"/skills/{uuid.uuid4()}/versions/0/publish", headers=_headers()).status_code == 422
@@ -403,18 +418,22 @@ class TestTenancyAndPermissions:
         monkeypatch.setattr(SkillRepository, "count_live_agent_bindings", AsyncMock(return_value=2))
         session = _session()
         r = _client(session).delete(f"/skills/{skill.id}", headers=_headers())
-        assert r.status_code == 409 and r.json()["detail"]["code"] == "SKILL_IN_USE"
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "SKILL_IN_USE"
         assert skill.status == "active"
         assert _client(session).delete(f"/skills/{skill.id}?force=true", headers=_headers(roles="[5]")).status_code == 403
         r = _client(session).delete(f"/skills/{skill.id}?force=true", headers=_headers(roles="[1]"))
-        assert r.status_code == 200 and r.json()["data"]["status"] == "retired" and skill.status == "retired"
+        assert r.status_code == 200
+        assert r.json()["data"]["status"] == "retired"
+        assert skill.status == "retired"
 
     def test_delete_of_an_unused_skill_retires_it(self, monkeypatch, _audit):
         skill = _skill()
         monkeypatch.setattr(SkillRepository, "get_skill", AsyncMock(return_value=skill))
         monkeypatch.setattr(SkillRepository, "count_live_agent_bindings", AsyncMock(return_value=0))
         r = _client().delete(f"/skills/{skill.id}", headers=_headers())
-        assert r.status_code == 200 and r.json()["meta"]["message"] == "Skill 'invoice-summary' is retired."
+        assert r.status_code == 200
+        assert r.json()["meta"]["message"] == "Skill 'invoice-summary' is retired."
         kw = _audit.await_args.kwargs
         assert (kw["entity_type"], kw["action"], kw["before"], kw["after"]["status"]) == (
             "skill", "retire", {"status": "active"}, "retired"
@@ -427,7 +446,8 @@ class TestTenancyAndPermissions:
             f"/skills/{skill.id}", headers=_headers(),
             json={"name": "invoice-summary", "description": "d", "content": "c"},
         )
-        assert r.status_code == 409 and r.json()["detail"]["code"] == "SKILL_RETIRED"
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "SKILL_RETIRED"
 
     def test_a_different_name_is_422(self, monkeypatch):
         skill = _skill()
@@ -436,7 +456,8 @@ class TestTenancyAndPermissions:
             f"/skills/{skill.id}", headers=_headers(),
             json={"name": "other-name", "description": "d", "content": "c"},
         )
-        assert r.status_code == 422 and r.json()["detail"]["code"] == "SKILL_NAME_MISMATCH"
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == "SKILL_NAME_MISMATCH"
 
 
 class TestReads:
@@ -453,7 +474,8 @@ class TestReads:
         assert list_skills.await_args.args == (TENANT_A, "active")
         (item,) = r.json()["data"]["items"]
         assert (item["description"], item["latest_version"], item["latest_published_version"]) == ("newer", 2, 1)
-        assert "content" not in item and "content" not in json.dumps(r.json())
+        assert "content" not in item
+        assert "content" not in json.dumps(r.json())
 
     def test_list_rejects_an_unknown_status(self):
         assert _client().get("/skills?status=bogus", headers=_headers()).status_code == 422
@@ -585,7 +607,8 @@ class TestResolvedAgentSkills:
         monkeypatch.setattr(SkillRepository, "latest_published_version", AsyncMock(return_value=None))
         item = asyncio.run(agent_service._version_item(MagicMock(), AgentRepository(MagicMock()), av))
         dumped = item.model_dump_json()
-        assert "SECRET-BODY" not in dumped and "content" not in item.skills[0].model_dump()
+        assert "SECRET-BODY" not in dumped
+        assert "content" not in item.skills[0].model_dump()
         assert item.skills[0].model_dump() == {
             "skill_id": sk.id, "skill_version_id": sv.id, "name": "alpha", "version": 1, "pin_latest": True,
         }

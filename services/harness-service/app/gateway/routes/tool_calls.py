@@ -8,7 +8,7 @@ hop, since the gateway now lives in this same process).
 
 import logging
 import time
-from typing import Optional
+from typing import Annotated, Optional
 
 from ai4i_core.context import get_trace_id
 from fastapi import APIRouter, Depends, Request
@@ -150,7 +150,7 @@ async def run_tool_call(
         }
     },
 )
-async def execute_tool_call(request: Request, state: GatewayState = Depends(get_state)) -> Response:
+async def execute_tool_call(request: Request, state: Annotated[GatewayState, Depends(get_state)]) -> Response:
     # Authenticate before reading the body, so unauthenticated callers learn nothing from validation.
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     token = token.strip()

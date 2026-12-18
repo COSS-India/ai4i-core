@@ -46,7 +46,6 @@ _VERSION = Path(..., gt=0, le=2_147_483_647)
 
 @router.post(
     "/tool-credentials",
-    response_model=CreateToolCredentialResponse,
     status_code=status.HTTP_201_CREATED,
     responses=error_responses(403),
 )
@@ -62,7 +61,7 @@ async def create_tool_credential(
     )
 
 
-@router.get("/tool-servers", response_model=ListToolServerResponse, responses=error_responses(403))
+@router.get("/tool-servers", responses=error_responses(403))
 async def list_tool_servers(
     request: Request,
     session: AsyncSession = Depends(get_db),
@@ -74,7 +73,6 @@ async def list_tool_servers(
 
 @router.post(
     "/tool-servers",
-    response_model=CreateToolServerResponse,
     status_code=status.HTTP_201_CREATED,
     responses=error_responses(403, 404, 409, 503),
 )
@@ -98,7 +96,7 @@ async def create_tool_server(
 
 
 @router.get(
-    "/tool-servers/{server_id}", response_model=GetToolServerResponse, responses=error_responses(403, 404)
+    "/tool-servers/{server_id}", responses=error_responses(403, 404)
 )
 async def get_tool_server(
     server_id: UUID,
@@ -111,7 +109,6 @@ async def get_tool_server(
 
 @router.patch(
     "/tool-servers/{server_id}",
-    response_model=UpdateToolServerResponse,
     responses=error_responses(403, 404, 409),
 )
 async def update_tool_server(
@@ -130,7 +127,6 @@ async def update_tool_server(
 
 @router.post(
     "/tool-servers/{server_id}/refresh",
-    response_model=RefreshToolServerResponse,
     responses=error_responses(403, 404, 409, 503),
 )
 async def refresh_tool_server(
@@ -154,7 +150,7 @@ async def refresh_tool_server(
 
 
 @router.get(
-    "/tools/{tool_id}/versions", response_model=ListToolVersionResponse, responses=error_responses(403, 404)
+    "/tools/{tool_id}/versions", responses=error_responses(403, 404)
 )
 async def list_tool_versions(
     tool_id: UUID,
@@ -166,7 +162,7 @@ async def list_tool_versions(
 
 
 @router.get(
-    "/tool-versions", response_model=ListBindableToolVersionResponse, responses=error_responses(403)
+    "/tool-versions", responses=error_responses(403)
 )
 async def list_bindable_tool_versions(
     request: Request,
@@ -184,7 +180,6 @@ async def list_bindable_tool_versions(
 
 @router.post(
     "/tools/{tool_id}/versions/{version}/publish",
-    response_model=PublishToolVersionResponse,
     responses=error_responses(403, 404, 409),
 )
 async def publish_tool_version(
@@ -203,7 +198,6 @@ async def publish_tool_version(
 
 @router.post(
     "/tools/{tool_id}/versions/{version}/deprecate",
-    response_model=ToolVersionStatusResponse,
     responses=error_responses(403, 404, 409),
 )
 async def deprecate_tool_version(
@@ -223,7 +217,6 @@ async def deprecate_tool_version(
 
 @router.post(
     "/tools/{tool_id}/versions/{version}/retire",
-    response_model=ToolVersionStatusResponse,
     responses=error_responses(403, 404, 409),
 )
 async def retire_tool_version(
@@ -242,7 +235,6 @@ async def retire_tool_version(
 
 @router.patch(
     "/models/{model_id}/tool-capability",
-    response_model=UpdateToolCapabilityResponse,
     responses=error_responses(403, 404),
 )
 async def update_model_tool_capability(

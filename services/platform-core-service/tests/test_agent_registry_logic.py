@@ -117,7 +117,8 @@ class TestDrift:
     def test_new_tool_is_planned(self):
         plan = plan_refresh([], index_discovered([_tool()]))
         assert [d.name for d in plan.new_tools] == ["get_usage"]
-        assert plan.blocks == [] and plan.new_versions == []
+        assert plan.blocks == []
+        assert plan.new_versions == []
 
     def test_unchanged_definition_does_nothing(self):
         d = index_discovered([_tool()])
@@ -135,7 +136,8 @@ class TestDrift:
     def test_changed_definition_without_published_version_only_drafts(self):
         d = index_discovered([_tool(description="changed")])
         plan = plan_refresh([_stored(latest_hash="old", published_hash=None)], d)
-        assert len(plan.new_versions) == 1 and plan.blocks == []
+        assert len(plan.new_versions) == 1
+        assert plan.blocks == []
 
     def test_existing_draft_matching_upstream_is_not_duplicated_but_still_blocked(self):
         d = index_discovered([_tool(description="changed")])
@@ -148,7 +150,8 @@ class TestDrift:
     def test_already_blocked_tool_is_not_blocked_again(self):
         d = index_discovered([_tool(description="changed")])
         plan = plan_refresh([_stored(status="blocked", latest_hash="x", published_hash="old")], d)
-        assert plan.blocks == [] and len(plan.new_versions) == 1
+        assert plan.blocks == []
+        assert len(plan.new_versions) == 1
 
     def test_removed_upstream_blocks(self):
         s = _stored(name="gone")
@@ -161,8 +164,9 @@ class TestDrift:
         assert (plan.new_versions, plan.blocks) == ([], [])
 
     def test_name_collision_is_rejected(self):
+        tools = [_tool(name="a.b"), _tool(name="a/b")]
         with pytest.raises(AppError) as exc:
-            index_discovered([_tool(name="a.b"), _tool(name="a/b")])
+            index_discovered(tools)
         assert exc.value.code == "TOOL_NAME_COLLISION"
 
 
@@ -348,21 +352,25 @@ class TestScope:
         assert s == CallerScope(tenant_id=7, is_admin=False, can_write=True, user_id="u")
 
     def test_non_integer_tenant_rejected(self):
+        request = _request({"X-Tenant-ID": "acme"})
         with pytest.raises(ValidationError):
-            caller_scope(_request({"X-Tenant-ID": "acme"}))
+            caller_scope(request)
 
     def test_read_needs_tenant_or_admin(self):
+        scope = CallerScope(None, False, False, None)
         with pytest.raises(InsufficientPermissionsError):
-            require_read(CallerScope(None, False, False, None))
+            require_read(scope)
         require_read(CallerScope(None, True, True, None))
 
     def test_other_tenant_row_is_404(self):
+        scope = CallerScope(7, False, True, None)
         with pytest.raises(EntityNotFoundError):
-            ensure_visible(CallerScope(7, False, True, None), 8, "Tool server")
+            ensure_visible(scope, 8, "Tool server")
 
     def test_admin_of_other_tenant_also_gets_404(self):
+        scope = CallerScope(7, True, True, None)
         with pytest.raises(EntityNotFoundError):
-            ensure_visible(CallerScope(7, True, True, None), 8, "Tool server")
+            ensure_visible(scope, 8, "Tool server")
 
     def test_global_row_visible_but_admin_only_to_write(self):
         tenant_admin = CallerScope(7, False, True, None)
@@ -372,13 +380,15 @@ class TestScope:
         ensure_writable(CallerScope(7, True, True, None), None, "Tool server")
 
     def test_global_create_is_admin_only(self):
+        scope = CallerScope(7, False, True, None)
         with pytest.raises(InsufficientPermissionsError):
-            owning_tenant(CallerScope(7, False, True, None), True)
+            owning_tenant(scope, True)
         assert owning_tenant(CallerScope(None, True, True, None), True) is None
 
     def test_tenant_create_needs_tenant(self):
+        scope = CallerScope(None, True, True, None)
         with pytest.raises(ValidationError):
-            owning_tenant(CallerScope(None, True, True, None), False)
+            owning_tenant(scope, False)
 
 
 # ── credential encryption context ───────────────────────────────────────────

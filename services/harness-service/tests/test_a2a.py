@@ -194,10 +194,12 @@ async def test_v03_stream_gives_litellm_only_the_answer(harness):
     async with a2a_http(harness) as http:
         # LiteLLM puts "stream": true beside the JSON-RPC members of its stream request.
         r = await http.post(agent_base(agent), json={**rpc("message/stream", {"message": message_03("what?")}), "stream": True})
-    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
     chunks = [json.loads(line[len("data: "):]) for line in r.text.splitlines() if line.startswith("data: ")]
     kinds = [c["result"]["kind"] for c in chunks]
-    assert kinds[0] == "task" and kinds[-1] == "status-update"
+    assert kinds[0] == "task"
+    assert kinds[-1] == "status-update"
     assert chunks[-1]["result"]["status"]["state"] == "completed"
     tool_updates = [c["result"]["metadata"] for c in chunks if (c["result"].get("metadata") or {}).get("tool")]
     assert {u["event"] for u in tool_updates} == {"step.tool.started", "step.tool.completed"}
@@ -242,7 +244,8 @@ async def test_suspended_agent_rejects_messages(harness):
     agent = harness.up.add_agent(status="suspended")
     async with a2a_http(harness) as http:
         body = (await http.post(agent_base(agent), json=rpc("message/send", {"message": message_03("x")}))).json()
-    assert body["error"]["code"] == -32602 and body["error"]["data"]["code"] == "AGENT_SUSPENDED"
+    assert body["error"]["code"] == -32602
+    assert body["error"]["data"]["code"] == "AGENT_SUSPENDED"
 
 
 # ── A2A 1.0: the official a2a-sdk client ────────────────────────────────────
@@ -271,7 +274,8 @@ async def test_v10_sdk_client_stream_get_and_list(harness):
         task_id = events[0].task.id
 
         task = await client.get_task(GetTaskRequest(id=task_id))
-        assert task.status.state == TaskState.TASK_STATE_COMPLETED and task.artifacts[0].parts[0].text == ANSWER
+        assert task.status.state == TaskState.TASK_STATE_COMPLETED
+        assert task.artifacts[0].parts[0].text == ANSWER
 
         listed = await client.list_tasks(ListTasksRequest(include_artifacts=True))
         assert [t.id for t in listed.tasks] == [task_id]
@@ -289,5 +293,6 @@ async def test_v10_sdk_client_blocking(harness):
             resolver_http_kwargs={"headers": harness.headers()},
         )
         events = [e async for e in client.send_message(_request("what?"))]
-    assert len(events) == 1 and events[0].task.status.state == TaskState.TASK_STATE_COMPLETED
+    assert len(events) == 1
+    assert events[0].task.status.state == TaskState.TASK_STATE_COMPLETED
     assert events[0].task.artifacts[0].parts[0].text == ANSWER

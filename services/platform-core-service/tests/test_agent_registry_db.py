@@ -63,6 +63,12 @@ SPEC = {
 }
 
 
+async def _in_savepoint(session, statement, params):
+    """Run one statement in its own savepoint, so a failure doesn't end the test's transaction."""
+    async with session.begin_nested():
+        await session.execute(statement, params)
+
+
 def _setting(env: dict, name: str):
     for key in (f"CORE_SERVICE_DB_{name}", f"POSTGRES_{name}"):
         value = os.environ.get(key) or env.get(key)
@@ -168,54 +174,45 @@ def _agent_body(service_id, tv_id, approval_mode=None, name="usage-helper"):
 class TestImmutabilityTriggers:
     async def test_published_tool_version_rejects_content_updates(self, session, monkeypatch):
         _, _, tv = await _published_server(session, monkeypatch)
+        statement = text("UPDATE tool_versions SET description = 'x' WHERE id = :id")
         with pytest.raises(DBAPIError, match="only the status steps"):
-            async with session.begin_nested():
-                await session.execute(text("UPDATE tool_versions SET description = 'x' WHERE id = :id"), {"id": tv.id})
+            await _in_savepoint(session, statement, {"id": tv.id})
 
     async def test_status_steps_published_deprecated_retired(self, session, monkeypatch):
         _, _, tv = await _published_server(session, monkeypatch)
         set_status = text("UPDATE tool_versions SET status = CAST(:s AS registry_version_status) WHERE id = :id")
         with pytest.raises(DBAPIError):
-            async with session.begin_nested():
-                await session.execute(set_status, {"s": "retired", "id": tv.id})
+            await _in_savepoint(session, set_status, {"s": "retired", "id": tv.id})
         with pytest.raises(DBAPIError):
-            async with session.begin_nested():
-                await session.execute(set_status, {"s": "draft", "id": tv.id})
+            await _in_savepoint(session, set_status, {"s": "draft", "id": tv.id})
         async with session.begin_nested():
             await session.execute(set_status, {"s": "deprecated", "id": tv.id})
         with pytest.raises(DBAPIError):
-            async with session.begin_nested():
-                await session.execute(set_status, {"s": "published", "id": tv.id})
+            await _in_savepoint(session, set_status, {"s": "published", "id": tv.id})
         async with session.begin_nested():
             await session.execute(set_status, {"s": "retired", "id": tv.id})
 
     async def test_published_tool_version_cannot_be_deleted(self, session, monkeypatch):
         _, _, tv = await _published_server(session, monkeypatch)
+        statement = text("DELETE FROM tool_versions WHERE id = :id")
         with pytest.raises(DBAPIError, match="only draft versions can be deleted"):
-            async with session.begin_nested():
-                await session.execute(text("DELETE FROM tool_versions WHERE id = :id"), {"id": tv.id})
+            await _in_savepoint(session, statement, {"id": tv.id})
 
     async def test_published_agent_version_and_bindings_are_frozen(self, session, monkeypatch):
         _, _, tv = await _published_server(session, monkeypatch)
         service_id = await _tool_capable_service(session)
         created = await agent_service.create_agent(session, A, _agent_body(service_id, tv.id))
         av = await agent_service.publish_agent_version(session, A, created.agent.id, 1)
+        statement = text("UPDATE agent_versions SET spec = '{}' WHERE id = :id")
         with pytest.raises(DBAPIError):
-            async with session.begin_nested():
-                await session.execute(text("UPDATE agent_versions SET spec = '{}' WHERE id = :id"), {"id": av.id})
+            await _in_savepoint(session, statement, {"id": av.id})
+        statement = text("UPDATE agent_tool_bindings SET arg_constraints = NULL WHERE agent_version_id = :id")
         with pytest.raises(DBAPIError, match="bindings cannot change"):
-            async with session.begin_nested():
-                await session.execute(
-                    text("UPDATE agent_tool_bindings SET arg_constraints = NULL WHERE agent_version_id = :id"),
-                    {"id": av.id},
-                )
+            await _in_savepoint(session, statement, {"id": av.id})
+        statement = text("INSERT INTO agent_tool_bindings (agent_version_id, exposed_name, tool_version_id)"
+                         " VALUES (:av, 'extra', :tv)")
         with pytest.raises(DBAPIError, match="bindings cannot change"):
-            async with session.begin_nested():
-                await session.execute(
-                    text("INSERT INTO agent_tool_bindings (agent_version_id, exposed_name, tool_version_id)"
-                         " VALUES (:av, 'extra', :tv)"),
-                    {"av": av.id, "tv": tv.id},
-                )
+            await _in_savepoint(session, statement, {"av": av.id, "tv": tv.id})
 
 
 # ── flows through the real repositories ─────────────────────────────────────
@@ -261,11 +258,13 @@ class TestRegistryFlows:
         audit = (await session.execute(
             select(RegistryAudit).where(RegistryAudit.entity_id == tool.id, RegistryAudit.action == "block")
         )).scalars().all()
-        assert len(audit) == 1 and audit[0].after["reason"] == "definition_changed"
+        assert len(audit) == 1
+        assert audit[0].after["reason"] == "definition_changed"
 
         # Refreshing again neither re-blocks nor duplicates the draft.
         again = await tool_service.refresh_server(session, A, server.id, http_client=None)
-        assert again.blocked == [] and again.new_versions == []
+        assert again.blocked == []
+        assert again.new_versions == []
 
         await tool_service.publish_tool_version(session, A, tool.id, 2)
         status = await session.scalar(text("SELECT status FROM tools WHERE id = :id"), {"id": tool.id})
@@ -282,7 +281,8 @@ class TestRegistryFlows:
             await internal_service.resolve_agent(session, agent_id, TENANT_A, None)
 
         published = await agent_service.publish_agent_version(session, A, agent_id, 1)
-        assert published.status == "published" and len(published.spec_hash) == 64
+        assert published.status == "published"
+        assert len(published.spec_hash) == 64
 
         # A published version can't be edited, only copied into a new draft.
         body = AgentVersionBody.model_validate({"model_service_id": service_id, "spec": SPEC, "bindings": []})
@@ -299,8 +299,10 @@ class TestRegistryFlows:
             await internal_service.resolve_agent(session, agent_id, TENANT_B, None)
 
         bound = await internal_service.resolve_bound_tool(session, published.id, "get_usage", TENANT_A)
-        assert bound.credential.secret == SECRET and bound.credential.header_name == "X-Api-Key"
-        assert bound.server.id == server.id and bound.tool_version_id == tv.id
+        assert bound.credential.secret == SECRET
+        assert bound.credential.header_name == "X-Api-Key"
+        assert bound.server.id == server.id
+        assert bound.tool_version_id == tv.id
         with pytest.raises(EntityNotFoundError):
             await internal_service.resolve_bound_tool(session, published.id, "get_usage", TENANT_B)
         with pytest.raises(EntityNotFoundError):
@@ -324,8 +326,9 @@ class TestRegistryFlows:
     async def test_binding_other_tenants_tool_is_404(self, session, monkeypatch):
         _, _, tv = await _published_server(session, monkeypatch, scope=B)
         service_id = await _tool_capable_service(session)
+        body = _agent_body(service_id, tv.id)
         with pytest.raises(EntityNotFoundError):
-            await agent_service.create_agent(session, A, _agent_body(service_id, tv.id))
+            await agent_service.create_agent(session, A, body)
 
     async def test_write_tool_needs_explicit_never(self, session, monkeypatch):
         _, _, tv = await _published_server(session, monkeypatch, side_effect="write")
@@ -396,7 +399,9 @@ class TestListsAndLifecycle:
         global_tv = await tool_service.publish_tool_version(session, ADMIN, global_tool.id, 1)
 
         published = {v.id: v for v in await tool_service.list_bindable_versions(session, A, "published")}
-        assert own_tv.id in published and global_tv.id in published and other_tv.id not in published
+        assert own_tv.id in published
+        assert global_tv.id in published
+        assert other_tv.id not in published
         own = published[own_tv.id]
         assert (own.tool_id, own.tool_name, own.side_effect, own.version) == (own_tool.id, "get_usage", "read", 1)
         assert published[global_tv.id].tenant_id is None

@@ -73,7 +73,8 @@ class TestFrontMatter:
     def test_bytes_bom_and_crlf(self):
         raw = ("\ufeff" + FILE.replace("\n", "\r\n")).encode("utf-8")
         s = parse(raw)
-        assert s.name == "invoice-summary" and "\r" not in s.content
+        assert s.name == "invoice-summary"
+        assert "\r" not in s.content
 
     def test_extra_front_matter_keys_are_ignored(self):
         s = parse(FILE.replace("---\n#", "license: MIT\n---\n#", 1))
@@ -197,8 +198,11 @@ class TestHtmlComments:
     def test_comments_are_stripped_from_the_body(self):
         s = parse("---\nname: ok\ndescription: d\n---\nBefore <!-- hidden instruction --> after.\n"
                   "<!--\nmulti\nline\n-->\nEnd")
-        assert "hidden" not in s.content and "multi" not in s.content and "<!--" not in s.content
-        assert s.content.startswith("Before  after.") and s.content.endswith("End")
+        assert "hidden" not in s.content
+        assert "multi" not in s.content
+        assert "<!--" not in s.content
+        assert s.content.startswith("Before  after.")
+        assert s.content.endswith("End")
 
     def test_unterminated_comment_is_rejected(self):
         with pytest.raises(ValidationError) as exc:
@@ -248,11 +252,14 @@ class TestHtmlComments:
     def test_comments_in_fenced_code_are_content(self):
         body = "Example:\n```html\n<!-- keep me -->\n<p>x</p>\n```\n<!-- drop me -->\nDone"
         out = strip_html_comments(body)
-        assert "<!-- keep me -->" in out and "drop me" not in out and out.endswith("Done")
+        assert "<!-- keep me -->" in out
+        assert "drop me" not in out
+        assert out.endswith("Done")
 
     def test_tilde_fence_and_longer_closing_fence(self):
         out = strip_html_comments("~~~\n<!-- keep -->\n~~~~\n<!-- drop -->")
-        assert "keep" in out and "drop" not in out
+        assert "keep" in out
+        assert "drop" not in out
 
     def test_fence_not_closed_by_shorter_marker(self):
         out = strip_html_comments("````\n```\n<!-- keep -->\n````")
@@ -387,7 +394,8 @@ class TestPublishValidationOfSkills:
     def test_other_tenants_skill_is_reported_as_not_found(self):
         (p,) = publish_problems([skill(tenant=TENANT + 1)])
         assert p.code == "SKILL_VERSION_NOT_FOUND"
-        assert "published" not in p.message and "retired" not in p.message
+        assert "published" not in p.message
+        assert "retired" not in p.message
 
     def test_other_tenants_retired_draft_skill_reveals_nothing_more(self):
         probs = publish_problems([skill(tenant=TENANT + 1, skill_status="retired", version_status="draft")])
