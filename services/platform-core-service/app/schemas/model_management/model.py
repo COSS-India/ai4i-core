@@ -767,6 +767,10 @@ class ModelResponse(BaseSchema):
     task: TaskSpecLenient
     trainingDataset: Optional[TrainingDataset] = None
     classInstance: Optional[str] = None
+    # Tool-calling flags; set only through PATCH /models/{model_id}/tool-capability.
+    supportsTools: bool = False
+    supportsParallelToolCalls: bool = False
+    toolCallParser: Optional[str] = None
     createdAt: Optional[str] = None
     createdBy: Optional[str] = None
     updatedBy: Optional[str] = None

@@ -1,0 +1,370 @@
+"""Pure unit tests: limits, guards, message conversion, payload, output, SSE format, identity."""
+
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from starlette.requests import Request
+
+from ai4i_core.exceptions import AuthenticationRequiredError
+from app.clients import ResolvedAgent, ResolvedTool
+from app.core import errors
+from app.core.errors import LeaseLost, RunCancelled, RunTerminated
+from app.core.identity import get_identity
+from app.repositories.runs import Totals
+from app.runtime.executor import build_output, langgraph_thread_id
+from app.runtime.graph import RunBindings, build_llm_payload, route_after_llm
+from app.runtime.guards import (
+    Guard,
+    GuardState,
+    check_agent,
+    check_llm_limits,
+    check_tool_limits,
+    check_wall_clock,
+    repeat_blocked,
+)
+from app.runtime.limits import effective_limits
+from app.runtime.messages import (
+    args_hash,
+    close_dangling_tool_calls,
+    from_openai_assistant,
+    last_assistant_text,
+    to_openai,
+)
+from app.runtime.sse import format_event
+
+LIMITS = {
+    "max_steps": 3, "max_tool_calls": 2, "max_input_tokens": 100, "max_output_tokens": 50,
+    "max_wall_clock_s": 60, "max_same_call_repeats": 1,
+}
+
+
+def agent(status="active", supports_parallel=True, tools=True, llm=None) -> ResolvedAgent:
+    return ResolvedAgent(
+        agent_id=str(uuid.uuid4()), tenant_id=1, name="a", status=status, agent_version_id=str(uuid.uuid4()),
+        version=1,
+        spec={"instructions": "be brief", "llm": llm or {"temperature": 0.1, "max_tokens": 40, "parallel_tool_calls": True}},
+        model_service_id="m1", supports_parallel_tool_calls=supports_parallel,
+        tools=[ResolvedTool("lookup", "d", {"type": "object"}, "read")] if tools else [],
+    )
+
+
+def state(**totals) -> GuardState:
+    return GuardState(
+        run_id=uuid.uuid4(), tenant_id=1, agent=agent(), limits=dict(LIMITS),
+        deadline=datetime.now(timezone.utc) + timedelta(seconds=60), totals=Totals(**totals),
+    )
+
+
+# ── limits ──────────────────────────────────────────────────────────────────
+
+
+def test_effective_limits_caps_at_platform_maxima_and_fills_defaults():
+    limits = effective_limits({"limits": {"max_steps": 500, "max_wall_clock_s": 9000, "max_tool_calls": 5}})
+    assert limits["max_steps"] == 50
+    assert limits["max_wall_clock_s"] == 600
+    assert limits["max_tool_calls"] == 5
+    assert limits["max_same_call_repeats"] == 2
+    assert limits["max_output_tokens"] == 20000
+
+
+# ── guards ──────────────────────────────────────────────────────────────────
+
+
+def test_llm_guard_max_steps():
+    run_state = state(steps=3)
+    with pytest.raises(RunTerminated) as exc:
+        check_llm_limits(run_state)
+    assert exc.value.code == errors.LIMIT_MAX_STEPS
+    assert exc.value.status == "failed"
+    check_llm_limits(state(steps=2))
+
+
+@pytest.mark.parametrize("totals", [{"input_tokens": 100}, {"output_tokens": 50}])
+def test_llm_guard_tokens(totals):
+    run_state = state(**totals)
+    with pytest.raises(RunTerminated) as exc:
+        check_llm_limits(run_state)
+    assert exc.value.code == errors.LIMIT_TOKENS
+
+
+def test_tool_guard_max_tool_calls():
+    run_state = state(tool_calls=2)
+    with pytest.raises(RunTerminated) as exc:
+        check_tool_limits(run_state)
+    assert exc.value.code == errors.LIMIT_MAX_TOOL_CALLS
+    check_tool_limits(state(tool_calls=1))
+
+
+def test_wall_clock_expires_run():
+    s = state()
+    with pytest.raises(RunTerminated) as exc:
+        check_wall_clock(s, s.deadline)
+    assert exc.value.status == "expired"
+    assert exc.value.code == errors.RUN_EXPIRED
+
+
+def test_repeat_guard_allows_one_plus_max_repeats():
+    s = state()
+    key = ("lookup", args_hash({"q": "x"}))
+    assert not repeat_blocked(s, key)
+    s.call_counts[key] = 1
+    assert not repeat_blocked(s, key)
+    s.call_counts[key] = 2
+    assert repeat_blocked(s, key)
+
+
+def test_agent_check_codes():
+    with pytest.raises(RunTerminated) as exc:
+        check_agent(None)
+    assert exc.value.code == errors.AGENT_NOT_FOUND
+    suspended = agent(status="suspended")
+    with pytest.raises(RunTerminated) as exc:
+        check_agent(suspended)
+    assert exc.value.code == errors.AGENT_SUSPENDED
+    check_agent(agent())
+
+
+class _Store:
+    def __init__(self, status):
+        self.status = status
+
+    async def run_status(self, run_id):
+        return self.status
+
+
+class _Clients:
+    def __init__(self, resolved):
+        self.resolved = resolved
+        self.calls = 0
+
+    async def resolve_agent(self, *args):
+        self.calls += 1
+        return self.resolved
+
+
+async def test_guard_cancelled_and_not_running():
+    guard = Guard(state(), _Store("cancelled"), _Clients(agent()), 30)
+    with pytest.raises(RunCancelled):
+        await guard.check_run()
+    guard = Guard(state(), _Store("failed"), _Clients(agent()), 30)
+    with pytest.raises(LeaseLost):
+        await guard.check_run()
+
+
+async def test_guard_refreshes_agent_status_at_most_every_interval():
+    clock = [100.0]
+    clients = _Clients(agent())
+    s = state()
+    s.agent_checked_at = 100.0
+    guard = Guard(s, _Store("running"), clients, 30, clock=lambda: clock[0])
+    await guard.check_run()
+    assert clients.calls == 0
+    clock[0] = 131.0
+    await guard.check_run()
+    assert clients.calls == 1
+    clients.resolved = agent(status="suspended")
+    clock[0] = 140.0
+    await guard.check_run()  # within the interval: no re-resolve
+    clock[0] = 162.0
+    with pytest.raises(RunTerminated) as exc:
+        await guard.check_run()
+    assert exc.value.code == errors.AGENT_SUSPENDED
+
+
+# ── messages ────────────────────────────────────────────────────────────────
+
+
+def test_assistant_round_trip_and_invalid_arguments():
+    ai = from_openai_assistant({
+        "content": None,
+        "tool_calls": [
+            {"id": "c1", "function": {"name": "lookup", "arguments": '{"q": "x"}'}},
+            {"function": {"name": "lookup", "arguments": "not json"}},
+        ],
+    }, "s3_")
+    assert ai.tool_calls[0] == {"id": "s3_c1", "name": "lookup", "args": {"q": "x"}, "type": "tool_call"}
+    assert ai.invalid_tool_calls[0]["id"] == "s3_call1"
+    out = to_openai([HumanMessage("hi"), ai, ToolMessage(content="r", tool_call_id="s3_c1")], "sys")
+    assert out[0] == {"role": "system", "content": "sys"}
+    assert [c["id"] for c in out[2]["tool_calls"]] == ["s3_c1", "s3_call1"]
+    assert out[2]["content"] is None
+    assert out[3] == {"role": "tool", "tool_call_id": "s3_c1", "content": "r"}
+
+
+def test_route_sends_one_task_per_call():
+    ai = from_openai_assistant({"tool_calls": [
+        {"id": "a", "function": {"name": "lookup", "arguments": "{}"}},
+        {"id": "b", "function": {"name": "lookup", "arguments": "[1]"}},
+    ]}, "s1_")
+    sends = route_after_llm({"messages": [ai]})
+    assert [(s.node, s.arg["call"]["id"], s.arg["invalid"]) for s in sends] == [
+        ("tool", "s1_a", False), ("tool", "s1_b", True)]
+    assert route_after_llm({"messages": [AIMessage(content="done")]}) == "__end__"
+
+
+def test_close_dangling_tool_calls():
+    ai = AIMessage(content="", tool_calls=[{"id": "1", "name": "x", "args": {}}, {"id": "2", "name": "y", "args": {}}])
+    closing = close_dangling_tool_calls([ai, ToolMessage(content="ok", tool_call_id="1")], "ended")
+    assert [(m.tool_call_id, m.content) for m in closing] == [("2", "ended")]
+
+
+def test_args_hash_is_key_order_independent():
+    assert args_hash({"a": 1, "b": 2}) == args_hash({"b": 2, "a": 1})
+
+
+def test_last_assistant_text():
+    assert last_assistant_text([HumanMessage("q"), AIMessage("first"), ToolMessage("t", tool_call_id="x"), AIMessage("final")]) == "final"
+
+
+# ── llm payload ─────────────────────────────────────────────────────────────
+
+
+def _bindings(a: ResolvedAgent, **totals) -> RunBindings:
+    s = state(**totals)
+    s.agent = a
+    return RunBindings(run_id=s.run_id, token="t", store=None, clients=None, guard=Guard(s, None, None, 30),
+                       root_context=None, trace_id="0" * 32, input_pending=False)
+
+
+def test_payload_sends_parallel_flag_only_when_model_supports_it():
+    p = build_llm_payload(_bindings(agent()), [HumanMessage("hi")])
+    assert p["parallel_tool_calls"] is True
+    assert p["tools"][0]["function"]["name"] == "lookup"
+    assert p["model"] == "m1"
+    assert p["temperature"] == 0.1
+    assert p["max_tokens"] == 40
+    assert "parallel_tool_calls" not in build_llm_payload(_bindings(agent(supports_parallel=False)), [])
+    no_tools = build_llm_payload(_bindings(agent(tools=False)), [])
+    assert "tools" not in no_tools
+    assert "parallel_tool_calls" not in no_tools
+
+
+def test_payload_max_tokens_bounded_by_remaining_output_budget():
+    assert build_llm_payload(_bindings(agent(), output_tokens=45), [])["max_tokens"] == 5
+
+
+# ── output / misc ───────────────────────────────────────────────────────────
+
+
+def test_build_output_with_schema():
+    spec = {"output": {"json_schema": {"type": "object", "required": ["n"], "properties": {"n": {"type": "integer"}}}}}
+    assert build_output(spec, '{"n": 3}') == {"n": 3}
+    for bad in ("not json", '{"n": "x"}'):
+        with pytest.raises(RunTerminated) as exc:
+            build_output(spec, bad)
+        assert exc.value.code == errors.OUTPUT_SCHEMA
+    assert build_output({"output": {"json_schema": None}}, "plain") == "plain"
+
+
+def test_build_output_local_ref_and_external_ref():
+    local = {"output": {"json_schema": {"properties": {"n": {"$ref": "#/$defs/i"}}, "$defs": {"i": {"type": "integer"}}}}}
+    assert build_output(local, '{"n": 3}') == {"n": 3}
+    with pytest.raises(RunTerminated):
+        build_output(local, '{"n": "x"}')
+    external = {"output": {"json_schema": {"properties": {"n": {"$ref": "file:///etc/passwd"}}}}}
+    with pytest.raises(RunTerminated) as exc:
+        build_output(external, '{"n": 3}')
+    assert exc.value.code == errors.OUTPUT_SCHEMA
+
+
+def test_sse_format():
+    assert format_event(3, "run.started", {"a": 1}) == 'id: 3\nevent: run.started\ndata: {"a":1}\n\n'
+
+
+def test_langgraph_thread_id():
+    tid = uuid.uuid4()
+    assert langgraph_thread_id(7, tid) == f"t7:{tid}"
+
+
+def _request(headers: dict) -> Request:
+    return Request({"type": "http", "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()]})
+
+
+def test_identity_headers():
+    uid = uuid.uuid4()
+    ident = get_identity(_request({"X-Tenant-Id": "4", "X-User-ID": str(uid), "X-API-Key-ID": "9", "X-Tier-ID": "t"}))
+    assert (ident.tenant_id, ident.user_id, ident.api_key_id, ident.application_id, ident.tier_id) == (4, uid, 9, None, "t")
+    request = _request({})
+    with pytest.raises(AuthenticationRequiredError):
+        get_identity(request)
+    request = _request({"X-Tenant-ID": "abc"})
+    with pytest.raises(AuthenticationRequiredError):
+        get_identity(request)
+
+
+@pytest.mark.parametrize(
+    "environment, required, expected",
+    [
+        ("staging", True, True),
+        ("production", True, True),
+        ("staging", False, False),
+        ("development", True, False),
+        ("development", False, False),
+    ],
+)
+def test_requires_egress_proxy_honours_environment_and_opt_out(environment, required, expected):
+    from app.core.config import Settings
+
+    cfg = Settings(
+        _env_file=None,
+        environment=environment,
+        egress_proxy_required=required,
+        llm_base_url="http://llm/api/v1",
+        internal_service_token="t",
+    )
+    assert cfg.requires_egress_proxy is expected
+
+
+def _egress_settings(environment, **values):
+    from app.core.config import Settings
+
+    return Settings(
+        _env_file=None,
+        environment=environment,
+        llm_base_url="http://llm/api/v1",
+        internal_service_token="t",
+        **values,
+    )
+
+
+def test_startup_refuses_non_local_environment_without_egress_proxy():
+    from app.main import check_egress_settings
+
+    egress = _egress_settings("staging")
+    with pytest.raises(RuntimeError, match="EGRESS_PROXY_URL is required"):
+        check_egress_settings(egress)
+
+
+def test_startup_opt_out_still_requires_deny_cidrs():
+    from app.main import check_egress_settings
+
+    egress = _egress_settings("staging", egress_proxy_required=False)
+    with pytest.raises(RuntimeError, match="EGRESS_DENY_CIDRS is required"):
+        check_egress_settings(egress)
+
+
+def test_startup_opt_out_with_deny_cidrs_warns(caplog):
+    from app.main import check_egress_settings
+
+    cfg = _egress_settings("staging", egress_proxy_required=False, egress_deny_cidrs="70.0.0.0/16")
+    with caplog.at_level("WARNING", logger="app.main"):
+        check_egress_settings(cfg)
+    assert "EGRESS_PROXY_REQUIRED is false" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "environment, values",
+    [
+        ("staging", {"egress_proxy_url": "http://egress-proxy:3128"}),
+        ("development", {}),
+        ("development", {"egress_proxy_required": False}),
+    ],
+)
+def test_startup_egress_check_passes_silently(caplog, environment, values):
+    from app.main import check_egress_settings
+
+    with caplog.at_level("WARNING", logger="app.main"):
+        check_egress_settings(_egress_settings(environment, **values))
+    assert "EGRESS_PROXY" not in caplog.text

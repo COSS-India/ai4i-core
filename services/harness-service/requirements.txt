@@ -1,0 +1,50 @@
+# ── Shared platform library (consolidated) ──
+ai4i-core==1.0.58
+
+# ── Core framework ──
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+pydantic>=2.5.0
+pydantic-settings>=2.1.0
+
+# ── Database ──
+sqlalchemy[asyncio]>=2.0.0
+asyncpg>=0.29.0
+
+# ── Redis (run queue, heartbeats) ──
+redis>=5.0.0
+
+# ── HTTP client (platform-core, auth-service, inference) ──
+httpx>=0.25.0
+
+# ── In-process tool gateway (app/gateway/): run-token/binding caches ──
+cachetools>=8.0.0
+
+# ── Agent graph + Postgres checkpointer ──
+langgraph>=0.6.0
+langchain-core>=0.3.0
+langgraph-checkpoint-postgres>=2.0.0
+psycopg[binary]>=3.2.0
+psycopg-pool>=3.2.0
+
+# ── A2A protocol server (agent cards, JSON-RPC 1.0 and 0.3) ──
+a2a-sdk[http-server]>=1.4.1,<2
+
+# ── Output schema validation ──
+jsonschema>=4.20.0
+referencing>=0.30.0
+
+# ── Tracing ──
+opentelemetry-api>=1.20.0
+opentelemetry-sdk>=1.20.0
+kafka-python==2.3.2
+
+# ── Testing ──
+pytest>=7.4.0
+pytest-asyncio>=0.23.0
+respx>=0.21.0
+alembic>=1.13.0
+
+# ── Security: pin transitive dependencies to patched versions ──
+starlette>=1.0.1
+idna>=3.15

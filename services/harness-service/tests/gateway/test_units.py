@@ -1,0 +1,182 @@
+"""Unit tests: egress policy, output cap, OpenAPI request building, real-socket pinning."""
+
+import asyncio
+import json
+import socket
+import threading
+
+import httpx
+import pytest
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.responses import StreamingResponse
+
+from app.gateway.services.egress import EgressDenied, EgressPolicy, EgressSession
+from app.gateway.services.mcp_client import McpSession
+from app.gateway.services.openapi_adapter import OpenApiBindingError, build_request
+from app.gateway.services.output import truncate_utf8
+
+
+@pytest.mark.parametrize(
+    "ip, blocked",
+    [
+        ("127.0.0.1", True),
+        ("10.0.0.1", True),
+        ("172.16.5.4", True),
+        ("192.168.1.1", True),
+        ("169.254.169.254", True),
+        ("100.64.0.1", True),
+        ("0.0.0.0", True),
+        ("224.0.0.1", True),
+        ("::1", True),
+        ("fd00::1", True),
+        ("fe80::1", True),
+        ("::ffff:127.0.0.1", True),
+        ("ff02::1", True),
+        ("93.184.216.34", False),
+        ("2606:4700:4700::1111", False),
+    ],
+)
+def test_is_blocked_ip(ip, blocked):
+    assert EgressPolicy().is_blocked_ip(ip) is blocked
+
+
+def test_deny_cidrs():
+    policy = EgressPolicy(deny_cidrs=["93.184.0.0/16"])
+    assert policy.is_blocked_ip("93.184.216.34")
+    assert not policy.is_blocked_ip("8.8.8.8")
+
+
+def test_allow_list_host_and_port():
+    policy = EgressPolicy(allow_hosts=["a.test", "b.test:8080"])
+    assert policy.is_allow_listed("A.test", 443)
+    assert policy.is_allow_listed("b.test", 8080)
+    assert not policy.is_allow_listed("b.test", 80)
+
+
+def test_scheme_checks():
+    policy = EgressPolicy(allow_hosts=["local.test:80"])
+    plain_http, ftp = httpx.URL("http://example.com/"), httpx.URL("ftp://example.com/")
+    with pytest.raises(EgressDenied):
+        policy.check_url(plain_http)
+    with pytest.raises(EgressDenied):
+        policy.check_url(ftp)
+    policy.check_url(httpx.URL("http://local.test/"))
+    policy.check_url(httpx.URL("https://example.com/"))
+
+
+@pytest.mark.parametrize(
+    "text, cap, expected, truncated",
+    [
+        ("hello", 10, "hello", False),
+        ("hello", 5, "hello", False),
+        ("hello", 3, "hel", True),
+        ("aé", 2, "a", True),
+        ("😀😀", 5, "😀", True),
+        ("", 0, "", False),
+    ],
+)
+def test_truncate_utf8(text, cap, expected, truncated):
+    assert truncate_utf8(text, cap) == (expected, truncated)
+
+
+def test_build_request():
+    method, url, headers, query, body = build_request(
+        {"method": "put", "base_url": "https://x.test/api/", "path": "/a/{id}",
+         "params": {"id": "path", "tags": "query", "flag": "query", "Host": "header", "X-Mode": "header"},
+         "body": True},
+        {"id": "a b/c", "tags": ["x", "y"], "flag": False, "Host": "evil", "X-Mode": 3, "body": {"k": 1}, "extra": 1},
+    )
+    assert method == "PUT"
+    assert url == "https://x.test/api/a/a%20b%2Fc"
+    assert query == [("tags", "x"), ("tags", "y"), ("flag", "false")]
+    assert headers == {"X-Mode": "3", "Content-Type": "application/json"}
+    assert json.loads(body) == {"k": 1}
+
+
+def test_build_request_missing_path_param():
+    with pytest.raises(OpenApiBindingError):
+        build_request({"method": "GET", "base_url": "https://x.test", "path": "/a/{id}", "params": {"id": "path"}}, {})
+
+
+async def test_request_body_cap():
+    from tests.gateway.conftest import fake_resolver
+    from app.gateway.services.egress import RequestTooLarge
+
+    session = EgressSession(EgressPolicy(resolver=fake_resolver), httpx.AsyncHTTPTransport, 1.0, max_body_bytes=10)
+    with pytest.raises(RequestTooLarge):
+        async with session.stream("POST", "https://mcp.tools.test/", headers={}, content=b"x" * 11):
+            pass
+
+
+# ── Real socket: pinned connect + SSE stream that stays open ──
+
+
+class _LocalServerPolicy(EgressPolicy):
+    """Lets a real local http server stand in for a remote https one; pinning still runs."""
+
+    def check_url(self, url: httpx.URL) -> None:
+        pass
+
+    def is_blocked_ip(self, raw: str) -> bool:
+        return raw != "127.0.0.1"
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture
+def live_mcp_server():
+    seen_hosts: list[str] = []
+    app = FastAPI()
+
+    @app.post("/mcp")
+    async def mcp(request: Request):
+        seen_hosts.append(request.headers["host"])
+        message = await request.json()
+        if "id" not in message:
+            return StreamingResponse(iter(()), status_code=202)
+        if message["method"] == "initialize":
+            result = {"protocolVersion": "2025-11-25", "capabilities": {}, "serverInfo": {"name": "t", "version": "1"}}
+        else:
+            result = {"content": [{"type": "text", "text": "live:" + message["params"]["arguments"]["q"]}]}
+
+        async def events():
+            yield f"data: {json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result})}\n\n"
+            # Keep the stream open: the client must stop at its response, not at EOF.
+            await asyncio.sleep(30)
+
+        return StreamingResponse(events(), media_type="text/event-stream", headers={"Mcp-Session-Id": "live"})
+
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    while not server.started:
+        pass
+    yield port, seen_hosts
+    server.should_exit = True
+    server.force_exit = True
+    thread.join(timeout=5)
+
+
+async def test_real_socket_pinned_connect_and_open_sse(live_mcp_server):
+    port, seen_hosts = live_mcp_server
+
+    async def resolver(host: str, _port: int) -> list[str]:
+        assert host == "tool.example.test"
+        return ["127.0.0.1"]
+
+    policy = _LocalServerPolicy(resolver=resolver)
+
+    async with EgressSession(policy, lambda: httpx.AsyncHTTPTransport(retries=0), 5.0, 1024) as egress:
+        session = McpSession(egress, f"http://tool.example.test:{port}/mcp", {}, 1 << 20)
+        async with asyncio.timeout(5):
+            assert await session.initialize() == "2025-11-25"
+            text, is_error = await session.call_tool("t", {"q": "ok"})
+    assert (text, is_error) == ("live:ok", False)
+    assert seen_hosts
+    assert all(h == f"tool.example.test:{port}" for h in seen_hosts)

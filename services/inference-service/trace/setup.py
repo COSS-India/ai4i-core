@@ -1,5 +1,6 @@
 import logging
 import json
+import time
 
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
@@ -18,10 +19,14 @@ class KafkaSpanExporter(SpanExporter):
 
     KAFKA_TOPIC = settings.KAFKA_TOPIC_OTEL_TRACE
     _NULL_TRACE_ID = "0x" + "0" * 32
+    # A failed producer init (e.g. Kafka not up yet at startup) is retried from
+    # export() at most this often; spans exported before it succeeds are dropped.
+    INIT_RETRY_INTERVAL_S = 30.0
 
     def __init__(self):
         self._producer = None
         self._kafka_enabled = False
+        self._next_init_at = 0.0
         if settings.KAFKA_ENABLED:
             self._init_kafka()
         else:
@@ -45,60 +50,71 @@ class KafkaSpanExporter(SpanExporter):
             self._kafka_enabled = True
             logger.info(f"✓ Kafka span exporter initialized: topic={self.KAFKA_TOPIC}, servers={bootstrap_servers}")
         except Exception as e:
-            logger.warning(f"Kafka producer init failed, traces will not be exported: {e}")
+            logger.warning(
+                f"Kafka producer init failed, retrying in {self.INIT_RETRY_INTERVAL_S:.0f}s; "
+                f"spans are dropped until then: {e}"
+            )
             self._kafka_enabled = False
+            self._next_init_at = time.monotonic() + self.INIT_RETRY_INTERVAL_S
+
+    @staticmethod
+    def _span_record(span):
+        """The span as its Kafka message; None when it must not be exported."""
+        span_context = span.get_span_context()
+        parent_span_id = (
+            f"0x{span.parent.span_id:016x}" if span.parent else None
+        )
+        # correlation_id was stored as a span attribute by get_context_attributes()
+        # while still in request context. Reading it here (background thread,
+        # request context gone) is the only safe path — get_trace_id() returns None.
+        span_attrs = dict(span.attributes) if span.attributes else {}
+        correlation_id = span_attrs.get("correlation_id")
+        otel_trace_id = f"0x{span_context.trace_id:032x}"
+
+        # Only export spans that carry a correlation_id — the
+        # application-level request identifier written by RequestMiddleware.
+        # Spans without one (ASGI background tasks, lifespan hooks) have
+        # no meaningful trace context and must not reach OpenSearch.
+        # Falling back to the raw OTel trace ID would index them under a
+        # key that no query matches, polluting the traces-* index.
+        if not correlation_id:
+            return None
+
+        # Drop spans where the OTel SDK failed to assign a real span_id
+        # (span_id=0 means NonRecordingSpan / un-initialised tracer).
+        # Such spans share a single span_id value, which would poison
+        # the PPU consumer's Redis dedup set on the first hit.
+        if span_context.span_id == 0:
+            return None
+
+        return {
+            "name": span.name,
+            "context": {
+                "trace_id": correlation_id,
+                "otel_trace_id": otel_trace_id,
+                "span_id": f"0x{span_context.span_id:016x}",
+                "parent_span_id": parent_span_id,
+                "trace_state": str(span_context.trace_state or ""),
+            },
+            "kind": str(span.kind),
+            "start_time": span.start_time,
+            "end_time": span.end_time,
+            "attributes": span_attrs,
+            "status": {
+                "status_code": str(span.status.status_code),
+                "description": span.status.description,
+            },
+            "service_name": settings.SERVICE_NAME,
+        }
 
     def export(self, spans):
+        # Runs on the BatchSpanProcessor worker thread, so a retry never blocks a request.
+        if settings.KAFKA_ENABLED and not self._kafka_enabled and time.monotonic() >= self._next_init_at:
+            self._init_kafka()
         for span in spans:
             try:
-                span_context = span.get_span_context()
-                parent_span_id = (
-                    f"0x{span.parent.span_id:016x}" if span.parent else None
-                )
-                # correlation_id was stored as a span attribute by get_context_attributes()
-                # while still in request context. Reading it here (background thread,
-                # request context gone) is the only safe path — get_trace_id() returns None.
-                span_attrs = dict(span.attributes) if span.attributes else {}
-                correlation_id = span_attrs.get("correlation_id")
-                otel_trace_id = f"0x{span_context.trace_id:032x}"
-
-                # Only export spans that carry a correlation_id — the
-                # application-level request identifier written by RequestMiddleware.
-                # Spans without one (ASGI background tasks, lifespan hooks) have
-                # no meaningful trace context and must not reach OpenSearch.
-                # Falling back to the raw OTel trace ID would index them under a
-                # key that no query matches, polluting the traces-* index.
-                if not correlation_id:
-                    continue
-
-                # Drop spans where the OTel SDK failed to assign a real span_id
-                # (span_id=0 means NonRecordingSpan / un-initialised tracer).
-                # Such spans share a single span_id value, which would poison
-                # the PPU consumer's Redis dedup set on the first hit.
-                if span_context.span_id == 0:
-                    continue
-
-                span_data = {
-                    "name": span.name,
-                    "context": {
-                        "trace_id": correlation_id,
-                        "otel_trace_id": otel_trace_id,
-                        "span_id": f"0x{span_context.span_id:016x}",
-                        "parent_span_id": parent_span_id,
-                        "trace_state": str(span_context.trace_state or ""),
-                    },
-                    "kind": str(span.kind),
-                    "start_time": span.start_time,
-                    "end_time": span.end_time,
-                    "attributes": span_attrs,
-                    "status": {
-                        "status_code": str(span.status.status_code),
-                        "description": span.status.description,
-                    },
-                    "service_name": settings.SERVICE_NAME,
-                }
-
-                if self._kafka_enabled and self._producer:
+                span_data = self._span_record(span)
+                if span_data is not None and self._kafka_enabled and self._producer:
                     self._producer.send(self.KAFKA_TOPIC, value=span_data)
 
             except Exception as e:

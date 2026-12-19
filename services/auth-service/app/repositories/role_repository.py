@@ -170,6 +170,11 @@ class RoleRepository(BaseRepository):
         result = await self._db.execute(stmt)
         return list(result.scalars().all())
 
+    async def get_permissions_by_names(self, names: tuple[str, ...]) -> list[Permission]:
+        stmt = select(Permission).where(Permission.name.in_(names)).order_by(Permission.name)
+        result = await self._db.execute(stmt)
+        return list(result.scalars().all())
+
     async def get_role_permission_ids(self, role_id: int) -> list[int]:
         result = await self._db.execute(
             select(RolePermission.permission_id).where(RolePermission.role_id == role_id)

@@ -163,7 +163,7 @@ class TestInferencePermissionCatalog:
             action="inference",
         )
         mock_svc = AsyncMock()
-        mock_svc.list_inference_permissions = AsyncMock(return_value=[permission])
+        mock_svc.list_api_key_permissions = AsyncMock(return_value=[permission])
 
         response = await list_inference_permissions(_admin=MagicMock(), svc=mock_svc)
 
@@ -177,3 +177,21 @@ class TestInferencePermissionCatalog:
         assert "updated_at" not in items[0]
         assert "resource" not in items[0]
         assert "action" not in items[0]
+
+
+class TestApiKeyCatalogIncludesAgentsRun:
+    @pytest.mark.asyncio
+    async def test_catalog_is_inference_plus_agents_run(self) -> None:
+        from app.services.role_service import RoleService
+
+        nmt = Permission(id=12, name="nmt.inference", resource="nmt", action="inference")
+        run = Permission(id=156, name="agents.run", resource="agents", action="run")
+        svc = RoleService.__new__(RoleService)
+        svc._roles = MagicMock()
+        svc.list_inference_permissions = AsyncMock(return_value=[nmt])
+        svc._roles.get_permissions_by_names = AsyncMock(return_value=[run])
+
+        result = await svc.list_api_key_permissions()
+
+        assert [p.name for p in result] == ["nmt.inference", "agents.run"]
+        svc._roles.get_permissions_by_names.assert_awaited_once_with(("agents.run",))

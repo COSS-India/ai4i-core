@@ -3,11 +3,12 @@
 import logging
 import secrets
 from typing import Any, Dict, List, Optional
+from uuid import UUID
 
 import redis.asyncio as aioredis
 
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +18,8 @@ from app.core.redis import get_redis
 from app.dependencies.services import ServiceService, get_service_service
 from app.models.policy_management.audit_log import PolicyAuditLog
 from app.repositories.policy_management.policy_repository import PolicyRepository
+from app.schemas.agent_registry.agent import ResolvedAgent, ResolvedToolBinding
+from app.services.agent_registry import internal_service as registry_internal
 from app.services.pay_per_use import tier_service
 from app.services.policy_management.policy_cache import (
     GLOBAL_POLICY_IDS_KEY,
@@ -180,3 +183,38 @@ async def internal_get_policy(
             detail=f"Failed to cache policy {policy_id}; unable to serve guardrail data",
         )
     return {"success": True, "data": data}
+
+
+@router.get(
+    "/agents/{agent_id}/resolved",
+    include_in_schema=False,
+    dependencies=[Depends(_require_internal_caller)],
+)
+async def internal_resolve_agent(
+    agent_id: UUID,
+    tenant_id: int = Query(...),
+    version: Optional[int] = Query(None, gt=0, le=2_147_483_647),
+    session: AsyncSession = Depends(get_db),
+) -> ResolvedAgent:
+    """Runnable agent version for agent-runtime: spec, model service and the
+    bound tools as the model sees them. ``version`` omitted → highest
+    published. 404 when the agent isn't the tenant's or no published
+    version exists. No secrets."""
+    return await registry_internal.resolve_agent(session, agent_id, tenant_id, version)
+
+
+@router.get(
+    "/agent-versions/{agent_version_id}/tools/{exposed_name}",
+    include_in_schema=False,
+    dependencies=[Depends(_require_internal_caller)],
+)
+async def internal_resolve_bound_tool(
+    agent_version_id: UUID,
+    exposed_name: str = Path(..., max_length=64),
+    tenant_id: int = Query(...),
+    session: AsyncSession = Depends(get_db),
+) -> ResolvedToolBinding:
+    """One bound tool for tool-gateway: definition, limits, binding,
+    server and the plaintext credential. 404 when not bound or the tenant
+    doesn't match."""
+    return await registry_internal.resolve_bound_tool(session, agent_version_id, exposed_name, tenant_id)

@@ -129,6 +129,16 @@ const SERVICE_BASE_PATHS = [
   apiEndpoints.notificationAlerts.catalog.replace(/\/catalog$/, ""),
   apiEndpoints.platform.inferenceTypes,
   apiEndpoints.platform.configs,
+  // Agentic framework registry (platform-core) and runtime.
+  apiEndpoints.agentRegistry.toolServers,
+  apiEndpoints.agentRegistry.toolsBase,
+  apiEndpoints.agentRegistry.toolVersionsCatalog,
+  apiEndpoints.agentRegistry.toolCredentials,
+  apiEndpoints.agentRegistry.toolCapabilityMarker,
+  apiEndpoints.agentRegistry.skills,
+  apiEndpoints.agentRegistry.agents,
+  apiEndpoints.harness.runs,
+  apiEndpoints.harness.threadsBase,
 ];
 
 const extractErrorMessage = (data: any, fallback: string): string => {

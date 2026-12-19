@@ -1,0 +1,241 @@
+import type {
+  AgentLimits,
+  AgentSpec,
+  AgentVersionBody,
+  AgentVersionItem,
+  BindableToolVersion,
+} from "../../services/agentRegistryService";
+
+/** Versions the binding picker offers: publish accepts only a published version of an active tool. */
+export function bindableToolVersions(catalog: BindableToolVersion[]): BindableToolVersion[] {
+  return catalog.filter((e) => e.status === "published" && e.tool_status === "active");
+}
+
+export const AGENT_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+export const EXPOSED_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+export const INSTRUCTIONS_MAX_BYTES = 32 * 1024;
+
+export type LimitKey = keyof AgentLimits;
+
+/** Platform maxima (platform-core PLATFORM_LIMIT_MAXIMA); publish rejects values above them. */
+export const PLATFORM_LIMIT_MAXIMA: Partial<Record<LimitKey, number>> = {
+  max_steps: 50,
+  max_tool_calls: 100,
+  max_input_tokens: 1_000_000,
+  max_wall_clock_s: 600,
+};
+
+export const LIMIT_FIELDS: { key: LimitKey; label: string; min: number; hintKey: string }[] = [
+  { key: "max_steps", label: "Max steps", min: 1, hintKey: "maxSteps" },
+  { key: "max_tool_calls", label: "Max tool calls", min: 0, hintKey: "maxToolCalls" },
+  { key: "max_input_tokens", label: "Max input tokens", min: 1, hintKey: "maxInputTokens" },
+  { key: "max_output_tokens", label: "Max output tokens", min: 1, hintKey: "maxOutputTokens" },
+  { key: "max_wall_clock_s", label: "Wall clock (s)", min: 1, hintKey: "maxWallClock" },
+  { key: "max_same_call_repeats", label: "Same-call repeats", min: 0, hintKey: "maxRepeats" },
+];
+
+export interface BindingDraft {
+  /** Client-side row key. */
+  key: string;
+  toolVersionId: string;
+  exposedName: string;
+  /** Sets approval_mode "never": the agent may call a write tool without human approval. */
+  allowWithoutApproval: boolean;
+  /** Set through the API only; carried over unchanged. */
+  argConstraints: Record<string, unknown> | null;
+}
+
+/** A skill picked for the agent. It follows the skill's latest published version; publish pins it. */
+export interface SkillDraft {
+  /** Client-side row key. */
+  key: string;
+  skillId: string;
+  /** Set when the version already pins one; carried over unchanged. */
+  version?: number;
+}
+
+export interface AgentFormState {
+  name: string;
+  modelServiceId: string;
+  instructions: string;
+  temperature: string;
+  maxTokens: string;
+  parallelToolCalls: boolean;
+  limits: Record<LimitKey, string>;
+  bindings: BindingDraft[];
+  skills: SkillDraft[];
+  /** spec.output is not edited here; it is carried over unchanged. */
+  output: AgentSpec["output"];
+}
+
+let bindingSeq = 0;
+export function newBindingKey(): string {
+  bindingSeq += 1;
+  return `binding-${bindingSeq}`;
+}
+
+let skillSeq = 0;
+export function newSkillKey(): string {
+  skillSeq += 1;
+  return `skill-${skillSeq}`;
+}
+
+/** Starting values for a new agent: the example spec in the design (§5.5). */
+export function emptyAgentForm(): AgentFormState {
+  return {
+    name: "",
+    modelServiceId: "",
+    instructions: "",
+    temperature: "0.2",
+    maxTokens: "2048",
+    parallelToolCalls: false,
+    limits: {
+      max_steps: "20",
+      max_tool_calls: "30",
+      max_input_tokens: "200000",
+      max_output_tokens: "20000",
+      max_wall_clock_s: "300",
+      max_same_call_repeats: "2",
+    },
+    bindings: [],
+    skills: [],
+    output: { json_schema: null },
+  };
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function str(value: unknown): string {
+  return typeof value === "number" || typeof value === "string" ? String(value) : "";
+}
+
+export function formFromVersion(version: AgentVersionItem): AgentFormState {
+  const spec = record(version.spec);
+  const llm = record(spec.llm);
+  const limits = record(spec.limits);
+  const output = record(spec.output);
+  const jsonSchema = output.json_schema;
+  return {
+    name: "",
+    modelServiceId: version.model_service_id,
+    instructions: typeof spec.instructions === "string" ? spec.instructions : "",
+    temperature: str(llm.temperature),
+    maxTokens: str(llm.max_tokens),
+    parallelToolCalls: llm.parallel_tool_calls === true,
+    limits: {
+      max_steps: str(limits.max_steps),
+      max_tool_calls: str(limits.max_tool_calls),
+      max_input_tokens: str(limits.max_input_tokens),
+      max_output_tokens: str(limits.max_output_tokens),
+      max_wall_clock_s: str(limits.max_wall_clock_s),
+      max_same_call_repeats: str(limits.max_same_call_repeats),
+    },
+    bindings: version.bindings.map((b) => ({
+      key: newBindingKey(),
+      toolVersionId: b.tool_version_id,
+      exposedName: b.exposed_name,
+      allowWithoutApproval: b.approval_mode === "never",
+      argConstraints: b.arg_constraints,
+    })),
+    skills: version.skills.map((s) => ({
+      key: newSkillKey(),
+      skillId: s.skill_id,
+      ...(s.pin_latest ? {} : { version: s.version }),
+    })),
+    output: {
+      json_schema: jsonSchema && typeof jsonSchema === "object" ? (jsonSchema as Record<string, unknown>) : null,
+    },
+  };
+}
+
+export type AgentFormErrors = Partial<Record<string, string>>;
+
+function intValue(raw: string): number | null {
+  if (!/^\d+$/.test(raw.trim())) return null;
+  return Number(raw.trim());
+}
+
+export function validateAgentForm(
+  form: AgentFormState,
+  options: { requireName: boolean },
+): AgentFormErrors {
+  const errors: AgentFormErrors = {};
+  if (options.requireName && !AGENT_NAME_RE.test(form.name)) {
+    errors.name = "Start with a letter or digit; letters, digits, - and _ only; up to 64 characters.";
+  }
+  if (!form.modelServiceId) errors.modelServiceId = "Select a model.";
+  if (!form.instructions.trim()) errors.instructions = "Enter the instructions.";
+  else if (new TextEncoder().encode(form.instructions).length > INSTRUCTIONS_MAX_BYTES) {
+    errors.instructions = "Instructions exceed 32 KB.";
+  }
+  const temperature = Number(form.temperature);
+  if (form.temperature.trim() === "" || Number.isNaN(temperature) || temperature < 0 || temperature > 2) {
+    errors.temperature = "Enter a value from 0 to 2.";
+  }
+  const maxTokens = intValue(form.maxTokens);
+  if (maxTokens === null || maxTokens < 1) errors.maxTokens = "Enter a whole number above 0.";
+  for (const field of LIMIT_FIELDS) {
+    const value = intValue(form.limits[field.key]);
+    const maximum = PLATFORM_LIMIT_MAXIMA[field.key];
+    if (value === null || value < field.min) {
+      errors[`limits.${field.key}`] = field.min === 0 ? "Enter a whole number." : "Enter a whole number above 0.";
+    } else if (maximum !== undefined && value > maximum) {
+      errors[`limits.${field.key}`] = `Platform maximum is ${maximum.toLocaleString("en-US")}.`;
+    }
+  }
+  const names = form.bindings.map((b) => b.exposedName);
+  form.bindings.forEach((b) => {
+    if (!b.toolVersionId) errors[`binding.${b.key}.tool`] = "Select a tool version.";
+    if (!EXPOSED_NAME_RE.test(b.exposedName)) {
+      errors[`binding.${b.key}.name`] = "Letters, digits, - and _ only; up to 64 characters.";
+    } else if (names.filter((n) => n === b.exposedName).length > 1) {
+      errors[`binding.${b.key}.name`] = "Each tool needs a unique name.";
+    }
+  });
+  form.skills.forEach((s) => {
+    if (!s.skillId) errors[`skill.${s.key}`] = "Select a skill.";
+  });
+  return errors;
+}
+
+/** Bindings whose write tool lacks the explicit "no human approval" opt-in (publish rejects them). */
+export function unapprovedWriteBindings(
+  form: AgentFormState,
+  catalog: ReadonlyMap<string, BindableToolVersion>,
+): BindingDraft[] {
+  return form.bindings.filter(
+    (b) => catalog.get(b.toolVersionId)?.side_effect === "write" && !b.allowWithoutApproval,
+  );
+}
+
+export function bodyFromForm(form: AgentFormState): AgentVersionBody {
+  const limits = Object.fromEntries(
+    LIMIT_FIELDS.map((f) => [f.key, Number(form.limits[f.key])]),
+  ) as unknown as AgentLimits;
+  return {
+    model_service_id: form.modelServiceId,
+    spec: {
+      instructions: form.instructions,
+      graph: "react",
+      llm: {
+        temperature: Number(form.temperature),
+        max_tokens: Number(form.maxTokens),
+        parallel_tool_calls: form.parallelToolCalls,
+      },
+      limits,
+      output: form.output,
+    },
+    bindings: form.bindings.map((b) => ({
+      tool_version_id: b.toolVersionId,
+      exposed_name: b.exposedName,
+      ...(b.allowWithoutApproval ? { approval_mode: "never" as const } : {}),
+      ...(b.argConstraints ? { arg_constraints: b.argConstraints } : {}),
+    })),
+    skills: form.skills.map((s) => ({
+      skill_id: s.skillId,
+      ...(s.version === undefined ? {} : { version: s.version }),
+    })),
+  };
+}

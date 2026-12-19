@@ -1,0 +1,234 @@
+"""Skill registry endpoints (agentic framework).
+
+A skill is a Markdown file of instructions an agent can load: YAML front
+matter with ``name`` and ``description``, then the instructions. Upload it as
+multipart (one ``file`` part) or as JSON ``{name, description, content}``.
+
+Tenant scope comes from X-Tenant-ID: callers see their own tenant's skills
+plus platform-global ones, and a skill of another tenant is 404. Reads need
+X-Tenant-ID or ADMIN; writes need ADMIN or TENANT ADMIN, and global skills
+(``global: true``) are ADMIN only. Only a draft version can be published, and
+a published version never changes: uploading again adds a new draft version.
+"""
+
+from typing import Literal, Optional, Tuple
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Path, Query, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile
+
+from app.core.config import settings
+from app.core.database import get_db
+from app.core.exceptions import AppError, ValidationError
+from app.schemas.agent_registry.skill import (
+    CreateSkillResponse,
+    DeleteSkillResponse,
+    GetSkillResponse,
+    GetSkillVersionResponse,
+    ListSkillResponse,
+    SkillJSONBody,
+    SkillListData,
+    SkillVersionResponse,
+)
+from app.schemas.common import MessageMeta, error_responses
+from app.services.agent_registry import skill_service
+from app.services.agent_registry.scope import caller_scope
+from app.services.agent_registry.skill_parser import ParsedSkill, build_skill, parse_skill_markdown
+
+router = APIRouter(prefix="/skills", tags=["Skill Registry"])
+
+_VERSION = Path(..., gt=0, le=2_147_483_647)
+
+# Front matter and HTML comments are removed from an upload, so the file may be
+# larger than the instructions it carries; anything past this is not read.
+_UPLOAD_FACTOR = 4
+_UPLOAD_ENVELOPE_BYTES = 64 * 1024
+
+_UPLOAD_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["file"],
+                    "properties": {
+                        "file": {
+                            "type": "string",
+                            "format": "binary",
+                            "description": "One .md file: YAML front matter with name and description, "
+                            "then the instructions.",
+                        },
+                        "global": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Create a platform-global skill (ADMIN only). Ignored by PUT.",
+                        },
+                    },
+                }
+            },
+            "application/json": {"schema": SkillJSONBody.model_json_schema(by_alias=True)},
+        },
+    }
+}
+
+
+async def _read_skill_request(request: Request) -> Tuple[ParsedSkill, bool]:
+    """The skill in the request body and its ``global`` flag. Multipart takes
+    one .md file; JSON takes name, description and content."""
+    max_bytes = settings.skill_content_max_bytes
+    upload_limit = max_bytes * _UPLOAD_FACTOR
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+
+    if content_type == "multipart/form-data":
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > upload_limit + _UPLOAD_ENVELOPE_BYTES:
+            raise AppError(
+                f"The upload is larger than {upload_limit} bytes.", code="PAYLOAD_TOO_LARGE", status_code=413
+            )
+        form = await request.form()
+        files = form.getlist("file")
+        if len(files) != 1 or not isinstance(files[0], UploadFile):
+            raise ValidationError(message="Upload exactly one .md file in the 'file' field.", code="SKILL_FILE_INVALID")
+        upload = files[0]
+        if not (upload.filename or "").lower().endswith(".md"):
+            raise ValidationError(message="The file must be a Markdown (.md) file.", code="SKILL_FILE_INVALID")
+        raw = await upload.read(upload_limit + 1)
+        if len(raw) > upload_limit:
+            raise ValidationError(
+                message=f"The file is larger than {upload_limit} bytes.", code="SKILL_CONTENT_TOO_LARGE"
+            )
+        is_global = str(form.get("global", "")).strip().lower() in ("true", "1", "yes")
+        return parse_skill_markdown(raw, max_content_bytes=max_bytes), is_global
+
+    if content_type == "application/json":
+        try:
+            body = SkillJSONBody.model_validate(await request.json())
+        except ValueError:
+            raise ValidationError(
+                message="The body must be a JSON object with name, description and content.",
+                code="SKILL_REQUEST_INVALID",
+            )
+        return build_skill(body.name, body.description, body.content, max_content_bytes=max_bytes), body.is_global
+
+    raise AppError(
+        "Send multipart/form-data with a .md file, or application/json.",
+        code="UNSUPPORTED_MEDIA_TYPE",
+        status_code=415,
+    )
+
+
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    responses=error_responses(403, 409, 413, 415),
+    openapi_extra=_UPLOAD_BODY,
+)
+async def create_skill(request: Request, session: AsyncSession = Depends(get_db)) -> CreateSkillResponse:
+    """Create a skill and its version 1 as a draft from an uploaded .md file
+    or a JSON body. 422 lists every problem found (missing or bad name or
+    description, no instructions, instructions over SKILL_CONTENT_MAX_BYTES);
+    409 if the name is taken in the tenant."""
+    parsed, is_global = await _read_skill_request(request)
+    data = await skill_service.create_skill(session, caller_scope(request), parsed, is_global)
+    return CreateSkillResponse(
+        success=True, data=data, meta=MessageMeta(message=f"Skill '{data.skill.name}' created.")
+    )
+
+
+@router.get("", responses=error_responses(403))
+async def list_skills(
+    request: Request,
+    skill_status: Optional[Literal["active", "retired"]] = Query(
+        None, alias="status", description="Only skills in this status."
+    ),
+    session: AsyncSession = Depends(get_db),
+) -> ListSkillResponse:
+    """The caller's skills plus platform-global ones, without content."""
+    items = await skill_service.list_skills(session, caller_scope(request), skill_status)
+    return ListSkillResponse(success=True, data=SkillListData(items=items))
+
+
+@router.get("/{skill_id}", responses=error_responses(403, 404))
+async def get_skill(skill_id: UUID, request: Request, session: AsyncSession = Depends(get_db)) -> GetSkillResponse:
+    """The skill with all its versions, without their content (see
+    GET /skills/{skill_id}/versions/{version})."""
+    data = await skill_service.get_skill(session, caller_scope(request), skill_id)
+    return GetSkillResponse(success=True, data=data)
+
+
+@router.get(
+    "/{skill_id}/versions/{version}", responses=error_responses(403, 404)
+)
+async def get_skill_version(
+    skill_id: UUID, request: Request, version: int = _VERSION, session: AsyncSession = Depends(get_db)
+) -> GetSkillVersionResponse:
+    """One version of the skill, with its content."""
+    data = await skill_service.get_skill_version(session, caller_scope(request), skill_id, version)
+    return GetSkillVersionResponse(success=True, data=data)
+
+
+@router.put(
+    "/{skill_id}",
+    responses=error_responses(403, 404, 409, 413, 415),
+    openapi_extra=_UPLOAD_BODY,
+)
+async def update_skill(
+    skill_id: UUID, request: Request, session: AsyncSession = Depends(get_db)
+) -> SkillVersionResponse:
+    """Upload a new version of the skill (a .md file or JSON, as for POST).
+    It becomes a new draft version; a published version is never edited. 422
+    if the name differs from the skill's; 409 if the skill is retired."""
+    parsed, _ = await _read_skill_request(request)
+    item = await skill_service.add_skill_version(session, caller_scope(request), skill_id, parsed)
+    return SkillVersionResponse(
+        success=True, data=item, meta=MessageMeta(message=f"Skill version {item.version} created.")
+    )
+
+
+@router.post(
+    "/{skill_id}/versions/{version}/publish",
+    responses=error_responses(403, 404, 409),
+)
+async def publish_skill_version(
+    skill_id: UUID, request: Request, version: int = _VERSION, session: AsyncSession = Depends(get_db)
+) -> SkillVersionResponse:
+    """draft → published. The version is frozen: its content never changes."""
+    item = await skill_service.publish_skill_version(session, caller_scope(request), skill_id, version)
+    return SkillVersionResponse(
+        success=True, data=item, meta=MessageMeta(message=f"Skill version {version} published.")
+    )
+
+
+@router.post(
+    "/{skill_id}/versions/{version}/deprecate",
+    responses=error_responses(403, 404, 409),
+)
+async def deprecate_skill_version(
+    skill_id: UUID, request: Request, version: int = _VERSION, session: AsyncSession = Depends(get_db)
+) -> SkillVersionResponse:
+    """published → deprecated. Agent versions already bound to it keep it; a
+    new agent version can't be published with it. 409 for any other status."""
+    item = await skill_service.deprecate_skill_version(session, caller_scope(request), skill_id, version)
+    return SkillVersionResponse(
+        success=True, data=item, meta=MessageMeta(message=f"Skill version {version} deprecated.")
+    )
+
+
+@router.delete("/{skill_id}", responses=error_responses(403, 404, 409))
+async def delete_skill(
+    skill_id: UUID,
+    request: Request,
+    force: bool = Query(
+        False, description="Retire the skill even though published agent versions use it (ADMIN only)."
+    ),
+    session: AsyncSession = Depends(get_db),
+) -> DeleteSkillResponse:
+    """Soft delete: the skill becomes retired and is left out of what agents
+    resolve. 409 while a published or deprecated agent version is bound to
+    it, unless an ADMIN passes ``?force=true``."""
+    item = await skill_service.delete_skill(session, caller_scope(request), skill_id, force)
+    return DeleteSkillResponse(
+        success=True, data=item, meta=MessageMeta(message=f"Skill '{item.name}' is retired.")
+    )

@@ -15,6 +15,11 @@ const INFERENCE_SERVICE =
   process.env.INFERENCE_SERVICE_URL || "http://localhost:8090";
 const PLATFORM_CORE_SERVICE =
   process.env.PLATFORM_CORE_SERVICE_URL || "http://localhost:8095";
+const HARNESS_SERVICE =
+  process.env.HARNESS_SERVICE_URL || "http://localhost:8096";
+
+// Agent runs and threads are served by harness-service.
+const HARNESS_SEGMENTS = new Set(["runs", "threads"]);
 
 // PASSTHROUGH mode. When set (e.g. DEV_BACKEND_ORIGIN=https://dev.ai4inclusion.org),
 // every /api/v1/* request is relayed verbatim to this origin — a REAL gateway that
@@ -84,6 +89,9 @@ function resolveRoute(path: string): { target: string; requiresAuth: boolean } {
   }
   const isTryItPublic = TRY_IT_PUBLIC_PATH.test(path);
   const segment = path.split("/")[3]; // /api/v1/{segment}/...
+  if (segment && HARNESS_SEGMENTS.has(segment)) {
+    return { target: HARNESS_SERVICE, requiresAuth: true };
+  }
   if ((segment && INFERENCE_TASKS.has(segment)) || INFERENCE_PII_PATH.test(path)) {
     return { target: INFERENCE_SERVICE, requiresAuth: !isTryItPublic };
   }

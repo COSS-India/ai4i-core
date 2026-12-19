@@ -13,6 +13,7 @@ import base64
 import binascii
 import json
 import logging
+import time
 from datetime import datetime
 from urllib.parse import quote
 
@@ -22,8 +23,9 @@ from fastapi.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
 
-from app.core.constants import UNASSIGNED_TIER_ID
-from app.core.jwt_verifier import JWTExpiredError, JWTVerificationError
+from app.core.config import settings
+from app.core.constants import UNASSIGNED_TIER_ID, TokenType
+from app.core.jwt_verifier import AuthClaims, JWTExpiredError, JWTVerificationError
 from app.core.permission_checker import endpoint_permission_map_loaded, permission_checker
 from app.core.redis import get_redis
 from app.core.exceptions import AuthenticationRequiredError, InvalidAPIKeyError
@@ -200,6 +202,17 @@ def _unauthenticated(reason: str) -> JSONResponse:
     )
 
 
+def _forbidden() -> JSONResponse:
+    """The one 403 body: the caller is known but may not use this endpoint."""
+    return JSONResponse(
+        status_code=403,
+        content=ValidateTokenErrorResponse(
+            error="INSUFFICIENT_PERMISSIONS",
+            message="You do not have permission to access this endpoint.",
+        ).model_dump(),
+    )
+
+
 # ── Per-token-type validators ─────────────────────────────────────────────
 
 
@@ -215,45 +228,23 @@ def _validate_anonymous(request: Request) -> Response:
     raise AuthenticationRequiredError()
 
 
-async def _validate_api_key(
-    token: str,
+async def _enforce_api_key_ppu(
+    result: dict,
     request: Request,
-    response: Response,
-    api_key_svc: APIKeyService,
     cache_svc: CacheService,
-) -> Response:
-    """Hex API key path — Redis-only validation, then endpoint authz."""
-    try:
-        result = await api_key_svc.validate_api_key(token)
-    except InvalidAPIKeyError:
-        return _unauthenticated("INVALID_API_KEY")
+) -> tuple[JSONResponse | None, int | None, list[str]]:
+    """Tier / budget / quota gate for a validated API-key cache hash.
 
-    # validate_api_key() returns {"valid": False, ...} rather than raising
-    # when the token isn't even hex-key shaped (wrong length/charset) — catch
-    # that here so it doesn't fall through the rest of this function as if it
-    # were a valid result (no user_id ⇒ X-User-ID silently never set).
-    if result.get("valid") is False:
-        return _unauthenticated(result.get("message") or "INVALID_API_KEY_FORMAT")
-
-    permission_ids = result.get("permissions") or result.get("permission_ids") or []
-    if not _check_endpoint_permission(request, permission_ids):
-        return JSONResponse(
-            status_code=403,
-            content=ValidateTokenErrorResponse(
-                error="INSUFFICIENT_PERMISSIONS",
-                message="You do not have permission to access this endpoint.",
-            ).model_dump(),
-        )
-
-    application_id = result.get("application_id")
-    api_key_id = result.get("id")
-    tenant_id = result.get("tenant_id")
-
+    Returns (rejection, tier rate limit, exhausted service names); rejection
+    is None when the request may proceed. Shared by the API-key path and
+    run tokens started from an API key.
+    """
     # ── Tier status check — runs before budget/quota ────────────────────────
     # A paused tier outranks an exhausted quota: reporting "quota exceeded" for
     # a suspended tenant sends them chasing the wrong thing. 403, not 429 —
     # this is not a rate condition that clears on retry.
-    # API-key branch only; JWT emits an empty tier_id and skips this block.
+    # API-key hashes only (API-key path and API-key-originated run tokens);
+    # JWT emits an empty tier_id and skips this block.
     # Fails open: an unknown tier (cache not yet loaded) is treated as ACTIVE.
     _tier_id = result.get("tier_id")
     # Tier explicitly removed (DELETE /auth/tenants/{id}/tier). Must be
@@ -267,7 +258,7 @@ async def _validate_api_key(
                 error="NO_ACTIVE_TIER",
                 message="Your institution has no tier assigned. Please contact your administrator.",
             ).model_dump(),
-        )
+        ), None, []
     # Redis, then the platform-core DB on a miss; still unknown ⇒ ACTIVE (fail open).
     tier_status, rate_limit = await tier_lookup.get_tier(_tier_id, cache_svc) if _tier_id else (None, None)
     if tier_status is not None and tier_status != "ACTIVE":
@@ -277,7 +268,7 @@ async def _validate_api_key(
                 error="TIER_DEACTIVATED",
                 message="Your tier has been deactivated. Please contact your administrator.",
             ).model_dump(),
-        )
+        ), None, []
 
     # ── PPU enforcement — decided HERE, not in APISIX ──────────────────────
     # APISIX only forward-auths (and rate-limits); a 429 from this endpoint
@@ -306,7 +297,7 @@ async def _validate_api_key(
                 error="BUDGET_EXPIRED",
                 message="Tenant's budget effective window has ended.",
             ).model_dump(),
-        )
+        ), None, []
 
     if result.get("budget-exhausted") == "1":
         return JSONResponse(
@@ -316,7 +307,7 @@ async def _validate_api_key(
                 message="Tenant budget is exhausted for the current billing period.",
             ).model_dump(exclude_none=True),
             headers=quota_header,
-        )
+        ), None, []
 
     service = await _resolve_service(request.headers.get("X-Original-URI", ""))
     if service and service["name"] in exhausted_services:
@@ -328,7 +319,42 @@ async def _validate_api_key(
                 service=service["name"],
             ).model_dump(),
             headers=quota_header,
-        )
+        ), None, []
+
+    return None, rate_limit, exhausted_services
+
+
+async def _validate_api_key(
+    token: str,
+    request: Request,
+    response: Response,
+    api_key_svc: APIKeyService,
+    cache_svc: CacheService,
+) -> Response:
+    """Hex API key path — Redis-only validation, then endpoint authz."""
+    try:
+        result = await api_key_svc.validate_api_key(token)
+    except InvalidAPIKeyError:
+        return _unauthenticated("INVALID_API_KEY")
+
+    # validate_api_key() returns {"valid": False, ...} rather than raising
+    # when the token isn't even hex-key shaped (wrong length/charset) — catch
+    # that here so it doesn't fall through the rest of this function as if it
+    # were a valid result (no user_id ⇒ X-User-ID silently never set).
+    if result.get("valid") is False:
+        return _unauthenticated(result.get("message") or "INVALID_API_KEY_FORMAT")
+
+    permission_ids = result.get("permissions") or result.get("permission_ids") or []
+    if not _check_endpoint_permission(request, permission_ids):
+        return _forbidden()
+
+    application_id = result.get("application_id")
+    api_key_id = result.get("id")
+    tenant_id = result.get("tenant_id")
+
+    rejection, rate_limit, exhausted_services = await _enforce_api_key_ppu(result, request, cache_svc)
+    if rejection is not None:
+        return rejection
 
     created_by = result.get("user_id")
     if created_by:
@@ -353,6 +379,138 @@ async def _validate_api_key(
     return ValidateAPIKeyResponse(valid=True, application_id=application_id, permission_ids=permission_ids, user_id=created_by)
 
 
+def _run_route_allowed(request: Request) -> bool:
+    """(X-Original-Method, X-Original-URI path) is in RUN_TOKEN_ALLOWED_ROUTES.
+    Missing headers never match."""
+    method = request.headers.get("X-Original-Method")
+    uri = request.headers.get("X-Original-URI")
+    if not (method and uri):
+        return False
+    return (method.upper(), uri.split("?", 1)[0]) in settings.get_run_token_allowed_routes()
+
+
+async def _validate_run_api_key(
+    api_key_svc: APIKeyService, run_id: str, api_key_id: int, api_key_value: str, ttl_seconds: int
+) -> dict | None:
+    """Validate the run's originating key. The key may have been rotated since
+    mint (the run holds key id K, not a value): re-read K's current value once
+    before refusing. None when the key is no longer valid."""
+    try:
+        return await api_key_svc.validate_api_key(api_key_value)
+    except InvalidAPIKeyError:
+        pass
+    api_key_value = await api_key_svc.refresh_run_api_key_value(run_id, api_key_id, ttl_seconds=ttl_seconds)
+    if not api_key_value:
+        return None
+    try:
+        return await api_key_svc.validate_api_key(api_key_value)
+    except InvalidAPIKeyError:
+        return None
+
+
+async def _authorize_run_api_key(
+    raw: dict, request: Request, api_key_svc: APIKeyService, cache_svc: CacheService
+) -> tuple[Response | None, dict | None, list[str] | None]:
+    """Gate a run on its originating API key: the key must be live, allowed on
+    the route and within its tier/budget/quota. Returns (rejection, key data,
+    exhausted services); the last two only mean something without a rejection."""
+    run_id = raw["run_id"]
+    api_key_id = raw["api_key_id"]
+    ttl_seconds = max(int(raw.get("exp", 0)) - int(time.time()), 1)
+    api_key_value = await api_key_svc.run_api_key_value(run_id, int(api_key_id), ttl_seconds=ttl_seconds)
+    if not api_key_value:
+        return _unauthenticated("RUN_API_KEY_UNKNOWN"), None, None
+    result = await _validate_run_api_key(api_key_svc, run_id, int(api_key_id), api_key_value, ttl_seconds)
+    if result is None or result.get("valid") is False or str(result.get("id")) != str(api_key_id):
+        return _unauthenticated("INVALID_API_KEY"), None, None
+    # The run can reach no route the originating key itself could not.
+    if not _check_endpoint_permission(request, result.get("permissions") or result.get("permission_ids") or []):
+        return _forbidden(), None, None
+    rejection, _, exhausted_services = await _enforce_api_key_ppu(result, request, cache_svc)
+    return rejection, result, exhausted_services
+
+
+def _set_run_headers(
+    response: Response, raw: dict, key_data: dict | None, exhausted_services: list[str] | None
+) -> None:
+    """Identity headers for an accepted run token."""
+    if raw.get("user_id"):
+        response.headers["X-User-ID"] = str(raw["user_id"])
+    for header, claim in (
+        ("X-Application-ID", "application_id"),
+        ("X-API-Key-ID", "api_key_id"),
+        ("X-Tier-ID", "tier_id"),
+    ):
+        if raw.get(claim) is not None:
+            response.headers[header] = str(raw[claim])
+    if key_data is not None and key_data.get("tier_id"):
+        # The key's current tier, the one the tier gate above checked, so quota is
+        # charged to the same tier it was checked against even if it changed mid-run.
+        response.headers["X-Tier-ID"] = str(key_data["tier_id"])
+    if exhausted_services is not None:
+        response.headers["X-Quota-Exhausted-Services"] = ",".join(exhausted_services)
+    response.headers["X-Auth-Type"] = TokenType.RUN
+    response.headers["X-Permission-IDS"] = "[]"
+    response.headers["X-Agent-ID"] = str(raw["agent_id"])
+    if raw.get("agent_name"):
+        response.headers["X-Agent-Name"] = str(raw["agent_name"])
+    response.headers["X-Agent-Version-ID"] = str(raw.get("agent_version_id") or "")
+    response.headers["X-Run-ID"] = str(raw["run_id"])
+    # The gateway's own run rate class, not the caller's tier limit.
+    response.headers["X-Rate-Limit"] = str(settings.run_rate_limit)
+
+
+async def _validate_run(
+    claims: AuthClaims,
+    request: Request,
+    response: Response,
+    api_key_svc: APIKeyService,
+    cache_svc: CacheService,
+) -> Response:
+    """Agent run token — revocation, route allowlist, then the originating
+    API key's tier/budget/quota gate when the run was started from one."""
+    raw = claims.raw
+    run_id = raw.get("run_id")
+    agent_id = raw.get("agent_id")
+    if not (run_id and agent_id):
+        return _unauthenticated("TOKEN_INVALID")
+    if await cache_svc.is_run_revoked(run_id, agent_id):
+        return _unauthenticated("TOKEN_REVOKED")
+
+    # sub is agent:{id}; global logout keys off the originating user_id claim.
+    # A run started from an API key belongs to the key, not to the user who
+    # created it (that user_id is only the key's created_by): logout does not
+    # end it, exactly as it does not end the key's own requests.
+    user_id = raw.get("user_id")
+    api_key_id = raw.get("api_key_id")
+    if api_key_id is None and await check_token_revocation(
+        None, claims.token_type, cache_svc, user_id=user_id, issued_at=raw.get("run_created_at")
+    ):
+        return _unauthenticated("TOKEN_REVOKED")
+
+    if not _run_route_allowed(request):
+        return _forbidden()
+
+    key_data = None
+    exhausted_services = None
+    if api_key_id is not None:
+        rejection, key_data, exhausted_services = await _authorize_run_api_key(raw, request, api_key_svc, cache_svc)
+        if rejection is not None:
+            return rejection
+
+    _set_run_headers(response, raw, key_data, exhausted_services)
+    tenant_id = raw.get("tenant_id")
+    if tenant_id is not None:
+        _set_tenant_headers(response, tenant_id)
+    return TokenValidationResponse(
+        valid=True,
+        user_id=user_id,
+        tenant_id=str(tenant_id) if tenant_id is not None else None,
+        permission_ids=[],
+        token_type=TokenType.RUN,
+    )
+
+
 async def _validate_jwt(
     token: str,
     request: Request,
@@ -367,6 +525,9 @@ async def _validate_jwt(
     except JWTVerificationError:
         return _unauthenticated("TOKEN_INVALID")
 
+    if claims.token_type == TokenType.RUN:
+        return await _validate_run(claims, request, response, APIKeyService(None, cache_svc), cache_svc)
+
     # Not gated on claims.token_id: access tokens carry `jti`, not `token_id`
     # (only api_key tokens set token_id) — the global-logout check below keys
     # off user_id/issued_at instead, so it must run for access tokens too.
@@ -380,13 +541,7 @@ async def _validate_jwt(
         return _unauthenticated("TOKEN_REVOKED")
 
     if not _check_endpoint_permission(request, claims.permission_ids):
-        return JSONResponse(
-            status_code=403,
-            content=ValidateTokenErrorResponse(
-                error="INSUFFICIENT_PERMISSIONS",
-                message="You do not have permission to access this endpoint.",
-            ).model_dump(),
-        )
+        return _forbidden()
 
     if claims.user_id:
         response.headers["X-User-ID"] = str(claims.user_id)

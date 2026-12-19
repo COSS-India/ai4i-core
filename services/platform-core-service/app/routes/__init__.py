@@ -10,6 +10,7 @@ from fastapi import APIRouter
 from ai4i_core.bootstrap.versioning import APIVersioning, VersionInfo
 
 from app.core.config import settings
+from app.routes.agent_registry import router as agent_registry_router
 from app.routes.alert import router as alert_router
 from app.routes.alert_catalog import router as alert_catalog_router
 from app.routes.application_usage import router as application_usage_router
@@ -27,6 +28,8 @@ from app.routes.policy import router as policy_router
 from app.routes.config import router as config_router
 from app.routes.service import router as service_router
 from app.routes.telemetry import router as telemetry_router
+from app.routes.skill_registry import router as skill_registry_router
+from app.routes.tool_registry import router as tool_registry_router
 from app.routes.usage import router as usage_router
 
 # ── Versioning ──
@@ -59,6 +62,9 @@ v1_router.include_router(monitoring_catalog_router)
 v1_router.include_router(notification_subscription_router)
 v1_router.include_router(policy_router)
 v1_router.include_router(config_router)
+v1_router.include_router(tool_registry_router)
+v1_router.include_router(skill_registry_router)
+v1_router.include_router(agent_registry_router)
 
 # ── Top-level router ──
 api_router = APIRouter()

@@ -1,15 +1,27 @@
 """Internal endpoints — service-to-service calls, not exposed to end users."""
 
 import logging
+import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
+from app.core.config import settings
+from app.core.constants import RUN_TOKEN_MAX_TTL_SECONDS, TokenType
+from app.dependencies.auth import check_token_revocation
 from app.core.exceptions import EntityNotFoundError
-from app.dependencies.services import get_api_key_service, get_tenant_service
+from app.dependencies.services import (
+    get_api_key_service,
+    get_cache_service,
+    get_tenant_service,
+    get_token_service,
+)
 from app.schemas.quota import TierReactivatedRequest
+from app.schemas.run_token import RunTokenRequest, RunTokenResponse
 from app.services.api_key_service import APIKeyService
+from app.services.cache_service import CacheService
 from app.services.tenant_service import TenantService
+from app.services.token_service import TokenService
 
 logger = logging.getLogger(__name__)
 
@@ -152,3 +164,100 @@ async def notify_tier_reactivated(
     """
     for tenant_id in body.tenant_ids:
         await svc.clear_quota_flags_for_tenant(tenant_id)
+
+
+# ── Agent run tokens (harness-service) ──────────────────────────────
+
+
+def _require_internal_service_token(
+    x_internal_service_token: str = Header(default=""),
+) -> None:
+    """Shared-secret gate for the run-token endpoints. Fails closed when
+    INTERNAL_SERVICE_SHARED_SECRET is unset."""
+    secret = settings.internal_service_shared_secret
+    expected = secret.get_secret_value() if secret else ""
+    if not expected or not secrets.compare_digest(
+        x_internal_service_token.encode(), expected.encode()
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+
+
+@router.post(
+    "/run-tokens",
+    dependencies=[Depends(_require_internal_service_token)],
+)
+async def mint_run_token(
+    body: RunTokenRequest,
+    tokens: TokenService = Depends(get_token_service),
+    api_keys: APIKeyService = Depends(get_api_key_service),
+    cache: CacheService = Depends(get_cache_service),
+) -> RunTokenResponse:
+    """Mint an agent run token. When api_key_id is set, the key must be live
+    and belong to tenant_id (and application_id, if given); its value is
+    recorded against run_id so /auth/validate can apply that key's
+    budget/quota flags."""
+    ttl = min(body.ttl_seconds, RUN_TOKEN_MAX_TTL_SECONDS)
+    # A user-started run whose user logged out (or was demoted/deactivated, which
+    # revokes all sessions) at or after the run began gets no new token.
+    if body.user_id is not None and body.api_key_id is None and await check_token_revocation(
+        None, TokenType.RUN, cache, user_id=str(body.user_id), issued_at=body.run_created_at.timestamp()
+    ):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="RUN_USER_SESSION_REVOKED")
+    api_key_value = None
+    if body.api_key_id is not None:
+        key = await api_keys.get_by_id_for_scope(body.api_key_id, body.tenant_id)
+        if (
+            key is None
+            or not key.is_active
+            or key.is_expired()
+            or (body.application_id is not None and key.application_id != body.application_id)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="api_key_id is not a live key of this tenant/application",
+            )
+        api_key_value = key.api_key
+
+    token, expires_at = tokens.create_run_token(
+        tenant_id=body.tenant_id,
+        user_id=str(body.user_id) if body.user_id else None,
+        application_id=body.application_id,
+        api_key_id=body.api_key_id,
+        tier_id=body.tier_id,
+        agent_id=str(body.agent_id),
+        agent_name=body.agent_name,
+        agent_version_id=str(body.agent_version_id),
+        run_id=str(body.run_id),
+        run_created_at=body.run_created_at,
+        ttl_seconds=ttl,
+    )
+    if api_key_value is not None:
+        await cache.set_run_api_key(str(body.run_id), api_key_value, ttl)
+    return RunTokenResponse(token=token, expires_at=expires_at)
+
+
+@router.post(
+    "/runs/{run_id}/revoke",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(_require_internal_service_token)],
+)
+async def revoke_run(run_id: str, cache: CacheService = Depends(get_cache_service)):
+    await cache.revoke_run(run_id)
+
+
+@router.post(
+    "/agents/{agent_id}/revoke",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(_require_internal_service_token)],
+)
+async def revoke_agent(agent_id: str, cache: CacheService = Depends(get_cache_service)):
+    await cache.revoke_agent(agent_id)
+
+
+@router.delete(
+    "/agents/{agent_id}/revoke",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(_require_internal_service_token)],
+)
+async def unrevoke_agent(agent_id: str, cache: CacheService = Depends(get_cache_service)):
+    await cache.unrevoke_agent(agent_id)

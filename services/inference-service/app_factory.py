@@ -13,6 +13,7 @@ from ai4i_core.observability import setup_observability
 from ai4i_core.logging import RequestMiddleware
 from routes import router
 from config import settings
+from trace.run_identity import RunIdentityMiddleware
 from trace.setup import setup_tracing
 
 logger = logging.getLogger(__name__)
@@ -111,6 +112,10 @@ def _setup_middleware(app: FastAPI) -> None:
     # gateway-injected X-Tenant-Id) into contextvars BEFORE handlers run, so
     # inference spans carry attributes.tenantId (read via get_context_attributes).
     app.add_middleware(RequestMiddleware)
+
+    # Agent-run identity (X-Run-ID / X-Agent-ID / X-Agent-Version-ID, trusted
+    # only with X-Auth-Type: run) for span attributes — see trace/run_identity.py.
+    app.add_middleware(RunIdentityMiddleware)
 
     # CORS middleware — added last so it is outermost and applies headers
     # even when inner middleware short-circuits the request.

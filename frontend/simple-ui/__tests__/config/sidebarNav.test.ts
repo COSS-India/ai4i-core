@@ -2,8 +2,11 @@
 
 import {
   IoAppsOutline,
+  IoBuildOutline,
+  IoChatbubblesOutline,
   IoCompassOutline,
   IoDocumentTextOutline,
+  IoExtensionPuzzleOutline,
   IoKeyOutline,
   IoNotificationsOutline,
   IoPeopleOutline,
@@ -30,6 +33,7 @@ describe("Institution Admin menu", () => {
 
   it("shows the groups in priority order with Playground standalone at the bottom", () => {
     expect(outline(sections)).toEqual([
+      "Harness: Agents, Tools, Skills",
       "Monitor: Usage, Logs",
       "Govern: Policies, Alerts & Notifications",
       "Catalog: Models",
@@ -47,6 +51,9 @@ describe("Institution Admin menu", () => {
   it("keeps each item's existing page and icon", () => {
     const items = sections.flatMap((s) => s.items);
     expect(items.map((i) => [i.label, i.path, i.icon])).toEqual([
+      ["Agents", "/agents", IoChatbubblesOutline],
+      ["Tools", "/tools", IoBuildOutline],
+      ["Skills", "/skills", IoExtensionPuzzleOutline],
       ["Usage", "/usage-dashboard", IoStatsChartOutline],
       ["Logs", "/logs", IoDocumentTextOutline],
       ["Policies", "/policy-management", IoShieldOutline],
@@ -64,6 +71,7 @@ describe("Adopter Admin menu", () => {
 
   it("shows the groups in priority order with Playground standalone at the bottom", () => {
     expect(outline(sections)).toEqual([
+      "Harness: Agents, Tools, Skills",
       "Monitor: Usage, Logs",
       "Govern: Policies, Alerts & Notifications",
       "Catalog: Models, Services, Tiers",
@@ -76,6 +84,9 @@ describe("Adopter Admin menu", () => {
   it("keeps each item's existing page and icon", () => {
     const items = sections.flatMap((s) => s.items);
     expect(items.map((i) => [i.label, i.path, i.icon])).toEqual([
+      ["Agents", "/agents", IoChatbubblesOutline],
+      ["Tools", "/tools", IoBuildOutline],
+      ["Skills", "/skills", IoExtensionPuzzleOutline],
       ["Usage", "/usage-dashboard", IoStatsChartOutline],
       ["Logs", "/logs", IoDocumentTextOutline],
       ["Policies", "/policy-management", IoShieldOutline],
@@ -90,13 +101,14 @@ describe("Adopter Admin menu", () => {
   });
 
   it("wins over Institution Admin when a user holds both roles", () => {
-    expect(outline(signedIn(["ADMIN", "TENANT ADMIN"]))[2]).toBe(
+    expect(outline(signedIn(["ADMIN", "TENANT ADMIN"]))[3]).toBe(
       "Catalog: Models, Services, Tiers",
     );
   });
 
   it("uses the same layout for MODERATOR, keeping its existing access", () => {
     expect(outline(signedIn(["MODERATOR"]))).toEqual([
+      "Harness: Agents, Tools, Skills",
       "Monitor: Logs",
       "Catalog: Models, Services",
       "Playground",
@@ -111,8 +123,8 @@ describe("other roles keep the existing menu", () => {
     ]);
   });
 
-  it("USER: Explore only", () => {
-    expect(outline(signedIn(["USER"]))).toEqual(["Try: Explore"]);
+  it("USER: Explore, then Harness", () => {
+    expect(outline(signedIn(["USER"]))).toEqual(["Try: Explore", "Harness: Agents, Tools, Skills"]);
   });
 
   it("USAGE VIEWER: Usage only, labelled like the admin menus", () => {

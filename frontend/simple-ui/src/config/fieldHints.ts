@@ -490,4 +490,47 @@ export const FIELD_HINTS = {
     evalInterval: { tip: "How often the condition is checked." },
     forDuration: { tip: "How long the condition must stay true." },
   },
+  toolServer: {
+    name: {
+      placeholder: "e.g. in.acme.crm",
+      tip: `Unique name for this server in your ${org}.`,
+      helper: "Reverse-DNS · lowercase letters, digits, hyphens and dots",
+    },
+    sourceType: { tip: "How the platform discovers this server's tools." },
+    endpointUrl: {
+      placeholder: "https://tools.example.com/mcp",
+      tip: "Where tool calls are sent.",
+      helper: "https only · must resolve to a public address",
+    },
+    openapiDoc: {
+      tip: "Each operation with an operationId becomes a tool.",
+      helper: "OpenAPI document as JSON",
+    },
+    credential: { tip: "Sent with every call to this server. Stored encrypted." },
+    credentialKind: { tip: "How the secret is sent to the server." },
+    headerName: { placeholder: "e.g. X-Api-Key", tip: "Header that carries the key." },
+    secret: {
+      tip: "Write-only. It can't be viewed after saving.",
+      helper: "For basic auth, enter user:password",
+    },
+  },
+  agent: {
+    name: {
+      placeholder: "e.g. usage-helper",
+      tip: `Unique name for this agent in your ${org}.`,
+      helper: "Up to 64 characters · letters, digits, - and _ · can't be changed",
+    },
+    model: { tip: "Published LLM service the agent calls. Its model must support tool calling." },
+    instructions: { tip: "System instructions the model follows on every run.", helper: "Up to 32 KB" },
+    temperature: { tip: "Sampling temperature, 0–2." },
+    maxTokens: { tip: "Maximum tokens per model response." },
+    parallelToolCalls: { tip: "Let the model request several tool calls in one step. The model must support it." },
+    maxSteps: { tip: "Model calls allowed per run." },
+    maxToolCalls: { tip: "Tool calls allowed per run." },
+    maxInputTokens: { tip: "Input tokens allowed across the run." },
+    maxOutputTokens: { tip: "Output tokens allowed across the run." },
+    maxWallClock: { tip: "Seconds before the run expires." },
+    maxRepeats: { tip: "Identical tool calls allowed before the call is refused." },
+    exposedName: { tip: "Tool name the model sees.", helper: "Letters, digits, - and _ · unique per version" },
+  },
 } as const;
