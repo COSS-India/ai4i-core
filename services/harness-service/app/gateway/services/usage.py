@@ -42,7 +42,7 @@ def build_tool_call_record(
     *,
     correlation_id: str,
     trace_id: int,
-    span_id: int,
+    span_id: Optional[int],
     parent_span_id: Optional[int],
     tool_id: Optional[str],
     tool_version_id: Optional[str],
@@ -82,7 +82,7 @@ def build_tool_call_record(
             "trace_id": correlation_id,
             "otel_trace_id": f"0x{trace_id:032x}",
             "span_id": f"0x{span_id or secrets.randbits(64) or 1:016x}",
-            # The agent runtime's span that made the call (from traceparent).
+            # The execute_tool span of the call.
             "parent_span_id": f"0x{parent_span_id:016x}" if parent_span_id else None,
         },
         "kind": "SpanKind.INTERNAL",

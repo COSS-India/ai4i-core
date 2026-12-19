@@ -42,9 +42,14 @@ test.describe.serial("agentic framework UI", () => {
     await signIn(page);
   });
 
-  test("sidebar shows Agents and Tools", async () => {
-    await expect(page.getByRole("button", { name: "Agents", exact: true }).first()).toBeVisible();
+  test("sidebar Harness section shows Agents, Tools and Skills", async () => {
+    const agents = page.getByRole("button", { name: "Agents", exact: true }).first();
+    // Harness mode (off by default) swaps the sidebar to the Harness section.
+    const harnessSwitch = page.getByRole("switch", { name: /Harness/ }).first();
+    if ((await harnessSwitch.getAttribute("aria-checked")) !== "true") await harnessSwitch.click();
+    await expect(agents).toBeVisible();
     await expect(page.getByRole("button", { name: "Tools", exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Skills", exact: true }).first()).toBeVisible();
   });
 
   test("register an MCP tool server with a credential", async () => {
