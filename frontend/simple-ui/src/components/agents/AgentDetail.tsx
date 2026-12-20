@@ -25,6 +25,7 @@ import DataTable, { createActionsColumn, type DataTableColumn } from "../common/
 import { buildManageCrumbs } from "../common/PageBreadcrumb";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
 import { ShortHash, StatusBadge } from "../agentic/agenticDisplay";
+import VisibilityControl, { VisibilityBadge } from "../agentic/VisibilityControl";
 import AgentPlayground from "./AgentPlayground";
 import AgentRunHistory from "./AgentRunHistory";
 import AgentVersionDrawer, { type AgentVersionDrawerTarget } from "./AgentVersionDrawer";
@@ -125,11 +126,19 @@ type AgentDetailProps = {
   canRun: boolean;
 };
 
-export default function AgentDetail({ agentId, canManage, canRun }: Readonly<AgentDetailProps>) {
+export default function AgentDetail({
+  agentId,
+  canManage: canManageRegistry,
+  canRun: canRunAgents,
+}: Readonly<AgentDetailProps>) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const detailQuery = useAgentDetail(agentId);
   const agent = detailQuery.data;
+  // Another institution's agent is read-only here. A shared one can still be
+  // run; a private one (the adopter admin's view) can't.
+  const canManage = canManageRegistry && (agent?.owned ?? false);
+  const canRun = canRunAgents && (agent === undefined || agent.owned || agent.visibility === "public");
 
   const [drawer, setDrawer] = useState<AgentVersionDrawerTarget | null>(null);
   const [loadingVersion, setLoadingVersion] = useState<number | null>(null);
@@ -345,11 +354,30 @@ export default function AgentDetail({ agentId, canManage, canRun }: Readonly<Age
         }
       />
       <VStack align="stretch" spacing={5}>
-        <SimpleGrid columns={{ base: 1, sm: 2, lg: 4 }} spacing={4}>
+        <SimpleGrid columns={{ base: 1, sm: 2, lg: 5 }} spacing={4}>
           <ReadOnlyField label="Status">
             <StatusBadge status={agent.status} />
           </ReadOnlyField>
           <ReadOnlyField label="Latest published">{latest === null ? "None" : `v${latest}`}</ReadOnlyField>
+          <ReadOnlyField label="Visibility">
+            {agent.owned ? (
+              <VisibilityControl
+                target="agent"
+                id={agent.id}
+                name={agent.name}
+                visibility={agent.visibility}
+                canChange={canManage && agent.status !== "retired"}
+                onChanged={invalidateAgent}
+              />
+            ) : (
+              <HStack spacing={2}>
+                <VisibilityBadge visibility={agent.visibility} />
+                <Text fontSize="sm" color="ink.500">
+                  Owned by another institution
+                </Text>
+              </HStack>
+            )}
+          </ReadOnlyField>
           <ReadOnlyField label="Created">{fmtDate(agent.created_at)}</ReadOnlyField>
           <ReadOnlyField label="Updated">{fmtDate(agent.updated_at)}</ReadOnlyField>
         </SimpleGrid>

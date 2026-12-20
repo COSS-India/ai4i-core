@@ -132,16 +132,17 @@ export function formFromVersion(version: AgentVersionItem): AgentFormState {
       max_wall_clock_s: str(limits.max_wall_clock_s),
       max_same_call_repeats: str(limits.max_same_call_repeats),
     },
+    // Only the owner's versions are edited, and they always carry the ids.
     bindings: version.bindings.map((b) => ({
       key: newBindingKey(),
-      toolVersionId: b.tool_version_id,
+      toolVersionId: b.tool_version_id ?? "",
       exposedName: b.exposed_name,
       allowWithoutApproval: b.approval_mode === "never",
       argConstraints: b.arg_constraints,
     })),
     skills: version.skills.map((s) => ({
       key: newSkillKey(),
-      skillId: s.skill_id,
+      skillId: s.skill_id ?? "",
       ...(s.pin_latest ? {} : { version: s.version }),
     })),
     output: {

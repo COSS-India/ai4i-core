@@ -17,6 +17,13 @@ export const toolSourceTypeSchema = z.enum(["mcp_remote", "openapi"]);
 export const toolServerStatusSchema = z.enum(["active", "suspended", "retired"]);
 export const toolCredentialKindSchema = z.enum(["api_key_header", "bearer", "basic"]);
 export const toolSideEffectSchema = z.enum(["read", "write"]);
+/** `public`: every institution can find and use it once it has a published version. */
+export const visibilitySchema = z.enum(["private", "public"]);
+/**
+ * Registry list filter: the caller's institution's, everything else it can see,
+ * both, or (adopter admin only) every institution's, private ones included.
+ */
+export type OwnerFilter = "mine" | "shared" | "all" | "every";
 
 export const toolItemSchema = z.object({
   id: z.string(),
@@ -24,6 +31,7 @@ export const toolItemSchema = z.object({
   tool_server_id: z.string(),
   name: z.string(),
   status: z.string(),
+  visibility: visibilitySchema,
 });
 
 export const toolServerItemSchema = z.object({
@@ -68,6 +76,28 @@ export const toolVersionItemSchema = z.object({
   created_at: z.string(),
 });
 
+/** `GET /tools` row: one tool with its server. `owned` is false for another institution's public tool. */
+export const toolCatalogItemSchema = z.object({
+  id: z.string(),
+  tenant_id: z.number().int().nullable(),
+  name: z.string(),
+  status: z.string(),
+  visibility: visibilitySchema,
+  owned: z.boolean(),
+  tool_server: z.object({
+    id: z.string(),
+    name: z.string(),
+    source_type: toolSourceTypeSchema,
+    endpoint_url: z.string(),
+  }),
+  latest_version: z.number().int().nullable(),
+  latest_published_version: z.number().int().nullable(),
+  description: z.string().nullable(),
+  side_effect: toolSideEffectSchema.nullable(),
+  /** Set for the caller's own tools only: a tool with a stored credential can't be public. */
+  credential_attached: z.boolean().nullable(),
+});
+
 /** `GET /tool-versions` row: a tool version with its tool and server. */
 export const bindableToolVersionSchema = z.object({
   id: z.string(),
@@ -77,6 +107,8 @@ export const bindableToolVersionSchema = z.object({
   tool_server_id: z.string(),
   tool_server_name: z.string(),
   tenant_id: z.number().int().nullable(),
+  visibility: visibilitySchema,
+  owned: z.boolean(),
   version: z.number().int(),
   status: z.string(),
   upstream_name: z.string(),
@@ -140,7 +172,16 @@ export const toolVersionListResponseSchema = z.object({
 });
 export const bindableToolVersionListResponseSchema = z.object({
   success: z.boolean(),
-  data: z.object({ items: z.array(bindableToolVersionSchema) }),
+  data: z.object({ items: z.array(bindableToolVersionSchema), next_cursor: z.string().nullable() }),
+});
+export const toolCatalogListResponseSchema = z.object({
+  success: z.boolean(),
+  data: z.object({ items: z.array(toolCatalogItemSchema), next_cursor: z.string().nullable() }),
+});
+export const visibilityResponseSchema = z.object({
+  success: z.boolean(),
+  data: z.object({ id: z.string(), visibility: visibilitySchema }),
+  meta: messageMetaSchema,
 });
 /** Publish, deprecate and retire all answer with the version. */
 export const toolVersionPublishResponseSchema = z.object({
@@ -170,12 +211,14 @@ export const skillItemSchema = z.object({
   tenant_id: z.number().int().nullable(),
   name: z.string(),
   status: skillStatusSchema,
+  visibility: visibilitySchema,
   created_at: z.string(),
   updated_at: z.string(),
 });
 
-/** `GET /skills` row: no content. */
+/** `GET /skills` row: no content. `owned` is false for a global or another institution's public skill. */
 export const skillListItemSchema = skillItemSchema.extend({
+  owned: z.boolean(),
   description: z.string().nullable(),
   latest_version: z.number().int().nullable(),
   /** Newest published version: what an agent binds when it names none. */
@@ -203,12 +246,14 @@ export const skillVersionItemSchema = skillVersionSummarySchema.extend({
 });
 
 export const skillDetailSchema = skillItemSchema.extend({
+  owned: z.boolean(),
+  /** Published and deprecated versions only when not `owned`. */
   versions: z.array(skillVersionSummarySchema),
 });
 
 export const skillListResponseSchema = z.object({
   success: z.boolean(),
-  data: z.object({ items: z.array(skillListItemSchema) }),
+  data: z.object({ items: z.array(skillListItemSchema), next_cursor: z.string().nullable() }),
 });
 export const skillDetailResponseSchema = z.object({
   success: z.boolean(),
@@ -239,16 +284,18 @@ export const skillDeleteResponseSchema = z.object({
 
 export const agentStatusSchema = z.enum(["active", "suspended", "retired"]);
 
+/** `tool_version_id` and `arg_constraints` are null for another institution's shared agent. */
 export const bindingItemSchema = z.object({
-  tool_version_id: z.string(),
+  tool_version_id: z.string().nullable(),
   exposed_name: z.string(),
   approval_mode: z.literal("never").nullable(),
   arg_constraints: jsonObject.nullable(),
 });
 
+/** The ids are null for another institution's shared agent. */
 export const skillBindingItemSchema = z.object({
-  skill_id: z.string(),
-  skill_version_id: z.string(),
+  skill_id: z.string().nullable(),
+  skill_version_id: z.string().nullable(),
   name: z.string(),
   version: z.number().int(),
   /** True while the binding follows the skill's latest published version; publish pins it. */
@@ -265,7 +312,8 @@ export const agentVersionSummarySchema = z.object({
 
 export const agentVersionItemSchema = agentVersionSummarySchema.extend({
   agent_id: z.string(),
-  spec: jsonObject,
+  /** null for another institution's public agent: its instructions stay with the owner. */
+  spec: jsonObject.nullable(),
   model_service_id: z.string(),
   published_by: z.string().nullable(),
   created_at: z.string(),
@@ -279,11 +327,14 @@ export const agentItemSchema = z.object({
   tenant_id: z.number().int(),
   name: z.string(),
   status: agentStatusSchema,
+  visibility: visibilitySchema,
   created_at: z.string(),
   updated_at: z.string(),
 });
 
+/** `owned` is false for another institution's public agent. */
 export const agentListItemSchema = agentItemSchema.extend({
+  owned: z.boolean(),
   /** Highest published version (what a run without `version` uses), or null. */
   latest_published_version: z.number().int().nullable(),
   /** Model service of that version. */
@@ -291,12 +342,14 @@ export const agentListItemSchema = agentItemSchema.extend({
 });
 
 export const agentDetailSchema = agentItemSchema.extend({
+  owned: z.boolean(),
+  /** Published and deprecated versions only when not `owned`. */
   versions: z.array(agentVersionSummarySchema),
 });
 
 export const agentListResponseSchema = z.object({
   success: z.boolean(),
-  data: z.object({ items: z.array(agentListItemSchema) }),
+  data: z.object({ items: z.array(agentListItemSchema), next_cursor: z.string().nullable() }),
 });
 export const agentDetailResponseSchema = z.object({
   success: z.boolean(),
@@ -408,7 +461,9 @@ export type ToolSourceType = z.infer<typeof toolSourceTypeSchema>;
 export type ToolServerStatus = z.infer<typeof toolServerStatusSchema>;
 export type ToolCredentialKind = z.infer<typeof toolCredentialKindSchema>;
 export type ToolSideEffect = z.infer<typeof toolSideEffectSchema>;
+export type Visibility = z.infer<typeof visibilitySchema>;
 export type ToolItem = z.infer<typeof toolItemSchema>;
+export type ToolCatalogItem = z.infer<typeof toolCatalogItemSchema>;
 export type ToolServerItem = z.infer<typeof toolServerItemSchema>;
 export type ToolServerListItem = z.infer<typeof toolServerListItemSchema>;
 export type BindableToolVersion = z.infer<typeof bindableToolVersionSchema>;

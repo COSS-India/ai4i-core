@@ -1,14 +1,16 @@
-"""Skill registry: skills, their versions (new draft, publish, deprecate) and
-soft delete.
+"""Skill registry: skills, their versions (new draft, publish, deprecate),
+visibility and soft delete.
 
 Every read and write goes through ``scope``: a skill of another tenant is
-404, a global skill is readable by every tenant and changed by ADMIN only.
+404 unless it is public, which reads see with its published and deprecated
+versions only; every write is the owner's. A global skill is readable by
+every tenant and changed by ADMIN only.
 A skill's name never changes. A new upload of a skill is a new draft
 version; a published version is never edited. Each function owns its
 transaction and commits once.
 """
 
-from typing import Any, List, Optional
+from typing import Any, Optional
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -17,23 +19,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import AppError, DuplicateEntityError, EntityNotFoundError, InsufficientPermissionsError
 from app.models.agent_registry.agent import RegistryAuditAction
 from app.models.agent_registry.skill import Skill, SkillStatus, SkillVersion
-from app.models.agent_registry.tool import RegistryVersionStatus
+from app.models.agent_registry.tool import RegistryVersionStatus, Visibility
 from app.repositories.agent_registry.audit_repository import RegistryAuditRepository
 from app.repositories.agent_registry.skill_repository import SkillRepository
 from app.repositories.agent_registry.version_status import step_version_status
+from app.repositories.agent_registry.visibility import RUNNABLE_VERSION_STATUSES, PageQuery, order_like
+from app.schemas.agent_registry.sharing import VisibilityData, VisibilityUpdate
 from app.schemas.agent_registry.skill import (
     SkillCreatedData,
     SkillDetail,
     SkillItem,
+    SkillListData,
     SkillListItem,
     SkillVersionItem,
     SkillVersionSummary,
 )
+from app.services.agent_registry import sharing
+from app.services.agent_registry.paging import next_cursor
 from app.services.agent_registry.scope import (
     CallerScope,
     ensure_visible,
     ensure_writable,
+    is_owned,
+    is_public,
     owning_tenant,
+    require_list_access,
     require_read,
     require_write,
 )
@@ -66,11 +76,30 @@ def version_item(row: SkillVersion) -> SkillVersionItem:
     return SkillVersionItem(**version_summary(row, size).model_dump(), content=row.content)
 
 
-async def _visible_skill(repo: SkillRepository, scope: CallerScope, skill_id: UUID, *, for_update=False) -> Skill:
+def _sees_all_versions(scope: CallerScope, skill: Skill) -> bool:
+    """Own and global skills show every version, and so does every skill to
+    ADMIN; another tenant's public skill shows its published and deprecated ones."""
+    return skill.tenant_id is None or is_owned(scope, skill.tenant_id) or scope.is_admin
+
+
+async def _visible_skill(
+    repo: SkillRepository, scope: CallerScope, skill_id: UUID, *, for_update=False, shared=False
+) -> Skill:
+    """The skill if the caller may see it. ``shared`` (reads only) also admits
+    any skill for ADMIN, and another tenant's active public skill that has a
+    published or deprecated version, as the lists do."""
     skill = await repo.get_skill(skill_id, for_update=for_update)
     if skill is None:
         raise EntityNotFoundError(f"Skill {skill_id}")
-    ensure_visible(scope, skill.tenant_id, f"Skill {skill_id}")
+    visible_shared = shared and (
+        scope.is_admin
+        or (
+            is_public(skill.visibility)
+            and skill.status == SkillStatus.ACTIVE.value
+            and await repo.has_runnable_version(skill.id)
+        )
+    )
+    ensure_visible(scope, skill.tenant_id, f"Skill {skill_id}", shared=visible_shared)
     return skill
 
 
@@ -101,34 +130,47 @@ def _new_version(skill_id: UUID, version: int, parsed: ParsedSkill, actor: Optio
 # ── skills ──
 
 
-async def list_skills(session: AsyncSession, scope: CallerScope, status: Optional[str]) -> List[SkillListItem]:
-    """The caller's skills plus global ones, optionally of one status."""
+async def list_skills(
+    session: AsyncSession, scope: CallerScope, status: Optional[str], page: PageQuery
+) -> SkillListData:
+    """One page of the skills the caller can see, by name: its tenant's,
+    global ones and other tenants' public ones (``page.owner`` narrows it;
+    ``every`` is every tenant's, for ADMIN), optionally of one status."""
     require_read(scope)
+    require_list_access(scope, page.owner.value)
     repo = SkillRepository(session)
-    skills = await repo.list_skills(scope.tenant_id, status)
-    summaries = await repo.version_summaries([s.id for s in skills])
+    page_rows, more = await repo.page_skill_ids(scope.tenant_id, page, status)
+    ids = [row_id for row_id, _name in page_rows]
+    skills = order_like(ids, await repo.skills_by_ids(ids))
+    summaries = await repo.version_summaries(ids)
     items = []
     for skill in skills:
         versions = summaries.get(skill.id, [])
+        if not _sees_all_versions(scope, skill):
+            versions = [v for v in versions if v[1] in RUNNABLE_VERSION_STATUSES]
         published = [v for v, st, _d in versions if st == RegistryVersionStatus.PUBLISHED.value]
         items.append(
             SkillListItem(
                 **SkillItem.model_validate(skill).model_dump(),
+                owned=is_owned(scope, skill.tenant_id),
                 description=versions[-1][2] if versions else None,
                 latest_version=versions[-1][0] if versions else None,
                 latest_published_version=max(published) if published else None,
             )
         )
-    return items
+    return SkillListData(items=items, next_cursor=next_cursor(page_rows, more))
 
 
 async def get_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID) -> SkillDetail:
     require_read(scope)
     repo = SkillRepository(session)
-    skill = await _visible_skill(repo, scope, skill_id)
+    skill = await _visible_skill(repo, scope, skill_id, shared=True)
     rows = await repo.list_version_rows(skill_id)
+    if not _sees_all_versions(scope, skill):
+        rows = [(row, size) for row, size in rows if _value(row.status) in RUNNABLE_VERSION_STATUSES]
     return SkillDetail(
         **SkillItem.model_validate(skill).model_dump(),
+        owned=is_owned(scope, skill.tenant_id),
         versions=[version_summary(row, size) for row, size in rows],
     )
 
@@ -139,9 +181,9 @@ async def get_skill_version(
     """One version with its content."""
     require_read(scope)
     repo = SkillRepository(session)
-    await _visible_skill(repo, scope, skill_id)
+    skill = await _visible_skill(repo, scope, skill_id, shared=True)
     row = await repo.get_version(skill_id, version)
-    if row is None:
+    if row is None or not (_sees_all_versions(scope, skill) or _value(row.status) in RUNNABLE_VERSION_STATUSES):
         raise EntityNotFoundError(f"Skill {skill_id} version {version}")
     return version_item(row)
 
@@ -158,7 +200,12 @@ async def create_skill(
 
     actor = scope.user_id
     skill = Skill(
-        tenant_id=tenant_id, name=parsed.name, status=SkillStatus.ACTIVE.value, created_by=actor, updated_by=actor
+        tenant_id=tenant_id,
+        name=parsed.name,
+        status=SkillStatus.ACTIVE.value,
+        visibility=Visibility.PRIVATE.value,
+        created_by=actor,
+        updated_by=actor,
     )
     try:
         await repo.add(skill)
@@ -279,7 +326,11 @@ async def deprecate_skill_version(
 async def delete_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID, force: bool) -> SkillItem:
     """Soft delete: status → retired. 409 while a published or deprecated
     agent version is bound to it; ADMIN can retire it anyway with ``force``.
-    A retired skill is left out of what agents resolve."""
+    A retired skill is left out of what agents resolve.
+
+    A public skill must be made private first (409 SKILL_SHARED): that step
+    warns about other tenants' agents. After that only the owner's own agent
+    versions count, since the owner can retire those and no others."""
     require_write(scope)
     if force and not scope.is_admin:
         raise InsufficientPermissionsError()
@@ -287,7 +338,14 @@ async def delete_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID
     skill = await _writable_skill(repo, scope, skill_id, for_update=True)
     before = _value(skill.status)
     if before != SkillStatus.RETIRED.value:
-        in_use = await repo.count_live_agent_bindings(skill_id)
+        if is_public(skill.visibility) and not force:
+            raise AppError(
+                f"Skill {skill_id} is shared with other tenants. Make it private before retiring it.",
+                code="SKILL_SHARED",
+                status_code=409,
+            )
+        # A global skill is the platform's: every tenant's agents count.
+        in_use = await repo.count_live_agent_bindings(skill_id, skill.tenant_id)
         if in_use and not force:
             raise AppError(
                 f"Skill {skill_id} is bound to {in_use} published agent version(s). "
@@ -308,3 +366,37 @@ async def delete_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID
     item = SkillItem.model_validate(skill)
     await session.commit()
     return item
+
+
+async def set_skill_visibility(
+    session: AsyncSession, scope: CallerScope, skill_id: UUID, body: VisibilityUpdate
+) -> VisibilityData:
+    """Let every tenant find and bind the skill, or stop that (see sharing.py)."""
+    require_write(scope)
+    repo = SkillRepository(session)
+    skill = await _writable_skill(repo, scope, skill_id, for_update=True)
+    label = f"Skill '{skill.name}'"
+    sharing.ensure_tenant_scoped(skill.tenant_id, label)
+    before = sharing.current_visibility(skill)
+    if body.visibility == before:
+        return sharing.result(skill.id, before)
+
+    if sharing.is_making_private(body):
+        sharing.require_confirmation(body, label, await repo.count_external_bindings(skill.id, skill.tenant_id))
+    else:
+        _not_retired(skill)
+        sharing.ensure_publishable(await repo.latest_published_version(skill.id) is not None, label)
+
+    await repo.set_skill_visibility(skill, body.visibility, scope.user_id)
+    await sharing.record_change(
+        RegistryAuditRepository(session),
+        entity_type="skill",
+        entity_id=skill.id,
+        tenant_id=skill.tenant_id,
+        actor=scope.user_id,
+        before=before,
+        after=body.visibility,
+    )
+    data = sharing.result(skill.id, body.visibility)
+    await session.commit()
+    return data

@@ -66,7 +66,7 @@ Skill upload (`POST /skills`, `PUT /skills/{id}`): `multipart/form-data` with on
 
 Internal routes (prefix `/internal`, gated by `X-Internal-Service-Token`):
 
-**`GET /internal/agents/{agent_id}/resolved?tenant_id={int}&version={int?}`**, for harness-service. Omitting `version` means the highest published version. Returns 404 when the tenant doesn't match, the agent isn't found, or no published version exists. No secrets.
+**`GET /internal/agents/{agent_id}/resolved?tenant_id={int}&version={int?}`**, for harness-service. Omitting `version` means the highest published version. Returns 404 when the agent isn't found, is another tenant's and not public, or no published version exists. Skills its owner can no longer use (retired, or another tenant's no longer public) are left out. No secrets.
 ```json
 { "agent_id": "uuid", "tenant_id": 1, "name": "usage-helper", "status": "active",
   "agent_version_id": "uuid", "version": 3, "spec": { }, "spec_hash": "…",
@@ -76,7 +76,7 @@ Internal routes (prefix `/internal`, gated by `X-Internal-Service-Token`):
 ```
 `skills` is the one place skill content leaves the registry. It lists the bound versions by name; a retired skill or version is left out. It is `[]` for an agent without skills.
 
-**`GET /internal/agent-versions/{agent_version_id}/tools/{exposed_name}?tenant_id={int}`**, for the tool gateway. Returns 404 if it isn't bound or the tenant doesn't match.
+**`GET /internal/agent-versions/{agent_version_id}/tools/{exposed_name}?tenant_id={int}`**, for the tool gateway. Returns 404 if it isn't bound, or the agent is another tenant's and not public. Returns 403 `TOOL_NOT_SHARED` when it is bound but the tool is no longer visible to the agent's owner (another tenant's tool that isn't public), or its stored credential would be used for a tenant other than the tool's owner.
 ```json
 { "agent_id": "uuid", "agent_status": "active", "agent_version_status": "published",
   "tool_version_id": "uuid", "tool_id": "uuid", "tool_status": "active", "tool_version_status": "published",

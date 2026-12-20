@@ -100,6 +100,13 @@ async def test_calls_refused_before_the_upstream_are_not_billed(env, binding, ar
     assert await env.usage_records() == []
 
 
+async def test_a_tool_no_longer_shared_is_not_billed(env):
+    env.internal.bindings["t"] = make_binding()
+    env.internal.not_shared.add("t")
+    assert (await env.call("t", {"text": "x"})).json()["error_code"] == "TOOL_NOT_SHARED"
+    assert await env.usage_records() == []
+
+
 async def test_auth_rejection_is_not_billed(env):
     env.internal.bindings["say"] = make_binding()
     env.internal.auth_status = 401

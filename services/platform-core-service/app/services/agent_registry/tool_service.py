@@ -1,10 +1,12 @@
 """Tool registry: credentials, tool servers (create, refresh with drift,
-status/credential changes), tool versions (publish, deprecate, retire) and
-the mm_models tool-capability flags.
+status/credential changes), the tool catalog, tool versions (publish,
+deprecate, retire), tool visibility and the mm_models tool-capability flags.
 
 Every read and write goes through ``scope``: a row from another tenant is
-404, a global row is changed by ADMIN only. Each function owns its
-transaction and commits once.
+404 unless a read opts in to its public tools, a global row is changed by
+ADMIN only, and tool servers and credentials are never shared. A tool whose
+server holds a stored credential can't be public: a credential is never used
+for another tenant. Each function owns its transaction and commits once.
 """
 
 import logging
@@ -16,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import service_credentials_crypto as crypto
-from app.core.exceptions import AppError, DuplicateEntityError, EntityNotFoundError
+from app.core.exceptions import AppError, DuplicateEntityError, EntityNotFoundError, ValidationError
 from app.models.agent_registry.agent import RegistryAuditAction
 from app.models.agent_registry.tool import (
     RegistryVersionStatus,
@@ -26,12 +28,16 @@ from app.models.agent_registry.tool import (
     ToolServerStatus,
     ToolStatus,
     ToolVersion,
+    Visibility,
 )
 from app.repositories.agent_registry.audit_repository import RegistryAuditRepository
 from app.repositories.agent_registry.tool_repository import ToolRepository
 from app.repositories.agent_registry.version_status import step_version_status
+from app.repositories.agent_registry.visibility import RUNNABLE_VERSION_STATUSES, Owner, PageQuery, order_like
+from app.schemas.agent_registry.sharing import VisibilityData, VisibilityUpdate
 from app.schemas.agent_registry.tool import (
     BindableToolVersion,
+    BindableToolVersionListData,
     BlockedTool,
     DiscoveredTool,
     NewToolVersion,
@@ -39,23 +45,30 @@ from app.schemas.agent_registry.tool import (
     ToolCapabilityData,
     ToolCapabilityUpdate,
     ToolCredentialCreate,
+    ToolCatalogItem,
+    ToolCatalogListData,
     ToolCredentialItem,
     ToolItem,
     ToolServerCreate,
     ToolServerDetail,
     ToolServerItem,
     ToolServerListItem,
+    ToolServerRef,
     ToolServerUpdate,
     ToolVersionItem,
 )
-from app.services.agent_registry import tool_gateway_client
+from app.services.agent_registry import sharing, tool_gateway_client
 from app.services.agent_registry.drift import StoredTool, index_discovered, plan_refresh
+from app.services.agent_registry.paging import next_cursor
 from app.services.agent_registry.scope import (
     CallerScope,
     ensure_visible,
     ensure_writable,
+    is_owned,
+    is_public,
     owning_tenant,
     require_admin,
+    require_list_access,
     require_read,
     require_write,
 )
@@ -141,6 +154,7 @@ async def _create_tool(
         tool_server_id=server.id,
         name=name,
         status=ToolStatus.ACTIVE.value,
+        visibility=Visibility.PRIVATE.value,
         created_by=actor,
         updated_by=actor,
     )
@@ -208,7 +222,8 @@ async def get_server(session: AsyncSession, scope: CallerScope, server_id: UUID)
     server = await repo.get_server(server_id)
     if server is None:
         raise EntityNotFoundError(f"Tool server {server_id}")
-    ensure_visible(scope, server.tenant_id, f"Tool server {server_id}")
+    # ADMIN reads every tenant's servers; credentials are never returned.
+    ensure_visible(scope, server.tenant_id, f"Tool server {server_id}", shared=scope.is_admin)
     return await _server_detail(repo, server)
 
 
@@ -295,6 +310,16 @@ async def update_server(
     if "credential_id" in body.model_fields_set and body.credential_id != server.credential_id:
         if body.credential_id is not None:
             await _attachable_credential(repo, body.credential_id, server.tenant_id)
+            # The server row is locked: a concurrent make-public (FOR SHARE on
+            # it) waits, then sees this credential.
+            public = await repo.public_tool_names(server.id)
+            if public:
+                raise AppError(
+                    f"Tools {', '.join(public)} on this server are public; a stored credential is never "
+                    "used for another tenant. Make them private before attaching a credential.",
+                    code="PUBLIC_TOOLS_ON_SERVER",
+                    status_code=409,
+                )
         server.credential_id = body.credential_id
         server.updated_by = actor
         await session.flush()
@@ -403,29 +428,97 @@ async def refresh_server(
 # ── tool versions ──
 
 
-async def _visible_tool(repo: ToolRepository, scope: CallerScope, tool_id: UUID, *, for_update=False) -> Tool:
+def _sees_all_versions(scope: CallerScope, tool: Tool) -> bool:
+    """Own and global tools show every version, and so does every tool to
+    ADMIN; another tenant's public tool shows its published and deprecated ones."""
+    return tool.tenant_id is None or is_owned(scope, tool.tenant_id) or scope.is_admin
+
+
+async def _visible_tool(
+    repo: ToolRepository, scope: CallerScope, tool_id: UUID, *, for_update=False, shared=False
+) -> Tool:
+    """The tool if the caller may see it. ``shared`` (reads only) also admits
+    any tool for ADMIN, and another tenant's active public tool that has a
+    published or deprecated version, as the lists do."""
     tool = await repo.get_tool(tool_id, for_update=for_update)
     if tool is None:
         raise EntityNotFoundError(f"Tool {tool_id}")
-    ensure_visible(scope, tool.tenant_id, f"Tool {tool_id}")
+    visible_shared = shared and (
+        scope.is_admin
+        or (
+            is_public(tool.visibility)
+            and tool.status == ToolStatus.ACTIVE.value
+            and await repo.has_runnable_version(tool.id)
+        )
+    )
+    ensure_visible(scope, tool.tenant_id, f"Tool {tool_id}", shared=visible_shared)
     return tool
 
 
 async def list_tool_versions(session: AsyncSession, scope: CallerScope, tool_id: UUID) -> List[ToolVersionItem]:
     require_read(scope)
     repo = ToolRepository(session)
-    await _visible_tool(repo, scope, tool_id)
-    return [ToolVersionItem.model_validate(v) for v in await repo.list_versions(tool_id)]
+    tool = await _visible_tool(repo, scope, tool_id, shared=True)
+    versions = await repo.list_versions(tool_id)
+    if not _sees_all_versions(scope, tool):
+        versions = [v for v in versions if _value(v.status) in RUNNABLE_VERSION_STATUSES]
+    return [ToolVersionItem.model_validate(v) for v in versions]
+
+
+def _catalog_item(scope: CallerScope, tool: Tool, server: ToolServer, versions: List[ToolVersion]) -> ToolCatalogItem:
+    owned = is_owned(scope, tool.tenant_id)
+    if not _sees_all_versions(scope, tool):
+        versions = [v for v in versions if _value(v.status) in RUNNABLE_VERSION_STATUSES]
+    published = [v for v in versions if _value(v.status) == RegistryVersionStatus.PUBLISHED.value]
+    shown = published[-1] if published else (versions[-1] if versions else None)
+    return ToolCatalogItem(
+        id=tool.id,
+        tenant_id=tool.tenant_id,
+        name=tool.name,
+        status=_value(tool.status),
+        visibility=_value(tool.visibility),
+        owned=owned,
+        tool_server=ToolServerRef(
+            id=server.id, name=server.name, source_type=_value(server.source_type), endpoint_url=server.endpoint_url
+        ),
+        latest_version=versions[-1].version if versions else None,
+        latest_published_version=published[-1].version if published else None,
+        description=shown.description if shown else None,
+        side_effect=_value(shown.side_effect) if shown else None,
+        credential_attached=(server.credential_id is not None) if owned else None,
+    )
+
+
+async def list_tools(session: AsyncSession, scope: CallerScope, page: PageQuery) -> ToolCatalogListData:
+    """One page of the tools the caller can see, by name: its tenant's, global
+    ones and other tenants' public ones (``page.owner`` narrows it; ``every``
+    is every tenant's, for ADMIN)."""
+    require_read(scope)
+    require_list_access(scope, page.owner.value)
+    repo = ToolRepository(session)
+    page_rows, more = await repo.page_tool_ids(scope.tenant_id, page)
+    ids = [row_id for row_id, _name in page_rows]
+    rows = order_like(ids, await repo.tools_with_servers(ids), key=lambda row: row[0].id)
+    versions = await repo.versions_by_tool(ids)
+    items = [_catalog_item(scope, tool, server, versions[tool.id]) for tool, server in rows]
+    return ToolCatalogListData(items=items, next_cursor=next_cursor(page_rows, more))
 
 
 async def list_bindable_versions(
-    session: AsyncSession, scope: CallerScope, status: Optional[str]
-) -> List[BindableToolVersion]:
-    """Tool versions the caller's tenant can bind (its own and global),
-    optionally of one status."""
+    session: AsyncSession, scope: CallerScope, status: Optional[str], page: PageQuery
+) -> BindableToolVersionListData:
+    """Versions of one page of the tools the caller's tenant can bind (its
+    own, global, and other tenants' public ones: their published and
+    deprecated versions only), optionally of one status. Not for
+    ``owner=every``: another tenant's private versions can't be bound."""
     require_read(scope)
-    rows = await ToolRepository(session).list_versions_with_tools(scope.tenant_id, status)
-    return [
+    if page.owner is Owner.EVERY:
+        raise ValidationError(message="owner=every lists nothing that can be bound.", code="INVALID_PARAMETER")
+    repo = ToolRepository(session)
+    page_rows, more = await repo.page_tool_ids(scope.tenant_id, page)
+    ids = [row_id for row_id, _name in page_rows]
+    rows = await repo.versions_with_tools(ids, status, viewer_tenant_id=scope.tenant_id)
+    items = [
         BindableToolVersion(
             id=tv.id,
             tool_id=tool.id,
@@ -434,6 +527,8 @@ async def list_bindable_versions(
             tool_server_id=server.id,
             tool_server_name=server.name,
             tenant_id=tool.tenant_id,
+            visibility=_value(tool.visibility),
+            owned=is_owned(scope, tool.tenant_id),
             version=tv.version,
             status=_value(tv.status),
             upstream_name=tv.upstream_name,
@@ -443,6 +538,56 @@ async def list_bindable_versions(
         )
         for tv, tool, server in rows
     ]
+    return BindableToolVersionListData(items=items, next_cursor=next_cursor(page_rows, more))
+
+
+async def set_tool_visibility(
+    session: AsyncSession, scope: CallerScope, tool_id: UUID, body: VisibilityUpdate
+) -> VisibilityData:
+    """Share the tool with every tenant, or stop sharing it (see sharing.py).
+    A tool can be public only while its server holds no stored credential."""
+    require_write(scope)
+    repo = ToolRepository(session)
+    found = await _visible_tool(repo, scope, tool_id)
+    ensure_writable(scope, found.tenant_id, f"Tool {tool_id}")
+    # Lock order server → tool, as refresh_server and update_server take them.
+    # FOR SHARE on the server: a concurrent credential attach (FOR UPDATE)
+    # waits for this transaction, then sees the tool as public and refuses.
+    server = await repo.get_server(found.tool_server_id, for_share=True)
+    tool = await _visible_tool(repo, scope, tool_id, for_update=True)
+    label = f"Tool '{tool.name}'"
+    sharing.ensure_tenant_scoped(tool.tenant_id, label)
+    before = sharing.current_visibility(tool)
+    if body.visibility == before:
+        return sharing.result(tool.id, before)
+
+    if sharing.is_making_private(body):
+        sharing.require_confirmation(body, label, await repo.count_external_bindings(tool.id, tool.tenant_id))
+    else:
+        if tool.status == ToolStatus.RETIRED.value:
+            raise AppError(f"Tool {tool_id} is retired.", code="TOOL_RETIRED", status_code=409)
+        sharing.ensure_publishable(await repo.has_published_version(tool.id), label)
+        if server.credential_id is not None:
+            raise AppError(
+                f"{label} runs with its server's stored credential, which is never used for another "
+                "tenant. Detach the credential to make it public.",
+                code="CREDENTIAL_NOT_SHAREABLE",
+                status_code=409,
+            )
+
+    await repo.set_tool_visibility(tool, body.visibility, scope.user_id)
+    await sharing.record_change(
+        RegistryAuditRepository(session),
+        entity_type="tool",
+        entity_id=tool.id,
+        tenant_id=tool.tenant_id,
+        actor=scope.user_id,
+        before=before,
+        after=body.visibility,
+    )
+    data = sharing.result(tool.id, body.visibility)
+    await session.commit()
+    return data
 
 
 async def publish_tool_version(

@@ -25,9 +25,10 @@ TOOL_CALL_RECORD = "tool-call"
 TOOL_CALL_INFERENCE_TYPE = "tool_call"
 
 # Billed: calls that reached the upstream, whatever it answered. Calls the
-# gateway refused before that (TOOL_NOT_BOUND, TOOL_BLOCKED, TOOL_SUSPENDED,
-# AGENT_SUSPENDED, AGENT_VERSION_NOT_PUBLISHED, INVALID_ARGUMENTS,
-# EGRESS_DENIED) cost the tenant nothing upstream and are not billed.
+# gateway refused before that (TOOL_NOT_BOUND, TOOL_NOT_SHARED, TOOL_BLOCKED,
+# TOOL_SUSPENDED, AGENT_SUSPENDED, AGENT_VERSION_NOT_PUBLISHED,
+# INVALID_ARGUMENTS, EGRESS_DENIED) cost the tenant nothing upstream and are
+# not billed.
 _BILLABLE_ERROR_CODES = frozenset({None, ec.UPSTREAM_ERROR, ec.UPSTREAM_TIMEOUT})
 
 

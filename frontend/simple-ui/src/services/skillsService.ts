@@ -11,7 +11,9 @@ import {
   type SkillItem,
   type SkillListItem,
   type SkillVersionItem,
+  type OwnerFilter,
 } from "./dto/schemas/agentic";
+import { fetchAllPages, PAGE_LIMIT } from "./registryPaging";
 
 export type {
   SkillDetail,
@@ -26,6 +28,7 @@ const ep = apiEndpoints.agentRegistry;
 
 export const skillsKeys = {
   all: ["skills"] as const,
+  list: (owner: OwnerFilter, tenantId?: number) => ["skills", "list", owner, tenantId ?? null] as const,
   detail: (id: string) => ["skills", id] as const,
   version: (id: string, version: number) => ["skills", id, "version", version] as const,
 };
@@ -40,10 +43,17 @@ function skillFileForm(file: File): FormData {
 // apiClient defaults to application/json, which makes axios serialize FormData as JSON.
 const MULTIPART_CONFIG = { headers: { "Content-Type": "multipart/form-data" } };
 
-/** Skills the tenant can see (its own and global), without content. Retired ones are left out. */
-export async function listSkills(): Promise<SkillListItem[]> {
-  const response = await apiClient.get(ep.skills, { params: { status: "active" } });
-  return skillListResponseSchema.parse(response.data).data.items;
+/**
+ * Skills the tenant can see (its own, global ones and other institutions'
+ * public ones), without content. Retired ones are left out.
+ */
+export async function listSkills(owner: OwnerFilter, tenantId?: number): Promise<SkillListItem[]> {
+  return fetchAllPages(async (cursor) => {
+    const response = await apiClient.get(ep.skills, {
+      params: { status: "active", owner, tenant_id: tenantId, limit: PAGE_LIMIT, cursor },
+    });
+    return skillListResponseSchema.parse(response.data).data;
+  });
 }
 
 /** The skill with every version's metadata. Content comes from `getSkillVersion`. */

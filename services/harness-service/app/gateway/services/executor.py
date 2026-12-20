@@ -20,7 +20,7 @@ from app.gateway.services.egress import EgressDenied, EgressSession, RequestTooL
 from app.gateway.services.mcp_client import McpError, McpSession
 from app.gateway.services.openapi_adapter import OpenApiBindingError, call_operation
 from app.gateway.services.output import truncate_utf8
-from app.gateway.services.registry_client import BindingResolver
+from app.gateway.services.registry_client import BindingNotShared, BindingResolver
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +86,15 @@ class ToolExecutor:
     async def execute(self, identity: RunIdentity, request: ToolCallRequest) -> ExecutionResult:
         # RegistryUnavailable propagates: the route answers 503 so the runtime can tell
         # an outage (nothing was called) from a failing tool.
-        binding = await self._resolver.resolve(identity.tenant_id, identity.agent_version_id, request.exposed_name)
+        try:
+            binding = await self._resolver.resolve(identity.tenant_id, identity.agent_version_id, request.exposed_name)
+        except BindingNotShared:
+            return ExecutionResult(
+                _error(
+                    ec.TOOL_NOT_SHARED,
+                    f"Tool '{request.exposed_name}' is no longer shared with your institution by its owner.",
+                )
+            )
         if binding is None:
             return ExecutionResult(
                 _error(ec.TOOL_NOT_BOUND, f"Tool '{request.exposed_name}' is not bound to this agent.")

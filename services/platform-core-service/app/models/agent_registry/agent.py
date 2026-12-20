@@ -15,7 +15,13 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.sql import func
 
 from app.models import Base
-from app.models.agent_registry.tool import RegistryVersionStatus, _Audited, _enum
+from app.models.agent_registry.tool import (
+    RegistryVersionStatus,
+    _Audited,
+    _enum,
+    _visibility_args,
+    visibility_column,
+)
 
 
 class AgentStatus(str, enum.Enum):
@@ -42,7 +48,11 @@ class RegistryAuditAction(str, enum.Enum):
 
 class Agent(_Audited, Base):
     __tablename__ = "agents"
-    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_agents_tenant_name"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_agents_tenant_name"),
+        # Agents are never platform-global, so no tenant CHECK.
+        *_visibility_args("agents", tenant_scoped_check=False),
+    )
     __mapper_args__ = {"eager_defaults": True}
 
     # Also the agent principal id carried in run tokens.
@@ -52,6 +62,7 @@ class Agent(_Audited, Base):
     status = Column(
         _enum(AgentStatus, "agent_status"), nullable=False, server_default=AgentStatus.ACTIVE.value
     )
+    visibility = visibility_column()
 
 
 class AgentVersion(_Audited, Base):

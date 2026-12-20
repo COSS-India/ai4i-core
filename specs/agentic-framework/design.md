@@ -335,7 +335,7 @@ Header `Authorization: Bearer <run token>`.
 
 The gateway:
 1. Verifies the run token (signature, `aud=tool-gateway`, `exp`) and reads `tenant_id`, `agent_version_id` and `run_id` from it, never from the body.
-2. Resolves the binding (`agent_version_id`, `exposed_name`). If none: `TOOL_NOT_BOUND`.
+2. Resolves the binding (`agent_version_id`, `exposed_name`). If none: `TOOL_NOT_BOUND`. If its owner no longer shares the tool with the run's tenant: `TOOL_NOT_SHARED` (discovery.md §6.1).
 3. Checks `tool_servers.status=active`, `tools.status=active`, `tool_versions.status` ∈ {`published`, `deprecated`}.
 4. Merges `arg_constraints` over the arguments, then validates them against `input_schema`. Failure returns `INVALID_ARGUMENTS` with the validator message, which the runtime passes back to the model as the tool result.
 5. Injects the server's credential. The run token, user JWT and API key are never forwarded.
@@ -380,7 +380,7 @@ A run token is an RS256 JWT signed with the existing key set (`kid` rotation unc
 Usage reaches `usage_events` through spans on Kafka topic `kafka-topic-otel-trace`, which `payperuse_consumer` prices and writes.
 
 - **LLM tokens**: inference-service puts `ai4i.run_id`, `gen_ai.agent.id` and `ai4i.agent_version_id` on its `request`, `model` and `ai-inference` spans when `X-Auth-Type` is `run`. The consumer bills a run's LLM calls as the originating principal: runs carrying an `api_key_id` are billed like API-key traffic, and runs started by a JWT user are not billed, like that user's own requests. The row's `metadata` holds `{run_id, agent_id, agent_version_id}`; a run's token cost is the sum of its rows.
-- **Tool calls**: tool-gateway emits one `tool-call` record per call that reached the upstream (`ok`, `UPSTREAM_ERROR`, `UPSTREAM_TIMEOUT`). Calls rejected before the upstream (`TOOL_NOT_BOUND`, `TOOL_BLOCKED`, `TOOL_SUSPENDED`, `TOOL_MISCONFIGURED`, `AGENT_SUSPENDED`, `AGENT_VERSION_NOT_PUBLISHED`, `INVALID_ARGUMENTS`, `EGRESS_DENIED`, auth failures, 503) are not billed. The row has inference type `tool_call` (unit `call`, seeded by migration `0ae54619e7b5`), `total_units=1` and `service_id` NULL, since `service_id` references `mm_services`. `metadata` holds `{run_id, agent_id, agent_version_id, tool_id, tool_version_id, exposed_name, status, error_code}`. The price per call is the consumer setting `TOOL_CALL_UNIT_RATE` (default 0; product question Q3). A zero-priced call is still recorded and counted against quota.
+- **Tool calls**: tool-gateway emits one `tool-call` record per call that reached the upstream (`ok`, `UPSTREAM_ERROR`, `UPSTREAM_TIMEOUT`). Calls rejected before the upstream (`TOOL_NOT_BOUND`, `TOOL_NOT_SHARED`, `TOOL_BLOCKED`, `TOOL_SUSPENDED`, `TOOL_MISCONFIGURED`, `AGENT_SUSPENDED`, `AGENT_VERSION_NOT_PUBLISHED`, `INVALID_ARGUMENTS`, `EGRESS_DENIED`, auth failures, 503) are not billed. The row has inference type `tool_call` (unit `call`, seeded by migration `0ae54619e7b5`), `total_units=1` and `service_id` NULL, since `service_id` references `mm_services`. `metadata` holds `{run_id, agent_id, agent_version_id, tool_id, tool_version_id, exposed_name, status, error_code}`. The price per call is the consumer setting `TOOL_CALL_UNIT_RATE` (default 0; product question Q3). A zero-priced call is still recorded and counted against quota.
 - **Quota**: the `tool_call` inference type maps to `/internal/v1/tool-calls`, so validate enforces a tier's `tool_call` quota on gateway calls. A tier with no `tool_call` quota does not limit tool calls.
 - **Budgets**: the existing tenant, application and key budgets gate every LLM and tool call through validate. A run that hits `BUDGET_EXHAUSTED` ends `failed` with that code.
 - **Emission failures**: the gateway sends records fire-and-forget; a Kafka failure is logged (`ppu.tool_call.publish_failed`) and never fails the tool call.
@@ -408,7 +408,7 @@ Span tree per run (semconv-genai v0.1.0 names, held in one constants module):
 
 ## 12. Error codes
 
-`AGENT_NOT_FOUND`, `AGENT_SUSPENDED`, `AGENT_VERSION_NOT_PUBLISHED`, `THREAD_BUSY`, `TOOL_NOT_BOUND`, `SKILL_NOT_FOUND`, `TOOL_BLOCKED`, `TOOL_SUSPENDED`, `INVALID_ARGUMENTS`, `UPSTREAM_TIMEOUT`, `UPSTREAM_ERROR`, `EGRESS_DENIED`, `TOOL_RESULT_UNKNOWN`, `LIMIT_MAX_STEPS`, `LIMIT_MAX_TOOL_CALLS`, `LIMIT_TOKENS`, `LIMIT_REPEAT`, `RUN_EXPIRED`, `BUDGET_EXHAUSTED`, `MODEL_NOT_TOOL_CAPABLE`, `REGISTRY_UNAVAILABLE` (gateway HTTP 503), `TOOL_GATEWAY_UNAVAILABLE` (run failure after retries).
+`AGENT_NOT_FOUND`, `AGENT_SUSPENDED`, `AGENT_VERSION_NOT_PUBLISHED`, `THREAD_BUSY`, `TOOL_NOT_BOUND`, `TOOL_NOT_SHARED`, `SKILL_NOT_FOUND`, `TOOL_BLOCKED`, `TOOL_SUSPENDED`, `INVALID_ARGUMENTS`, `UPSTREAM_TIMEOUT`, `UPSTREAM_ERROR`, `EGRESS_DENIED`, `TOOL_RESULT_UNKNOWN`, `LIMIT_MAX_STEPS`, `LIMIT_MAX_TOOL_CALLS`, `LIMIT_TOKENS`, `LIMIT_REPEAT`, `RUN_EXPIRED`, `BUDGET_EXHAUSTED`, `MODEL_NOT_TOOL_CAPABLE`, `REGISTRY_UNAVAILABLE` (gateway HTTP 503), `TOOL_GATEWAY_UNAVAILABLE` (run failure after retries).
 
 ## 13. Delivery slices
 

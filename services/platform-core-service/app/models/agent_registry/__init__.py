@@ -33,6 +33,7 @@ from app.models.agent_registry.tool import (
     ToolSourceType,
     ToolStatus,
     ToolVersion,
+    Visibility,
 )
 
 __all__ = [
@@ -57,4 +58,5 @@ __all__ = [
     "ToolSourceType",
     "ToolStatus",
     "ToolVersion",
+    "Visibility",
 ]

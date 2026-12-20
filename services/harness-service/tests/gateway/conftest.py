@@ -263,6 +263,8 @@ def openapi_binding(path: str, method: str = "GET", params: Optional[dict] = Non
 @dataclass
 class InternalState:
     bindings: dict[str, Any] = field(default_factory=dict)
+    # Bound, but the owner no longer shares the tool (platform-core 403 TOOL_NOT_SHARED).
+    not_shared: set[str] = field(default_factory=set)
     binding_status: int = 200
     auth_status: int = 200
     auth_headers: dict[str, str] = field(
@@ -291,6 +293,8 @@ def make_internal_handler(state: InternalState) -> Callable[[httpx.Request], htt
             if state.binding_status != 200:
                 return httpx.Response(state.binding_status)
             name = request.url.path[len(prefix):]
+            if name in state.not_shared:
+                return httpx.Response(403, json={"detail": {"code": "TOOL_NOT_SHARED", "message": "No longer shared."}})
             if request.url.params.get("tenant_id") != str(TENANT_ID) or name not in state.bindings:
                 return httpx.Response(404, json={"detail": "Not found"})
             return httpx.Response(200, json=state.bindings[name])

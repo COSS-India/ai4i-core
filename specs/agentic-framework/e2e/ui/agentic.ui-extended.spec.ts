@@ -155,7 +155,7 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
   test("USER sees Tools and Agents read-only and can use the Playground", async ({ browser }) => {
     const user = await browser.newPage();
     await signIn(user, env.E2E_UI_USER_EMAIL, env.E2E_UI_USER_PASSWORD);
-    await user.goto("/tools");
+    await user.goto("/tools?tab=servers");
     await user.getByPlaceholder("Search by name").fill(`in.e2e.uix${S}`);
     await expect(user.getByText(`in.e2e.uix${S}`).first()).toBeVisible();
     await expect(user.getByRole("button", { name: "Register server" })).toHaveCount(0);

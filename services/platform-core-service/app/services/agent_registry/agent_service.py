@@ -1,11 +1,14 @@
-"""Agent registry: agents, draft versions, publish, deprecate and retire.
+"""Agent registry: agents, draft versions, publish, deprecate, retire and
+visibility.
 
-Agents are always tenant-scoped; an agent of another tenant is 404. A
-draft's tool bindings and skills may name only versions the agent's tenant
-can see (its own or global), checked when the draft is written and again at
-publish (publish_validation.py). A skill bound without a version follows the
-skill's latest published version until publish pins it. Each function owns
-its transaction and commits once.
+Agents are always tenant-scoped. Another tenant's agent is 404, except that
+reads see its public agents (published and deprecated versions, without the
+instructions); every write is the owner's. A draft's tool bindings and skills
+may name versions the agent's tenant can see: its own, global ones, and the
+published versions of other tenants' public tools and skills. That is
+checked when the draft is written and again at publish (publish_validation.py).
+A skill bound without a version follows the skill's latest published version
+until publish pins it. Each function owns its transaction and commits once.
 """
 
 from typing import List, Optional
@@ -18,8 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.exceptions import AppError, DuplicateEntityError, EntityNotFoundError, ValidationError
 from app.models.agent_registry.agent import Agent, AgentStatus, AgentVersion, RegistryAuditAction
-from app.models.agent_registry.tool import RegistryVersionStatus
+from app.models.agent_registry.tool import RegistryVersionStatus, Visibility
 from app.repositories.agent_registry.agent_repository import AgentRepository
+from app.repositories.agent_registry.visibility import RUNNABLE_VERSION_STATUSES, PageQuery, order_like
 from app.repositories.agent_registry.audit_repository import RegistryAuditRepository
 from app.repositories.agent_registry.skill_repository import SkillRepository
 from app.repositories.agent_registry.version_status import step_version_status
@@ -29,6 +33,7 @@ from app.schemas.agent_registry.agent import (
     AgentCreatedData,
     AgentDetail,
     AgentItem,
+    AgentListData,
     AgentListItem,
     AgentStatusUpdate,
     AgentVersionBody,
@@ -40,6 +45,8 @@ from app.schemas.agent_registry.agent import (
     SkillBindingIn,
     SkillBindingItem,
 )
+from app.schemas.agent_registry.sharing import VisibilityData, VisibilityUpdate
+from app.services.agent_registry import sharing
 from app.services.agent_registry.hashing import binding_row, skill_binding_row, spec_hash
 from app.services.agent_registry.publish_validation import (
     BoundSkill,
@@ -47,10 +54,14 @@ from app.services.agent_registry.publish_validation import (
     ModelServiceInfo,
     validate_agent_publish,
 )
+from app.services.agent_registry.paging import next_cursor
 from app.services.agent_registry.scope import (
     CallerScope,
     ensure_visible,
+    is_owned,
+    is_public,
     owning_tenant,
+    require_list_access,
     require_read,
     require_write,
 )
@@ -66,14 +77,31 @@ def _value(v):
     return getattr(v, "value", v)
 
 
-async def _visible_agent(repo: AgentRepository, scope: CallerScope, agent_id: UUID, *, for_update=False) -> Agent:
-    agent = await repo.get_agent(agent_id, for_update=for_update)
+def _status(row) -> str:
+    return _value(row.status)
+
+
+async def _visible_agent(
+    repo: AgentRepository, scope: CallerScope, agent_id: UUID, *, for_update=False, for_share=False, shared=False
+) -> Agent:
+    """The agent if the caller may see it. ``shared`` (reads only) also admits
+    any agent for ADMIN, and another tenant's active public agent that has a
+    published or deprecated version, as the lists do."""
+    agent = await repo.get_agent(agent_id, for_update=for_update, for_share=for_share)
     if agent is None:
         raise EntityNotFoundError(f"Agent {agent_id}")
-    # Agents are never global: a NULL caller tenant sees none.
-    if scope.tenant_id is None:
+    # Agents are never global: a NULL caller tenant sees only public ones.
+    if scope.tenant_id is None and not shared:
         raise EntityNotFoundError(f"Agent {agent_id}")
-    ensure_visible(scope, agent.tenant_id, f"Agent {agent_id}")
+    visible_shared = shared and (
+        scope.is_admin
+        or (
+            is_public(agent.visibility)
+            and agent.status == AgentStatus.ACTIVE.value
+            and await repo.has_runnable_version(agent.id)
+        )
+    )
+    ensure_visible(scope, agent.tenant_id, f"Agent {agent_id}", shared=visible_shared)
     return agent
 
 
@@ -89,7 +117,11 @@ async def _version_or_404(repo: AgentRepository, agent_id: UUID, version: int, *
     return row
 
 
-async def _version_item(session: AsyncSession, repo: AgentRepository, row: AgentVersion) -> AgentVersionItem:
+async def _version_item(
+    session: AsyncSession, repo: AgentRepository, row: AgentVersion, *, full: bool = True
+) -> AgentVersionItem:
+    """``full`` False (another tenant's public agent) leaves out the spec and
+    what identifies or configures the owner's tools and skills: their names only."""
     bindings = await repo.get_bindings(row.id)
     skills = []
     skills_repo = SkillRepository(session)
@@ -101,16 +133,21 @@ async def _version_item(session: AsyncSession, repo: AgentRepository, row: Agent
     return AgentVersionItem(
         **AgentVersionSummary.model_validate(row).model_dump(),
         agent_id=row.agent_id,
-        spec=row.spec,
+        spec=row.spec if full else None,
         model_service_id=row.model_service_id,
         published_by=row.published_by,
         created_at=row.created_at,
         updated_at=row.updated_at,
-        bindings=[BindingItem.model_validate(b) for b in bindings],
+        bindings=[
+            BindingItem.model_validate(b)
+            if full
+            else BindingItem(exposed_name=b.exposed_name, approval_mode=_value(b.approval_mode))
+            for b in bindings
+        ],
         skills=[
             SkillBindingItem(
-                skill_id=skill.id,
-                skill_version_id=sv.id,
+                skill_id=skill.id if full else None,
+                skill_version_id=sv.id if full else None,
                 name=b.skill_name,
                 version=sv.version,
                 pin_latest=b.pin_latest,
@@ -120,22 +157,32 @@ async def _version_item(session: AsyncSession, repo: AgentRepository, row: Agent
     )
 
 
+def _bindable_tool_version(tenant_id: int, tool_version, tool) -> bool:
+    """The tenant's own or a global tool's version, or a published or
+    deprecated version of another tenant's public tool."""
+    if tool.tenant_id in (tenant_id, None):
+        return True
+    return is_public(tool.visibility) and _status(tool_version) in RUNNABLE_VERSION_STATUSES
+
+
 async def _check_bindings_visible(repo: AgentRepository, tenant_id: int, bindings: List[BindingIn]) -> None:
-    """Every bound tool version exists and is the tenant's own or global;
-    anything else is 404, so a draft can't probe another tenant's ids."""
+    """Every bound tool version exists and is bindable by the tenant (above);
+    anything else is 404, so a draft can't probe another tenant's private ids."""
     found = await repo.tool_versions_with_tools([b.tool_version_id for b in bindings])
     for b in bindings:
         pair = found.get(b.tool_version_id)
-        if pair is None or pair[1].tenant_id not in (tenant_id, None):
+        if pair is None or not _bindable_tool_version(tenant_id, *pair):
             raise EntityNotFoundError(f"Tool version {b.tool_version_id}")
 
 
 async def _resolve_skills(session: AsyncSession, tenant_id: int, skills: List[SkillBindingIn]) -> List[dict]:
     """Binding rows for a draft's skills. Every skill and version must exist
-    and be the tenant's own or global; anything else is 404, so a draft can't
-    probe another tenant's ids. A skill named without a version is bound to
-    its latest published version (else its newest draft) and marked
-    ``pin_latest``: publish re-points it at the latest published version."""
+    and be the tenant's own or global, or a published or deprecated version
+    of another tenant's public skill; anything else is 404, so a draft can't
+    probe another tenant's private ids. A skill named without a version is
+    bound to its latest published version (else, for an own or global skill,
+    its newest draft) and marked ``pin_latest``: publish re-points it at the
+    latest published version."""
     cap = settings.agent_max_skills
     if len(skills) > cap:
         raise ValidationError(
@@ -147,13 +194,16 @@ async def _resolve_skills(session: AsyncSession, tenant_id: int, skills: List[Sk
     names = set()
     for b in skills:
         skill = await repo.get_skill(b.skill_id)
-        if skill is None or skill.tenant_id not in (tenant_id, None):
+        own = skill is not None and skill.tenant_id in (tenant_id, None)
+        if skill is None or not (own or is_public(skill.visibility)):
             raise EntityNotFoundError(f"Skill {b.skill_id}")
         if b.version is not None:
             version = await repo.get_version(skill.id, b.version)
         else:
-            version = await repo.latest_published_version(skill.id) or await repo.latest_version(skill.id)
-        if version is None:
+            version = await repo.latest_published_version(skill.id)
+            if version is None and own:
+                version = await repo.latest_version(skill.id)
+        if version is None or not (own or _status(version) in RUNNABLE_VERSION_STATUSES):
             raise EntityNotFoundError(f"Skill {b.skill_id} version {b.version}")
         if skill.name in names:
             raise ValidationError(
@@ -180,28 +230,39 @@ def _binding_values(bindings: List[BindingIn]) -> List[dict]:
 # ── agents ──
 
 
-async def list_agents(session: AsyncSession, scope: CallerScope) -> List[AgentListItem]:
+async def list_agents(session: AsyncSession, scope: CallerScope, page: PageQuery) -> AgentListData:
+    """One page of the agents the caller can see, by name: its tenant's and
+    other tenants' public ones (``page.owner`` narrows it; ``every`` is every
+    tenant's, for ADMIN)."""
     require_read(scope)
-    if scope.tenant_id is None:
-        return []
-    rows = await AgentRepository(session).list_agents_with_latest_published(scope.tenant_id)
-    return [
+    require_list_access(scope, page.owner.value)
+    repo = AgentRepository(session)
+    page_rows, more = await repo.page_agent_ids(scope.tenant_id, page)
+    ids = [row_id for row_id, _name in page_rows]
+    rows = order_like(ids, await repo.agents_with_latest_published(ids), key=lambda row: row[0].id)
+    items = [
         AgentListItem(
             **AgentItem.model_validate(agent).model_dump(),
+            owned=is_owned(scope, agent.tenant_id),
             latest_published_version=version,
             model_service_id=service_id,
         )
         for agent, version, service_id in rows
     ]
+    return AgentListData(items=items, next_cursor=next_cursor(page_rows, more))
 
 
 async def get_agent(session: AsyncSession, scope: CallerScope, agent_id: UUID) -> AgentDetail:
     require_read(scope)
     repo = AgentRepository(session)
-    agent = await _visible_agent(repo, scope, agent_id)
+    agent = await _visible_agent(repo, scope, agent_id, shared=True)
+    owned = is_owned(scope, agent.tenant_id)
     versions = await repo.list_versions(agent_id)
+    if not (owned or scope.is_admin):
+        versions = [v for v in versions if _status(v) in RUNNABLE_VERSION_STATUSES]
     return AgentDetail(
         **AgentItem.model_validate(agent).model_dump(),
+        owned=owned,
         versions=[AgentVersionSummary.model_validate(v) for v in versions],
     )
 
@@ -217,7 +278,14 @@ async def create_agent(session: AsyncSession, scope: CallerScope, body: AgentCre
     skill_values = await _resolve_skills(session, tenant_id, body.skills)
 
     actor = scope.user_id
-    agent = Agent(tenant_id=tenant_id, name=body.name, status=AgentStatus.ACTIVE.value, created_by=actor, updated_by=actor)
+    agent = Agent(
+        tenant_id=tenant_id,
+        name=body.name,
+        status=AgentStatus.ACTIVE.value,
+        visibility=Visibility.PRIVATE.value,
+        created_by=actor,
+        updated_by=actor,
+    )
     try:
         await repo.add(agent)
         version = AgentVersion(
@@ -288,8 +356,13 @@ async def update_agent_status(
 async def get_agent_version(session: AsyncSession, scope: CallerScope, agent_id: UUID, version: int) -> AgentVersionItem:
     require_read(scope)
     repo = AgentRepository(session)
-    await _visible_agent(repo, scope, agent_id)
-    return await _version_item(session, repo, await _version_or_404(repo, agent_id, version))
+    agent = await _visible_agent(repo, scope, agent_id, shared=True)
+    owned = is_owned(scope, agent.tenant_id)
+    full = owned or scope.is_admin
+    row = await _version_or_404(repo, agent_id, version)
+    if not full and _status(row) not in RUNNABLE_VERSION_STATUSES:
+        raise EntityNotFoundError(f"Agent {agent_id} version {version}")
+    return await _version_item(session, repo, row, full=full)
 
 
 async def update_agent_version(
@@ -386,7 +459,9 @@ async def publish_agent_version(
     their latest published version, set spec_hash and freeze the draft."""
     require_write(scope)
     repo = AgentRepository(session)
-    agent = await _visible_agent(repo, scope, agent_id)
+    # FOR SHARE: a concurrent make-public (FOR UPDATE) waits for this publish,
+    # then checks the new version too; or commits first and this sees it public.
+    agent = await _visible_agent(repo, scope, agent_id, for_share=True)
     _writable_agent_status(agent)
     row = await _version_or_404(repo, agent_id, version, for_update=True)
     if row.status != RegistryVersionStatus.DRAFT.value:
@@ -398,6 +473,7 @@ async def publish_agent_version(
 
     bindings = await repo.get_bindings(row.id)
     tools = await repo.tool_versions_with_tools([b.tool_version_id for b in bindings])
+    credentialed = set(await repo.credentialed_tool_names([row.id]))
     bound = []
     for b in bindings:
         pair = tools.get(b.tool_version_id)
@@ -415,6 +491,8 @@ async def publish_agent_version(
                 version_status=_value(tv.status),
                 tool_status=_value(tool.status),
                 side_effect=_value(tv.side_effect),
+                tool_public=is_public(tool.visibility),
+                credential_attached=b.exposed_name in credentialed,
             )
         )
     # Share-lock the skills so delete_skill can't retire one between this check
@@ -437,6 +515,7 @@ async def publish_agent_version(
                 skill_tenant_id=skill.tenant_id,
                 skill_status=_value(skill.status),
                 version_status=_value(target.status),
+                skill_public=is_public(skill.visibility),
             )
         )
         pinned.append({"skill_version_id": target.id, "skill_name": b.skill_name, "pin_latest": False})
@@ -449,6 +528,7 @@ async def publish_agent_version(
         bindings=bound,
         skills=bound_skills,
         max_skills=settings.agent_max_skills,
+        agent_public=is_public(agent.visibility),
     )
     if problems:
         raise ValidationError(
@@ -505,3 +585,47 @@ async def step_agent_version_status(
     item = await _version_item(session, repo, row)
     await session.commit()
     return item
+
+
+async def set_agent_visibility(
+    session: AsyncSession, scope: CallerScope, agent_id: UUID, body: VisibilityUpdate
+) -> VisibilityData:
+    """Let every tenant find and run the agent, or stop that (see sharing.py).
+    Other tenants' runs use the agent's own tools, so a public agent binds no
+    tool whose server holds a stored credential, in any runnable version."""
+    require_write(scope)
+    repo = AgentRepository(session)
+    agent = await _visible_agent(repo, scope, agent_id, for_update=True)
+    label = f"Agent '{agent.name}'"
+    before = sharing.current_visibility(agent)
+    if body.visibility == before:
+        return sharing.result(agent.id, before)
+
+    if sharing.is_making_private(body):
+        sharing.require_confirmation(body, label)
+    else:
+        _writable_agent_status(agent)
+        sharing.ensure_publishable(await repo.latest_published_version(agent.id) is not None, label)
+        credentialed = await repo.credentialed_tool_names(await repo.runnable_version_ids(agent.id))
+        if credentialed:
+            raise AppError(
+                f"{label} calls {', '.join(credentialed)} with a stored credential, which is never used "
+                "for another tenant. Publish a version without them, and retire the versions that bind "
+                "them, to make it public.",
+                code="CREDENTIAL_NOT_SHAREABLE",
+                status_code=409,
+            )
+
+    await repo.set_agent_visibility(agent, body.visibility, scope.user_id)
+    await sharing.record_change(
+        RegistryAuditRepository(session),
+        entity_type="agent",
+        entity_id=agent.id,
+        tenant_id=agent.tenant_id,
+        actor=scope.user_id,
+        before=before,
+        after=body.visibility,
+    )
+    data = sharing.result(agent.id, body.visibility)
+    await session.commit()
+    return data

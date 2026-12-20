@@ -1,6 +1,8 @@
 """Tool-call error codes (design.md §12)."""
 
 TOOL_NOT_BOUND = "TOOL_NOT_BOUND"
+# The tool's owner no longer shares it with the run's tenant.
+TOOL_NOT_SHARED = "TOOL_NOT_SHARED"
 TOOL_BLOCKED = "TOOL_BLOCKED"
 TOOL_SUSPENDED = "TOOL_SUSPENDED"
 AGENT_SUSPENDED = "AGENT_SUSPENDED"

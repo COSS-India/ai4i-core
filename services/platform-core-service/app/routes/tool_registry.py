@@ -1,7 +1,9 @@
 """Tool registry endpoints (agentic framework).
 
-Tenant scope comes from X-Tenant-ID: callers see their own tenant's rows
-plus platform-global ones, and a row of another tenant is 404. Reads need
+Tenant scope comes from X-Tenant-ID: callers see their own tenant's rows,
+platform-global ones and other tenants' public tools (published versions
+only); any other row of another tenant is 404. Tool servers and credentials
+are never shared. Reads need
 X-Tenant-ID or ADMIN; writes need ADMIN or TENANT ADMIN, and global rows
 (``"global": true``) are ADMIN only. Credential secrets are write-only.
 """
@@ -14,13 +16,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.dependencies.services import get_cache_service
+from app.repositories.agent_registry.visibility import PageQuery
+from app.schemas.agent_registry.sharing import UpdateVisibilityResponse, VisibilityUpdate
 from app.schemas.common import MessageMeta, error_responses
 from app.schemas.agent_registry.tool import (
     CreateToolCredentialResponse,
     CreateToolServerResponse,
-    BindableToolVersionListData,
     GetToolServerResponse,
     ListBindableToolVersionResponse,
+    ListToolCatalogResponse,
     ListToolServerResponse,
     ListToolVersionResponse,
     PublishToolVersionResponse,
@@ -36,6 +40,7 @@ from app.schemas.agent_registry.tool import (
     UpdateToolServerResponse,
 )
 from app.services.agent_registry import tool_service
+from app.services.agent_registry.paging import page_params
 from app.services.cache_service import CacheService
 from app.services.agent_registry.scope import caller_scope
 
@@ -169,13 +174,41 @@ async def list_bindable_tool_versions(
     version_status: Optional[Literal["draft", "published", "deprecated", "retired"]] = Query(
         None, alias="status", description="Only versions in this status; 'published' lists what can be bound."
     ),
+    page: PageQuery = Depends(page_params),
     session: AsyncSession = Depends(get_db),
 ) -> ListBindableToolVersionResponse:
-    """Tool versions of the caller's tenant plus platform-global ones, each
-    with its tool and server, ordered by server name, tool name, newest
-    version first."""
-    items = await tool_service.list_bindable_versions(session, caller_scope(request), version_status)
-    return ListBindableToolVersionResponse(success=True, data=BindableToolVersionListData(items=items))
+    """Versions of one page of tools (by tool name) the caller's tenant can
+    bind: its own, platform-global ones, and other tenants' public tools
+    (published and deprecated versions only). Each version comes with its
+    tool and server, newest version first."""
+    data = await tool_service.list_bindable_versions(session, caller_scope(request), version_status, page)
+    return ListBindableToolVersionResponse(success=True, data=data)
+
+
+@router.get("/tools", responses=error_responses(403))
+async def list_tools(
+    request: Request, page: PageQuery = Depends(page_params), session: AsyncSession = Depends(get_db)
+) -> ListToolCatalogResponse:
+    """One page of tools by name, each with its server's name, type and
+    endpoint: the caller's tenant's, platform-global ones and other tenants'
+    public ones (``owner`` narrows it). Pass ``next_cursor`` as ``cursor`` for
+    the next page."""
+    data = await tool_service.list_tools(session, caller_scope(request), page)
+    return ListToolCatalogResponse(success=True, data=data)
+
+
+@router.patch("/tools/{tool_id}/visibility", responses=error_responses(403, 404, 409))
+async def update_tool_visibility(
+    tool_id: UUID, payload: VisibilityUpdate, request: Request, session: AsyncSession = Depends(get_db)
+) -> UpdateVisibilityResponse:
+    """``public`` lets every tenant find, bind and call the tool: it needs a
+    published version and a server without a stored credential (409
+    CREDENTIAL_NOT_SHAREABLE). Back to ``private`` needs ``confirm: true``
+    (409 CONFIRMATION_REQUIRED first, saying what still binds it)."""
+    data = await tool_service.set_tool_visibility(session, caller_scope(request), tool_id, payload)
+    return UpdateVisibilityResponse(
+        success=True, data=data, meta=MessageMeta(message=f"Tool is {data.visibility}.")
+    )
 
 
 @router.post(

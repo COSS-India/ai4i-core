@@ -219,6 +219,7 @@ export default function ToolVersionsDrawer({
       queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServer(serverId) }),
       queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServers }),
       queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolCatalog }),
+      queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
     ]);
   };
 
