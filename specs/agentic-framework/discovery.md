@@ -84,7 +84,7 @@ Each of the four endpoints needs its own APISIX route (forward-auth to `/api/v1/
 | `owner` | `mine` (own institution), `shared` (platform-wide and other institutions' public items), `all` (default), `every` (ADMIN only, 403 otherwise: every institution's items, private ones included) |
 | `tenant_id` | With `owner=every`: one institution's items (422 with any other `owner`). `GET /tool-versions` refuses `owner=every` (422): another institution's private versions can't be bound |
 
-- Lists are ordered by name and return at most 1,000 rows (`LIST_LIMIT`); `GET /tool-versions` keeps its order by server name, tool name, newest version first.
+- Lists are ordered by name and return at most `REGISTRY_LIST_LIMIT` rows (platform-core setting, default 1,000); `GET /tool-versions` keeps its order by server name, tool name, newest version first.
 - One query per list: the visibility rule is its WHERE clause. The partial index `ix_<table>_public_name` serves the other institutions' public rows.
 - Every item carries `visibility` and `owned` (true for the caller's institution). Tool items carry `credential_attached` for the caller's own tools only.
 
@@ -96,7 +96,7 @@ Each of the four endpoints needs its own APISIX route (forward-auth to `/api/v1/
 
 ### 5.3 Making an item private
 
-- Without `confirm: true` the call answers 409 `CONFIRMATION_REQUIRED` and changes nothing. For tools and skills the message counts the other institutions' agent versions that bind it, e.g. "1 agent version(s) of 1 other tenant(s) bind it and will be refused when they call it."
+- Without `confirm: true` the call answers 409 `CONFIRMATION_REQUIRED` and changes nothing. For tools and skills the message counts the other institutions' agent versions that bind it, e.g. "1 agent version(s) of 1 other institution(s) use it and will be refused when they call it." Messages are written for the person changing it, and the UI shows them as they are.
 - With `confirm: true` the item is private at once.
 - Setting the current value again changes nothing.
 - Locks: making a tool public takes its server FOR SHARE, then the tool FOR UPDATE, the order refresh and credential changes use. Publishing an agent version takes the agent FOR SHARE, so a concurrent make-public checks the new version too.

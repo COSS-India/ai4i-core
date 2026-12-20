@@ -201,7 +201,7 @@ class TestSharedTools:
         with pytest.raises(AppError) as warned:
             await tool_service.set_tool_visibility(db, A, tool.id, PRIVATE)
         assert warned.value.code == "CONFIRMATION_REQUIRED"
-        assert "1 agent version(s) of 1 other tenant(s)" in warned.value.message
+        assert "1 agent version(s) of 1 other institution(s)" in warned.value.message
         assert (await tool_service.get_server(db, A, tool.tool_server_id)).tools[0].visibility == "public"
 
         b_agent_id = (await agent_service.get_agent(db, B, version.agent_id)).id
@@ -402,7 +402,7 @@ class TestSharedSkills:
 
         with pytest.raises(AppError) as warned:
             await skill_service.set_skill_visibility(db, A, skill.id, PRIVATE)
-        assert "1 agent version(s) of 1 other tenant(s)" in warned.value.message
+        assert "1 agent version(s) of 1 other institution(s)" in warned.value.message
         await skill_service.set_skill_visibility(db, A, skill.id, PRIVATE_CONFIRMED)
         assert (await internal_service.resolve_agent(db, created.agent.id, TENANT_B, None)).skills == []
 

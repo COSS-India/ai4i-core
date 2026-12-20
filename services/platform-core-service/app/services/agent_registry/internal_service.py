@@ -150,7 +150,7 @@ async def resolve_bound_tool(
     tv, tool, server, cred = chain
     if not _tool_shared_with(tool, cred is not None, agent.tenant_id, tenant_id):
         raise AppError(
-            f"Tool '{exposed_name}' is no longer shared with this tenant.",
+            f"Tool '{exposed_name}' is no longer shared with this institution.",
             code="TOOL_NOT_SHARED",
             status_code=403,
         )

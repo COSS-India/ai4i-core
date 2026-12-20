@@ -337,7 +337,7 @@ async def delete_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID
     if before != SkillStatus.RETIRED.value:
         if is_public(skill.visibility) and not force:
             raise AppError(
-                f"Skill {skill_id} is shared with other tenants. Make it private before retiring it.",
+                f"Skill {skill_id} is shared with other institutions. Make it private before retiring it.",
                 code="SKILL_SHARED",
                 status_code=409,
             )

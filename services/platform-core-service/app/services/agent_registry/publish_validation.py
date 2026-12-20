@@ -140,7 +140,7 @@ def _binding_problems(b: BoundTool, agent_tenant_id: int, agent_public: bool) ->
         problems.append(
             Problem(
                 "CREDENTIAL_NOT_SHAREABLE",
-                f"'{b.exposed_name}' runs with a stored credential, which is never used for another tenant.",
+                f"'{b.exposed_name}' runs with a stored credential, which is never used for another institution.",
                 field,
             )
         )

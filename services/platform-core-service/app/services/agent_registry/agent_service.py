@@ -605,7 +605,7 @@ async def set_agent_visibility(
         if credentialed:
             raise AppError(
                 f"{label} calls {', '.join(credentialed)} with a stored credential, which is never used "
-                "for another tenant. Publish a version without them, and retire the versions that bind "
+                "for another institution. Publish a version without them, and retire the versions that bind "
                 "them, to make it public.",
                 code="CREDENTIAL_NOT_SHAREABLE",
                 status_code=409,

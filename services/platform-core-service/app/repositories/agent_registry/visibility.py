@@ -4,7 +4,7 @@ A list shows the caller's tenant's rows, platform-global ones, and other
 tenants' public ones that are active and have a runnable (published or
 deprecated) version; ``Owner`` narrows it. ``Owner.EVERY`` (ADMIN only,
 checked by the caller) is every tenant's rows, or one tenant's. Lists are
-ordered by name and return at most ``LIST_LIMIT`` rows.
+ordered by name and return at most ``ListQuery.limit`` rows.
 """
 
 import enum
@@ -20,8 +20,6 @@ from app.models.agent_registry.tool import RegistryVersionStatus, Visibility
 
 RUNNABLE_VERSION_STATUSES = (RegistryVersionStatus.PUBLISHED.value, RegistryVersionStatus.DEPRECATED.value)
 
-LIST_LIMIT = 1000
-
 
 class Owner(str, enum.Enum):
     """Which rows a list returns: the caller's tenant's, everything else it can
@@ -36,6 +34,8 @@ class Owner(str, enum.Enum):
 
 @dataclass(frozen=True)
 class ListQuery:
+    # Most rows returned (REGISTRY_LIST_LIMIT).
+    limit: int
     owner: Owner = Owner.ALL
     # Owner.EVERY only: one tenant's rows.
     tenant_id: Optional[int] = None

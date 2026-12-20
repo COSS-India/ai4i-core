@@ -726,6 +726,15 @@ class TestSharingRoutes:
         assert _client().get(f"{path}?owner=every", headers=_headers()).status_code == 403
         assert _client().get(f"{path}?owner=every", headers=_headers(roles="[1]")).status_code == 200
 
+    def test_lists_are_capped_at_the_configured_limit(self, monkeypatch):
+        from app.services.agent_registry import listing
+
+        monkeypatch.setattr(listing.settings, "registry_list_limit", 7)
+        rows = AsyncMock(return_value=[])
+        monkeypatch.setattr(AgentRepository, "list_agents_with_latest_published", rows)
+        assert _client().get("/agents", headers=_headers()).status_code == 200
+        assert rows.await_args.args[1].limit == 7
+
     def test_tenant_filter_needs_owner_every(self):
         r = _client().get("/tools?tenant_id=7", headers=_headers(roles="[1]"))
         assert r.status_code == 422

@@ -18,7 +18,6 @@ from app.models.agent_registry.skill import AgentSkillBinding, Skill, SkillStatu
 from app.models.agent_registry.tool import RegistryVersionStatus
 from app.repositories.agent_registry.errors import version_immutable
 from app.repositories.agent_registry.visibility import (
-    LIST_LIMIT,
     RUNNABLE_VERSION_STATUSES,
     ListQuery,
     VisibleRows,
@@ -62,7 +61,7 @@ class SkillRepository:
             select(Skill)
             .where(visible_filter(_VISIBLE_SKILLS, tenant_id, query))
             .order_by(Skill.name, Skill.id)
-            .limit(LIST_LIMIT)
+            .limit(query.limit)
         )
         if status is not None:
             stmt = stmt.where(Skill.status == status)

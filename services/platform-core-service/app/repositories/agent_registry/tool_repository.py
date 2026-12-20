@@ -26,7 +26,6 @@ from app.models.agent_registry.tool import (
 from app.models.model_management.model import Model
 from app.repositories.agent_registry.errors import version_immutable
 from app.repositories.agent_registry.visibility import (
-    LIST_LIMIT,
     RUNNABLE_VERSION_STATUSES,
     ListQuery,
     VisibleRows,
@@ -131,7 +130,7 @@ class ToolRepository:
             .join(ToolServer, ToolServer.id == Tool.tool_server_id)
             .where(visible_filter(_VISIBLE_TOOLS, tenant_id, query))
             .order_by(Tool.name, Tool.id)
-            .limit(LIST_LIMIT)
+            .limit(query.limit)
         )
         return [tuple(row) for row in (await self._db.execute(stmt)).all()]
 
@@ -204,7 +203,7 @@ class ToolRepository:
             .join(ToolServer, ToolServer.id == Tool.tool_server_id)
             .where(visible_filter(_VISIBLE_TOOLS, tenant_id, query), or_(*visible_versions))
             .order_by(ToolServer.name, Tool.name, ToolVersion.version.desc())
-            .limit(LIST_LIMIT)
+            .limit(query.limit)
         )
         if status is not None:
             stmt = stmt.where(ToolVersion.status == status)
