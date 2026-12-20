@@ -277,6 +277,27 @@ async def test_unbound_tool(env):
     assert body["error_code"] == "TOOL_NOT_BOUND"
 
 
+async def test_tool_no_longer_shared_is_a_tool_error_not_an_outage(env):
+    env.internal.bindings["say"] = make_binding()
+    env.internal.not_shared.add("say")
+    r = await env.call("say", {"text": "hi"})
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["status"], body["error_code"]) == ("error", "TOOL_NOT_SHARED")
+    assert "no longer shared" in body["content"]
+    # Not cached: sharing it again works on the next call.
+    env.internal.not_shared.clear()
+    assert (await env.call("say", {"text": "hi"})).json()["status"] == "ok"
+
+
+async def test_any_other_403_from_the_registry_is_an_outage(env):
+    env.internal.bindings["say"] = make_binding()
+    env.internal.binding_status = 403
+    r = await env.call("say", {"text": "hi"})
+    assert r.status_code == 503
+    assert r.json()["error_code"] == "REGISTRY_UNAVAILABLE"
+
+
 # ── Credentials ──
 
 

@@ -120,7 +120,10 @@ def _audit(monkeypatch):
 
 
 def _created(name="invoice-summary", version=1):
-    skill = SkillItem(id=uuid.uuid4(), tenant_id=TENANT_A, name=name, status="active", created_at=NOW, updated_at=NOW)
+    skill = SkillItem(
+        id=uuid.uuid4(), tenant_id=TENANT_A, name=name, status="active", visibility="private",
+        created_at=NOW, updated_at=NOW,
+    )
     v = SkillVersionItem(
         id=uuid.uuid4(), skill_id=skill.id, version=version, description="d", content="c", content_hash="h" * 64,
         size_bytes=1, status="draft", published_at=None, published_by=None, created_at=NOW, updated_at=NOW,
@@ -301,8 +304,8 @@ class TestUpdateRequestParsing:
 # ── tenancy and permissions, through the real services ──────────────────────
 
 
-def _skill(tenant=TENANT_A, name="invoice-summary", status="active"):
-    return SimpleNamespace(id=uuid.uuid4(), tenant_id=tenant, name=name, status=status, created_at=NOW,
+def _skill(tenant=TENANT_A, name="invoice-summary", status="active", visibility="private"):
+    return SimpleNamespace(id=uuid.uuid4(), tenant_id=tenant, name=name, status=status, visibility=visibility, created_at=NOW,
                            updated_at=NOW, updated_by=None)
 
 
@@ -463,15 +466,17 @@ class TestTenancyAndPermissions:
 class TestReads:
     def test_list_has_no_content_and_passes_the_status_filter(self, monkeypatch):
         skill = _skill()
-        list_skills = AsyncMock(return_value=[skill])
-        monkeypatch.setattr(SkillRepository, "list_skills", list_skills)
+        page_ids = AsyncMock(return_value=([(skill.id, skill.name)], False))
+        monkeypatch.setattr(SkillRepository, "page_skill_ids", page_ids)
+        monkeypatch.setattr(SkillRepository, "skills_by_ids", AsyncMock(return_value=[skill]))
         monkeypatch.setattr(
             SkillRepository, "version_summaries",
             AsyncMock(return_value={skill.id: [(1, "published", "old"), (2, "draft", "newer")]}),
         )
         r = _client().get("/skills?status=active", headers=_headers())
         assert r.status_code == 200
-        assert list_skills.await_args.args == (TENANT_A, "active")
+        tenant, page, status = page_ids.await_args.args
+        assert (tenant, status, page.limit, page.owner.value) == (TENANT_A, "active", 50, "all")
         (item,) = r.json()["data"]["items"]
         assert (item["description"], item["latest_version"], item["latest_published_version"]) == ("newer", 2, 1)
         assert "content" not in item
@@ -529,7 +534,7 @@ SPEC = {
 
 def _agent(tenant=TENANT_A):
     return SimpleNamespace(id=uuid.uuid4(), tenant_id=tenant, name="helper", status="active",
-                           created_at=NOW, updated_at=NOW)
+                           visibility="private", created_at=NOW, updated_at=NOW)
 
 
 def _agent_version(agent, status="published"):
@@ -555,6 +560,7 @@ class TestResolvedAgentSkills:
         monkeypatch.setattr(AgentRepository, "latest_published_version", AsyncMock(return_value=av))
         monkeypatch.setattr(AgentRepository, "get_bindings", AsyncMock(return_value=[]))
         monkeypatch.setattr(AgentRepository, "tool_versions_with_tools", AsyncMock(return_value={}))
+        monkeypatch.setattr(AgentRepository, "credentialed_tool_names", AsyncMock(return_value=[]))
         monkeypatch.setattr(AgentRepository, "model_service_capability", AsyncMock(return_value=None))
         monkeypatch.setattr(
             AgentRepository, "get_skill_bindings",

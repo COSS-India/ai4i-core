@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.agent_registry.sharing import VisibilityValue
 from app.schemas.common import MessageMeta, SuccessResponse, SuccessResponseWithMeta
 
 # Reverse-DNS, e.g. in.acme.crm: at least two dot-separated lowercase labels.
@@ -120,6 +121,7 @@ class ToolItem(BaseModel):
     tool_server_id: UUID
     name: str
     status: str
+    visibility: VisibilityValue
 
 
 class ToolServerItem(BaseModel):
@@ -172,6 +174,35 @@ class ToolVersionItem(BaseModel):
     created_at: datetime
 
 
+class ToolServerRef(BaseModel):
+    """The server a tool comes from, as another tenant may see it."""
+
+    id: UUID
+    name: str
+    source_type: SourceType
+    endpoint_url: str
+
+
+class ToolCatalogItem(BaseModel):
+    """GET /tools row: one tool with its server. Version fields come from the
+    newest version the caller may see: any for its own and global tools,
+    published or deprecated for another tenant's public tool (``owned``
+    False). ``credential_attached`` is set for the caller's own tools only."""
+
+    id: UUID
+    tenant_id: Optional[int] = None
+    name: str
+    status: str
+    visibility: VisibilityValue
+    owned: bool
+    tool_server: ToolServerRef
+    latest_version: Optional[int] = None
+    latest_published_version: Optional[int] = None
+    description: Optional[str] = None
+    side_effect: Optional[SideEffect] = None
+    credential_attached: Optional[bool] = None
+
+
 class BindableToolVersion(BaseModel):
     """GET /tool-versions row: a tool version with its tool and server, as
     the agent binding picker needs it."""
@@ -183,6 +214,8 @@ class BindableToolVersion(BaseModel):
     tool_server_id: UUID
     tool_server_name: str
     tenant_id: Optional[int] = None
+    visibility: VisibilityValue
+    owned: bool
     version: int
     status: str
     upstream_name: str
@@ -281,7 +314,15 @@ class ToolVersionListData(BaseModel):
 
 
 class BindableToolVersionListData(BaseModel):
+    """One page of tools (``next_cursor`` pages by tool), with their versions."""
+
     items: List[BindableToolVersion]
+    next_cursor: Optional[str] = None
+
+
+class ToolCatalogListData(BaseModel):
+    items: List[ToolCatalogItem]
+    next_cursor: Optional[str] = None
 
 
 class ListToolServerResponse(SuccessResponse[ToolServerListData]):
@@ -312,6 +353,10 @@ class ListToolVersionResponse(SuccessResponse[ToolVersionListData]):
 
 
 class ListBindableToolVersionResponse(SuccessResponse[BindableToolVersionListData]):
+    pass
+
+
+class ListToolCatalogResponse(SuccessResponse[ToolCatalogListData]):
     pass
 
 

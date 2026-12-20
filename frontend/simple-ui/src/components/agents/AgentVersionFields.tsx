@@ -57,7 +57,9 @@ type BindingsEditorProps = {
 };
 
 function optionLabel(entry: BindableToolVersion): string {
-  return `${entry.tool_name} · v${entry.version} · ${entry.side_effect}`;
+  // Another institution's public tool; a global one has no tenant.
+  const shared = !entry.owned && entry.tenant_id !== null ? " · shared" : "";
+  return `${entry.tool_name} · v${entry.version} · ${entry.side_effect}${shared}`;
 }
 
 function BindingsEditor({
@@ -225,7 +227,7 @@ type SkillsEditorProps = {
 
 /** Pick skills from the Skills page. Only skills with a published version can be bound. */
 function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>) {
-  const skillsQuery = useQuery({ queryKey: skillsKeys.all, queryFn: listSkills });
+  const skillsQuery = useQuery({ queryKey: skillsKeys.list("all"), queryFn: () => listSkills("all") });
   const available = (skillsQuery.data ?? []).filter((s) => s.latest_published_version !== null);
   const byId = new Map(available.map((s) => [s.id, s]));
 

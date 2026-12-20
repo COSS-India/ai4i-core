@@ -60,6 +60,9 @@ EXPECTED = {
     "POST:/api/v1/tools/{tool_id}/versions/{version}/publish": "tools.publish",
     "POST:/api/v1/tools/{tool_id}/versions/{version}/deprecate": "tools.publish",
     "POST:/api/v1/tools/{tool_id}/versions/{version}/retire": "tools.publish",
+    "GET:/api/v1/tools": "tools.read",
+    # Sharing decides who may use an item, so it needs the publish permission.
+    "PATCH:/api/v1/tools/{tool_id}/visibility": "tools.publish",
     "GET:/api/v1/tool-versions": "tools.read",
     "POST:/api/v1/tool-credentials": "tools.write",
     # Skills reuse the tool permissions: whoever manages tools manages skills.
@@ -71,6 +74,7 @@ EXPECTED = {
     "DELETE:/api/v1/skills/{skill_id}": "tools.write",
     "POST:/api/v1/skills/{skill_id}/versions/{version}/publish": "tools.publish",
     "POST:/api/v1/skills/{skill_id}/versions/{version}/deprecate": "tools.publish",
+    "PATCH:/api/v1/skills/{skill_id}/visibility": "tools.publish",
     "GET:/api/v1/agents": "agents.read",
     "POST:/api/v1/agents": "agents.write",
     "GET:/api/v1/agents/{agent_id}": "agents.read",
@@ -81,6 +85,7 @@ EXPECTED = {
     "POST:/api/v1/agents/{agent_id}/versions/{version}/publish": "agents.publish",
     "POST:/api/v1/agents/{agent_id}/versions/{version}/deprecate": "agents.publish",
     "POST:/api/v1/agents/{agent_id}/versions/{version}/retire": "agents.publish",
+    "PATCH:/api/v1/agents/{agent_id}/visibility": "agents.publish",
     "GET:/api/v1/runs": "agents.run",
     "POST:/api/v1/runs": "agents.run",
     "GET:/api/v1/runs/{run_id}": "agents.run",

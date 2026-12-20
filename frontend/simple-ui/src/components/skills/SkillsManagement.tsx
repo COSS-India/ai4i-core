@@ -7,85 +7,118 @@ import ManagementPageHeader from "../common/ManagementPageHeader";
 import SkillViewDrawer from "./SkillViewDrawer";
 import UploadSkillDrawer from "./UploadSkillDrawer";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
+import { OwnerCell, VisibilityBadge } from "../agentic/VisibilityControl";
+import { useRegistryFilters } from "../agentic/useRegistryFilters";
 import { listSkills, skillsKeys, type SkillListItem } from "../../services/skillsService";
 import { parseAgenticError } from "../../utils/agenticErrors";
 import { fmtDate } from "../../utils/valueFormatters";
 import { useAuth } from "../../hooks/useAuth";
 import { isPlatformAdminUser } from "../../utils/rbac";
 
-const COLUMNS: DataTableColumn<SkillListItem>[] = [
-  {
-    id: "name",
-    header: "Name",
-    grow: 2,
-    sortable: true,
-    sortAccessor: (s) => s.name,
-    cell: (s) => (
-      <Text fontSize="sm" fontWeight="medium" isTruncated>
-        {s.name}
-      </Text>
-    ),
-  },
-  {
-    id: "description",
-    header: "Description",
-    grow: 5,
-    cell: (s) => (
-      <Text fontSize="sm" isTruncated title={s.description ?? undefined}>
-        {s.description}
-      </Text>
-    ),
-  },
-  {
-    id: "published",
-    header: "Published",
-    grow: 1,
-    cell: (s) =>
-      s.latest_published_version === null ? (
-        <Text fontSize="sm" color="ink.500">
-          None
+/** Built outside the component so the cell renderers are not recreated as nested components. */
+function buildColumns(
+  institutionName: ((tenantId: number | null) => string) | undefined,
+): DataTableColumn<SkillListItem>[] {
+  return [
+    {
+      id: "name",
+      header: "Name",
+      grow: 2,
+      sortable: true,
+      sortAccessor: (s) => s.name,
+      cell: (s) => (
+        <Text fontSize="sm" fontWeight="medium" isTruncated>
+          {s.name}
         </Text>
-      ) : (
-        <Text fontSize="sm">{`v${s.latest_published_version}`}</Text>
       ),
-  },
-  {
-    id: "latest",
-    header: "Latest",
-    grow: 1,
-    sortable: true,
-    sortAccessor: (s) => s.latest_version ?? 0,
-    cell: (s) => <Text fontSize="sm">{s.latest_version === null ? "" : `v${s.latest_version}`}</Text>,
-  },
-  {
-    id: "scope",
-    header: "Scope",
-    grow: 1,
-    cell: (s) => <Text fontSize="sm">{s.tenant_id === null ? "Global" : "Organization"}</Text>,
-  },
-  {
-    id: "updated",
-    header: "Updated",
-    grow: 2,
-    sortable: true,
-    sortAccessor: (s) => s.updated_at,
-    cell: (s) => <Text fontSize="sm">{fmtDate(s.updated_at)}</Text>,
-  },
-];
+    },
+    {
+      id: "description",
+      header: "Description",
+      grow: 5,
+      cell: (s) => (
+        <Text fontSize="sm" isTruncated title={s.description ?? undefined}>
+          {s.description}
+        </Text>
+      ),
+    },
+    {
+      id: "published",
+      header: "Published",
+      grow: 1,
+      cell: (s) =>
+        s.latest_published_version === null ? (
+          <Text fontSize="sm" color="ink.500">
+            None
+          </Text>
+        ) : (
+          <Text fontSize="sm">{`v${s.latest_published_version}`}</Text>
+        ),
+    },
+    {
+      id: "latest",
+      header: "Latest",
+      grow: 1,
+      sortable: true,
+      sortAccessor: (s) => s.latest_version ?? 0,
+      cell: (s) => <Text fontSize="sm">{s.latest_version === null ? "" : `v${s.latest_version}`}</Text>,
+    },
+    {
+      id: "owner",
+      header: "Owner",
+      grow: 1,
+      truncate: false,
+      cell: (s) => <OwnerCell owned={s.owned} tenantId={s.tenant_id} institutionName={institutionName} />,
+    },
+    {
+      id: "visibility",
+      header: "Visibility",
+      grow: 1,
+      truncate: false,
+      // Another institution's skill is shared by definition, except in the adopter admin's view.
+      cell: (s) =>
+        s.tenant_id !== null && (s.owned || institutionName) ? <VisibilityBadge visibility={s.visibility} /> : null,
+    },
+    {
+      id: "updated",
+      header: "Updated",
+      grow: 2,
+      sortable: true,
+      sortAccessor: (s) => s.updated_at,
+      cell: (s) => <Text fontSize="sm">{fmtDate(s.updated_at)}</Text>,
+    },
+  ];
+}
+
+const OWNER_LABELS = {
+  all: "All skills",
+  mine: "My skills",
+  shared: "Platform and shared",
+};
 
 type SkillsManagementProps = { canManage: boolean };
 
 export default function SkillsManagement({ canManage }: Readonly<SkillsManagementProps>) {
   const [search, setSearch] = useState("");
   const [isUploadOpen, setUploadOpen] = useState(false);
+  const filters = useRegistryFilters(OWNER_LABELS);
+  const { owner, tenantId } = filters;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const { user } = useAuth();
 
-  const skillsQuery = useQuery({ queryKey: skillsKeys.all, queryFn: listSkills });
+  const skillsQuery = useQuery({
+    queryKey: skillsKeys.list(owner, tenantId),
+    queryFn: () => listSkills(owner, tenantId),
+  });
   const skills = useMemo(() => skillsQuery.data ?? [], [skillsQuery.data]);
   const selected = useMemo(() => skills.find((s) => s.id === selectedId) ?? null, [skills, selectedId]);
-  // Only a platform admin may change a global skill.
-  const canManageSelected = canManage && (selected?.tenant_id !== null || isPlatformAdminUser(user?.roles));
+  // The institution's own skills; a global skill only by a platform admin; never another institution's.
+  const canManageSelected =
+    canManage &&
+    selected !== null &&
+    (selected.owned || (selected.tenant_id === null && isPlatformAdminUser(user?.roles)));
+  const institutionName = filters.isAdmin ? filters.institutionName : undefined;
+  const columns = useMemo(() => buildColumns(institutionName), [institutionName]);
   const loadError = skillsQuery.isError ? parseAgenticError(skillsQuery.error, "Could not load skills.") : null;
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -101,7 +134,7 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
       <ManagementPageHeader
         crumbs={false}
         title="Skills"
-        description="Upload Markdown files of instructions that agents can use."
+        description="Upload Markdown files of instructions that agents can use. Skills other institutions share are listed too."
         actions={
           canManage ? (
             <CreateButton onClick={() => setUploadOpen(true)}>Upload skill</CreateButton>
@@ -113,7 +146,7 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
         layout="admin"
         fillHeight
         items={filtered}
-        columns={COLUMNS}
+        columns={columns}
         getRowKey={(s) => s.id}
         onRowClick={(s) => setSelectedId(s.id)}
         rowAriaLabel={(s) => `Open skill ${s.name}`}
@@ -125,8 +158,11 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
         }
         noResultsMessage="No skills match your search."
         unfilteredCount={skills.length}
-        hasActiveFilters={search.trim() !== ""}
-        onClearFilters={() => setSearch("")}
+        hasActiveFilters={search.trim() !== "" || filters.isFiltered}
+        onClearFilters={() => {
+          setSearch("");
+          filters.reset();
+        }}
         paginate="client"
         paginationPosition="bottom"
         pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
@@ -138,6 +174,7 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
           fields: ["name", "description"],
           width: { base: "full", sm: "280px" },
         }}
+        filterDefs={filters.filterDefs}
         autoColumnSort
       />
       {canManage ? (

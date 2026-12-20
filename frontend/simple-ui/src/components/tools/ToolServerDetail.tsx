@@ -24,6 +24,7 @@ import DataTable, { type DataTableColumn } from "../common/table";
 import { buildManageCrumbs } from "../common/PageBreadcrumb";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
 import { SOURCE_TYPE_LABELS, StatusBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
+import VisibilityControl, { OwnerBadge } from "../agentic/VisibilityControl";
 import ToolVersionsDrawer from "./ToolVersionsDrawer";
 import {
   agentRegistryKeys,
@@ -32,6 +33,7 @@ import {
   updateToolServerStatus,
   type RefreshData,
   type ToolItem,
+  type ToolServerDetail as ToolServerDetailData,
   type ToolServerStatus,
 } from "../../services/agentRegistryService";
 import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
@@ -119,27 +121,57 @@ const STATUS_ACTIONS: Partial<Record<ToolServerStatus, StatusChange>> = {
   suspended: ACTIVATE,
 };
 
-const TOOL_COLUMNS: DataTableColumn<ToolItem>[] = [
-  {
-    id: "name",
-    header: "Name",
-    grow: 3,
-    sortable: true,
-    sortAccessor: (t) => t.name,
-    cell: (t) => (
-      <Text fontSize="sm" fontWeight="medium" fontFamily="mono">
-        {t.name}
-      </Text>
-    ),
-  },
-  {
-    id: "status",
-    header: "Status",
-    grow: 2,
-    truncate: false,
-    cell: (t) => <ToolStatusBadge status={t.status} />,
-  },
-];
+const CREDENTIAL_BLOCKS_SHARING =
+  "This server holds a stored credential, which is never used for another institution. Detach it to share these tools.";
+
+/** Built outside the component so the cell renderers are not recreated as nested components. */
+function buildToolColumns(
+  server: ToolServerDetailData,
+  canShare: boolean,
+  onVisibilityChanged: () => Promise<void>,
+): DataTableColumn<ToolItem>[] {
+  return [
+    {
+      id: "name",
+      header: "Name",
+      grow: 3,
+      sortable: true,
+      sortAccessor: (t) => t.name,
+      cell: (t) => (
+        <Text fontSize="sm" fontWeight="medium" fontFamily="mono">
+          {t.name}
+        </Text>
+      ),
+    },
+    {
+      id: "status",
+      header: "Status",
+      grow: 2,
+      truncate: false,
+      cell: (t) => <ToolStatusBadge status={t.status} />,
+    },
+    {
+      id: "visibility",
+      header: "Visibility",
+      grow: 1,
+      truncate: false,
+      cell: (t) =>
+        t.tenant_id === null ? (
+          <OwnerBadge owned={false} global />
+        ) : (
+          <VisibilityControl
+            target="tool"
+            id={t.id}
+            name={t.name}
+            visibility={t.visibility}
+            canChange={canShare}
+            blockedReason={server.credential_id ? CREDENTIAL_BLOCKS_SHARING : undefined}
+            onChanged={onVisibilityChanged}
+          />
+        ),
+    },
+  ];
+}
 
 type ToolServerDetailProps = { serverId: string; canManage: boolean };
 
@@ -168,6 +200,7 @@ export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolS
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServers }),
         queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolCatalog }),
+        queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
         queryClient.invalidateQueries({ queryKey: ["tool-versions"] }),
       ]);
       setRefreshResult(result);
@@ -187,6 +220,7 @@ export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolS
         queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServer(serverId) }),
         queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServers }),
         queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolCatalog }),
+        queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
       ]);
       showToast({ type: "success", message: `Tool server '${updated.name}' is ${updated.status}.` });
       setStatusChange(null);
@@ -222,6 +256,13 @@ export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolS
 
   const statusAction = STATUS_ACTIONS[server.status] ?? null;
   const isRetired = server.status === "retired";
+  const toolColumns = buildToolColumns(server, canManage && !isRetired, async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServer(serverId) }),
+      queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
+      queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolCatalog }),
+    ]);
+  });
 
   return (
     <Box>
@@ -283,7 +324,7 @@ export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolS
           <DataTable
             layout="admin"
             items={server.tools}
-            columns={TOOL_COLUMNS}
+            columns={toolColumns}
             getRowKey={(t) => t.id}
             onRowClick={setSelectedTool}
             rowAriaLabel={(t) => `Open versions of ${t.name}`}

@@ -67,7 +67,7 @@ test.describe.serial("agentic framework UI", () => {
 
   test("server detail lists the five discovered tools", async () => {
     if (!page.url().includes("/tools/")) {
-      await page.goto("/tools");
+      await page.goto("/tools?tab=servers");
       await page.getByText(SERVER).first().click();
     }
     await expect(page).toHaveURL(/\/tools\/[0-9a-f-]{36}/);

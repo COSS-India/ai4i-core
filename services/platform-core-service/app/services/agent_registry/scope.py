@@ -1,20 +1,26 @@
 """Caller scope for the registry: who is calling, for which tenant, and the
 row-visibility rules every registry read and write goes through.
 
-- Tenant comes from ``X-Tenant-ID``; a caller sees its own tenant's rows plus
-  platform-global rows (``tenant_id`` NULL).
-- A row from another tenant is reported as not found (404), never 403.
-- Writes need ADMIN or TENANT_ADMIN. Global rows are created and changed by
-  ADMIN only.
+- Tenant comes from ``X-Tenant-ID``; a caller sees its own tenant's rows,
+  platform-global rows (``tenant_id`` NULL) and, where a read opts in, rows
+  another tenant made public (``visibility = 'public'``, with a published
+  version; the caller checks the version).
+- A row the caller can't see is reported as not found (404), never 403.
+- Writes need ADMIN or TENANT_ADMIN and the caller's own tenant: another
+  tenant's public row is 404 on every write. Global rows are created and
+  changed by ADMIN only.
+- ADMIN (the adopter admin) reads every tenant's rows, private ones
+  included, but changes only its own tenant's and global ones.
 """
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import Request
 
 from app.core.exceptions import EntityNotFoundError, InsufficientPermissionsError, ValidationError
 from app.core.permissions import ROLE_ADMIN, ROLE_TENANT_ADMIN, permission_ids
+from app.models.agent_registry.tool import Visibility
 
 
 @dataclass(frozen=True)
@@ -57,14 +63,32 @@ def require_admin(scope: CallerScope) -> None:
         raise InsufficientPermissionsError()
 
 
-def ensure_visible(scope: CallerScope, row_tenant_id: Optional[int], entity: str) -> None:
-    """404 unless the row is global or belongs to the caller's tenant."""
-    if row_tenant_id is not None and row_tenant_id != scope.tenant_id:
-        raise EntityNotFoundError(entity)
+def is_public(visibility: Any) -> bool:
+    return getattr(visibility, "value", visibility) == Visibility.PUBLIC.value
+
+
+def is_owned(scope: CallerScope, row_tenant_id: Optional[int]) -> bool:
+    """The row belongs to the caller's tenant (a global row belongs to no tenant)."""
+    return row_tenant_id is not None and row_tenant_id == scope.tenant_id
+
+
+def require_list_access(scope: CallerScope, owner: str) -> None:
+    """``owner=every`` (every tenant's rows, private ones included) is ADMIN only."""
+    if owner == "every":
+        require_admin(scope)
+
+
+def ensure_visible(scope: CallerScope, row_tenant_id: Optional[int], entity: str, *, shared: bool = False) -> None:
+    """404 unless the row is global, the caller's tenant's, or ``shared``:
+    public with a published version, which the caller has checked. Reads
+    opt in to shared rows; nothing that changes a row does."""
+    if row_tenant_id is None or row_tenant_id == scope.tenant_id or shared:
+        return
+    raise EntityNotFoundError(entity)
 
 
 def ensure_writable(scope: CallerScope, row_tenant_id: Optional[int], entity: str) -> None:
-    """Visible, and a global row additionally needs ADMIN."""
+    """The caller's own row, or a global row and the caller is ADMIN."""
     ensure_visible(scope, row_tenant_id, entity)
     if row_tenant_id is None and not scope.is_admin:
         raise InsufficientPermissionsError()

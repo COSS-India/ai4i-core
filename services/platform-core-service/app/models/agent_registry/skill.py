@@ -26,7 +26,13 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 
 from app.models import Base
-from app.models.agent_registry.tool import RegistryVersionStatus, _Audited, _enum
+from app.models.agent_registry.tool import (
+    RegistryVersionStatus,
+    _Audited,
+    _enum,
+    _visibility_args,
+    visibility_column,
+)
 
 SKILL_NAME_PATTERN = r"^[a-z0-9-]{1,64}$"
 SKILL_DESCRIPTION_MAX_CHARS = 1024
@@ -49,6 +55,7 @@ class Skill(_Audited, Base):
             postgresql_nulls_not_distinct=True,
         ),
         CheckConstraint(f"name ~ '{SKILL_NAME_PATTERN}'", name="ck_skills_name"),
+        *_visibility_args("skills", tenant_scoped_check=True),
     )
     __mapper_args__ = {"eager_defaults": True}
 
@@ -56,6 +63,7 @@ class Skill(_Audited, Base):
     tenant_id = Column(Integer, nullable=True, index=True)
     name = Column(String(64), nullable=False)
     status = Column(_enum(SkillStatus, "skill_status"), nullable=False, server_default=SkillStatus.ACTIVE.value)
+    visibility = visibility_column()
 
 
 class SkillVersion(_Audited, Base):

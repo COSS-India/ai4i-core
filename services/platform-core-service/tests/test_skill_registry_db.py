@@ -34,6 +34,7 @@ from tests.test_agent_registry_db import (  # noqa: F401  (fixtures and helpers)
     TENANT_A,
     TENANT_B,
     _crypto_key,
+    _every,
     _published_server,
     _tool_capable_service,
     session,
@@ -54,6 +55,7 @@ async def db(session):
     if await session.scalar(text("SELECT to_regclass('skills')")) is None:
         pytest.skip("skills tables don't exist; migrate the DB to d7a3c9e5b1f8 first")
     return session
+
 
 
 def skill_input(name="invoice-summary", description="Summarise an invoice.", content="Read the invoice."):
@@ -265,11 +267,11 @@ class TestSkillFlows:
         await skill_service.add_skill_version(db, A, a.id, skill_input("alpha", "newer description"))
         b = await published_skill(db, name="beta")
         await skill_service.delete_skill(db, A, b.id, False)
-        items = {i.name: i for i in await skill_service.list_skills(db, A, None)}
+        items = {i.name: i for i in await _every(lambda p: skill_service.list_skills(db, A, None, p))}
         assert (items["alpha"].latest_version, items["alpha"].latest_published_version) == (2, 1)
         assert items["alpha"].description == "newer description"
-        assert {i.name for i in await skill_service.list_skills(db, A, "active")} == {"alpha"}
-        assert {i.name for i in await skill_service.list_skills(db, A, "retired")} == {"beta"}
+        assert {i.name for i in await _every(lambda p: skill_service.list_skills(db, A, "active", p))} == {"alpha"}
+        assert {i.name for i in await _every(lambda p: skill_service.list_skills(db, A, "retired", p))} == {"beta"}
 
     async def test_cross_tenant_everything_is_404(self, db):
         skill = await published_skill(db, scope=A)
@@ -283,7 +285,7 @@ class TestSkillFlows:
         for call in calls:
             with pytest.raises(EntityNotFoundError):
                 await call
-        assert skill.id not in {s.id for s in await skill_service.list_skills(db, B, None)}
+        assert skill.id not in {s.id for s in await _every(lambda p: skill_service.list_skills(db, B, None, p))}
         assert (await skill_service.get_skill(db, A, skill.id)).id == skill.id
 
     async def test_global_skills_are_readable_by_all_and_writable_by_admin_only(self, db):
@@ -295,7 +297,7 @@ class TestSkillFlows:
         await skill_service.publish_skill_version(db, ADMIN, created.skill.id, 1)
         for scope in (A, B):
             assert (await skill_service.get_skill(db, scope, created.skill.id)).name == "shared"
-            assert "shared" in {s.name for s in await skill_service.list_skills(db, scope, None)}
+            assert "shared" in {s.name for s in await _every(lambda p: skill_service.list_skills(db, scope, None, p))}
         for call in (
             skill_service.add_skill_version(db, A, created.skill.id, skill_input("shared")),
             skill_service.deprecate_skill_version(db, A, created.skill.id, 1),
@@ -307,7 +309,7 @@ class TestSkillFlows:
     async def test_a_reader_without_a_tenant_is_refused(self, db):
         scope = CallerScope(None, False, False, "u")
         with pytest.raises(InsufficientPermissionsError):
-            await skill_service.list_skills(db, scope, None)
+            await _every(lambda p: skill_service.list_skills(db, scope, None, p))
 
     async def test_retired_skill_takes_no_new_versions(self, db):
         skill = await published_skill(db)

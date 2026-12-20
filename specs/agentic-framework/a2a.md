@@ -10,7 +10,7 @@ Every published AI Switch agent is reachable over the A2A protocol, so A2A clien
 | POST | `/api/v1/a2a/{agent_id}` (JSON-RPC 2.0) | `agents.run` (156) |
 
 - Served by harness-service, behind the same forward-auth as `/api/v1/runs`. The caller's tenant, user, application and API key come from the forward-auth headers.
-- An agent outside the caller's tenant, or with no published version, returns 404 on both paths.
+- Another tenant's agent that isn't public (discovery.md), or an agent with no published version, returns 404 on both paths.
 - Clients register the base URL `https://<host>/api/v1/a2a/{agent_id}` with header `Authorization: Bearer <AI Switch API key>`.
 
 ## 2. Protocol versions and binding

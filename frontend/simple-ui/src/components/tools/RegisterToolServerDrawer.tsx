@@ -410,6 +410,7 @@ export default function RegisterToolServerDrawer({
       const server = await registerServer(form, secret, savedCredentialId, handleCredentialSaved);
       await queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServers });
       await queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolCatalog });
+      await queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists });
       queryClient.setQueryData(agentRegistryKeys.toolServer(server.id), server);
       showToast({
         type: "success",
