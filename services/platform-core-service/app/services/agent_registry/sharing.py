@@ -4,7 +4,8 @@
   (``ensure_writable``); platform-global rows have none to change.
 - Making an item public needs a published version.
 - Making a public item private needs ``confirm``: the first call answers 409
-  CONFIRMATION_REQUIRED, saying what other tenants still use.
+  CONFIRMATION_REQUIRED, saying what other institutions still use. Messages
+  are written for the person changing it (institution, not tenant).
 - A change writes one registry_audit row (action ``update``); setting the
   current value again changes nothing and writes none.
 """
@@ -26,7 +27,7 @@ def current_visibility(row: Any) -> str:
 def ensure_tenant_scoped(row_tenant_id: Optional[int], label: str) -> None:
     if row_tenant_id is None:
         raise AppError(
-            f"{label} is platform-wide and visible to every tenant; it has no visibility to change.",
+            f"{label} is platform-wide and visible to every institution; it has no visibility to change.",
             code="VISIBILITY_NOT_APPLICABLE",
             status_code=409,
         )
@@ -48,13 +49,13 @@ def require_confirmation(body: VisibilityUpdate, label: str, in_use: Optional[tu
     if in_use and in_use[0]:
         versions, tenants = in_use
         impact = (
-            f"{versions} agent version(s) of {tenants} other tenant(s) bind it and will be refused "
+            f"{versions} agent version(s) of {tenants} other institution(s) use it and will be refused "
             "when they call it."
         )
     else:
-        impact = "Other tenants will no longer find or use it."
+        impact = "Other institutions will no longer find or use it."
     raise AppError(
-        f"{label} is public. {impact} Repeat with confirm: true to make it private.",
+        f"{label} is shared with every institution. {impact}",
         code="CONFIRMATION_REQUIRED",
         status_code=409,
     )

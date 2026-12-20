@@ -290,7 +290,7 @@ def scenario_sharing(service_id, credentialed_tool_id, credentialed_agent_id):
     # AC-5: A is warned first; then B's calls are refused with a clear error
     r = _visibility("tools", tiers["id"], TA, "private")
     check("sharing: making it private warns with what still uses it",
-          r.status_code == 409 and "CONFIRMATION_REQUIRED" in r.text and "1 other tenant" in r.text,
+          r.status_code == 409 and "CONFIRMATION_REQUIRED" in r.text and "1 other institution" in r.text,
           f"{r.status_code} {r.text[:300]}")
     r = _visibility("tools", tiers["id"], TA, "private", confirm=True)
     check("sharing: A makes it private after confirming", r.status_code == 200, r.text[:200])

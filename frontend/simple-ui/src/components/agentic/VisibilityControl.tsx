@@ -20,18 +20,6 @@ const LABELS: Record<VisibilityTarget, string> = {
   skill: "skill",
 };
 
-/**
- * The platform's CONFIRMATION_REQUIRED message is written for API callers: it
- * says "tenant" and ends by asking to repeat the call with `confirm`. The
- * dialog's button is that repeat, so the sentence goes.
- */
-function warningText(message: string): string {
-  return message
-    .replace(/\s*Repeat with confirm: true[^.]*\.?$/, "")
-    .replace(/tenant\(s\)/g, "institution(s)")
-    .replace(/\btenants\b/g, "institutions");
-}
-
 /** "Private" / "Shared" badge for a tool, agent or skill. */
 export function VisibilityBadge({
   visibility,
@@ -125,7 +113,7 @@ export default function VisibilityControl({
         `Could not change who can use this ${label}.`,
       );
       if (parsed.code === "CONFIRMATION_REQUIRED") {
-        setWarning(warningText(parsed.message));
+        setWarning(parsed.message);
       } else {
         showError(error);
       }

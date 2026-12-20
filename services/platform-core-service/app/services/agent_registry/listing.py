@@ -4,6 +4,7 @@ from typing import Optional
 
 from fastapi import Query
 
+from app.core.config import settings
 from app.core.exceptions import ValidationError
 from app.repositories.agent_registry.visibility import ListQuery, Owner
 from app.schemas.agent_registry.sharing import OwnerFilter
@@ -12,7 +13,7 @@ from app.schemas.agent_registry.sharing import OwnerFilter
 def list_query(owner: str = "all", tenant_id: Optional[int] = None) -> ListQuery:
     if tenant_id is not None and owner != Owner.EVERY.value:
         raise ValidationError(message="tenant_id needs owner=every.", code="INVALID_PARAMETER")
-    return ListQuery(owner=Owner(owner), tenant_id=tenant_id)
+    return ListQuery(limit=settings.registry_list_limit, owner=Owner(owner), tenant_id=tenant_id)
 
 
 def list_params(

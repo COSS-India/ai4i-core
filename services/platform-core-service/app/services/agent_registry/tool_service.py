@@ -315,7 +315,7 @@ async def update_server(
             if public:
                 raise AppError(
                     f"Tools {', '.join(public)} on this server are public; a stored credential is never "
-                    "used for another tenant. Make them private before attaching a credential.",
+                    "used for another institution. Make them private before attaching a credential.",
                     code="PUBLIC_TOOLS_ON_SERVER",
                     status_code=409,
                 )
@@ -563,7 +563,7 @@ async def set_tool_visibility(
         if server.credential_id is not None:
             raise AppError(
                 f"{label} runs with its server's stored credential, which is never used for another "
-                "tenant. Detach the credential to make it public.",
+                "institution. Detach the credential to make it public.",
                 code="CREDENTIAL_NOT_SHAREABLE",
                 status_code=409,
             )

@@ -180,7 +180,7 @@ async def list_bindable_tool_versions(
     """Tool versions the caller's tenant can bind: its own, platform-global
     ones, and other tenants' public tools (published and deprecated versions
     only), each with its tool and server, ordered by server name, tool name,
-    newest version first. At most 1000 rows."""
+    newest version first. At most REGISTRY_LIST_LIMIT rows."""
     data = await tool_service.list_bindable_versions(session, caller_scope(request), version_status, query)
     return ListBindableToolVersionResponse(success=True, data=data)
 
@@ -192,7 +192,7 @@ async def list_tools(
     """Tools by name, each with its server's name, type and
     endpoint: the caller's tenant's, platform-global ones and other tenants'
     public ones (``owner`` narrows it; ``every`` is every tenant's, for
-    ADMIN). At most 1000 rows."""
+    ADMIN). At most REGISTRY_LIST_LIMIT rows."""
     data = await tool_service.list_tools(session, caller_scope(request), query)
     return ListToolCatalogResponse(success=True, data=data)
 

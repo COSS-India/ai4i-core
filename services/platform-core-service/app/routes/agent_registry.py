@@ -43,8 +43,7 @@ async def list_agents(
     request: Request, query: ListQuery = Depends(list_params), session: AsyncSession = Depends(get_db)
 ) -> ListAgentResponse:
     """Agents by name: the caller's tenant's and other tenants' public ones
-    (``owner`` narrows it; ``every`` is every tenant's, for ADMIN). At most
-    1000 rows."""
+    (``owner`` narrows it; ``every`` is every tenant's, for ADMIN). At most REGISTRY_LIST_LIMIT rows."""
     data = await agent_service.list_agents(session, caller_scope(request), query)
     return ListAgentResponse(success=True, data=data)
 

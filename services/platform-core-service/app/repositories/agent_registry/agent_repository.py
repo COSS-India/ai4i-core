@@ -28,7 +28,6 @@ from app.models.model_management.model import Model
 from app.models.model_management.service import Service
 from app.repositories.agent_registry.errors import version_immutable
 from app.repositories.agent_registry.visibility import (
-    LIST_LIMIT,
     RUNNABLE_VERSION_STATUSES,
     ListQuery,
     VisibleRows,
@@ -98,7 +97,7 @@ class AgentRepository:
             .outerjoin(latest, true())
             .where(visible_filter(_VISIBLE_AGENTS, tenant_id, query))
             .order_by(Agent.name, Agent.id)
-            .limit(LIST_LIMIT)
+            .limit(query.limit)
         )
         return [(agent, version, service_id) for agent, version, service_id in (await self._db.execute(stmt)).all()]
 

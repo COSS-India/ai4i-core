@@ -150,7 +150,7 @@ async def list_skills(
 ) -> ListSkillResponse:
     """Skills by name, without content: the caller's tenant's,
     platform-global ones and other tenants' public ones (``owner`` narrows
-    it; ``every`` is every tenant's, for ADMIN). At most 1000 rows."""
+    it; ``every`` is every tenant's, for ADMIN). At most REGISTRY_LIST_LIMIT rows."""
     data = await skill_service.list_skills(session, caller_scope(request), skill_status, query)
     return ListSkillResponse(success=True, data=data)
 

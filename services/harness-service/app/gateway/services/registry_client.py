@@ -8,6 +8,7 @@ import httpx
 from cachetools import TTLCache
 from pydantic import ValidationError
 
+from app.gateway.core import error_codes as ec
 from app.gateway.schemas import Binding
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ def _is_not_shared(response: httpx.Response) -> bool:
         detail = response.json().get("detail")
     except (ValueError, AttributeError):
         return False
-    return isinstance(detail, dict) and detail.get("code") == "TOOL_NOT_SHARED"
+    return isinstance(detail, dict) and detail.get("code") == ec.TOOL_NOT_SHARED
 
 
 class BindingResolver:
