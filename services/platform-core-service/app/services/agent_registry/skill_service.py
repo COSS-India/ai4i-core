@@ -23,7 +23,7 @@ from app.models.agent_registry.tool import RegistryVersionStatus, Visibility
 from app.repositories.agent_registry.audit_repository import RegistryAuditRepository
 from app.repositories.agent_registry.skill_repository import SkillRepository
 from app.repositories.agent_registry.version_status import step_version_status
-from app.repositories.agent_registry.visibility import RUNNABLE_VERSION_STATUSES, PageQuery, order_like
+from app.repositories.agent_registry.visibility import RUNNABLE_VERSION_STATUSES, ListQuery
 from app.schemas.agent_registry.sharing import VisibilityData, VisibilityUpdate
 from app.schemas.agent_registry.skill import (
     SkillCreatedData,
@@ -35,7 +35,6 @@ from app.schemas.agent_registry.skill import (
     SkillVersionSummary,
 )
 from app.services.agent_registry import sharing
-from app.services.agent_registry.paging import next_cursor
 from app.services.agent_registry.scope import (
     CallerScope,
     ensure_visible,
@@ -131,18 +130,16 @@ def _new_version(skill_id: UUID, version: int, parsed: ParsedSkill, actor: Optio
 
 
 async def list_skills(
-    session: AsyncSession, scope: CallerScope, status: Optional[str], page: PageQuery
+    session: AsyncSession, scope: CallerScope, status: Optional[str], query: ListQuery
 ) -> SkillListData:
-    """One page of the skills the caller can see, by name: its tenant's,
-    global ones and other tenants' public ones (``page.owner`` narrows it;
-    ``every`` is every tenant's, for ADMIN), optionally of one status."""
+    """The skills the caller can see, by name: its tenant's, global ones and
+    other tenants' public ones (``query.owner`` narrows it; ``every`` is every
+    tenant's, for ADMIN), optionally of one status."""
     require_read(scope)
-    require_list_access(scope, page.owner.value)
+    require_list_access(scope, query.owner.value)
     repo = SkillRepository(session)
-    page_rows, more = await repo.page_skill_ids(scope.tenant_id, page, status)
-    ids = [row_id for row_id, _name in page_rows]
-    skills = order_like(ids, await repo.skills_by_ids(ids))
-    summaries = await repo.version_summaries(ids)
+    skills = await repo.list_skills(scope.tenant_id, query, status)
+    summaries = await repo.version_summaries([s.id for s in skills])
     items = []
     for skill in skills:
         versions = summaries.get(skill.id, [])
@@ -158,7 +155,7 @@ async def list_skills(
                 latest_published_version=max(published) if published else None,
             )
         )
-    return SkillListData(items=items, next_cursor=next_cursor(page_rows, more))
+    return SkillListData(items=items)
 
 
 async def get_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID) -> SkillDetail:

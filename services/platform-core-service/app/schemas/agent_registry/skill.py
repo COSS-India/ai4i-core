@@ -90,7 +90,6 @@ class SkillCreatedData(BaseModel):
 
 class SkillListData(BaseModel):
     items: List[SkillListItem]
-    next_cursor: Optional[str] = None
 
 
 class ListSkillResponse(SuccessResponse[SkillListData]):

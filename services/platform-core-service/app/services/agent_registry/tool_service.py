@@ -33,7 +33,7 @@ from app.models.agent_registry.tool import (
 from app.repositories.agent_registry.audit_repository import RegistryAuditRepository
 from app.repositories.agent_registry.tool_repository import ToolRepository
 from app.repositories.agent_registry.version_status import step_version_status
-from app.repositories.agent_registry.visibility import RUNNABLE_VERSION_STATUSES, Owner, PageQuery, order_like
+from app.repositories.agent_registry.visibility import RUNNABLE_VERSION_STATUSES, ListQuery, Owner
 from app.schemas.agent_registry.sharing import VisibilityData, VisibilityUpdate
 from app.schemas.agent_registry.tool import (
     BindableToolVersion,
@@ -59,7 +59,6 @@ from app.schemas.agent_registry.tool import (
 )
 from app.services.agent_registry import sharing, tool_gateway_client
 from app.services.agent_registry.drift import StoredTool, index_discovered, plan_refresh
-from app.services.agent_registry.paging import next_cursor
 from app.services.agent_registry.scope import (
     CallerScope,
     ensure_visible,
@@ -489,35 +488,29 @@ def _catalog_item(scope: CallerScope, tool: Tool, server: ToolServer, versions: 
     )
 
 
-async def list_tools(session: AsyncSession, scope: CallerScope, page: PageQuery) -> ToolCatalogListData:
-    """One page of the tools the caller can see, by name: its tenant's, global
-    ones and other tenants' public ones (``page.owner`` narrows it; ``every``
-    is every tenant's, for ADMIN)."""
+async def list_tools(session: AsyncSession, scope: CallerScope, query: ListQuery) -> ToolCatalogListData:
+    """The tools the caller can see, by name: its tenant's, global ones and
+    other tenants' public ones (``query.owner`` narrows it; ``every`` is every
+    tenant's, for ADMIN)."""
     require_read(scope)
-    require_list_access(scope, page.owner.value)
+    require_list_access(scope, query.owner.value)
     repo = ToolRepository(session)
-    page_rows, more = await repo.page_tool_ids(scope.tenant_id, page)
-    ids = [row_id for row_id, _name in page_rows]
-    rows = order_like(ids, await repo.tools_with_servers(ids), key=lambda row: row[0].id)
-    versions = await repo.versions_by_tool(ids)
-    items = [_catalog_item(scope, tool, server, versions[tool.id]) for tool, server in rows]
-    return ToolCatalogListData(items=items, next_cursor=next_cursor(page_rows, more))
+    rows = await repo.list_visible_tools(scope.tenant_id, query)
+    versions = await repo.versions_by_tool([tool.id for tool, _server in rows])
+    return ToolCatalogListData(items=[_catalog_item(scope, tool, server, versions[tool.id]) for tool, server in rows])
 
 
 async def list_bindable_versions(
-    session: AsyncSession, scope: CallerScope, status: Optional[str], page: PageQuery
+    session: AsyncSession, scope: CallerScope, status: Optional[str], query: ListQuery
 ) -> BindableToolVersionListData:
-    """Versions of one page of the tools the caller's tenant can bind (its
-    own, global, and other tenants' public ones: their published and
-    deprecated versions only), optionally of one status. Not for
-    ``owner=every``: another tenant's private versions can't be bound."""
+    """Versions of the tools the caller's tenant can bind (its own, global,
+    and other tenants' public ones: their published and deprecated versions
+    only), optionally of one status. Not for ``owner=every``: another
+    tenant's private versions can't be bound."""
     require_read(scope)
-    if page.owner is Owner.EVERY:
+    if query.owner is Owner.EVERY:
         raise ValidationError(message="owner=every lists nothing that can be bound.", code="INVALID_PARAMETER")
-    repo = ToolRepository(session)
-    page_rows, more = await repo.page_tool_ids(scope.tenant_id, page)
-    ids = [row_id for row_id, _name in page_rows]
-    rows = await repo.versions_with_tools(ids, status, viewer_tenant_id=scope.tenant_id)
+    rows = await ToolRepository(session).list_versions_with_tools(scope.tenant_id, query, status)
     items = [
         BindableToolVersion(
             id=tv.id,
@@ -538,7 +531,7 @@ async def list_bindable_versions(
         )
         for tv, tool, server in rows
     ]
-    return BindableToolVersionListData(items=items, next_cursor=next_cursor(page_rows, more))
+    return BindableToolVersionListData(items=items)
 
 
 async def set_tool_visibility(

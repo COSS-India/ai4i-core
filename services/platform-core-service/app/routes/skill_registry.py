@@ -30,11 +30,11 @@ from app.schemas.agent_registry.skill import (
     SkillJSONBody,
     SkillVersionResponse,
 )
-from app.repositories.agent_registry.visibility import PageQuery
+from app.repositories.agent_registry.visibility import ListQuery
 from app.schemas.agent_registry.sharing import UpdateVisibilityResponse, VisibilityUpdate
 from app.schemas.common import MessageMeta, error_responses
 from app.services.agent_registry import skill_service
-from app.services.agent_registry.paging import page_params
+from app.services.agent_registry.listing import list_params
 from app.services.agent_registry.scope import caller_scope
 from app.services.agent_registry.skill_parser import ParsedSkill, build_skill, parse_skill_markdown
 
@@ -145,13 +145,13 @@ async def list_skills(
     skill_status: Optional[Literal["active", "retired"]] = Query(
         None, alias="status", description="Only skills in this status."
     ),
-    page: PageQuery = Depends(page_params),
+    query: ListQuery = Depends(list_params),
     session: AsyncSession = Depends(get_db),
 ) -> ListSkillResponse:
-    """One page of skills by name, without content: the caller's tenant's,
+    """Skills by name, without content: the caller's tenant's,
     platform-global ones and other tenants' public ones (``owner`` narrows
-    it). Pass ``next_cursor`` as ``cursor`` for the next page."""
-    data = await skill_service.list_skills(session, caller_scope(request), skill_status, page)
+    it; ``every`` is every tenant's, for ADMIN). At most 1000 rows."""
+    data = await skill_service.list_skills(session, caller_scope(request), skill_status, query)
     return ListSkillResponse(success=True, data=data)
 
 

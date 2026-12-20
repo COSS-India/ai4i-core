@@ -209,7 +209,6 @@ class AgentCreatedData(BaseModel):
 
 class AgentListData(BaseModel):
     items: List[AgentListItem]
-    next_cursor: Optional[str] = None
 
 
 class ListAgentResponse(SuccessResponse[AgentListData]):

@@ -172,11 +172,11 @@ export const toolVersionListResponseSchema = z.object({
 });
 export const bindableToolVersionListResponseSchema = z.object({
   success: z.boolean(),
-  data: z.object({ items: z.array(bindableToolVersionSchema), next_cursor: z.string().nullable() }),
+  data: z.object({ items: z.array(bindableToolVersionSchema) }),
 });
 export const toolCatalogListResponseSchema = z.object({
   success: z.boolean(),
-  data: z.object({ items: z.array(toolCatalogItemSchema), next_cursor: z.string().nullable() }),
+  data: z.object({ items: z.array(toolCatalogItemSchema) }),
 });
 export const visibilityResponseSchema = z.object({
   success: z.boolean(),
@@ -253,7 +253,7 @@ export const skillDetailSchema = skillItemSchema.extend({
 
 export const skillListResponseSchema = z.object({
   success: z.boolean(),
-  data: z.object({ items: z.array(skillListItemSchema), next_cursor: z.string().nullable() }),
+  data: z.object({ items: z.array(skillListItemSchema) }),
 });
 export const skillDetailResponseSchema = z.object({
   success: z.boolean(),
@@ -349,7 +349,7 @@ export const agentDetailSchema = agentItemSchema.extend({
 
 export const agentListResponseSchema = z.object({
   success: z.boolean(),
-  data: z.object({ items: z.array(agentListItemSchema), next_cursor: z.string().nullable() }),
+  data: z.object({ items: z.array(agentListItemSchema) }),
 });
 export const agentDetailResponseSchema = z.object({
   success: z.boolean(),

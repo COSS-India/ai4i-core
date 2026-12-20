@@ -18,7 +18,7 @@ from app.schemas.agent_registry.agent import AgentCreate, AgentStatusUpdate, Age
 from app.schemas.agent_registry.sharing import VisibilityUpdate
 from app.schemas.agent_registry.tool import ToolCredentialCreate, ToolServerCreate, ToolServerUpdate
 from app.services.agent_registry import agent_service, internal_service, skill_service, tool_service
-from app.services.agent_registry.paging import page_query
+from app.services.agent_registry.listing import list_query
 from app.services.agent_registry.scope import CallerScope
 from tests.test_agent_registry_db import (  # noqa: F401  (fixtures and helpers)
     SPEC,
@@ -28,7 +28,7 @@ from tests.test_agent_registry_db import (  # noqa: F401  (fixtures and helpers)
     TENANT_B,
     _crypto_key,
     _def,
-    _every,
+    _listed,
     _gateway,
     _published_server,
     _tool_capable_service,
@@ -99,9 +99,9 @@ class TestPrivateByDefault:
         skill = await published_skill(db, A, name=f"s-{uuid.uuid4().hex[:8]}")
         assert (tool.visibility, agent.visibility, skill.visibility) == ("private", "private", "private")
 
-        assert tool.id not in ids(await _every(lambda p: tool_service.list_tools(db, B, p)))
-        assert agent.id not in ids(await _every(lambda p: agent_service.list_agents(db, B, p)))
-        assert skill.id not in ids(await _every(lambda p: skill_service.list_skills(db, B, None, p)))
+        assert tool.id not in ids(await _listed(lambda p: tool_service.list_tools(db, B, p)))
+        assert agent.id not in ids(await _listed(lambda p: agent_service.list_agents(db, B, p)))
+        assert skill.id not in ids(await _listed(lambda p: skill_service.list_skills(db, B, None, p)))
         with pytest.raises(EntityNotFoundError):
             await tool_service.list_tool_versions(db, B, tool.id)
         with pytest.raises(EntityNotFoundError):
@@ -124,13 +124,13 @@ class TestSharedTools:
         server, (tool,), (tv,) = await open_server(db, monkeypatch)
         assert (await tool_service.set_tool_visibility(db, A, tool.id, PUBLIC)).visibility == "public"
 
-        shared = {i.id: i for i in await _every(lambda p: tool_service.list_tools(db, B, p), owner="shared")}
+        shared = {i.id: i for i in await _listed(lambda p: tool_service.list_tools(db, B, p), owner="shared")}
         item = shared[tool.id]
         assert (item.owned, item.visibility, item.latest_published_version) == (False, "public", 1)
         assert (item.tool_server.name, item.tool_server.endpoint_url) == (server.name, "https://open.example")
         assert item.credential_attached is None
-        assert tool.id not in ids(await _every(lambda p: tool_service.list_tools(db, B, p), owner="mine"))
-        own = {i.id: i for i in await _every(lambda p: tool_service.list_tools(db, A, p), owner="mine")}
+        assert tool.id not in ids(await _listed(lambda p: tool_service.list_tools(db, B, p), owner="mine"))
+        own = {i.id: i for i in await _listed(lambda p: tool_service.list_tools(db, A, p), owner="mine")}
         assert (own[tool.id].owned, own[tool.id].credential_attached) == (True, False)
 
         agent, version, _ = await published_agent(db, B, tv.id)
@@ -150,7 +150,7 @@ class TestSharedTools:
         )
         assert [v.version for v in await tool_service.list_tool_versions(db, B, tool.id)] == [1]
         assert [v.version for v in await tool_service.list_tool_versions(db, A, tool.id)] == [1, 2]
-        bindable = await _every(lambda p: tool_service.list_bindable_versions(db, B, None, p), owner="shared")
+        bindable = await _listed(lambda p: tool_service.list_bindable_versions(db, B, None, p), owner="shared")
         assert {(v.tool_id, v.version) for v in bindable if v.tool_id == tool.id} == {(tool.id, 1)}
 
     async def test_making_public_needs_a_published_version(self, db, monkeypatch):
@@ -214,7 +214,7 @@ class TestSharedTools:
         )
         # The run isn't offered the tool any more either.
         assert (await internal_service.resolve_agent(db, b_agent_id, TENANT_B, None)).tools == []
-        assert tool.id not in ids(await _every(lambda p: tool_service.list_tools(db, B, p)))
+        assert tool.id not in ids(await _listed(lambda p: tool_service.list_tools(db, B, p)))
         draft = AgentVersionBody.model_validate({
             "model_service_id": service_id, "spec": SPEC,
             "bindings": [{"tool_version_id": str(tv.id), "exposed_name": "get_usage"}],
@@ -265,7 +265,7 @@ class TestSharedAgents:
         agent, version, _ = await published_agent(db, A, tv.id)
         await agent_service.set_agent_visibility(db, A, agent.id, PUBLIC)
 
-        listed = {i.id: i for i in await _every(lambda p: agent_service.list_agents(db, B, p), owner="shared")}
+        listed = {i.id: i for i in await _listed(lambda p: agent_service.list_agents(db, B, p), owner="shared")}
         assert listed[agent.id].owned is False
         detail = await agent_service.get_agent(db, B, agent.id)
         assert (detail.owned, [v.version for v in detail.versions]) == (False, [1])
@@ -361,7 +361,7 @@ class TestSharedAgents:
         agent, _, _ = await published_agent(db, A, tv.id)
         await agent_service.set_agent_visibility(db, A, agent.id, PUBLIC)
         await db.execute(text("UPDATE agents SET status = 'suspended' WHERE id = :id"), {"id": agent.id})
-        assert agent.id not in ids(await _every(lambda p: agent_service.list_agents(db, B, p), owner="shared"))
+        assert agent.id not in ids(await _listed(lambda p: agent_service.list_agents(db, B, p), owner="shared"))
         with pytest.raises(EntityNotFoundError):
             await agent_service.get_agent(db, B, agent.id)
 
@@ -389,7 +389,7 @@ class TestSharedSkills:
     async def test_public_skill_binds_and_resolves_until_unshared(self, db, monkeypatch):
         skill = await published_skill(db, A, name=f"s-{uuid.uuid4().hex[:8]}")
         await skill_service.set_skill_visibility(db, A, skill.id, PUBLIC)
-        assert skill.id in ids(await _every(lambda p: skill_service.list_skills(db, B, None, p), owner="shared"))
+        assert skill.id in ids(await _listed(lambda p: skill_service.list_skills(db, B, None, p), owner="shared"))
 
         service_id = await _tool_capable_service(db)
         created = await agent_service.create_agent(db, B, AgentCreate.model_validate({
@@ -450,57 +450,6 @@ class TestSharedSkills:
         assert await code_of(skill_service.set_skill_visibility(db, A, created.skill.id, PUBLIC)) == "NOT_PUBLISHED"
 
 
-# ── paged lists ─────────────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-class TestPagedLists:
-    async def test_pages_walk_own_and_shared_rows_once_in_name_order(self, db, monkeypatch):
-        prefix = f"pg{uuid.uuid4().hex[:6]}"
-        names = [f"{prefix}_{i}" for i in range(5)]
-        _, a_tools, _ = await open_server(db, monkeypatch, A, names[:3])
-        _, b_tools, _ = await open_server(db, monkeypatch, B, names[3:])
-        for t in b_tools:
-            await tool_service.set_tool_visibility(db, B, t.id, PUBLIC)
-
-        seen, cursor = [], None
-        while True:
-            data = await tool_service.list_tools(db, A, page_query(2, "all", cursor, prefix))
-            assert len(data.items) <= 2
-            seen.extend(data.items)
-            cursor = data.next_cursor
-            if cursor is None:
-                break
-        assert [i.name for i in seen] == names
-        assert [i.owned for i in seen] == [True, True, True, False, False]
-        assert {i.id for i in seen} == {t.id for t in a_tools + b_tools}
-
-    async def test_a_page_filled_by_one_group_continues_into_the_next(self, db, monkeypatch):
-        prefix = f"pf{uuid.uuid4().hex[:6]}"
-        # A's own tools sort before B's shared ones: the first page is all A's.
-        _, _, _ = await open_server(db, monkeypatch, A, [f"{prefix}_a{i}" for i in range(3)])
-        _, b_tools, _ = await open_server(db, monkeypatch, B, [f"{prefix}_b{i}" for i in range(3)])
-        for t in b_tools:
-            await tool_service.set_tool_visibility(db, B, t.id, PUBLIC)
-        first = await tool_service.list_tools(db, A, page_query(3, "all", None, prefix))
-        assert [i.owned for i in first.items] == [True, True, True] and first.next_cursor
-        second = await tool_service.list_tools(db, A, page_query(3, "all", first.next_cursor, prefix))
-        assert [i.name for i in second.items] == [f"{prefix}_b{i}" for i in range(3)]
-        assert [i.owned for i in second.items] == [False, False, False]
-        assert second.next_cursor is None
-
-    async def test_name_filter_escapes_like_wildcards(self, db, monkeypatch):
-        prefix = f"pw{uuid.uuid4().hex[:6]}"
-        await open_server(db, monkeypatch, A, (f"{prefix}_x", f"{prefix}ax"))
-        data = await tool_service.list_tools(db, A, page_query(50, "mine", None, f"{prefix}_"))
-        assert [i.name for i in data.items] == [f"{prefix}_x"]
-
-    async def test_a_bad_cursor_is_rejected(self, db):
-        with pytest.raises(ValidationError) as exc:
-            page_query(10, "all", "not-a-cursor", None)
-        assert exc.value.code == "INVALID_CURSOR"
-
-
 # ── adopter admin: every tenant's items, read-only ──────────────────────────
 
 ADMIN_X = CallerScope(tenant_id=990399, is_admin=True, can_write=True, user_id="adopter-admin")
@@ -515,33 +464,35 @@ class TestAdopterAdminView:
         agent, _, _ = await published_agent(db, A, a_tv.id, name=f"{prefix}-agent")
         skill = await published_skill(db, B, name=f"{prefix}-skill")
 
-        tools = await tool_service.list_tools(db, ADMIN_X, page_query(50, "every", None, prefix))
-        assert [(t.name, t.visibility, t.owned) for t in tools.items] == [
+        tools = [t for t in await _listed(lambda q: tool_service.list_tools(db, ADMIN_X, q), "every")
+                 if t.name.startswith(prefix)]
+        assert [(t.name, t.visibility, t.owned) for t in tools] == [
             (f"{prefix}_a", "private", False), (f"{prefix}_b", "private", False)
         ]
-        agents = await agent_service.list_agents(db, ADMIN_X, page_query(50, "every", None, prefix))
-        assert [a.id for a in agents.items] == [agent.id]
-        skills = await skill_service.list_skills(db, ADMIN_X, None, page_query(50, "every", None, prefix))
-        assert [s.id for s in skills.items] == [skill.id]
+        agents = await _listed(lambda q: agent_service.list_agents(db, ADMIN_X, q), "every")
+        assert [a.id for a in agents if a.name.startswith(prefix)] == [agent.id]
+        skills = await _listed(lambda q: skill_service.list_skills(db, ADMIN_X, None, q), "every")
+        assert [s.id for s in skills if s.name.startswith(prefix)] == [skill.id]
 
-        only_b = await tool_service.list_tools(db, ADMIN_X, page_query(50, "every", None, prefix, TENANT_B))
-        assert [t.id for t in only_b.items] == [b_tool.id]
+        only_b = (await tool_service.list_tools(db, ADMIN_X, list_query("every", TENANT_B))).items
+        assert {t.tenant_id for t in only_b} == {TENANT_B}
+        assert b_tool.id in ids(only_b) and a_tool.id not in ids(only_b)
         # A tenant admin still sees only its own and what is shared.
-        assert a_tool.id not in ids(await _every(lambda p: tool_service.list_tools(db, B, p)))
+        assert a_tool.id not in ids(await _listed(lambda p: tool_service.list_tools(db, B, p)))
 
     async def test_only_admin_may_list_every_tenant(self, db):
         with pytest.raises(InsufficientPermissionsError):
-            await tool_service.list_tools(db, A, page_query(50, "every", None, None))
+            await tool_service.list_tools(db, A, list_query("every"))
         with pytest.raises(InsufficientPermissionsError):
-            await agent_service.list_agents(db, A, page_query(50, "every", None, None))
+            await agent_service.list_agents(db, A, list_query("every"))
         with pytest.raises(InsufficientPermissionsError):
-            await skill_service.list_skills(db, A, None, page_query(50, "every", None, None))
+            await skill_service.list_skills(db, A, None, list_query("every"))
 
-    async def test_tenant_filter_needs_owner_every_and_bindable_refuses_every(self, db):
+    async def test_tenant_filter_needs_owner_every_and_bindable_refuses_listed(self, db):
         with pytest.raises(ValidationError):
-            page_query(50, "all", None, None, TENANT_A)
+            list_query("all", TENANT_A)
         with pytest.raises(ValidationError):
-            await tool_service.list_bindable_versions(db, ADMIN_X, None, page_query(50, "every", None, None))
+            await tool_service.list_bindable_versions(db, ADMIN_X, None, list_query("every"))
 
     async def test_admin_opens_private_items_in_full_but_cannot_change_or_run_them(self, db, monkeypatch):
         _, (tool,), (tv,) = await open_server(db, monkeypatch, A)

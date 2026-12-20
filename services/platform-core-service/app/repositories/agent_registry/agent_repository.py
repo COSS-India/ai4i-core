@@ -28,18 +28,19 @@ from app.models.model_management.model import Model
 from app.models.model_management.service import Service
 from app.repositories.agent_registry.errors import version_immutable
 from app.repositories.agent_registry.visibility import (
+    LIST_LIMIT,
     RUNNABLE_VERSION_STATUSES,
-    PageQuery,
+    ListQuery,
     VisibleRows,
     has_version_in,
     runnable_exists,
-    visible_page_ids,
+    visible_filter,
 )
 
 # Agents are never platform-global.
 _VISIBLE_AGENTS = VisibleRows(
     model=Agent,
-    runnable=runnable_exists(AgentVersion, AgentVersion.agent_id, Agent.id),
+    runnable=runnable_exists(AgentVersion, "agent_id", Agent.id),
     usable=Agent.status == AgentStatus.ACTIVE.value,
     has_global=False,
 )
@@ -76,16 +77,12 @@ class AgentRepository:
         stmt = select(Agent).where(Agent.tenant_id == tenant_id, Agent.name == name)
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
-    async def page_agent_ids(self, tenant_id: Optional[int], page: PageQuery) -> Tuple[List[Tuple[UUID, str]], bool]:
-        return await visible_page_ids(self._db, _VISIBLE_AGENTS, tenant_id, page)
-
-    async def agents_with_latest_published(
-        self, agent_ids: List[UUID]
+    async def list_agents_with_latest_published(
+        self, tenant_id: Optional[int], query: ListQuery
     ) -> List[Tuple[Agent, Optional[int], Optional[str]]]:
-        """The agents, each with its highest published version number and
-        that version's model_service_id (None when unpublished), in one query."""
-        if not agent_ids:
-            return []
+        """The agents ``query`` lists to the caller, by name, each with its
+        highest published version number and that version's model_service_id
+        (None when unpublished), in one query."""
         latest = (
             select(AgentVersion.version, AgentVersion.model_service_id)
             .where(
@@ -99,7 +96,9 @@ class AgentRepository:
         stmt = (
             select(Agent, latest.c.version, latest.c.model_service_id)
             .outerjoin(latest, true())
-            .where(Agent.id.in_(agent_ids))
+            .where(visible_filter(_VISIBLE_AGENTS, tenant_id, query))
+            .order_by(Agent.name, Agent.id)
+            .limit(LIST_LIMIT)
         )
         return [(agent, version, service_id) for agent, version, service_id in (await self._db.execute(stmt)).all()]
 

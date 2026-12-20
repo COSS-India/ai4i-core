@@ -466,17 +466,16 @@ class TestTenancyAndPermissions:
 class TestReads:
     def test_list_has_no_content_and_passes_the_status_filter(self, monkeypatch):
         skill = _skill()
-        page_ids = AsyncMock(return_value=([(skill.id, skill.name)], False))
-        monkeypatch.setattr(SkillRepository, "page_skill_ids", page_ids)
-        monkeypatch.setattr(SkillRepository, "skills_by_ids", AsyncMock(return_value=[skill]))
+        list_skills = AsyncMock(return_value=[skill])
+        monkeypatch.setattr(SkillRepository, "list_skills", list_skills)
         monkeypatch.setattr(
             SkillRepository, "version_summaries",
             AsyncMock(return_value={skill.id: [(1, "published", "old"), (2, "draft", "newer")]}),
         )
         r = _client().get("/skills?status=active", headers=_headers())
         assert r.status_code == 200
-        tenant, page, status = page_ids.await_args.args
-        assert (tenant, status, page.limit, page.owner.value) == (TENANT_A, "active", 50, "all")
+        tenant, query, status = list_skills.await_args.args
+        assert (tenant, status, query.owner.value) == (TENANT_A, "active", "all")
         (item,) = r.json()["data"]["items"]
         assert (item["description"], item["latest_version"], item["latest_published_version"]) == ("newer", 2, 1)
         assert "content" not in item

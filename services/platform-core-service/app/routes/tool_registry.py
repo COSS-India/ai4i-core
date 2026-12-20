@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.dependencies.services import get_cache_service
-from app.repositories.agent_registry.visibility import PageQuery
+from app.repositories.agent_registry.visibility import ListQuery
 from app.schemas.agent_registry.sharing import UpdateVisibilityResponse, VisibilityUpdate
 from app.schemas.common import MessageMeta, error_responses
 from app.schemas.agent_registry.tool import (
@@ -40,7 +40,7 @@ from app.schemas.agent_registry.tool import (
     UpdateToolServerResponse,
 )
 from app.services.agent_registry import tool_service
-from app.services.agent_registry.paging import page_params
+from app.services.agent_registry.listing import list_params
 from app.services.cache_service import CacheService
 from app.services.agent_registry.scope import caller_scope
 
@@ -174,26 +174,26 @@ async def list_bindable_tool_versions(
     version_status: Optional[Literal["draft", "published", "deprecated", "retired"]] = Query(
         None, alias="status", description="Only versions in this status; 'published' lists what can be bound."
     ),
-    page: PageQuery = Depends(page_params),
+    query: ListQuery = Depends(list_params),
     session: AsyncSession = Depends(get_db),
 ) -> ListBindableToolVersionResponse:
-    """Versions of one page of tools (by tool name) the caller's tenant can
-    bind: its own, platform-global ones, and other tenants' public tools
-    (published and deprecated versions only). Each version comes with its
-    tool and server, newest version first."""
-    data = await tool_service.list_bindable_versions(session, caller_scope(request), version_status, page)
+    """Tool versions the caller's tenant can bind: its own, platform-global
+    ones, and other tenants' public tools (published and deprecated versions
+    only), each with its tool and server, ordered by server name, tool name,
+    newest version first. At most 1000 rows."""
+    data = await tool_service.list_bindable_versions(session, caller_scope(request), version_status, query)
     return ListBindableToolVersionResponse(success=True, data=data)
 
 
 @router.get("/tools", responses=error_responses(403))
 async def list_tools(
-    request: Request, page: PageQuery = Depends(page_params), session: AsyncSession = Depends(get_db)
+    request: Request, query: ListQuery = Depends(list_params), session: AsyncSession = Depends(get_db)
 ) -> ListToolCatalogResponse:
-    """One page of tools by name, each with its server's name, type and
+    """Tools by name, each with its server's name, type and
     endpoint: the caller's tenant's, platform-global ones and other tenants'
-    public ones (``owner`` narrows it). Pass ``next_cursor`` as ``cursor`` for
-    the next page."""
-    data = await tool_service.list_tools(session, caller_scope(request), page)
+    public ones (``owner`` narrows it; ``every`` is every tenant's, for
+    ADMIN). At most 1000 rows."""
+    data = await tool_service.list_tools(session, caller_scope(request), query)
     return ListToolCatalogResponse(success=True, data=data)
 
 

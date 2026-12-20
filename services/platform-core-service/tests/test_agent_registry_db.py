@@ -35,7 +35,7 @@ from app.schemas.agent_registry.tool import (
     ToolServerCreate,
 )
 from app.services.agent_registry import agent_service, internal_service, tool_service
-from app.services.agent_registry.paging import page_query
+from app.services.agent_registry.listing import list_query
 from app.services.agent_registry.scope import CallerScope
 
 try:
@@ -65,15 +65,9 @@ SPEC = {
 
 
 
-async def _every(list_page, owner="all"):
-    """Every item of a paged registry list, following next_cursor."""
-    items, cursor = [], None
-    while True:
-        data = await list_page(page_query(200, owner, cursor, None))
-        items.extend(data.items)
-        cursor = data.next_cursor
-        if cursor is None:
-            return items
+async def _listed(list_fn, owner="all"):
+    """The items of a registry list for one owner filter."""
+    return (await list_fn(list_query(owner))).items
 
 
 async def _in_savepoint(session, statement, params):
@@ -411,7 +405,7 @@ class TestListsAndLifecycle:
         global_tool = global_server.tools[0]
         global_tv = await tool_service.publish_tool_version(session, ADMIN, global_tool.id, 1)
 
-        published = {v.id: v for v in await _every(lambda p: tool_service.list_bindable_versions(session, A, "published", p))}
+        published = {v.id: v for v in await _listed(lambda p: tool_service.list_bindable_versions(session, A, "published", p))}
         assert own_tv.id in published
         assert global_tv.id in published
         assert other_tv.id not in published
@@ -420,7 +414,7 @@ class TestListsAndLifecycle:
         assert published[global_tv.id].tenant_id is None
         assert published[global_tv.id].tool_server_name == global_server.name
 
-        drafts = await _every(lambda p: tool_service.list_bindable_versions(session, A, "draft", p))
+        drafts = await _listed(lambda p: tool_service.list_bindable_versions(session, A, "draft", p))
         assert own_tv.id not in {v.id for v in drafts}
 
     async def test_agent_list_latest_published_version(self, session, monkeypatch):
@@ -432,12 +426,12 @@ class TestListsAndLifecycle:
         def _row(items):
             return next(i for i in items if i.id == agent_id)
 
-        assert _row(await _every(lambda p: agent_service.list_agents(session, A, p))).latest_published_version is None
+        assert _row(await _listed(lambda p: agent_service.list_agents(session, A, p))).latest_published_version is None
         await agent_service.publish_agent_version(session, A, agent_id, 1)
         await agent_service.create_agent_version(session, A, agent_id, AgentVersionCreate(from_version=1))
-        row = _row(await _every(lambda p: agent_service.list_agents(session, A, p)))
+        row = _row(await _listed(lambda p: agent_service.list_agents(session, A, p)))
         assert (row.latest_published_version, row.model_service_id) == (1, service_id)
-        assert agent_id not in {i.id for i in await _every(lambda p: agent_service.list_agents(session, B, p))}
+        assert agent_id not in {i.id for i in await _listed(lambda p: agent_service.list_agents(session, B, p))}
 
     async def test_tool_version_lifecycle(self, session, monkeypatch):
         _, tool, tv = await _published_server(session, monkeypatch)

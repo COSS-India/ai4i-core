@@ -23,7 +23,7 @@ from app.core.exceptions import AppError, DuplicateEntityError, EntityNotFoundEr
 from app.models.agent_registry.agent import Agent, AgentStatus, AgentVersion, RegistryAuditAction
 from app.models.agent_registry.tool import RegistryVersionStatus, Visibility
 from app.repositories.agent_registry.agent_repository import AgentRepository
-from app.repositories.agent_registry.visibility import RUNNABLE_VERSION_STATUSES, PageQuery, order_like
+from app.repositories.agent_registry.visibility import RUNNABLE_VERSION_STATUSES, ListQuery
 from app.repositories.agent_registry.audit_repository import RegistryAuditRepository
 from app.repositories.agent_registry.skill_repository import SkillRepository
 from app.repositories.agent_registry.version_status import step_version_status
@@ -54,7 +54,6 @@ from app.services.agent_registry.publish_validation import (
     ModelServiceInfo,
     validate_agent_publish,
 )
-from app.services.agent_registry.paging import next_cursor
 from app.services.agent_registry.scope import (
     CallerScope,
     ensure_visible,
@@ -230,16 +229,12 @@ def _binding_values(bindings: List[BindingIn]) -> List[dict]:
 # ── agents ──
 
 
-async def list_agents(session: AsyncSession, scope: CallerScope, page: PageQuery) -> AgentListData:
-    """One page of the agents the caller can see, by name: its tenant's and
-    other tenants' public ones (``page.owner`` narrows it; ``every`` is every
-    tenant's, for ADMIN)."""
+async def list_agents(session: AsyncSession, scope: CallerScope, query: ListQuery) -> AgentListData:
+    """The agents the caller can see, by name: its tenant's and other tenants'
+    public ones (``query.owner`` narrows it; ``every`` is every tenant's, for ADMIN)."""
     require_read(scope)
-    require_list_access(scope, page.owner.value)
-    repo = AgentRepository(session)
-    page_rows, more = await repo.page_agent_ids(scope.tenant_id, page)
-    ids = [row_id for row_id, _name in page_rows]
-    rows = order_like(ids, await repo.agents_with_latest_published(ids), key=lambda row: row[0].id)
+    require_list_access(scope, query.owner.value)
+    rows = await AgentRepository(session).list_agents_with_latest_published(scope.tenant_id, query)
     items = [
         AgentListItem(
             **AgentItem.model_validate(agent).model_dump(),
@@ -249,7 +244,7 @@ async def list_agents(session: AsyncSession, scope: CallerScope, page: PageQuery
         )
         for agent, version, service_id in rows
     ]
-    return AgentListData(items=items, next_cursor=next_cursor(page_rows, more))
+    return AgentListData(items=items)
 
 
 async def get_agent(session: AsyncSession, scope: CallerScope, agent_id: UUID) -> AgentDetail:
