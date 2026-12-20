@@ -1,4 +1,4 @@
-"""Visibility and list-paging schemas shared by tools, agents and skills."""
+"""Visibility and list-filter schemas shared by tools, agents and skills."""
 
 from typing import Literal
 from uuid import UUID
@@ -9,9 +9,6 @@ from app.schemas.common import MessageMeta, SuccessResponseWithMeta
 
 VisibilityValue = Literal["private", "public"]
 OwnerFilter = Literal["mine", "shared", "all", "every"]
-
-PAGE_LIMIT_DEFAULT = 50
-PAGE_LIMIT_MAX = 200
 
 
 class VisibilityUpdate(BaseModel):

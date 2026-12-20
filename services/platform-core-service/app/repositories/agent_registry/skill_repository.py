@@ -18,15 +18,20 @@ from app.models.agent_registry.skill import AgentSkillBinding, Skill, SkillStatu
 from app.models.agent_registry.tool import RegistryVersionStatus
 from app.repositories.agent_registry.errors import version_immutable
 from app.repositories.agent_registry.visibility import (
+    LIST_LIMIT,
     RUNNABLE_VERSION_STATUSES,
-    PageQuery,
+    ListQuery,
     VisibleRows,
     has_version_in,
     runnable_exists,
-    visible_page_ids,
+    visible_filter,
 )
 
-_SKILL_RUNNABLE = runnable_exists(SkillVersion, SkillVersion.skill_id, Skill.id)
+_VISIBLE_SKILLS = VisibleRows(
+    model=Skill,
+    runnable=runnable_exists(SkillVersion, "skill_id", Skill.id),
+    usable=Skill.status == SkillStatus.ACTIVE.value,
+)
 
 
 class SkillRepository:
@@ -51,19 +56,17 @@ class SkillRepository:
         stmt = select(Skill).where(tenant_match, Skill.name == name, Skill.status == SkillStatus.ACTIVE.value)
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
-    async def page_skill_ids(
-        self, tenant_id: Optional[int], page: PageQuery, status: Optional[str]
-    ) -> Tuple[List[Tuple[UUID, str]], bool]:
-        extra = (Skill.status == status,) if status is not None else ()
-        rows = VisibleRows(
-            model=Skill, runnable=_SKILL_RUNNABLE, usable=Skill.status == SkillStatus.ACTIVE.value, extra=extra
+    async def list_skills(self, tenant_id: Optional[int], query: ListQuery, status: Optional[str]) -> List[Skill]:
+        """The skills ``query`` lists to the caller, by name, optionally of one status."""
+        stmt = (
+            select(Skill)
+            .where(visible_filter(_VISIBLE_SKILLS, tenant_id, query))
+            .order_by(Skill.name, Skill.id)
+            .limit(LIST_LIMIT)
         )
-        return await visible_page_ids(self._db, rows, tenant_id, page)
-
-    async def skills_by_ids(self, skill_ids: List[UUID]) -> List[Skill]:
-        if not skill_ids:
-            return []
-        return list((await self._db.execute(select(Skill).where(Skill.id.in_(skill_ids)))).scalars().all())
+        if status is not None:
+            stmt = stmt.where(Skill.status == status)
+        return list((await self._db.execute(stmt)).scalars().all())
 
     async def has_runnable_version(self, skill_id: UUID) -> bool:
         return await has_version_in(self._db, SkillVersion, SkillVersion.skill_id, skill_id)

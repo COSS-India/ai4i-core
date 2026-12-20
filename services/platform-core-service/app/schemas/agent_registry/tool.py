@@ -314,15 +314,11 @@ class ToolVersionListData(BaseModel):
 
 
 class BindableToolVersionListData(BaseModel):
-    """One page of tools (``next_cursor`` pages by tool), with their versions."""
-
     items: List[BindableToolVersion]
-    next_cursor: Optional[str] = None
 
 
 class ToolCatalogListData(BaseModel):
     items: List[ToolCatalogItem]
-    next_cursor: Optional[str] = None
 
 
 class ListToolServerResponse(SuccessResponse[ToolServerListData]):

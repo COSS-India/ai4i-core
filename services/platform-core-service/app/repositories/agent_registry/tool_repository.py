@@ -26,17 +26,18 @@ from app.models.agent_registry.tool import (
 from app.models.model_management.model import Model
 from app.repositories.agent_registry.errors import version_immutable
 from app.repositories.agent_registry.visibility import (
+    LIST_LIMIT,
     RUNNABLE_VERSION_STATUSES,
-    PageQuery,
+    ListQuery,
     VisibleRows,
     has_version_in,
     runnable_exists,
-    visible_page_ids,
+    visible_filter,
 )
 
 _VISIBLE_TOOLS = VisibleRows(
     model=Tool,
-    runnable=runnable_exists(ToolVersion, ToolVersion.tool_id, Tool.id),
+    runnable=runnable_exists(ToolVersion, "tool_id", Tool.id),
     usable=Tool.status == ToolStatus.ACTIVE.value,
 )
 
@@ -123,8 +124,16 @@ class ToolRepository:
         tool.updated_by = actor
         await self._db.flush()
 
-    async def page_tool_ids(self, tenant_id: Optional[int], page: PageQuery) -> Tuple[List[Tuple[UUID, str]], bool]:
-        return await visible_page_ids(self._db, _VISIBLE_TOOLS, tenant_id, page)
+    async def list_visible_tools(self, tenant_id: Optional[int], query: ListQuery) -> List[Tuple[Tool, ToolServer]]:
+        """The tools ``query`` lists to the caller, with their server, by name."""
+        stmt = (
+            select(Tool, ToolServer)
+            .join(ToolServer, ToolServer.id == Tool.tool_server_id)
+            .where(visible_filter(_VISIBLE_TOOLS, tenant_id, query))
+            .order_by(Tool.name, Tool.id)
+            .limit(LIST_LIMIT)
+        )
+        return [tuple(row) for row in (await self._db.execute(stmt)).all()]
 
     async def has_runnable_version(self, tool_id: UUID) -> bool:
         return await has_version_in(self._db, ToolVersion, ToolVersion.tool_id, tool_id)
@@ -133,16 +142,6 @@ class ToolRepository:
         return await has_version_in(
             self._db, ToolVersion, ToolVersion.tool_id, tool_id, (RegistryVersionStatus.PUBLISHED.value,)
         )
-
-    async def tools_with_servers(self, tool_ids: List[UUID]) -> List[Tuple[Tool, ToolServer]]:
-        if not tool_ids:
-            return []
-        stmt = (
-            select(Tool, ToolServer)
-            .join(ToolServer, ToolServer.id == Tool.tool_server_id)
-            .where(Tool.id.in_(tool_ids))
-        )
-        return [tuple(row) for row in (await self._db.execute(stmt)).all()]
 
     async def count_external_bindings(self, tool_id: UUID, owner_tenant_id: Optional[int]) -> Tuple[int, int]:
         """(agent versions, tenants) of other tenants whose non-retired agent
@@ -190,28 +189,25 @@ class ToolRepository:
             out[row.tool_id].append(row)
         return out
 
-    async def versions_with_tools(
-        self, tool_ids: List[UUID], status: Optional[str], *, viewer_tenant_id: Optional[int]
+    async def list_versions_with_tools(
+        self, tenant_id: Optional[int], query: ListQuery, status: Optional[str]
     ) -> List[Tuple[ToolVersion, Tool, ToolServer]]:
-        """Versions of ``tool_ids`` with their tool and server, newest first
-        per tool, optionally of one status. Tools of a tenant other than the
-        viewer's (and not global) contribute published and deprecated
-        versions only."""
-        if not tool_ids:
-            return []
+        """Versions of the tools ``query`` lists to the caller, with their tool
+        and server, optionally of one status. Tools of another tenant (not
+        global) contribute published and deprecated versions only."""
+        visible_versions = [Tool.tenant_id.is_(None), ToolVersion.status.in_(RUNNABLE_VERSION_STATUSES)]
+        if tenant_id is not None:
+            visible_versions.append(Tool.tenant_id == tenant_id)
         stmt = (
             select(ToolVersion, Tool, ToolServer)
             .join(Tool, Tool.id == ToolVersion.tool_id)
             .join(ToolServer, ToolServer.id == Tool.tool_server_id)
-            .where(Tool.id.in_(tool_ids))
-            .order_by(Tool.name, Tool.id, ToolVersion.version.desc())
+            .where(visible_filter(_VISIBLE_TOOLS, tenant_id, query), or_(*visible_versions))
+            .order_by(ToolServer.name, Tool.name, ToolVersion.version.desc())
+            .limit(LIST_LIMIT)
         )
         if status is not None:
             stmt = stmt.where(ToolVersion.status == status)
-        visible = [Tool.tenant_id.is_(None), ToolVersion.status.in_(RUNNABLE_VERSION_STATUSES)]
-        if viewer_tenant_id is not None:
-            visible.append(Tool.tenant_id == viewer_tenant_id)
-        stmt = stmt.where(or_(*visible))
         return [tuple(row) for row in (await self._db.execute(stmt)).all()]
 
     async def get_version(self, tool_id: UUID, version: int, *, for_update: bool = False) -> Optional[ToolVersion]:

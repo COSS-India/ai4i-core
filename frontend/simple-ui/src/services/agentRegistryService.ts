@@ -37,7 +37,6 @@ import {
   type ToolVersionItem,
   type Visibility,
 } from "./dto/schemas/agentic";
-import { fetchAllPages, PAGE_LIMIT } from "./registryPaging";
 
 export type {
   AgentDetail,
@@ -145,10 +144,8 @@ export async function stepToolVersion(toolId: string, version: number, step: Ver
  * versions already bound (any status).
  */
 export async function listBindableToolVersions(): Promise<BindableToolVersion[]> {
-  return fetchAllPages(async (cursor) => {
-    const response = await apiClient.get(ep.toolVersionsCatalog, { params: { limit: PAGE_LIMIT, cursor } });
-    return bindableToolVersionListResponseSchema.parse(response.data).data;
-  });
+  const response = await apiClient.get(ep.toolVersionsCatalog);
+  return bindableToolVersionListResponseSchema.parse(response.data).data.items;
 }
 
 /**
@@ -156,12 +153,8 @@ export async function listBindableToolVersions(): Promise<BindableToolVersion[]>
  * `owner` "every" (adopter admin) lists every institution's, or `tenantId`'s.
  */
 export async function listTools(owner: OwnerFilter, tenantId?: number): Promise<ToolCatalogItem[]> {
-  return fetchAllPages(async (cursor) => {
-    const response = await apiClient.get(ep.tools, {
-      params: { owner, tenant_id: tenantId, limit: PAGE_LIMIT, cursor },
-    });
-    return toolCatalogListResponseSchema.parse(response.data).data;
-  });
+  const response = await apiClient.get(ep.tools, { params: { owner, tenant_id: tenantId } });
+  return toolCatalogListResponseSchema.parse(response.data).data.items;
 }
 
 export type VisibilityTarget = "tool" | "agent" | "skill";
@@ -257,12 +250,8 @@ export interface AgentVersionBody {
  * (`owner` narrows it; "every", for the adopter admin, is every institution's, or `tenantId`'s).
  */
 export async function listAgents(owner: OwnerFilter, tenantId?: number): Promise<AgentListItem[]> {
-  return fetchAllPages(async (cursor) => {
-    const response = await apiClient.get(ep.agents, {
-      params: { owner, tenant_id: tenantId, limit: PAGE_LIMIT, cursor },
-    });
-    return agentListResponseSchema.parse(response.data).data;
-  });
+  const response = await apiClient.get(ep.agents, { params: { owner, tenant_id: tenantId } });
+  return agentListResponseSchema.parse(response.data).data.items;
 }
 
 export async function getAgent(agentId: string): Promise<AgentDetail> {

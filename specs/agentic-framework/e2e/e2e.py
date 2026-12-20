@@ -215,15 +215,8 @@ def consumer_pid(consumer):
 # ── 7. sharing between tenants (discovery.md) ──
 
 def _shared_ids(path, tok, owner="shared"):
-    """Ids on every page of a registry list."""
-    ids, cursor = set(), None
-    while True:
-        params = {"owner": owner, "limit": 200, **({"cursor": cursor} if cursor else {})}
-        page = data(c.get(f"{EDGE}/{path}", headers=h(tok), params=params))
-        ids |= {item["id"] for item in page["items"]}
-        cursor = page["next_cursor"]
-        if not cursor:
-            return ids
+    """Ids a registry list returns for one owner filter."""
+    return {item["id"] for item in data(c.get(f"{EDGE}/{path}", headers=h(tok), params={"owner": owner}))["items"]}
 
 
 def _call_tool(tenant_id, agent_id, agent_version_id, exposed_name, arguments):
@@ -277,8 +270,8 @@ def scenario_sharing(service_id, credentialed_tool_id, credentialed_agent_id):
     check("sharing: B cannot change A's shared tool's versions", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
 
     # AC-2: B lists it with its type and endpoint, without opening a server
-    page = data(c.get(f"{EDGE}/tools", headers=h(TB), params={"owner": "shared", "q": "list_tiers", "limit": 200}))
-    row = next((t for t in page["items"] if t["id"] == tiers["id"]), None)
+    listed = data(c.get(f"{EDGE}/tools", headers=h(TB), params={"owner": "shared"}))
+    row = next((t for t in listed["items"] if t["id"] == tiers["id"]), None)
     check("sharing: B lists A's shared tool with type and endpoint",
           row is not None and row["owned"] is False and row["tool_server"]["source_type"] == "mcp_remote"
           and row["tool_server"]["endpoint_url"] == open_url, json.dumps(row)[:300])
@@ -335,7 +328,7 @@ def scenario_sharing(service_id, credentialed_tool_id, credentialed_agent_id):
     # Adopter admin: every institution's items, private ones included, read-only.
     r = c.get(f"{EDGE}/agents", headers=h(TA), params={"owner": "every"})
     check("admin view: a tenant admin cannot list every institution", r.status_code == 403, f"{r.status_code} {r.text[:200]}")
-    every = data(c.get(f"{EDGE}/agents", headers=h(TADMIN), params={"owner": "every", "tenant_id": tenant_b, "limit": 200}))
+    every = data(c.get(f"{EDGE}/agents", headers=h(TADMIN), params={"owner": "every", "tenant_id": tenant_b}))
     row = next((a for a in every["items"] if a["id"] == unused["id"]), None)
     check("admin view: the admin lists B's private agent",
           row is not None and row["visibility"] == "private" and row["owned"] is False, json.dumps(every)[:300])

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.schemas.common import MessageMeta, error_responses
-from app.repositories.agent_registry.visibility import PageQuery
+from app.repositories.agent_registry.visibility import ListQuery
 from app.schemas.agent_registry.sharing import UpdateVisibilityResponse, VisibilityUpdate
 from app.schemas.agent_registry.agent import (
     AgentCreate,
@@ -30,7 +30,7 @@ from app.schemas.agent_registry.agent import (
     UpdateAgentResponse,
 )
 from app.services.agent_registry import agent_service
-from app.services.agent_registry.paging import page_params
+from app.services.agent_registry.listing import list_params
 from app.services.agent_registry.scope import caller_scope
 
 router = APIRouter(prefix="/agents", tags=["Agent Registry"])
@@ -40,12 +40,12 @@ _VERSION = Path(..., gt=0, le=2_147_483_647)
 
 @router.get("", responses=error_responses(403))
 async def list_agents(
-    request: Request, page: PageQuery = Depends(page_params), session: AsyncSession = Depends(get_db)
+    request: Request, query: ListQuery = Depends(list_params), session: AsyncSession = Depends(get_db)
 ) -> ListAgentResponse:
-    """One page of agents by name: the caller's tenant's and other tenants'
-    public ones (``owner`` narrows it). Pass ``next_cursor`` as ``cursor`` for
-    the next page."""
-    data = await agent_service.list_agents(session, caller_scope(request), page)
+    """Agents by name: the caller's tenant's and other tenants' public ones
+    (``owner`` narrows it; ``every`` is every tenant's, for ADMIN). At most
+    1000 rows."""
+    data = await agent_service.list_agents(session, caller_scope(request), query)
     return ListAgentResponse(success=True, data=data)
 
 
