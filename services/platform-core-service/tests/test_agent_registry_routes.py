@@ -853,6 +853,10 @@ class TestCredentialNeverReturned:
             ToolRepository, "list_tools",
             AsyncMock(side_effect=lambda _sid: [r for r in rows if type(r).__name__ == "Tool"]),
         )
+        monkeypatch.setattr(
+            ToolRepository, "versions_by_tool",
+            AsyncMock(side_effect=lambda ids: {i: [r for r in rows if getattr(r, "tool_id", None) == i] for i in ids}),
+        )
         monkeypatch.setattr(tool_service.RegistryAuditRepository, "record", AsyncMock())
         discover = AsyncMock(return_value=DiscoverResult(
             protocol_version="2025-11-25",

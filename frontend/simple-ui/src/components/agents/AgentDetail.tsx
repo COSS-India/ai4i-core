@@ -23,9 +23,9 @@ import ManagementPageHeader from "../common/ManagementPageHeader";
 import ReadOnlyField from "../common/ReadOnlyField";
 import DataTable, { createActionsColumn, type DataTableColumn } from "../common/table";
 import { buildManageCrumbs } from "../common/PageBreadcrumb";
-import ApiErrorAlert from "../agentic/ApiErrorAlert";
+import ApiErrorAlert, { NotFoundAlert } from "../agentic/ApiErrorAlert";
 import { ShortHash, StatusBadge } from "../agentic/agenticDisplay";
-import VisibilityControl, { VisibilityBadge } from "../agentic/VisibilityControl";
+import VisibilityControl, { NOT_PUBLISHED_BLOCKS_SHARING, VisibilityBadge } from "../agentic/VisibilityControl";
 import AgentPlayground from "./AgentPlayground";
 import AgentRunHistory from "./AgentRunHistory";
 import AgentVersionDrawer, { type AgentVersionDrawerTarget } from "./AgentVersionDrawer";
@@ -322,7 +322,11 @@ export default function AgentDetail({
     return (
       <Box>
         <ManagementPageHeader title="Agent" crumbs={crumbs} />
-        <ApiErrorAlert error={error} title={error.status === 404 ? "Agent not found" : "Could not load the agent"} />
+        {error.status === 404 ? (
+          <NotFoundAlert message="This agent doesn't exist, or its institution doesn't share it with yours." />
+        ) : (
+          <ApiErrorAlert error={error} title="Could not load the agent" />
+        )}
       </Box>
     );
   }
@@ -367,6 +371,7 @@ export default function AgentDetail({
                 name={agent.name}
                 visibility={agent.visibility}
                 canChange={canManage && agent.status !== "retired"}
+                blockedReason={latest === null ? NOT_PUBLISHED_BLOCKS_SHARING : undefined}
                 onChanged={invalidateAgent}
               />
             ) : (

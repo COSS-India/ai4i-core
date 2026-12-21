@@ -3,8 +3,10 @@ is the owner's, and reads see another tenant's rows only when they opt in."""
 
 import pytest
 
-from app.core.exceptions import EntityNotFoundError, InsufficientPermissionsError
+from app.core.exceptions import AppError, EntityNotFoundError, InsufficientPermissionsError
+from app.schemas.agent_registry.sharing import VisibilityUpdate
 from app.services.agent_registry.scope import CallerScope, ensure_visible, ensure_writable, is_owned, is_public
+from app.services.agent_registry.sharing import require_confirmation
 
 TENANT_A, TENANT_B = 11, 22
 A = CallerScope(tenant_id=TENANT_A, is_admin=False, can_write=True, user_id="a")
@@ -48,3 +50,20 @@ class TestHelpers:
         assert is_owned(A, TENANT_A)
         assert not is_owned(A, TENANT_B)
         assert not is_owned(A, None)
+
+
+class TestUnshareWarning:
+    @pytest.mark.parametrize(
+        "in_use, expected",
+        [
+            ((1, 1), "1 agent version of 1 other institution uses it"),
+            ((3, 2), "3 agent versions of 2 other institutions use it"),
+            ((0, 0), "Other institutions will no longer find or use it."),
+        ],
+    )
+    def test_counts_read_as_plain_english(self, in_use, expected):
+        body = VisibilityUpdate(visibility="private")
+        with pytest.raises(AppError) as warned:
+            require_confirmation(body, "Tool 'x'", in_use)
+        assert warned.value.code == "CONFIRMATION_REQUIRED"
+        assert expected in warned.value.message

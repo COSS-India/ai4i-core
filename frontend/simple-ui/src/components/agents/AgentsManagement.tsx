@@ -50,7 +50,7 @@ function buildAgentColumns(
       grow: 1,
       truncate: false,
       // Another institution's agent is shared by definition, except in the adopter admin's view.
-      cell: (a) => (a.owned || institutionName ? <VisibilityBadge visibility={a.visibility} /> : null),
+      cell: (a) => <VisibilityBadge visibility={a.visibility} />,
     },
     {
       id: "latest",

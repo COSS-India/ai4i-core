@@ -122,6 +122,7 @@ class ToolItem(BaseModel):
     name: str
     status: str
     visibility: VisibilityValue
+    latest_published_version: Optional[int] = None
 
 
 class ToolServerItem(BaseModel):

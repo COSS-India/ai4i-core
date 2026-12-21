@@ -34,7 +34,6 @@ export function useRegistryFilters(labels: OwnerLabels) {
       {
         id: "owner",
         label: "Show",
-        hideLabel: true,
         param: "owner",
         type: "select",
         value: owner,
@@ -49,7 +48,6 @@ export function useRegistryFilters(labels: OwnerLabels) {
       defs.push({
         id: "institution",
         label: "Institution",
-        hideLabel: true,
         param: "tenant_id",
         type: "select",
         value: institution,

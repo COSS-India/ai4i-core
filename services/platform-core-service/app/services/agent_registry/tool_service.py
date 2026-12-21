@@ -98,10 +98,21 @@ def _server_snapshot(server: ToolServer) -> Dict[str, Any]:
 
 async def _server_detail(repo: ToolRepository, server: ToolServer) -> ToolServerDetail:
     tools = await repo.list_tools(server.id)
+    versions = await repo.versions_by_tool([t.id for t in tools])
+    published = RegistryVersionStatus.PUBLISHED.value
     return ToolServerDetail(
         **ToolServerItem.model_validate(server).model_dump(),
         openapi_doc=server.openapi_doc,
-        tools=[ToolItem.model_validate(t) for t in tools],
+        tools=[
+            ToolItem.model_validate(t).model_copy(
+                update={
+                    "latest_published_version": max(
+                        (v.version for v in versions[t.id] if _value(v.status) == published), default=None
+                    )
+                }
+            )
+            for t in tools
+        ],
     )
 
 
@@ -314,8 +325,8 @@ async def update_server(
             public = await repo.public_tool_names(server.id)
             if public:
                 raise AppError(
-                    f"Tools {', '.join(public)} on this server are public; a stored credential is never "
-                    "used for another institution. Make them private before attaching a credential.",
+                    f"Tools {', '.join(public)} on this server are shared with other institutions, which must "
+                    "never use your credential. Make them private before adding one.",
                     code="PUBLIC_TOOLS_ON_SERVER",
                     status_code=409,
                 )
@@ -562,8 +573,8 @@ async def set_tool_visibility(
         sharing.ensure_publishable(await repo.has_published_version(tool.id), label)
         if server.credential_id is not None:
             raise AppError(
-                f"{label} runs with its server's stored credential, which is never used for another "
-                "institution. Detach the credential to make it public.",
+                f"{label} can't be shared: it signs in with your institution's credential, which other "
+                "institutions must never use.",
                 code="CREDENTIAL_NOT_SHAREABLE",
                 status_code=409,
             )
