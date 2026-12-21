@@ -1,6 +1,6 @@
 """Unit test: an oversized /audio/* upload must still produce a "model" span.
 
-Regression: _proxy_audio_upload()'s 25 MB cap (routes/inference.py) returned
+Regression: _proxy_audio_upload()'s size cap (routes/inference.py) returned
 413 before ever calling proxy_multipart() — the only code that creates any
 span for this route family — so an oversized upload produced zero telemetry
 at all: no span, no trace row, nothing in the logs dashboard. This is the
@@ -12,6 +12,7 @@ Uses pytest-asyncio directly (unlike test_audio_passthrough.py, whose
 undecorated async def tests don't run under pytest in this environment) so
 this regression is actually verified in CI, not just on paper.
 """
+import io
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -28,7 +29,7 @@ def _fake_upload(size_bytes: int) -> SimpleNamespace:
     return SimpleNamespace(
         filename="big.wav",
         content_type="audio/wav",
-        read=AsyncMock(return_value=b"\x00" * size_bytes),
+        file=io.BytesIO(b"\x00" * size_bytes),
     )
 
 
@@ -57,10 +58,11 @@ def capture_finalize_span():
 
 @pytest.mark.asyncio
 async def test_oversized_upload_emits_model_span_before_returning_413(
-    capture_finalize_span,
+    capture_finalize_span, monkeypatch,
 ):
+    monkeypatch.setattr(inference_routes.settings, "MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API", 1)
     fake_request = _fake_request()
-    oversized_file = _fake_upload(26 * 1024 * 1024)  # > 25 MB
+    oversized_file = _fake_upload(1024 * 1024 + 1)
 
     with patch.object(
         inference_routes.OpenAIProxyService, "proxy_multipart",
