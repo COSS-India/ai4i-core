@@ -5,12 +5,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 
+from app.agent.messages import to_openai
 from app.core.errors import NotFound
 from app.core.identity import get_identity
 from app.dependencies import Runtime, get_runtime
 from app.repositories.runs import Identity
 from app.runtime.executor import langgraph_thread_id
-from app.runtime.messages import to_openai
 from app.schemas import ThreadMessages
 
 router = APIRouter(prefix="/threads", tags=["threads"])
