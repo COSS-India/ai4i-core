@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
 
+## [2.13.2] - 2026-12-21
+
+> Hotfix on the 2.13 line, 1 PR merged. Tagged as `v2.13.2-hotfix`
+
+### Added
+- `TIMEOUT_CHAT_COMPLETIONS_API` on inference-service, the response timeout of `/chat/completions` and `/chat`. When it is not set, chat uses `TIMEOUT_LLM_INFERENCE` (#1997)
+
+### Changed
+- `POST /api/v1/audio/transcriptions` and `POST /api/v1/audio/translations` accept files up to 500 MB instead of 25 MB, set per endpoint by `MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API` and `MAX_UPLOAD_MB_AUDIO_TRANSLATIONS_API`. The upload is streamed from disk to the model instead of being held in memory (#1997)
+- The three OpenAI-compatible audio endpoints wait up to 10 minutes for the model, set per endpoint by `TIMEOUT_AUDIO_TRANSCRIPTIONS_API`, `TIMEOUT_AUDIO_TRANSLATIONS_API` and `TIMEOUT_AUDIO_SPEECH_API`. Before this they shared the chat timeout (#1997)
+- `LLM_INFERENCE_TIMEOUT` is renamed `TIMEOUT_LLM_INFERENCE`, and its default goes from 60 to 600 seconds. It limits connecting to the model on every OpenAI-compatible route, and is the chat timeout when `TIMEOUT_CHAT_COMPLETIONS_API` is not set (#1997)
+- The audio length check used for billing gets 60 seconds instead of 10, so a long file is less likely to time out and be billed as zero (#1997)
+
+### Upgrade notes
+- No migrations, no gateway route changes, and `ai4i-core` stays at 1.0.60
+- `LLM_INFERENCE_TIMEOUT` is no longer read, and an env file that still sets it gets no warning. If `TIMEOUT_LLM_INFERENCE` is not set, the chat timeout and the model connect timeout both move to the 600 second default, so a hung or unreachable model holds each chat request for up to 10 minutes before failing over
+- Leave `LLM_INFERENCE_TIMEOUT` in place while a rollback to 2.13.1 is possible. The 2.13.1 image reads only that name, and uses 60 seconds without it
+- The gateway and load balancer in front of inference-service need a read timeout above 600 seconds and a body size limit above 500 MB on the audio routes. With a lower read timeout the client gets a gateway timeout while inference keeps waiting on the model. The body size limit is the only guard against an oversized file, because inference receives the whole upload onto disk before it checks the size
+- The model server must accept 500 MB uploads as well
+- inference-service needs about 500 MB of temporary disk per concurrent upload, and about 1 GB for m4a, mp4 and webm, where billing writes a second copy for `ffprobe`. If the pod has an ephemeral storage limit below that, Kubernetes evicts it
+
+---
+
 ## [2.13.1] - 2026-12-15
 
 > Hotfix on the 2.13 line, 26 PRs merged. Tagged as `v2.13.1-hotfix`. 2.13.0 was never released, so this entry covers everything since 2.12. Two of the PRs, #1947 and #1953, had already shipped in 2.12
@@ -795,7 +818,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.13.1-hotfix...HEAD
+[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.13.2-hotfix...HEAD
+[2.13.2]: https://github.com/COSS-India/ai4i-core/compare/v2.13.1-hotfix...v2.13.2-hotfix
 [2.13.1]: https://github.com/COSS-India/ai4i-core/compare/v2.12...v2.13.1-hotfix
 [2.12.0]: https://github.com/COSS-India/ai4i-core/compare/v2.11...v2.12
 [2.11.0]: https://github.com/COSS-India/ai4i-core/compare/v2.10...v2.11
