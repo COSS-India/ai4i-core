@@ -4,6 +4,7 @@ is the owner's, and reads see another tenant's rows only when they opt in."""
 import pytest
 
 from app.core.exceptions import AppError, EntityNotFoundError, InsufficientPermissionsError
+from app.repositories.agent_registry.visibility import ListQuery
 from app.schemas.agent_registry.sharing import VisibilityUpdate
 from app.services.agent_registry.scope import CallerScope, ensure_visible, ensure_writable, is_owned, is_public
 from app.services.agent_registry.sharing import require_confirmation
@@ -67,3 +68,14 @@ class TestUnshareWarning:
             require_confirmation(body, "Tool 'x'", in_use)
         assert warned.value.code == "CONFIRMATION_REQUIRED"
         assert expected in warned.value.message
+
+
+class TestListCut:
+    def test_rows_up_to_the_limit_are_returned_whole(self):
+        assert ListQuery(limit=2).cut([1, 2]) == ([1, 2], False)
+
+    def test_the_extra_row_is_dropped_and_reported(self, caplog):
+        query = ListQuery(limit=2)
+        assert query.fetch_limit == 3
+        assert query.cut([1, 2, 3]) == ([1, 2], True)
+        assert "REGISTRY_LIST_LIMIT" in caplog.text

@@ -12,6 +12,7 @@ import {
   type SkillListItem,
   type SkillVersionItem,
   type OwnerFilter,
+  type CappedList,
 } from "./dto/schemas/agentic";
 
 export type {
@@ -46,9 +47,9 @@ const MULTIPART_CONFIG = { headers: { "Content-Type": "multipart/form-data" } };
  * Skills the tenant can see (its own, global ones and other institutions'
  * public ones), without content. Retired ones are left out.
  */
-export async function listSkills(owner: OwnerFilter, tenantId?: number): Promise<SkillListItem[]> {
+export async function listSkills(owner: OwnerFilter, tenantId?: number): Promise<CappedList<SkillListItem>> {
   const response = await apiClient.get(ep.skills, { params: { status: "active", owner, tenant_id: tenantId } });
-  return skillListResponseSchema.parse(response.data).data.items;
+  return skillListResponseSchema.parse(response.data).data;
 }
 
 /** The skill with every version's metadata. Content comes from `getSkillVersion`. */

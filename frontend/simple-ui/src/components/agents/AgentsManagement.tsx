@@ -5,7 +5,7 @@ import React, { useMemo, useState } from "react";
 import DataTable, { DEFAULT_PAGE_SIZE_OPTIONS, type DataTableColumn } from "../common/table";
 import CreateButton from "../common/CreateButton";
 import ManagementPageHeader from "../common/ManagementPageHeader";
-import { StatusBadge } from "../agentic/agenticDisplay";
+import { ListCutNotice, StatusBadge } from "../agentic/agenticDisplay";
 import { OwnerCell, VisibilityBadge } from "../agentic/VisibilityControl";
 import { useRegistryFilters } from "../agentic/useRegistryFilters";
 import AgentVersionDrawer, { type AgentVersionDrawerTarget } from "./AgentVersionDrawer";
@@ -111,7 +111,7 @@ export default function AgentsManagement({ canManage }: Readonly<AgentsManagemen
     queryFn: () => listAgents(owner, tenantId),
     staleTime: 30 * 1000,
   });
-  const agents = useMemo(() => agentsQuery.data ?? [], [agentsQuery.data]);
+  const agents = useMemo(() => agentsQuery.data?.items ?? [], [agentsQuery.data]);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return q ? agents.filter((a) => a.name.toLowerCase().includes(q)) : agents;
@@ -178,6 +178,9 @@ export default function AgentsManagement({ canManage }: Readonly<AgentsManagemen
           width: { base: "full", sm: "240px" },
         }}
         filterDefs={filters.filterDefs}
+        filterToolbarRightContent={
+          agentsQuery.data?.truncated ? <ListCutNotice count={agents.length} what="agents" /> : undefined
+        }
         autoColumnSort
       />
       {canManage ? (

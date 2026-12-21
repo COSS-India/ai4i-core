@@ -18,9 +18,9 @@ export function useToolCatalog(enabled = true) {
     staleTime: 60 * 1000,
     enabled,
   });
-  const entries = query.data ?? EMPTY_CATALOG;
+  const entries = query.data?.items ?? EMPTY_CATALOG;
   const byVersionId = useMemo(() => new Map(entries.map((entry) => [entry.id, entry])), [entries]);
-  return { query, entries, byVersionId };
+  return { query, entries, byVersionId, truncated: query.data?.truncated ?? false };
 }
 
 /** Published LLM services; an agent's model_service_id is one of their service ids. */

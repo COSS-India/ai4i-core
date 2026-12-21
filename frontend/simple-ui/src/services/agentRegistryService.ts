@@ -25,6 +25,7 @@ import {
   type BindableToolVersion,
   type OwnerFilter,
   type RefreshData,
+  type CappedList,
   type ToolCapabilityData,
   type ToolCatalogItem,
   type ToolCredentialItem,
@@ -49,6 +50,7 @@ export type {
   BindingItem,
   OwnerFilter,
   RefreshData,
+  CappedList,
   SkillBindingItem,
   ToolCapabilityData,
   ToolCatalogItem,
@@ -143,18 +145,18 @@ export async function stepToolVersion(toolId: string, version: number, step: Ver
  * public tools. Covers the binding picker (published ones) and the names of
  * versions already bound (any status).
  */
-export async function listBindableToolVersions(): Promise<BindableToolVersion[]> {
+export async function listBindableToolVersions(): Promise<CappedList<BindableToolVersion>> {
   const response = await apiClient.get(ep.toolVersionsCatalog);
-  return bindableToolVersionListResponseSchema.parse(response.data).data.items;
+  return bindableToolVersionListResponseSchema.parse(response.data).data;
 }
 
 /**
  * The tool catalog: tools with their server's type and endpoint, by name.
  * `owner` "every" (adopter admin) lists every institution's, or `tenantId`'s.
  */
-export async function listTools(owner: OwnerFilter, tenantId?: number): Promise<ToolCatalogItem[]> {
+export async function listTools(owner: OwnerFilter, tenantId?: number): Promise<CappedList<ToolCatalogItem>> {
   const response = await apiClient.get(ep.tools, { params: { owner, tenant_id: tenantId } });
-  return toolCatalogListResponseSchema.parse(response.data).data.items;
+  return toolCatalogListResponseSchema.parse(response.data).data;
 }
 
 export type VisibilityTarget = "tool" | "agent" | "skill";
@@ -249,9 +251,9 @@ export interface AgentVersionBody {
  * Agents by name: the institution's own and other institutions' public ones
  * (`owner` narrows it; "every", for the adopter admin, is every institution's, or `tenantId`'s).
  */
-export async function listAgents(owner: OwnerFilter, tenantId?: number): Promise<AgentListItem[]> {
+export async function listAgents(owner: OwnerFilter, tenantId?: number): Promise<CappedList<AgentListItem>> {
   const response = await apiClient.get(ep.agents, { params: { owner, tenant_id: tenantId } });
-  return agentListResponseSchema.parse(response.data).data.items;
+  return agentListResponseSchema.parse(response.data).data;
 }
 
 export async function getAgent(agentId: string): Promise<AgentDetail> {

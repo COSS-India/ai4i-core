@@ -130,7 +130,7 @@ class ToolRepository:
             .join(ToolServer, ToolServer.id == Tool.tool_server_id)
             .where(visible_filter(_VISIBLE_TOOLS, tenant_id, query))
             .order_by(Tool.name, Tool.id)
-            .limit(query.limit)
+            .limit(query.fetch_limit)
         )
         return [tuple(row) for row in (await self._db.execute(stmt)).all()]
 
@@ -203,7 +203,7 @@ class ToolRepository:
             .join(ToolServer, ToolServer.id == Tool.tool_server_id)
             .where(visible_filter(_VISIBLE_TOOLS, tenant_id, query), or_(*visible_versions))
             .order_by(ToolServer.name, Tool.name, ToolVersion.version.desc())
-            .limit(query.limit)
+            .limit(query.fetch_limit)
         )
         if status is not None:
             stmt = stmt.where(ToolVersion.status == status)

@@ -97,7 +97,7 @@ class AgentRepository:
             .outerjoin(latest, true())
             .where(visible_filter(_VISIBLE_AGENTS, tenant_id, query))
             .order_by(Agent.name, Agent.id)
-            .limit(query.limit)
+            .limit(query.fetch_limit)
         )
         return [(agent, version, service_id) for agent, version, service_id in (await self._db.execute(stmt)).all()]
 

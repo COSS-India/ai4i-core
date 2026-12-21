@@ -138,7 +138,7 @@ async def list_skills(
     require_read(scope)
     require_list_access(scope, query.owner.value)
     repo = SkillRepository(session)
-    skills = await repo.list_skills(scope.tenant_id, query, status)
+    skills, truncated = query.cut(await repo.list_skills(scope.tenant_id, query, status))
     summaries = await repo.version_summaries([s.id for s in skills])
     items = []
     for skill in skills:
@@ -155,7 +155,7 @@ async def list_skills(
                 latest_published_version=max(published) if published else None,
             )
         )
-    return SkillListData(items=items)
+    return SkillListData(items=items, truncated=truncated)
 
 
 async def get_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID) -> SkillDetail:

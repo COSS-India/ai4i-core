@@ -61,7 +61,7 @@ class SkillRepository:
             select(Skill)
             .where(visible_filter(_VISIBLE_SKILLS, tenant_id, query))
             .order_by(Skill.name, Skill.id)
-            .limit(query.limit)
+            .limit(query.fetch_limit)
         )
         if status is not None:
             stmt = stmt.where(Skill.status == status)
