@@ -13,15 +13,24 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
-from app.models.agent_registry.agent import AgentVersion
+from app.models.agent_registry.agent import Agent, AgentVersion
 from app.models.agent_registry.skill import AgentSkillBinding, Skill, SkillStatus, SkillVersion
 from app.models.agent_registry.tool import RegistryVersionStatus
 from app.repositories.agent_registry.errors import version_immutable
-from app.repositories.agent_registry.tool_repository import _visible_to
+from app.repositories.agent_registry.visibility import (
+    RUNNABLE_VERSION_STATUSES,
+    ListQuery,
+    VisibleRows,
+    has_version_in,
+    runnable_exists,
+    visible_filter,
+)
 
-# Agent versions that can still run: published, and deprecated ones (a run
-# that names a deprecated version still starts).
-_RUNNABLE_AGENT_STATUSES = (RegistryVersionStatus.PUBLISHED.value, RegistryVersionStatus.DEPRECATED.value)
+_VISIBLE_SKILLS = VisibleRows(
+    model=Skill,
+    runnable=runnable_exists(SkillVersion, "skill_id", Skill.id),
+    usable=Skill.status == SkillStatus.ACTIVE.value,
+)
 
 
 class SkillRepository:
@@ -46,27 +55,61 @@ class SkillRepository:
         stmt = select(Skill).where(tenant_match, Skill.name == name, Skill.status == SkillStatus.ACTIVE.value)
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
-    async def list_skills(self, tenant_id: Optional[int], status: Optional[str]) -> List[Skill]:
-        """Visible skills (own tenant + global), optionally of one status."""
-        stmt = select(Skill).where(_visible_to(Skill.tenant_id, tenant_id)).order_by(Skill.name, Skill.id)
+    async def list_skills(self, tenant_id: Optional[int], query: ListQuery, status: Optional[str]) -> List[Skill]:
+        """The skills ``query`` lists to the caller, by name, optionally of one status."""
+        stmt = (
+            select(Skill)
+            .where(visible_filter(_VISIBLE_SKILLS, tenant_id, query))
+            .order_by(Skill.name, Skill.id)
+            .limit(query.fetch_limit)
+        )
         if status is not None:
             stmt = stmt.where(Skill.status == status)
         return list((await self._db.execute(stmt)).scalars().all())
+
+    async def has_runnable_version(self, skill_id: UUID) -> bool:
+        return await has_version_in(self._db, SkillVersion, SkillVersion.skill_id, skill_id)
+
+    async def count_external_bindings(self, skill_id: UUID, owner_tenant_id: Optional[int]) -> Tuple[int, int]:
+        """(agent versions, tenants) of other tenants whose non-retired agent
+        versions bind any version of the skill."""
+        stmt = (
+            select(func.count(func.distinct(AgentVersion.id)), func.count(func.distinct(Agent.tenant_id)))
+            .select_from(AgentSkillBinding)
+            .join(SkillVersion, SkillVersion.id == AgentSkillBinding.skill_version_id)
+            .join(AgentVersion, AgentVersion.id == AgentSkillBinding.agent_version_id)
+            .join(Agent, Agent.id == AgentVersion.agent_id)
+            .where(
+                SkillVersion.skill_id == skill_id,
+                AgentVersion.status != RegistryVersionStatus.RETIRED.value,
+                Agent.tenant_id.is_distinct_from(owner_tenant_id),
+            )
+        )
+        versions, tenants = (await self._db.execute(stmt)).one()
+        return int(versions), int(tenants)
+
+    async def set_skill_visibility(self, skill: Skill, visibility: str, actor: Optional[str]) -> None:
+        skill.visibility = visibility
+        skill.updated_by = actor
+        await self._db.flush()
 
     async def set_skill_status(self, skill: Skill, status: str, actor: Optional[str]) -> None:
         skill.status = status
         skill.updated_by = actor
         await self._db.flush()
 
-    async def count_live_agent_bindings(self, skill_id: UUID) -> int:
-        """Published or deprecated agent versions bound to any version of the skill."""
+    async def count_live_agent_bindings(self, skill_id: UUID, agent_tenant_id: Optional[int] = None) -> int:
+        """Published or deprecated agent versions bound to any version of the
+        skill; only that tenant's agents when ``agent_tenant_id`` is given."""
         stmt = (
             select(func.count(func.distinct(AgentVersion.id)))
             .select_from(AgentSkillBinding)
             .join(SkillVersion, SkillVersion.id == AgentSkillBinding.skill_version_id)
             .join(AgentVersion, AgentVersion.id == AgentSkillBinding.agent_version_id)
-            .where(SkillVersion.skill_id == skill_id, AgentVersion.status.in_(_RUNNABLE_AGENT_STATUSES))
+            .where(SkillVersion.skill_id == skill_id, AgentVersion.status.in_(RUNNABLE_VERSION_STATUSES))
         )
+        if agent_tenant_id is not None:
+            stmt = stmt.join(Agent, Agent.id == AgentVersion.agent_id).where(Agent.tenant_id == agent_tenant_id)
         return int((await self._db.execute(stmt)).scalar_one())
 
     # ── versions ──

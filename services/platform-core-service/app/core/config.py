@@ -224,6 +224,8 @@ class CoreSettings(BaseSettings):
     # comments are removed, and the most skills one agent version can bind.
     skill_content_max_bytes: int = Field(default=20 * 1024, ge=1)
     agent_max_skills: int = Field(default=20, ge=1)
+    # Most rows one tool, agent or skill list returns (ordered by name).
+    registry_list_limit: int = Field(default=1000, ge=1)
     model_management_url: str = ""
     # Adopter-facing portal URL, linked from notification/alert emails
     # ("Log in to the <PLATFORM_NAME> Portal ..."). None → link renders as

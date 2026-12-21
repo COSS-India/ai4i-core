@@ -2,19 +2,22 @@
 
 1. model_service_id exists and is published; its model has supports_tools.
 2. Every bound tool version is published and its tool is active.
-3. Every bound tool belongs to the agent's tenant or is platform-global.
+3. Every bound tool belongs to the agent's tenant, is platform-global, or is
+   another tenant's public tool. A public agent binds no tool whose server
+   holds a stored credential: other tenants run it, and a credential is never
+   used for another tenant.
 4. exposed_name values are unique.
 5. Every write-tool binding has approval_mode='never' set explicitly.
 6. The spec validates against AgentSpec, limits are within platform maxima,
    and llm.parallel_tool_calls needs supports_parallel_tool_calls.
 7. Every bound skill version is published and its skill active, and belongs
-   to the agent's tenant or is global; skill names are unique, there are at
+   to the agent's tenant, is global or is another tenant's public skill; skill names are unique, there are at
    most ``max_skills`` of them, and no tool is exposed as ``load_skill``
    (the name the harness gives the skill loader).
 
-A bound tool version that is missing or belongs to another tenant is
-reported the same way (TOOL_VERSION_NOT_FOUND), so publish never reveals
-another tenant's rows.
+A bound tool version that is missing or belongs to another tenant and isn't
+public is reported the same way (TOOL_VERSION_NOT_FOUND), so publish never
+reveals another tenant's private rows.
 """
 
 from dataclasses import dataclass
@@ -44,6 +47,8 @@ class BoundTool:
     version_status: Optional[str] = None
     tool_status: Optional[str] = None
     side_effect: Optional[str] = None
+    tool_public: bool = False
+    credential_attached: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,7 @@ class BoundSkill:
     skill_tenant_id: Optional[int]
     skill_status: str
     version_status: str
+    skill_public: bool = False
 
 
 # Exposed name of the harness's built-in skill loader tool.
@@ -104,9 +110,10 @@ def _service_problems(model_service_id: str, service: Optional[ModelServiceInfo]
     return []
 
 
-def _binding_problems(b: BoundTool, agent_tenant_id: int) -> List[Problem]:
+def _binding_problems(b: BoundTool, agent_tenant_id: int, agent_public: bool) -> List[Problem]:
     field = _binding_field(b.exposed_name)
-    if not b.found or (b.tool_tenant_id is not None and b.tool_tenant_id != agent_tenant_id):
+    foreign = b.tool_tenant_id is not None and b.tool_tenant_id != agent_tenant_id
+    if not b.found or (foreign and not b.tool_public):
         return [
             Problem(
                 "TOOL_VERSION_NOT_FOUND",
@@ -129,6 +136,14 @@ def _binding_problems(b: BoundTool, agent_tenant_id: int) -> List[Problem]:
         problems.append(
             Problem("TOOL_NOT_ACTIVE", f"Tool bound as '{b.exposed_name}' is {b.tool_status}.", field)
         )
+    if b.credential_attached and (agent_public or foreign):
+        problems.append(
+            Problem(
+                "CREDENTIAL_NOT_SHAREABLE",
+                f"'{b.exposed_name}' signs in with your institution's credential, so a shared agent can't use it.",
+                field,
+            )
+        )
     # 5. write tools need an explicit approval_mode='never'
     if b.side_effect == "write" and b.approval_mode != "never":
         problems.append(
@@ -143,7 +158,7 @@ def _binding_problems(b: BoundTool, agent_tenant_id: int) -> List[Problem]:
 
 def _skill_problems(sk: BoundSkill, agent_tenant_id: int) -> List[Problem]:
     field = f"skills.{sk.name}"
-    if sk.skill_tenant_id is not None and sk.skill_tenant_id != agent_tenant_id:
+    if sk.skill_tenant_id is not None and sk.skill_tenant_id != agent_tenant_id and not sk.skill_public:
         return [Problem("SKILL_VERSION_NOT_FOUND", f"Skill '{sk.name}' not found.", field)]
     problems: List[Problem] = []
     if sk.version_status != "published":
@@ -229,13 +244,14 @@ def validate_agent_publish(
     bindings: List[BoundTool],
     skills: Sequence[BoundSkill] = (),
     max_skills: Optional[int] = None,
+    agent_public: bool = False,
 ) -> List[Problem]:
     # 1. model service
     problems = _service_problems(model_service_id, service)
 
     # 2 + 3 + 5. bound tool versions
     for b in bindings:
-        problems.extend(_binding_problems(b, agent_tenant_id))
+        problems.extend(_binding_problems(b, agent_tenant_id, agent_public))
 
     # 4. exposed_name uniqueness
     names = [b.exposed_name for b in bindings]

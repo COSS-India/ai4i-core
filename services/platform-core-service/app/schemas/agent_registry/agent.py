@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.agent_registry.sharing import CappedList, VisibilityValue
 from app.schemas.common import MessageMeta, SuccessResponse, SuccessResponseWithMeta
 
 INSTRUCTIONS_MAX_BYTES = 32 * 1024
@@ -127,17 +128,22 @@ class AgentStatusUpdate(_Strict):
 
 
 class BindingItem(BaseModel):
+    """``tool_version_id`` and ``arg_constraints`` are None for another
+    tenant's public agent: they name and configure the owner's tools."""
+
     model_config = ConfigDict(from_attributes=True)
 
-    tool_version_id: UUID
+    tool_version_id: Optional[UUID] = None
     exposed_name: str
     approval_mode: Optional[Literal["never"]] = None
     arg_constraints: Optional[Dict[str, Any]] = None
 
 
 class SkillBindingItem(BaseModel):
-    skill_id: UUID
-    skill_version_id: UUID
+    """The ids are None for another tenant's public agent."""
+
+    skill_id: Optional[UUID] = None
+    skill_version_id: Optional[UUID] = None
     name: str
     version: int
     # True while the binding follows the skill's latest published version;
@@ -157,7 +163,8 @@ class AgentVersionSummary(BaseModel):
 
 class AgentVersionItem(AgentVersionSummary):
     agent_id: UUID
-    spec: Dict[str, Any]
+    # None for another tenant's public agent: its instructions stay with the owner.
+    spec: Optional[Dict[str, Any]] = None
     model_service_id: str
     published_by: Optional[str] = None
     created_at: datetime
@@ -173,19 +180,25 @@ class AgentItem(BaseModel):
     tenant_id: int
     name: str
     status: AgentStatusValue
+    visibility: VisibilityValue
     created_at: datetime
     updated_at: datetime
 
 
 class AgentListItem(AgentItem):
     """A list row: the agent plus its highest published version (what a run
-    without ``version`` uses) and that version's model service."""
+    without ``version`` uses) and that version's model service. ``owned`` is
+    False for another tenant's public agent."""
 
+    owned: bool
     latest_published_version: Optional[int] = None
     model_service_id: Optional[str] = None
 
 
 class AgentDetail(AgentItem):
+    """``versions`` lists only published and deprecated ones when not ``owned``."""
+
+    owned: bool
     versions: List[AgentVersionSummary]
 
 
@@ -194,7 +207,7 @@ class AgentCreatedData(BaseModel):
     version: AgentVersionItem
 
 
-class AgentListData(BaseModel):
+class AgentListData(CappedList):
     items: List[AgentListItem]
 
 

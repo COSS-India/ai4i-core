@@ -28,11 +28,13 @@ from app.schemas.agent_registry.skill import (
     GetSkillVersionResponse,
     ListSkillResponse,
     SkillJSONBody,
-    SkillListData,
     SkillVersionResponse,
 )
+from app.repositories.agent_registry.visibility import ListQuery
+from app.schemas.agent_registry.sharing import UpdateVisibilityResponse, VisibilityUpdate
 from app.schemas.common import MessageMeta, error_responses
 from app.services.agent_registry import skill_service
+from app.services.agent_registry.listing import list_params
 from app.services.agent_registry.scope import caller_scope
 from app.services.agent_registry.skill_parser import ParsedSkill, build_skill, parse_skill_markdown
 
@@ -143,11 +145,14 @@ async def list_skills(
     skill_status: Optional[Literal["active", "retired"]] = Query(
         None, alias="status", description="Only skills in this status."
     ),
+    query: ListQuery = Depends(list_params),
     session: AsyncSession = Depends(get_db),
 ) -> ListSkillResponse:
-    """The caller's skills plus platform-global ones, without content."""
-    items = await skill_service.list_skills(session, caller_scope(request), skill_status)
-    return ListSkillResponse(success=True, data=SkillListData(items=items))
+    """Skills by name, without content: the caller's tenant's,
+    platform-global ones and other tenants' public ones (``owner`` narrows
+    it; ``every`` is every tenant's, for ADMIN). At most REGISTRY_LIST_LIMIT rows."""
+    data = await skill_service.list_skills(session, caller_scope(request), skill_status, query)
+    return ListSkillResponse(success=True, data=data)
 
 
 @router.get("/{skill_id}", responses=error_responses(403, 404))
@@ -231,4 +236,17 @@ async def delete_skill(
     item = await skill_service.delete_skill(session, caller_scope(request), skill_id, force)
     return DeleteSkillResponse(
         success=True, data=item, meta=MessageMeta(message=f"Skill '{item.name}' is retired.")
+    )
+
+
+@router.patch("/{skill_id}/visibility", responses=error_responses(403, 404, 409))
+async def update_skill_visibility(
+    skill_id: UUID, payload: VisibilityUpdate, request: Request, session: AsyncSession = Depends(get_db)
+) -> UpdateVisibilityResponse:
+    """``public`` lets every tenant find and bind the skill's published
+    versions; it needs one. Back to ``private`` needs ``confirm: true`` (409
+    CONFIRMATION_REQUIRED first, saying what still binds it)."""
+    data = await skill_service.set_skill_visibility(session, caller_scope(request), skill_id, payload)
+    return UpdateVisibilityResponse(
+        success=True, data=data, meta=MessageMeta(message=f"Skill is {data.visibility}.")
     )

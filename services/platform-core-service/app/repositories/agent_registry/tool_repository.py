@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.agent_registry.agent import Agent, AgentToolBinding, AgentVersion
 from app.models.agent_registry.tool import (
     RegistryVersionStatus,
     Tool,
@@ -20,13 +21,29 @@ from app.models.agent_registry.tool import (
     ToolServerStatus,
     ToolStatus,
     ToolVersion,
+    Visibility,
 )
 from app.models.model_management.model import Model
 from app.repositories.agent_registry.errors import version_immutable
+from app.repositories.agent_registry.visibility import (
+    RUNNABLE_VERSION_STATUSES,
+    ListQuery,
+    VisibleRows,
+    has_version_in,
+    runnable_exists,
+    visible_filter,
+)
+
+_VISIBLE_TOOLS = VisibleRows(
+    model=Tool,
+    runnable=runnable_exists(ToolVersion, "tool_id", Tool.id),
+    usable=Tool.status == ToolStatus.ACTIVE.value,
+)
 
 
 def _visible_to(column, tenant_id: Optional[int]):
-    """Own tenant's rows plus global rows; global only when no tenant."""
+    """Own tenant's rows plus global rows; global only when no tenant. For
+    rows that are never shared (tool servers, credentials)."""
     if tenant_id is None:
         return column.is_(None)
     return or_(column == tenant_id, column.is_(None))
@@ -47,10 +64,16 @@ class ToolRepository:
 
     # ── servers ──
 
-    async def get_server(self, server_id: UUID, *, for_update: bool = False) -> Optional[ToolServer]:
+    async def get_server(
+        self, server_id: UUID, *, for_update: bool = False, for_share: bool = False
+    ) -> Optional[ToolServer]:
+        """``for_share``: a concurrent credential change (FOR UPDATE) waits for
+        this transaction, or has committed and is seen."""
         stmt = select(ToolServer).where(ToolServer.id == server_id)
         if for_update:
             stmt = stmt.with_for_update()
+        elif for_share:
+            stmt = stmt.with_for_update(read=True)
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
     async def get_server_by_name(self, tenant_id: Optional[int], name: str) -> Optional[ToolServer]:
@@ -85,9 +108,10 @@ class ToolRepository:
     # ── tools ──
 
     async def get_tool(self, tool_id: UUID, *, for_update: bool = False) -> Optional[Tool]:
+        """``for_update`` re-reads the row under the lock, also when the session already holds it."""
         stmt = select(Tool).where(Tool.id == tool_id)
         if for_update:
-            stmt = stmt.with_for_update()
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
     async def list_tools(self, server_id: UUID) -> List[Tool]:
@@ -96,6 +120,56 @@ class ToolRepository:
 
     async def set_tool_status(self, tool: Tool, status: str, actor: Optional[str]) -> None:
         tool.status = status
+        tool.updated_by = actor
+        await self._db.flush()
+
+    async def list_visible_tools(self, tenant_id: Optional[int], query: ListQuery) -> List[Tuple[Tool, ToolServer]]:
+        """The tools ``query`` lists to the caller, with their server, by name."""
+        stmt = (
+            select(Tool, ToolServer)
+            .join(ToolServer, ToolServer.id == Tool.tool_server_id)
+            .where(visible_filter(_VISIBLE_TOOLS, tenant_id, query))
+            .order_by(Tool.name, Tool.id)
+            .limit(query.fetch_limit)
+        )
+        return [tuple(row) for row in (await self._db.execute(stmt)).all()]
+
+    async def has_runnable_version(self, tool_id: UUID) -> bool:
+        return await has_version_in(self._db, ToolVersion, ToolVersion.tool_id, tool_id)
+
+    async def has_published_version(self, tool_id: UUID) -> bool:
+        return await has_version_in(
+            self._db, ToolVersion, ToolVersion.tool_id, tool_id, (RegistryVersionStatus.PUBLISHED.value,)
+        )
+
+    async def count_external_bindings(self, tool_id: UUID, owner_tenant_id: Optional[int]) -> Tuple[int, int]:
+        """(agent versions, tenants) of other tenants whose non-retired agent
+        versions bind any version of the tool."""
+        stmt = (
+            select(func.count(func.distinct(AgentVersion.id)), func.count(func.distinct(Agent.tenant_id)))
+            .select_from(AgentToolBinding)
+            .join(ToolVersion, ToolVersion.id == AgentToolBinding.tool_version_id)
+            .join(AgentVersion, AgentVersion.id == AgentToolBinding.agent_version_id)
+            .join(Agent, Agent.id == AgentVersion.agent_id)
+            .where(
+                ToolVersion.tool_id == tool_id,
+                AgentVersion.status != RegistryVersionStatus.RETIRED.value,
+                Agent.tenant_id.is_distinct_from(owner_tenant_id),
+            )
+        )
+        versions, tenants = (await self._db.execute(stmt)).one()
+        return int(versions), int(tenants)
+
+    async def public_tool_names(self, server_id: UUID) -> List[str]:
+        stmt = (
+            select(Tool.name)
+            .where(Tool.tool_server_id == server_id, Tool.visibility == Visibility.PUBLIC.value)
+            .order_by(Tool.name)
+        )
+        return list((await self._db.execute(stmt)).scalars().all())
+
+    async def set_tool_visibility(self, tool: Tool, visibility: str, actor: Optional[str]) -> None:
+        tool.visibility = visibility
         tool.updated_by = actor
         await self._db.flush()
 
@@ -115,16 +189,21 @@ class ToolRepository:
         return out
 
     async def list_versions_with_tools(
-        self, tenant_id: Optional[int], status: Optional[str]
+        self, tenant_id: Optional[int], query: ListQuery, status: Optional[str]
     ) -> List[Tuple[ToolVersion, Tool, ToolServer]]:
-        """Visible tool versions (own tenant + global) with their tool and
-        server, optionally of one status, in one query."""
+        """Versions of the tools ``query`` lists to the caller, with their tool
+        and server, optionally of one status. Tools of another tenant (not
+        global) contribute published and deprecated versions only."""
+        visible_versions = [Tool.tenant_id.is_(None), ToolVersion.status.in_(RUNNABLE_VERSION_STATUSES)]
+        if tenant_id is not None:
+            visible_versions.append(Tool.tenant_id == tenant_id)
         stmt = (
             select(ToolVersion, Tool, ToolServer)
             .join(Tool, Tool.id == ToolVersion.tool_id)
             .join(ToolServer, ToolServer.id == Tool.tool_server_id)
-            .where(_visible_to(Tool.tenant_id, tenant_id))
+            .where(visible_filter(_VISIBLE_TOOLS, tenant_id, query), or_(*visible_versions))
             .order_by(ToolServer.name, Tool.name, ToolVersion.version.desc())
+            .limit(query.fetch_limit)
         )
         if status is not None:
             stmt = stmt.where(ToolVersion.status == status)

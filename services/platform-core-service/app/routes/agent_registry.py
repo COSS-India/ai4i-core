@@ -1,8 +1,9 @@
 """Agent registry endpoints (agentic framework).
 
-Agents belong to the caller's tenant (X-Tenant-ID); an agent of another
-tenant is 404. Reads need X-Tenant-ID or ADMIN; writes need ADMIN or
-TENANT ADMIN. Only draft versions can be edited; publishing validates the
+Agents belong to the caller's tenant (X-Tenant-ID). Another tenant's agent
+is 404, except that reads see its public agents (published and deprecated
+versions, without the instructions). Reads need X-Tenant-ID or ADMIN; writes
+need ADMIN or TENANT ADMIN of the owning tenant. Only draft versions can be edited; publishing validates the
 model service, the bound tool versions and the spec, then freezes it. A
 published version is then deprecated and finally retired.
 """
@@ -14,9 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.schemas.common import MessageMeta, error_responses
+from app.repositories.agent_registry.visibility import ListQuery
+from app.schemas.agent_registry.sharing import UpdateVisibilityResponse, VisibilityUpdate
 from app.schemas.agent_registry.agent import (
     AgentCreate,
-    AgentListData,
     AgentStatusUpdate,
     AgentVersionBody,
     AgentVersionCreate,
@@ -28,6 +30,7 @@ from app.schemas.agent_registry.agent import (
     UpdateAgentResponse,
 )
 from app.services.agent_registry import agent_service
+from app.services.agent_registry.listing import list_params
 from app.services.agent_registry.scope import caller_scope
 
 router = APIRouter(prefix="/agents", tags=["Agent Registry"])
@@ -36,9 +39,13 @@ _VERSION = Path(..., gt=0, le=2_147_483_647)
 
 
 @router.get("", responses=error_responses(403))
-async def list_agents(request: Request, session: AsyncSession = Depends(get_db)) -> ListAgentResponse:
-    items = await agent_service.list_agents(session, caller_scope(request))
-    return ListAgentResponse(success=True, data=AgentListData(items=items))
+async def list_agents(
+    request: Request, query: ListQuery = Depends(list_params), session: AsyncSession = Depends(get_db)
+) -> ListAgentResponse:
+    """Agents by name: the caller's tenant's and other tenants' public ones
+    (``owner`` narrows it; ``every`` is every tenant's, for ADMIN). At most REGISTRY_LIST_LIMIT rows."""
+    data = await agent_service.list_agents(session, caller_scope(request), query)
+    return ListAgentResponse(success=True, data=data)
 
 
 @router.post(
@@ -168,4 +175,18 @@ async def retire_agent_version(
     item = await agent_service.step_agent_version_status(session, caller_scope(request), agent_id, version, "retired")
     return AgentVersionResponse(
         success=True, data=item, meta=MessageMeta(message=f"Agent version {version} retired.")
+    )
+
+
+@router.patch("/{agent_id}/visibility", responses=error_responses(403, 404, 409))
+async def update_agent_visibility(
+    agent_id: UUID, payload: VisibilityUpdate, request: Request, session: AsyncSession = Depends(get_db)
+) -> UpdateVisibilityResponse:
+    """``public`` lets every tenant find and run the agent: it needs a published
+    version, and no runnable version may bind a tool with a stored credential
+    (409 CREDENTIAL_NOT_SHAREABLE). Back to ``private`` needs ``confirm: true``
+    (409 CONFIRMATION_REQUIRED first)."""
+    data = await agent_service.set_agent_visibility(session, caller_scope(request), agent_id, payload)
+    return UpdateVisibilityResponse(
+        success=True, data=data, meta=MessageMeta(message=f"Agent is {data.visibility}.")
     )

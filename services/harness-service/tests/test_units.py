@@ -1,21 +1,16 @@
 """Pure unit tests: limits, guards, message conversion, payload, output, SSE format, identity."""
 
+import inspect
 import uuid
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from starlette.requests import Request
 
 from ai4i_core.exceptions import AuthenticationRequiredError
-from app.clients import ResolvedAgent, ResolvedTool
-from app.core import errors
-from app.core.errors import LeaseLost, RunCancelled, RunTerminated
-from app.core.identity import get_identity
-from app.repositories.runs import Totals
-from app.runtime.executor import build_output, langgraph_thread_id
-from app.runtime.graph import RunBindings, build_llm_payload, route_after_llm
-from app.runtime.guards import (
+from app.agent.guards import (
     Guard,
     GuardState,
     check_agent,
@@ -24,14 +19,23 @@ from app.runtime.guards import (
     check_wall_clock,
     repeat_blocked,
 )
-from app.runtime.limits import effective_limits
-from app.runtime.messages import (
+from app.agent.messages import (
     args_hash,
     close_dangling_tool_calls,
     from_openai_assistant,
     last_assistant_text,
     to_openai,
 )
+from app.agent.nodes.tool import claim_call
+from app.agent.prompts import build_llm_payload
+from app.agent.routing import route_after_llm
+from app.clients import ResolvedAgent, ResolvedTool
+from app.core import errors
+from app.core.errors import LeaseLost, RunCancelled, RunTerminated
+from app.core.identity import get_identity
+from app.repositories.runs import Totals
+from app.runtime.executor import build_output, langgraph_thread_id
+from app.runtime.limits import effective_limits
 from app.runtime.sse import format_event
 
 LIMITS = {
@@ -221,28 +225,27 @@ def test_last_assistant_text():
 # ── llm payload ─────────────────────────────────────────────────────────────
 
 
-def _bindings(a: ResolvedAgent, **totals) -> RunBindings:
+def _state(a: ResolvedAgent, **totals) -> GuardState:
     s = state(**totals)
     s.agent = a
-    return RunBindings(run_id=s.run_id, token="t", store=None, clients=None, guard=Guard(s, None, None, 30),
-                       root_context=None, trace_id="0" * 32, input_pending=False)
+    return s
 
 
 def test_payload_sends_parallel_flag_only_when_model_supports_it():
-    p = build_llm_payload(_bindings(agent()), [HumanMessage("hi")])
+    p = build_llm_payload(_state(agent()), [HumanMessage("hi")])
     assert p["parallel_tool_calls"] is True
     assert p["tools"][0]["function"]["name"] == "lookup"
     assert p["model"] == "m1"
     assert p["temperature"] == 0.1
     assert p["max_tokens"] == 40
-    assert "parallel_tool_calls" not in build_llm_payload(_bindings(agent(supports_parallel=False)), [])
-    no_tools = build_llm_payload(_bindings(agent(tools=False)), [])
+    assert "parallel_tool_calls" not in build_llm_payload(_state(agent(supports_parallel=False)), [])
+    no_tools = build_llm_payload(_state(agent(tools=False)), [])
     assert "tools" not in no_tools
     assert "parallel_tool_calls" not in no_tools
 
 
 def test_payload_max_tokens_bounded_by_remaining_output_budget():
-    assert build_llm_payload(_bindings(agent(), output_tokens=45), [])["max_tokens"] == 5
+    assert build_llm_payload(_state(agent(), output_tokens=45), [])["max_tokens"] == 5
 
 
 # ── output / misc ───────────────────────────────────────────────────────────
@@ -368,3 +371,22 @@ def test_startup_egress_check_passes_silently(caplog, environment, values):
     with caplog.at_level("WARNING", logger="app.main"):
         check_egress_settings(_egress_settings(environment, **values))
     assert "EGRESS_PROXY" not in caplog.text
+
+
+# ── tool-call claims under parallel tasks ───────────────────────────────────
+
+
+def test_claim_call_is_synchronous_so_parallel_tasks_cannot_interleave():
+    # Parallel tool tasks share one GuardState; graph state can't hold these
+    # counters because sibling tasks only see its updates after all finish.
+    # An await inside claim_call would let two tasks pass the same limit check.
+    assert not inspect.iscoroutinefunction(claim_call)
+
+
+def test_claim_call_stops_the_call_over_the_limit_within_one_turn():
+    ctx = SimpleNamespace(guard=SimpleNamespace(state=state()))
+    assert claim_call(ctx, ("lookup", "a"), retry=False)
+    assert claim_call(ctx, ("lookup", "b"), retry=False)
+    with pytest.raises(RunTerminated) as stopped:
+        claim_call(ctx, ("lookup", "c"), retry=False)
+    assert stopped.value.code == errors.LIMIT_MAX_TOOL_CALLS

@@ -70,6 +70,37 @@ class ToolSideEffect(str, enum.Enum):
     WRITE = "write"
 
 
+class Visibility(str, enum.Enum):
+    """Shared by tools, agents and skills. ``public`` items are visible to
+    every tenant once they have a published version."""
+
+    PRIVATE = "private"
+    PUBLIC = "public"
+
+
+# Partial index for listing public rows by name; CHECK keeps platform-global
+# rows (tenant_id NULL, visible to every tenant anyway) private.
+def _visibility_args(table: str, *, tenant_scoped_check: bool) -> tuple:
+    args = (
+        Index(f"ix_{table}_public_name", "name", "id", postgresql_where=text("visibility = 'public'")),
+    )
+    if tenant_scoped_check:
+        args += (
+            CheckConstraint(
+                "tenant_id IS NOT NULL OR visibility = 'private'", name=f"ck_{table}_visibility_tenant"
+            ),
+        )
+    return args
+
+
+def visibility_column() -> Column:
+    return Column(
+        _enum(Visibility, "registry_visibility"),
+        nullable=False,
+        server_default=Visibility.PRIVATE.value,
+    )
+
+
 class _Audited:
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     created_by = Column(String(255), nullable=True)
@@ -125,6 +156,7 @@ class Tool(_Audited, Base):
     __tablename__ = "tools"
     __table_args__ = (
         UniqueConstraint("tool_server_id", "name", name="uq_tools_server_name"),
+        *_visibility_args("tools", tenant_scoped_check=True),
     )
     __mapper_args__ = {"eager_defaults": True}
 
@@ -140,6 +172,7 @@ class Tool(_Audited, Base):
     status = Column(
         _enum(ToolStatus, "tool_status"), nullable=False, server_default=ToolStatus.ACTIVE.value
     )
+    visibility = visibility_column()
 
 
 class ToolVersion(_Audited, Base):

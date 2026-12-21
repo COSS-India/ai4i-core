@@ -9,20 +9,25 @@ import {
   bindableToolVersionListResponseSchema,
   refreshResponseSchema,
   toolCapabilityResponseSchema,
+  toolCatalogListResponseSchema,
   toolCredentialResponseSchema,
   toolServerDetailResponseSchema,
   toolServerListResponseSchema,
   toolServerUpdateResponseSchema,
   toolVersionListResponseSchema,
   toolVersionPublishResponseSchema,
+  visibilityResponseSchema,
   type AgentDetail,
   type AgentItem,
   type AgentListItem,
   type AgentStatus,
   type AgentVersionItem,
   type BindableToolVersion,
+  type OwnerFilter,
   type RefreshData,
+  type CappedList,
   type ToolCapabilityData,
+  type ToolCatalogItem,
   type ToolCredentialItem,
   type ToolCredentialKind,
   type ToolServerDetail,
@@ -31,6 +36,7 @@ import {
   type ToolServerStatus,
   type ToolSourceType,
   type ToolVersionItem,
+  type Visibility,
 } from "./dto/schemas/agentic";
 
 export type {
@@ -42,9 +48,12 @@ export type {
   AgentVersionSummary,
   BindableToolVersion,
   BindingItem,
+  OwnerFilter,
   RefreshData,
+  CappedList,
   SkillBindingItem,
   ToolCapabilityData,
+  ToolCatalogItem,
   ToolCredentialKind,
   ToolItem,
   ToolServerDetail,
@@ -54,6 +63,7 @@ export type {
   ToolSideEffect,
   ToolSourceType,
   ToolVersionItem,
+  Visibility,
 } from "./dto/schemas/agentic";
 
 const ep = apiEndpoints.agentRegistry;
@@ -63,7 +73,11 @@ export const agentRegistryKeys = {
   toolServer: (id: string) => ["tool-servers", id] as const,
   toolVersions: (toolId: string) => ["tool-versions", toolId] as const,
   toolCatalog: ["tool-catalog"] as const,
+  /** Every tool catalog list, whatever its owner filter. */
+  toolLists: ["tools"] as const,
+  tools: (owner: OwnerFilter, tenantId?: number) => ["tools", owner, tenantId ?? null] as const,
   agents: ["agents"] as const,
+  agentList: (owner: OwnerFilter, tenantId?: number) => ["agents", "list", owner, tenantId ?? null] as const,
   agent: (id: string) => ["agents", id] as const,
   agentVersion: (id: string, version: number) => ["agents", id, "versions", version] as const,
 };
@@ -126,13 +140,46 @@ export async function stepToolVersion(toolId: string, version: number, step: Ver
 }
 
 /**
- * Every tool version the tenant can see (its own and global), each with its
- * tool and server, in one call. Covers the binding picker (published ones) and
- * the names of versions already bound (any status).
+ * Every tool version the tenant can bind, each with its tool and server: its
+ * own and global ones, and the published versions of other institutions'
+ * public tools. Covers the binding picker (published ones) and the names of
+ * versions already bound (any status).
  */
-export async function listBindableToolVersions(): Promise<BindableToolVersion[]> {
+export async function listBindableToolVersions(): Promise<CappedList<BindableToolVersion>> {
   const response = await apiClient.get(ep.toolVersionsCatalog);
-  return bindableToolVersionListResponseSchema.parse(response.data).data.items;
+  return bindableToolVersionListResponseSchema.parse(response.data).data;
+}
+
+/**
+ * The tool catalog: tools with their server's type and endpoint, by name.
+ * `owner` "every" (adopter admin) lists every institution's, or `tenantId`'s.
+ */
+export async function listTools(owner: OwnerFilter, tenantId?: number): Promise<CappedList<ToolCatalogItem>> {
+  const response = await apiClient.get(ep.tools, { params: { owner, tenant_id: tenantId } });
+  return toolCatalogListResponseSchema.parse(response.data).data;
+}
+
+export type VisibilityTarget = "tool" | "agent" | "skill";
+
+const VISIBILITY_ENDPOINT: Record<VisibilityTarget, (id: string) => string> = {
+  tool: ep.toolVisibility,
+  agent: ep.agentVisibility,
+  skill: ep.skillVisibility,
+};
+
+/**
+ * Share an item with every institution, or stop sharing it. Making a public
+ * item private answers 409 CONFIRMATION_REQUIRED (saying what still uses it)
+ * until `confirm` is true.
+ */
+export async function setVisibility(
+  target: VisibilityTarget,
+  id: string,
+  visibility: Visibility,
+  confirm = false,
+): Promise<Visibility> {
+  const response = await apiClient.patch(VISIBILITY_ENDPOINT[target](id), { visibility, confirm });
+  return visibilityResponseSchema.parse(response.data).data.visibility;
 }
 
 export interface ToolCredentialCreateBody {
@@ -200,9 +247,13 @@ export interface AgentVersionBody {
   skills: SkillBindingBody[];
 }
 
-export async function listAgents(): Promise<AgentListItem[]> {
-  const response = await apiClient.get(ep.agents);
-  return agentListResponseSchema.parse(response.data).data.items;
+/**
+ * Agents by name: the institution's own and other institutions' public ones
+ * (`owner` narrows it; "every", for the adopter admin, is every institution's, or `tenantId`'s).
+ */
+export async function listAgents(owner: OwnerFilter, tenantId?: number): Promise<CappedList<AgentListItem>> {
+  const response = await apiClient.get(ep.agents, { params: { owner, tenant_id: tenantId } });
+  return agentListResponseSchema.parse(response.data).data;
 }
 
 export async function getAgent(agentId: string): Promise<AgentDetail> {

@@ -8,6 +8,7 @@ import httpx
 from cachetools import TTLCache
 from pydantic import ValidationError
 
+from app.gateway.core import error_codes as ec
 from app.gateway.schemas import Binding
 
 logger = logging.getLogger(__name__)
@@ -15,6 +16,21 @@ logger = logging.getLogger(__name__)
 
 class RegistryUnavailable(Exception):
     pass
+
+
+class BindingNotShared(Exception):
+    """The tool is bound, but its owner no longer shares it with the run's
+    tenant (platform-core 403 TOOL_NOT_SHARED)."""
+
+
+def _is_not_shared(response: httpx.Response) -> bool:
+    if response.status_code != 403:
+        return False
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(detail, dict) and detail.get("code") == ec.TOOL_NOT_SHARED
 
 
 class BindingResolver:
@@ -32,7 +48,9 @@ class BindingResolver:
         self._cache: TTLCache[tuple[int, str, str], Binding] = TTLCache(maxsize=max_entries, ttl=ttl_s)
 
     async def resolve(self, tenant_id: int, agent_version_id: str, exposed_name: str) -> Optional[Binding]:
-        """Returns the binding, or None when it isn't bound for this tenant."""
+        """Returns the binding, or None when it isn't bound for this tenant.
+        Raises BindingNotShared when it is bound but no longer shared; neither
+        outcome is cached, so sharing it again takes effect at once."""
         key = (tenant_id, agent_version_id, exposed_name)
         cached = self._cache.get(key)
         if cached is not None:
@@ -52,6 +70,8 @@ class BindingResolver:
             raise RegistryUnavailable() from exc
         if response.status_code == 404:
             return None
+        if _is_not_shared(response):
+            raise BindingNotShared()
         if response.status_code != 200:
             logger.warning("platform-core binding lookup returned HTTP %s", response.status_code)
             raise RegistryUnavailable()

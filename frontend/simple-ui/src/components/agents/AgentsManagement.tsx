@@ -5,15 +5,24 @@ import React, { useMemo, useState } from "react";
 import DataTable, { DEFAULT_PAGE_SIZE_OPTIONS, type DataTableColumn } from "../common/table";
 import CreateButton from "../common/CreateButton";
 import ManagementPageHeader from "../common/ManagementPageHeader";
-import { StatusBadge } from "../agentic/agenticDisplay";
+import { ListCutNotice, StatusBadge } from "../agentic/agenticDisplay";
+import { OwnerCell, VisibilityBadge } from "../agentic/VisibilityControl";
+import { useRegistryFilters } from "../agentic/useRegistryFilters";
 import AgentVersionDrawer, { type AgentVersionDrawerTarget } from "./AgentVersionDrawer";
-import { agentRegistryKeys, listAgents, type AgentListItem } from "../../services/agentRegistryService";
+import {
+  agentRegistryKeys,
+  listAgents,
+  type AgentListItem,
+} from "../../services/agentRegistryService";
 import { useLlmServices } from "../../hooks/useAgentRegistry";
 import { parseAgenticError } from "../../utils/agenticErrors";
 import { EMPTY_VALUE, fmtDate } from "../../utils/valueFormatters";
 
 /** Built outside the component so the cell renderers are not recreated as nested components. */
-function buildAgentColumns(nameById: ReadonlyMap<string, string>): DataTableColumn<AgentListItem>[] {
+function buildAgentColumns(
+  nameById: ReadonlyMap<string, string>,
+  institutionName: ((tenantId: number | null) => string) | undefined,
+): DataTableColumn<AgentListItem>[] {
   return [
     {
       id: "name",
@@ -28,6 +37,21 @@ function buildAgentColumns(nameById: ReadonlyMap<string, string>): DataTableColu
       ),
     },
     { id: "status", header: "Status", grow: 1, cell: (a) => <StatusBadge status={a.status} /> },
+    {
+      id: "owner",
+      header: "Owner",
+      grow: 1,
+      truncate: false,
+      cell: (a) => <OwnerCell owned={a.owned} tenantId={a.tenant_id} institutionName={institutionName} />,
+    },
+    {
+      id: "visibility",
+      header: "Visibility",
+      grow: 1,
+      truncate: false,
+      // Another institution's agent is shared by definition, except in the adopter admin's view.
+      cell: (a) => <VisibilityBadge visibility={a.visibility} />,
+    },
     {
       id: "latest",
       header: "Latest published",
@@ -66,26 +90,35 @@ function buildAgentColumns(nameById: ReadonlyMap<string, string>): DataTableColu
   ];
 }
 
+const OWNER_LABELS = {
+  all: "All agents",
+  mine: "My agents",
+  shared: "Shared with us",
+};
+
 type AgentsManagementProps = { canManage: boolean };
 
 export default function AgentsManagement({ canManage }: Readonly<AgentsManagementProps>) {
   const router = useRouter();
   const [search, setSearch] = useState("");
+  const filters = useRegistryFilters(OWNER_LABELS);
+  const { owner, tenantId } = filters;
   const [drawer, setDrawer] = useState<AgentVersionDrawerTarget | null>(null);
   const { nameById } = useLlmServices();
 
   const agentsQuery = useQuery({
-    queryKey: agentRegistryKeys.agents,
-    queryFn: listAgents,
+    queryKey: agentRegistryKeys.agentList(owner, tenantId),
+    queryFn: () => listAgents(owner, tenantId),
     staleTime: 30 * 1000,
   });
-  const agents = useMemo(() => agentsQuery.data ?? [], [agentsQuery.data]);
+  const agents = useMemo(() => agentsQuery.data?.items ?? [], [agentsQuery.data]);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return q ? agents.filter((a) => a.name.toLowerCase().includes(q)) : agents;
   }, [agents, search]);
 
-  const columns = useMemo(() => buildAgentColumns(nameById), [nameById]);
+  const institutionName = filters.isAdmin ? filters.institutionName : undefined;
+  const columns = useMemo(() => buildAgentColumns(nameById, institutionName), [nameById, institutionName]);
 
   const loadError = agentsQuery.isError ? parseAgenticError(agentsQuery.error, "Could not load agents.") : null;
 
@@ -94,7 +127,7 @@ export default function AgentsManagement({ canManage }: Readonly<AgentsManagemen
       <ManagementPageHeader
         crumbs={false}
         title="Agents"
-        description="Define agents from instructions, a tool-capable model and published tools, then publish and run them."
+        description="Define agents from instructions, a tool-capable model and published tools, then publish and run them. Agents other institutions share are listed too."
         actions={canManage ? <CreateButton onClick={() => setDrawer({ mode: "create" })}>Create agent</CreateButton> : undefined}
       />
       <DataTable
@@ -108,7 +141,13 @@ export default function AgentsManagement({ canManage }: Readonly<AgentsManagemen
         showRowChevron
         isLoading={agentsQuery.isLoading}
         loadingMessage="Loading agents..."
-        emptyMessage={canManage ? "No agents yet. Create one to get started." : "No agents yet."}
+        emptyMessage={
+          owner === "shared"
+            ? "No other institution shares an agent yet."
+            : canManage
+              ? "No agents yet. Create one to get started."
+              : "No agents yet."
+        }
         emptyContent={
           loadError ? (
             <Alert status="error" borderRadius="md">
@@ -122,8 +161,11 @@ export default function AgentsManagement({ canManage }: Readonly<AgentsManagemen
         }
         noResultsMessage="No agents match your search."
         unfilteredCount={agents.length}
-        hasActiveFilters={search.trim() !== ""}
-        onClearFilters={() => setSearch("")}
+        hasActiveFilters={search.trim() !== "" || filters.isFiltered}
+        onClearFilters={() => {
+          setSearch("");
+          filters.reset();
+        }}
         paginate="client"
         paginationPosition="bottom"
         pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
@@ -135,6 +177,10 @@ export default function AgentsManagement({ canManage }: Readonly<AgentsManagemen
           fields: ["name"],
           width: { base: "full", sm: "240px" },
         }}
+        filterDefs={filters.filterDefs}
+        filterToolbarRightContent={
+          agentsQuery.data?.truncated ? <ListCutNotice count={agents.length} what="agents" /> : undefined
+        }
         autoColumnSort
       />
       {canManage ? (

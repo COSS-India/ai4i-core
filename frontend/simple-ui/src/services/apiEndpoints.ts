@@ -278,7 +278,9 @@ export const apiEndpoints = {
     toolServer: (serverId: string) => `${API_V1}/tool-servers/${serverId}`,
     toolServerRefresh: (serverId: string) =>
       `${API_V1}/tool-servers/${serverId}/refresh`,
-    toolsBase: `${API_V1}/tools/`,
+    /** GET — the tool catalog: own, global and other institutions' public tools, paged. */
+    tools: `${API_V1}/tools`,
+    toolVisibility: (toolId: string) => `${API_V1}/tools/${toolId}/visibility`,
     toolVersions: (toolId: string) => `${API_V1}/tools/${toolId}/versions`,
     toolVersionPublish: (toolId: string, version: number) =>
       `${API_V1}/tools/${toolId}/versions/${version}/publish`,
@@ -294,6 +296,7 @@ export const apiEndpoints = {
     toolCapabilityMarker: "/tool-capability",
     skills: `${API_V1}/skills`,
     skill: (skillId: string) => `${API_V1}/skills/${skillId}`,
+    skillVisibility: (skillId: string) => `${API_V1}/skills/${skillId}/visibility`,
     /** GET — one version with its content. */
     skillVersion: (skillId: string, version: number) => `${API_V1}/skills/${skillId}/versions/${version}`,
     /** `step` is `publish` (draft → published) or `deprecate` (published → deprecated). */
@@ -301,6 +304,7 @@ export const apiEndpoints = {
       `${API_V1}/skills/${skillId}/versions/${version}/${step}`,
     agents: `${API_V1}/agents`,
     agent: (agentId: string) => `${API_V1}/agents/${agentId}`,
+    agentVisibility: (agentId: string) => `${API_V1}/agents/${agentId}/visibility`,
     agentVersions: (agentId: string) => `${API_V1}/agents/${agentId}/versions`,
     agentVersion: (agentId: string, version: number) =>
       `${API_V1}/agents/${agentId}/versions/${version}`,

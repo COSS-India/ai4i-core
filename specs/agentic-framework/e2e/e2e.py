@@ -212,6 +212,136 @@ def consumer_pid(consumer):
     return int(consumer.rsplit("-", 2)[1])
 
 
+# ── 7. sharing between tenants (discovery.md) ──
+
+def _shared_ids(path, tok, owner="shared"):
+    """Ids a registry list returns for one owner filter."""
+    return {item["id"] for item in data(c.get(f"{EDGE}/{path}", headers=h(tok), params={"owner": owner}))["items"]}
+
+
+def _call_tool(tenant_id, agent_id, agent_version_id, exposed_name, arguments):
+    rid = str(uuid.uuid4())
+    token = mint_run_token(rid, agent_id, agent_version_id, tenant_id=tenant_id)
+    r = c.post(f"{GATEWAY}/internal/v1/tool-calls", headers=h(token),
+               json={"run_id": rid, "tool_call_id": "s1", "exposed_name": exposed_name, "arguments": arguments})
+    return r.json()
+
+
+def _visibility(kind, item_id, tok, visibility, confirm=False):
+    return c.patch(f"{EDGE}/{kind}/{item_id}/visibility", headers=h(tok),
+                   json={"visibility": visibility, "confirm": confirm})
+
+
+def scenario_sharing(service_id, credentialed_tool_id, credentialed_agent_id):
+    """Tenant A (TA) shares a tool and an agent; tenant B (TB) finds and uses them."""
+    tenant_b = 514
+    open_url = f"{MCP_BASE}/open/mcp"
+    r = c.post(f"{EDGE}/tool-servers", headers=h(TA), json={"name": f"in.e2e.share{SUFFIX}", "source_type": "mcp_remote",
+                                                             "endpoint_url": open_url})
+    assert r.status_code in (200, 201), r.text
+    server = data(r)
+    tools = {t["name"]: t for t in server["tools"]}
+    tv = publish_all(server)
+    tiers = tools["list_tiers"]
+
+    # AC-1: private by default, for lists, search and a direct link
+    check("sharing: a published tool is private by default", tiers["visibility"] == "private")
+    check("sharing: B does not list A's private tool", tiers["id"] not in _shared_ids("tools", TB))
+    check("sharing: B cannot open A's private tool",
+          c.get(f"{EDGE}/tools/{tiers['id']}/versions", headers=h(TB)).status_code == 404)
+
+    # The gateway checks the endpoint permissions (api_permissions.json) before the registry does.
+    check("sharing: the tool catalog needs tools.read",
+          c.get(f"{EDGE}/tools", headers=h(TVIEWER)).status_code == 403)
+    check("sharing: changing visibility needs tools.publish",
+          _visibility("tools", tiers["id"], TVIEWER, "public").status_code == 403)
+
+    # AC-6: only A's admins change it
+    r = _visibility("tools", tiers["id"], TUSER, "public")
+    check("sharing: a non-admin of A cannot share A's tool", r.status_code == 403, f"{r.status_code} {r.text[:200]}")
+    r = _visibility("tools", credentialed_tool_id, TA, "public")
+    check("sharing: a tool with a stored credential cannot be shared",
+          r.status_code == 409 and "CREDENTIAL_NOT_SHAREABLE" in r.text, f"{r.status_code} {r.text[:200]}")
+    r = _visibility("tools", tiers["id"], TA, "public")
+    check("sharing: A shares its tool", r.status_code == 200 and data(r)["visibility"] == "public", r.text[:200])
+    r = _visibility("tools", tiers["id"], TB, "private", confirm=True)
+    check("sharing: B cannot change A's shared tool", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
+    r = c.post(f"{EDGE}/tools/{tiers['id']}/versions/1/deprecate", headers=h(TB))
+    check("sharing: B cannot change A's shared tool's versions", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
+
+    # AC-2: B lists it with its type and endpoint, without opening a server
+    listed = data(c.get(f"{EDGE}/tools", headers=h(TB), params={"owner": "shared"}))
+    row = next((t for t in listed["items"] if t["id"] == tiers["id"]), None)
+    check("sharing: B lists A's shared tool with type and endpoint",
+          row is not None and row["owned"] is False and row["tool_server"]["source_type"] == "mcp_remote"
+          and row["tool_server"]["endpoint_url"] == open_url, json.dumps(row)[:300])
+    check("sharing: B still cannot open A's tool server",
+          c.get(f"{EDGE}/tool-servers/{server['id']}", headers=h(TB)).status_code == 404)
+
+    # AC-4: B binds and calls it without registering it; A's server holds no credential
+    binding = [{"tool_version_id": tv["list_tiers"]["id"], "exposed_name": "list_tiers"}]
+    used = make_agent(f"b-uses-{SUFFIX}", service_id, binding, tok=TB)
+    unused = make_agent(f"b-later-{SUFFIX}", service_id, binding, tok=TB)
+    used_v = data(c.get(f"{EDGE}/agents/{used['id']}/versions/1", headers=h(TB)))
+    unused_v = data(c.get(f"{EDGE}/agents/{unused['id']}/versions/1", headers=h(TB)))
+    out = _call_tool(tenant_b, used["id"], used_v["id"], "list_tiers", {})
+    check("sharing: B's agent calls A's shared tool", out.get("status") == "ok", json.dumps(out)[:300])
+
+    # AC-5: A is warned first; then B's calls are refused with a clear error
+    r = _visibility("tools", tiers["id"], TA, "private")
+    check("sharing: making it private warns with what still uses it",
+          r.status_code == 409 and "CONFIRMATION_REQUIRED" in r.text and "1 other institution" in r.text,
+          f"{r.status_code} {r.text[:300]}")
+    r = _visibility("tools", tiers["id"], TA, "private", confirm=True)
+    check("sharing: A makes it private after confirming", r.status_code == 200, r.text[:200])
+    out = _call_tool(tenant_b, unused["id"], unused_v["id"], "list_tiers", {})
+    check("sharing: B's call is refused with TOOL_NOT_SHARED",
+          out.get("status") == "error" and out.get("error_code") == "TOOL_NOT_SHARED", json.dumps(out)[:300])
+    check("sharing: B no longer lists it", tiers["id"] not in _shared_ids("tools", TB))
+
+    # AC-3 / AC-4 for agents: A shares an agent; B finds and runs it, can't change it
+    agent = make_agent(f"a-shared-{SUFFIX}", service_id,
+                       [{"tool_version_id": tv["find_tenant"]["id"], "exposed_name": "find_tenant"}])
+    r = _visibility("agents", credentialed_agent_id, TA, "public")
+    check("sharing: an agent calling a credentialed tool cannot be shared",
+          r.status_code == 409 and "CREDENTIAL_NOT_SHAREABLE" in r.text, f"{r.status_code} {r.text[:200]}")
+    check("sharing: B does not list A's private agent", agent["id"] not in _shared_ids("agents", TB))
+    r = _visibility("agents", agent["id"], TA, "public")
+    check("sharing: A shares its agent", r.status_code == 200, r.text[:200])
+    check("sharing: B lists A's shared agent", agent["id"] in _shared_ids("agents", TB))
+    check("sharing: B's 'my agents' leaves it out", agent["id"] not in _shared_ids("agents", TB, owner="mine"))
+    version = data(c.get(f"{EDGE}/agents/{agent['id']}/versions/1", headers=h(TB)))
+    check("sharing: B sees A's agent without its instructions", version["spec"] is None, json.dumps(version)[:200])
+    r = c.patch(f"{EDGE}/agents/{agent['id']}", headers=h(TB), json={"status": "suspended"})
+    check("sharing: B cannot change A's shared agent", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
+    res = run(agent["id"], "Hello", tok=TB)
+    check("sharing: B runs A's shared agent", res["status"] == "completed", json.dumps(res)[:300])
+    check("sharing: the run is B's, not A's",
+          c.get(f"{EDGE}/runs/{res['run_id']}", headers=h(TA)).status_code == 404
+          and c.get(f"{EDGE}/runs/{res['run_id']}", headers=h(TB)).status_code == 200)
+    r = _visibility("agents", agent["id"], TA, "private")
+    check("sharing: making the agent private asks to confirm", r.status_code == 409 and "CONFIRMATION_REQUIRED" in r.text)
+    _visibility("agents", agent["id"], TA, "private", confirm=True)
+    r = c.post(f"{EDGE}/runs", headers=h(TB), json={"agent_id": agent["id"], "input": {"messages": [{"role": "user", "content": "hi"}]}})
+    check("sharing: B can no longer run it", r.status_code == 404 and "AGENT_NOT_FOUND" in r.text, f"{r.status_code} {r.text[:200]}")
+
+    # Adopter admin: every institution's items, private ones included, read-only.
+    r = c.get(f"{EDGE}/agents", headers=h(TA), params={"owner": "every"})
+    check("admin view: a tenant admin cannot list every institution", r.status_code == 403, f"{r.status_code} {r.text[:200]}")
+    every = data(c.get(f"{EDGE}/agents", headers=h(TADMIN), params={"owner": "every", "tenant_id": tenant_b}))
+    row = next((a for a in every["items"] if a["id"] == unused["id"]), None)
+    check("admin view: the admin lists B's private agent",
+          row is not None and row["visibility"] == "private" and row["owned"] is False, json.dumps(every)[:300])
+    check("admin view: the tenant filter returns that institution only",
+          all(a["tenant_id"] == tenant_b for a in every["items"]))
+    version = data(c.get(f"{EDGE}/agents/{unused['id']}/versions/1", headers=h(TADMIN)))
+    check("admin view: the admin opens it in full", version["spec"] is not None and version["bindings"][0]["tool_version_id"])
+    r = _visibility("agents", unused["id"], TADMIN, "public")
+    check("admin view: the admin cannot change it", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
+    r = c.post(f"{EDGE}/runs", headers=h(TADMIN), json={"agent_id": unused["id"], "input": {"messages": [{"role": "user", "content": "hi"}]}})
+    check("admin view: the admin cannot run it", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
+
+
 # ── 1. OpenAPI tools ──
 
 def scenario_openapi(service_id):
@@ -719,6 +849,9 @@ def main():
     time.sleep(1)
     res = run(agent["id"], "Hello")
     check("reactivated agent runs again", res["status"] == "completed", json.dumps(res.get("error")))
+
+    # ── sharing between tenants ──
+    scenario_sharing(service_id, tools["get_tenant_usage"]["id"], agent["id"])
 
     # ── OpenAPI tools, billing + tracing ──
     scenario_openapi(service_id)

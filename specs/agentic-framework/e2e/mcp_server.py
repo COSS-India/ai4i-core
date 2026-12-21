@@ -1,6 +1,7 @@
 """Test MCP server (Streamable HTTP, protocol 2025-11-25) built from model-tool-test/cases.json.
 
 /mcp      the five tools of cases.json.
+/open/mcp the same tools without a credential (a tool with a stored credential can't be shared).
 /slow/mcp slow_read (readOnlyHint) and slow_write, each sleeping `seconds` (default 6)
           before answering; used by the cancel, crash-recovery and replica scenarios.
 
@@ -54,8 +55,8 @@ def text(rid, value, is_error=False):
     return ok(rid, {"isError": is_error, "content": [{"type": "text", "text": value}]})
 
 
-async def _rpc(request: Request, endpoint: str, tools: list[dict], call):
-    if request.headers.get("x-api-key") != SECRET:
+async def _rpc(request: Request, endpoint: str, tools: list[dict], call, *, secret: bool = True):
+    if secret and request.headers.get("x-api-key") != SECRET:
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     msg = await request.json()
     method, rid = msg.get("method"), msg.get("id")
@@ -92,6 +93,11 @@ async def _call_slow(rid, endpoint, name, args):
 @app.post("/mcp")
 async def mcp(request: Request):
     return await _rpc(request, "mcp", TOOLS, _call_case)
+
+
+@app.post("/open/mcp")
+async def open_mcp(request: Request):
+    return await _rpc(request, "open", TOOLS, _call_case, secret=False)
 
 
 @app.post("/slow/mcp")

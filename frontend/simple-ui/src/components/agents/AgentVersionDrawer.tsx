@@ -144,6 +144,7 @@ function AgentVersionEditor({ form, onChange, errors, isCreate, apiError, llm, c
         byVersionId={catalog.byVersionId}
         isCatalogLoading={catalog.query.isLoading}
         catalogError={catalogError}
+        catalogTruncated={catalog.truncated}
       />
     </VStack>
   );

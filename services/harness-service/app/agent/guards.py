@@ -66,7 +66,9 @@ def check_wall_clock(state: GuardState, now: datetime) -> None:
 
 def check_agent(agent: Optional[ResolvedAgent]) -> None:
     if agent is None:
-        raise RunTerminated("failed", errors.AGENT_NOT_FOUND, "Agent is no longer resolvable.")
+        raise RunTerminated(
+            "failed", errors.AGENT_NOT_FOUND, "Agent no longer exists or is no longer shared with this tenant."
+        )
     if agent.status != "active":
         raise RunTerminated("failed", errors.AGENT_SUSPENDED, f"Agent status is {agent.status}.")
 

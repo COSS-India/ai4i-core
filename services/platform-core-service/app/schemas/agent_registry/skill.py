@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.agent_registry.sharing import CappedList, VisibilityValue
 from app.schemas.common import MessageMeta, SuccessResponse, SuccessResponseWithMeta
 
 SkillStatusValue = Literal["active", "retired"]
@@ -36,14 +37,18 @@ class SkillItem(BaseModel):
     tenant_id: Optional[int] = None
     name: str
     status: SkillStatusValue
+    visibility: VisibilityValue
     created_at: datetime
     updated_at: datetime
 
 
 class SkillListItem(SkillItem):
     """A list row: the skill plus its newest version's description and the
-    newest published version (the one an agent binds when it names none)."""
+    newest published version (the one an agent binds when it names none).
+    For another tenant's public skill (``owned`` False) only published and
+    deprecated versions count."""
 
+    owned: bool
     description: Optional[str] = None
     latest_version: Optional[int] = None
     latest_published_version: Optional[int] = None
@@ -72,6 +77,9 @@ class SkillVersionItem(SkillVersionSummary):
 
 
 class SkillDetail(SkillItem):
+    """``versions`` lists only published and deprecated ones when not ``owned``."""
+
+    owned: bool
     versions: List[SkillVersionSummary]
 
 
@@ -80,7 +88,7 @@ class SkillCreatedData(BaseModel):
     version: SkillVersionItem
 
 
-class SkillListData(BaseModel):
+class SkillListData(CappedList):
     items: List[SkillListItem]
 
 

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useMemo, useState } from "react";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
 import { StatusBadge } from "../agentic/agenticDisplay";
+import VisibilityControl, { NOT_PUBLISHED_BLOCKS_SHARING } from "../agentic/VisibilityControl";
 import ConfirmDialog from "../common/ConfirmDialog";
 import FieldLabel from "../common/FieldLabel";
 import FormDrawer from "../common/FormDrawer";
@@ -17,6 +18,7 @@ import {
   getSkillVersion,
   publishSkillVersion,
   skillsKeys,
+  type SkillDetail,
   type SkillListItem,
   type SkillVersionSummary,
 } from "../../services/skillsService";
@@ -92,17 +94,39 @@ function DrawerFooter({
 }
 
 type VersionFieldsProps = {
-  tenantId: SkillListItem["tenant_id"];
+  skill: SkillDetail;
   version: SkillVersionSummary;
+  canManage: boolean;
+  onVisibilityChanged: () => Promise<void>;
 };
 
-function VersionFields({ tenantId, version }: Readonly<VersionFieldsProps>) {
+function scopeLabel(skill: SkillDetail): string {
+  if (skill.tenant_id === null) return "Platform";
+  return skill.owned ? "Your institution" : "Another institution";
+}
+
+function VersionFields({ skill, version, canManage, onVisibilityChanged }: Readonly<VersionFieldsProps>) {
   return (
     <>
       <ReadOnlyField label="Status">
         <StatusBadge status={version.status} />
       </ReadOnlyField>
-      <ReadOnlyField label="Scope">{tenantId === null ? "Global" : "This organization"}</ReadOnlyField>
+      <ReadOnlyField label="Scope">{scopeLabel(skill)}</ReadOnlyField>
+      {skill.tenant_id === null ? null : (
+        <ReadOnlyField label="Visibility">
+          <VisibilityControl
+            target="skill"
+            id={skill.id}
+            name={skill.name}
+            visibility={skill.visibility}
+            canChange={canManage && skill.owned}
+            blockedReason={
+              skill.versions.some((v) => v.status === "published") ? undefined : NOT_PUBLISHED_BLOCKS_SHARING
+            }
+            onChanged={onVisibilityChanged}
+          />
+        </ReadOnlyField>
+      )}
       <ReadOnlyField label="Uploaded">{fmtDate(version.created_at)}</ReadOnlyField>
       <ReadOnlyField label="Published">
         {version.published_at ? fmtDate(version.published_at) : "Not published"}
@@ -237,7 +261,9 @@ export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<
                   <LoadingSpinner size="md" label="Loading instructions..." />
                 )
               }
-              extraFields={<VersionFields tenantId={detail.tenant_id} version={current} />}
+              extraFields={
+                <VersionFields skill={detail} version={current} canManage={canManage} onVisibilityChanged={refresh} />
+              }
             />
           </VStack>
         ) : null}

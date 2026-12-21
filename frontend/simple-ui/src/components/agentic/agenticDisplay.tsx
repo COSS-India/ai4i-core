@@ -109,3 +109,13 @@ export function JsonBlock({
 export function formatCount(value: number): string {
   return value.toLocaleString("en-US");
 }
+
+
+/** Shown when a registry list stopped at the server's row limit (REGISTRY_LIST_LIMIT). */
+export function ListCutNotice({ count, what }: Readonly<{ count: number; what: string }>) {
+  return (
+    <Text fontSize="sm" color="orange.700" role="status">
+      {`Only the first ${count.toLocaleString()} ${what} are listed.`}
+    </Text>
+  );
+}

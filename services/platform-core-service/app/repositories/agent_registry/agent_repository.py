@@ -15,7 +15,7 @@ from uuid import UUID
 from sqlalchemy import delete, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.agent_registry.agent import Agent, AgentToolBinding, AgentVersion
+from app.models.agent_registry.agent import Agent, AgentStatus, AgentToolBinding, AgentVersion
 from app.models.agent_registry.skill import AgentSkillBinding, Skill, SkillVersion
 from app.models.agent_registry.tool import (
     RegistryVersionStatus,
@@ -27,6 +27,22 @@ from app.models.agent_registry.tool import (
 from app.models.model_management.model import Model
 from app.models.model_management.service import Service
 from app.repositories.agent_registry.errors import version_immutable
+from app.repositories.agent_registry.visibility import (
+    RUNNABLE_VERSION_STATUSES,
+    ListQuery,
+    VisibleRows,
+    has_version_in,
+    runnable_exists,
+    visible_filter,
+)
+
+# Agents are never platform-global.
+_VISIBLE_AGENTS = VisibleRows(
+    model=Agent,
+    runnable=runnable_exists(AgentVersion, "agent_id", Agent.id),
+    usable=Agent.status == AgentStatus.ACTIVE.value,
+    has_global=False,
+)
 
 
 def _assert_draft(row: AgentVersion) -> None:
@@ -44,10 +60,16 @@ class AgentRepository:
 
     # ── agents ──
 
-    async def get_agent(self, agent_id: UUID, *, for_update: bool = False) -> Optional[Agent]:
+    async def get_agent(
+        self, agent_id: UUID, *, for_update: bool = False, for_share: bool = False
+    ) -> Optional[Agent]:
+        """``for_share``: a concurrent visibility or status change (FOR UPDATE)
+        waits for this transaction, or has committed and is seen."""
         stmt = select(Agent).where(Agent.id == agent_id)
         if for_update:
             stmt = stmt.with_for_update()
+        elif for_share:
+            stmt = stmt.with_for_update(read=True)
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
     async def get_agent_by_name(self, tenant_id: int, name: str) -> Optional[Agent]:
@@ -55,11 +77,11 @@ class AgentRepository:
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
     async def list_agents_with_latest_published(
-        self, tenant_id: int
+        self, tenant_id: Optional[int], query: ListQuery
     ) -> List[Tuple[Agent, Optional[int], Optional[str]]]:
-        """The tenant's agents, each with its highest published version
-        number and that version's model_service_id (None when unpublished),
-        in one query."""
+        """The agents ``query`` lists to the caller, by name, each with its
+        highest published version number and that version's model_service_id
+        (None when unpublished), in one query."""
         latest = (
             select(AgentVersion.version, AgentVersion.model_service_id)
             .where(
@@ -73,10 +95,46 @@ class AgentRepository:
         stmt = (
             select(Agent, latest.c.version, latest.c.model_service_id)
             .outerjoin(latest, true())
-            .where(Agent.tenant_id == tenant_id)
-            .order_by(Agent.name)
+            .where(visible_filter(_VISIBLE_AGENTS, tenant_id, query))
+            .order_by(Agent.name, Agent.id)
+            .limit(query.fetch_limit)
         )
         return [(agent, version, service_id) for agent, version, service_id in (await self._db.execute(stmt)).all()]
+
+    async def has_runnable_version(self, agent_id: UUID) -> bool:
+        return await has_version_in(self._db, AgentVersion, AgentVersion.agent_id, agent_id)
+
+    async def credentialed_tool_names(self, agent_version_ids: List[UUID]) -> List[str]:
+        """Exposed names of the bound tenant tools, across these agent versions,
+        whose server holds a stored credential. Global tools are left out: a
+        global credential is the platform's and serves every tenant."""
+        if not agent_version_ids:
+            return []
+        stmt = (
+            select(AgentToolBinding.exposed_name)
+            .join(ToolVersion, ToolVersion.id == AgentToolBinding.tool_version_id)
+            .join(Tool, Tool.id == ToolVersion.tool_id)
+            .join(ToolServer, ToolServer.id == Tool.tool_server_id)
+            .where(
+                AgentToolBinding.agent_version_id.in_(agent_version_ids),
+                ToolServer.credential_id.is_not(None),
+                Tool.tenant_id.is_not(None),
+            )
+            .distinct()
+            .order_by(AgentToolBinding.exposed_name)
+        )
+        return list((await self._db.execute(stmt)).scalars().all())
+
+    async def runnable_version_ids(self, agent_id: UUID) -> List[UUID]:
+        stmt = select(AgentVersion.id).where(
+            AgentVersion.agent_id == agent_id, AgentVersion.status.in_(RUNNABLE_VERSION_STATUSES)
+        )
+        return list((await self._db.execute(stmt)).scalars().all())
+
+    async def set_agent_visibility(self, agent: Agent, visibility: str, actor: Optional[str]) -> None:
+        agent.visibility = visibility
+        agent.updated_by = actor
+        await self._db.flush()
 
     async def set_agent_status(self, agent: Agent, status: str, actor: Optional[str]) -> None:
         agent.status = status

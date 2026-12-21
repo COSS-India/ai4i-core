@@ -87,6 +87,12 @@ def _no_skills_by_default(monkeypatch):
     monkeypatch.setattr(AgentRepository, "replace_skill_bindings", AsyncMock())
 
 
+@pytest.fixture(autouse=True)
+def _no_credentialed_tools_by_default(monkeypatch):
+    """Bound tools in these tests hold no stored credential; the sharing tests override this."""
+    monkeypatch.setattr(AgentRepository, "credentialed_tool_names", AsyncMock(return_value=[]))
+
+
 def _session():
     s = MagicMock()
     s.commit = AsyncMock()
@@ -149,10 +155,10 @@ def _server(tenant=TENANT_A, **kw):
     return SimpleNamespace(**base)
 
 
-def _tool(server, name="get_usage", status="active"):
+def _tool(server, name="get_usage", status="active", visibility="private"):
     return SimpleNamespace(
         id=uuid.uuid4(), tenant_id=server.tenant_id, tool_server_id=server.id, name=name, status=status,
-        updated_by=None,
+        visibility=visibility, updated_by=None,
     )
 
 
@@ -170,9 +176,10 @@ def _tool_version(tool, version=1, status="published", description="Usage", side
     )
 
 
-def _agent(tenant=TENANT_A, status="active"):
+def _agent(tenant=TENANT_A, status="active", visibility="private"):
     return SimpleNamespace(
-        id=uuid.uuid4(), tenant_id=tenant, name="usage-helper", status=status, created_at=NOW, updated_at=NOW,
+        id=uuid.uuid4(), tenant_id=tenant, name="usage-helper", status=status, visibility=visibility,
+        created_at=NOW, updated_at=NOW,
     )
 
 
@@ -253,13 +260,13 @@ class TestTenantIsolation:
         r = getattr(_client(), method)(path.format(id=agent.id), **kwargs)
         assert r.status_code == 404
 
-    def test_admin_without_tenant_sees_no_agents(self, monkeypatch):
-        list_agents = AsyncMock()
-        monkeypatch.setattr(AgentRepository, "list_agents_with_latest_published", list_agents)
+    def test_admin_without_tenant_lists_only_shared_agents(self, monkeypatch):
+        rows = AsyncMock(return_value=[])
+        monkeypatch.setattr(AgentRepository, "list_agents_with_latest_published", rows)
         r = _client().get("/agents", headers=_headers(tenant=None, roles="[1]"))
         assert r.status_code == 200
-        assert r.json()["data"]["items"] == []
-        list_agents.assert_not_called()
+        assert r.json()["data"] == {"items": [], "truncated": False}
+        assert rows.await_args.args[0] is None
 
     def test_binding_another_tenants_tool_version_is_404(self, monkeypatch):
         other_tool = _tool(_server(tenant=TENANT_B))
@@ -673,6 +680,121 @@ class TestInternalResolution:
         assert r.status_code == 404
 
 
+    def _get_bound(self, av, tenant=TENANT_A):
+        return _client().get(
+            f"/internal/agent-versions/{av.id}/tools/get_usage", params={"tenant_id": tenant},
+            headers={"X-Internal-Service-Token": "tok"},
+        )
+
+    def test_another_tenants_public_agent_runs_with_its_owners_tool(self, monkeypatch):
+        av, _tv, tool, _server = self._tool_setup(monkeypatch, agent_tenant=TENANT_B, with_cred=False)
+        agent = AgentRepository.get_agent.return_value
+        agent.visibility = "public"
+        tool.tenant_id = TENANT_B  # private to B, used through B's public agent
+        r = self._get_bound(av, tenant=TENANT_A)
+        assert r.status_code == 200
+        assert r.json()["credential"] is None
+
+    def test_a_stored_credential_is_never_used_for_another_tenant(self, monkeypatch):
+        av, _tv, tool, _server = self._tool_setup(monkeypatch, agent_tenant=TENANT_B)
+        AgentRepository.get_agent.return_value.visibility = "public"
+        tool.tenant_id = TENANT_B
+        r = self._get_bound(av, tenant=TENANT_A)
+        assert r.status_code == 403
+        assert r.json()["detail"]["code"] == "TOOL_NOT_SHARED"
+        _no_secret(r.json())
+
+    def test_a_tool_no_longer_shared_is_403_not_404(self, monkeypatch):
+        av, _tv, tool, _server = self._tool_setup(monkeypatch, with_cred=False)
+        tool.tenant_id = TENANT_B  # bound while public, private now
+        r = self._get_bound(av)
+        assert r.status_code == 403
+        assert r.json()["detail"]["code"] == "TOOL_NOT_SHARED"
+
+
+class TestSharingRoutes:
+    @pytest.mark.parametrize("query", ["owner=bogus", "tenant_id=0"])
+    @pytest.mark.parametrize("path", ["/tools", "/agents", "/tool-versions"])
+    def test_list_parameters_are_validated(self, path, query):
+        assert _client().get(f"{path}?{query}", headers=_headers()).status_code == 422
+
+    @pytest.mark.parametrize("path", ["/tools", "/agents"])
+    def test_every_tenant_is_admin_only(self, monkeypatch, path):
+        monkeypatch.setattr(ToolRepository, "list_visible_tools", AsyncMock(return_value=[]))
+        monkeypatch.setattr(ToolRepository, "versions_by_tool", AsyncMock(return_value={}))
+        monkeypatch.setattr(AgentRepository, "list_agents_with_latest_published", AsyncMock(return_value=[]))
+        assert _client().get(f"{path}?owner=every", headers=_headers()).status_code == 403
+        assert _client().get(f"{path}?owner=every", headers=_headers(roles="[1]")).status_code == 200
+
+    def test_lists_are_capped_at_the_configured_limit(self, monkeypatch):
+        from app.services.agent_registry import listing
+
+        monkeypatch.setattr(listing.settings, "registry_list_limit", 7)
+        rows = AsyncMock(return_value=[])
+        monkeypatch.setattr(AgentRepository, "list_agents_with_latest_published", rows)
+        assert _client().get("/agents", headers=_headers()).status_code == 200
+        assert rows.await_args.args[1].limit == 7
+
+    def test_tenant_filter_needs_owner_every(self):
+        r = _client().get("/tools?tenant_id=7", headers=_headers(roles="[1]"))
+        assert r.status_code == 422
+
+    @pytest.mark.parametrize("body", [
+        {"visibility": "everyone"},
+        {"visibility": "private", "confirm": "yes"},
+        {"visibility": "public", "extra": 1},
+        {},
+    ])
+    @pytest.mark.parametrize("path", ["/tools/{id}/visibility", "/agents/{id}/visibility"])
+    def test_visibility_body_is_validated(self, path, body):
+        r = _client().patch(path.format(id=uuid.uuid4()), json=body, headers=_headers())
+        assert r.status_code == 422
+
+    def test_making_a_tool_public_locks_the_server_before_the_tool(self, monkeypatch):
+        """refresh_server and update_server lock server → tool; the opposite
+        order here deadlocks against a refresh (both sides wait on each other)."""
+        server = _server()
+        tool = _tool(server)
+        calls = []
+
+        async def get_server(_self, server_id, *, for_update=False, for_share=False):
+            calls.append(("server", for_update, for_share))
+            return server
+
+        async def get_tool(_self, tool_id, *, for_update=False):
+            calls.append(("tool", for_update))
+            return tool
+
+        monkeypatch.setattr(ToolRepository, "get_server", get_server)
+        monkeypatch.setattr(ToolRepository, "get_tool", get_tool)
+        monkeypatch.setattr(ToolRepository, "has_published_version", AsyncMock(return_value=True))
+        monkeypatch.setattr(ToolRepository, "set_tool_visibility", AsyncMock())
+        monkeypatch.setattr(tool_service.RegistryAuditRepository, "record", AsyncMock())
+        r = _client().patch(f"/tools/{tool.id}/visibility", json={"visibility": "public"}, headers=_headers())
+        assert r.status_code == 200, r.text
+        locked = [c for c in calls if c[0] == "server" and c[2] or c[0] == "tool" and c[1]]
+        assert locked == [("server", False, True), ("tool", True)]
+
+    def test_tool_catalog_shows_another_tenants_tool_with_its_server(self, monkeypatch):
+        server = _server(tenant=TENANT_B)
+        tool = _tool(server, visibility="public")
+        tv = _tool_version(tool)
+        rows = AsyncMock(return_value=[(tool, server)])
+        monkeypatch.setattr(ToolRepository, "list_visible_tools", rows)
+        monkeypatch.setattr(ToolRepository, "versions_by_tool", AsyncMock(return_value={tool.id: [tv]}))
+        r = _client().get("/tools?owner=shared", headers=_headers())
+        assert r.status_code == 200
+        tenant, query = rows.await_args.args
+        assert (tenant, query.owner.value, query.tenant_id) == (TENANT_A, "shared", None)
+        data = r.json()["data"]
+        (item,) = data["items"]
+        assert (item["owned"], item["visibility"], item["credential_attached"]) == (False, "public", None)
+        assert item["tool_server"] == {
+            "id": str(server.id), "name": "in.acme.crm", "source_type": "mcp_remote",
+            "endpoint_url": "https://crm.example",
+        }
+
+
 # ── credentials never leave through a public API ────────────────────────────
 
 
@@ -730,6 +852,10 @@ class TestCredentialNeverReturned:
         monkeypatch.setattr(
             ToolRepository, "list_tools",
             AsyncMock(side_effect=lambda _sid: [r for r in rows if type(r).__name__ == "Tool"]),
+        )
+        monkeypatch.setattr(
+            ToolRepository, "versions_by_tool",
+            AsyncMock(side_effect=lambda ids: {i: [r for r in rows if getattr(r, "tool_id", None) == i] for i in ids}),
         )
         monkeypatch.setattr(tool_service.RegistryAuditRepository, "record", AsyncMock())
         discover = AsyncMock(return_value=DiscoverResult(
@@ -881,7 +1007,9 @@ class TestLists:
         items = r.json()["data"]["items"]
         assert (items[0]["latest_published_version"], items[0]["model_service_id"]) == (4, "svc-llm")
         assert (items[1]["latest_published_version"], items[1]["model_service_id"]) == (None, None)
-        assert rows.await_args.args[0] == TENANT_A
+        assert all(i["owned"] and i["visibility"] == "private" for i in items)
+        tenant, query = rows.await_args.args
+        assert (tenant, query.owner.value) == (TENANT_A, "all")
 
     def test_bindable_versions_shape_and_filter(self, monkeypatch):
         server = _server(tenant=None, name="in.platform.search")
@@ -891,20 +1019,22 @@ class TestLists:
         monkeypatch.setattr(ToolRepository, "list_versions_with_tools", rows)
         r = _client().get("/tool-versions?status=published", headers=_headers())
         assert r.status_code == 200
-        assert rows.await_args.args == (TENANT_A, "published")
-        assert r.json()["data"]["items"] == [{
+        tenant, query, status = rows.await_args.args
+        assert (tenant, query.owner.value, status) == (TENANT_A, "all", "published")
+        assert r.json()["data"] == {"items": [{
             "id": str(tv.id), "tool_id": str(tool.id), "tool_name": "search", "tool_status": "active",
             "tool_server_id": str(server.id), "tool_server_name": "in.platform.search", "tenant_id": None,
+            "visibility": "private", "owned": False,
             "version": 2, "status": "published", "upstream_name": "search", "side_effect": "read",
             "description": "Usage",
             "input_schema": tv.input_schema,
-        }]
+        }], "truncated": False}
 
     def test_bindable_versions_without_filter(self, monkeypatch):
         rows = AsyncMock(return_value=[])
         monkeypatch.setattr(ToolRepository, "list_versions_with_tools", rows)
         assert _client().get("/tool-versions", headers=_headers()).status_code == 200
-        assert rows.await_args.args == (TENANT_A, None)
+        assert rows.await_args.args[2] is None
 
     def test_bindable_versions_rejects_unknown_status(self):
         assert _client().get("/tool-versions?status=active", headers=_headers()).status_code == 422

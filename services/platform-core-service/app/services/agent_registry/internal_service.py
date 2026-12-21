@@ -1,9 +1,20 @@
-"""Internal resolution for agent-runtime and tool-gateway.
+"""Internal resolution for the harness (runtime and tool gateway).
 
-Both lookups take the caller-asserted ``tenant_id`` and answer 404 when
-the agent (or its tool) is not that tenant's, so a forged id from another
-tenant reveals nothing. The tool lookup is the only place a credential
-leaves platform-core in plaintext.
+Both lookups take the caller-asserted ``tenant_id`` (the run's tenant).
+
+- The agent must be that tenant's or public; anything else is 404, so a
+  forged id from another tenant reveals nothing.
+- A bound tool or skill must be visible to the agent's owner: its own,
+  global, or public. A public agent is a service its owner offers, so it
+  runs with the owner's own tools for whichever tenant runs it.
+- A stored credential is never used for a tenant other than the tool's
+  owner: such a call is refused.
+- A binding whose tool is no longer visible, or would lend a credential, is
+  403 TOOL_NOT_SHARED: the binding existing shows the caller already knew
+  the tool.
+
+The tool lookup is the only place a credential leaves platform-core in
+plaintext.
 """
 
 from typing import Optional
@@ -11,7 +22,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import EntityNotFoundError
+from app.core.exceptions import AppError, EntityNotFoundError
 from app.models.agent_registry.tool import RegistryVersionStatus
 from app.repositories.agent_registry.agent_repository import AgentRepository
 from app.schemas.agent_registry.agent import (
@@ -22,6 +33,7 @@ from app.schemas.agent_registry.agent import (
     ResolvedTool,
     ResolvedToolBinding,
 )
+from app.services.agent_registry.scope import is_public
 from app.services.agent_registry.tool_service import credential_payload
 
 _RUNNABLE = (RegistryVersionStatus.PUBLISHED.value, RegistryVersionStatus.DEPRECATED.value)
@@ -31,6 +43,26 @@ def _value(v):
     return getattr(v, "value", v)
 
 
+def _runs_for(agent, tenant_id: int) -> bool:
+    return agent.tenant_id == tenant_id or is_public(agent.visibility)
+
+
+def _visible_to_owner(row, owner_tenant_id: int) -> bool:
+    """A tool or skill the agent's owner may use: its own, global or public."""
+    return row.tenant_id is None or row.tenant_id == owner_tenant_id or is_public(row.visibility)
+
+
+def _lends_credential(tool, has_credential: bool, tenant_id: int) -> bool:
+    """Calling the tool for ``tenant_id`` would use another tenant's stored
+    credential. A global tool's credential is the platform's and serves every tenant."""
+    return has_credential and tool.tenant_id is not None and tool.tenant_id != tenant_id
+
+
+def _tool_shared_with(tool, has_credential: bool, owner_tenant_id: int, tenant_id: int) -> bool:
+    """The rule each call is judged by (resolve_bound_tool), applied when the run starts too."""
+    return _visible_to_owner(tool, owner_tenant_id) and not _lends_credential(tool, has_credential, tenant_id)
+
+
 async def resolve_agent(
     session: AsyncSession, agent_id: UUID, tenant_id: int, version: Optional[int]
 ) -> ResolvedAgent:
@@ -38,7 +70,7 @@ async def resolve_agent(
     must be published or deprecated."""
     repo = AgentRepository(session)
     agent = await repo.get_agent(agent_id)
-    if agent is None or agent.tenant_id != tenant_id:
+    if agent is None or not _runs_for(agent, tenant_id):
         raise EntityNotFoundError(f"Agent {agent_id}")
     if version is None:
         row = await repo.latest_published_version(agent_id)
@@ -51,9 +83,14 @@ async def resolve_agent(
 
     bindings = await repo.get_bindings(row.id)
     tool_versions = await repo.tool_versions_with_tools([b.tool_version_id for b in bindings])
+    credentialed = set(await repo.credentialed_tool_names([row.id]))
     tools = []
     for b in bindings:
-        tv, _tool = tool_versions[b.tool_version_id]
+        tv, tool = tool_versions[b.tool_version_id]
+        # A tool the run can't call (no longer shared, or another tenant's
+        # credential) isn't offered to the model at all.
+        if not _tool_shared_with(tool, b.exposed_name in credentialed, agent.tenant_id, tenant_id):
+            continue
         tools.append(
             ResolvedTool(
                 exposed_name=b.exposed_name,
@@ -64,11 +101,14 @@ async def resolve_agent(
         )
     # Pinned versions are returned whatever their own status (a deprecated one
     # keeps working); a retired skill or version is left out, so retiring a
-    # skill (ADMIN ``force``) takes it away from running agents too.
+    # skill (ADMIN ``force``) takes it away from running agents too, and so is
+    # a skill its owner no longer shares.
     skills = [
         ResolvedSkill(name=b.skill_name, description=sv.description, content=sv.content)
         for b, sv, skill in await repo.get_skill_bindings(row.id)
-        if _value(skill.status) != "retired" and _value(sv.status) != "retired"
+        if _value(skill.status) != "retired"
+        and _value(sv.status) != "retired"
+        and _visible_to_owner(skill, agent.tenant_id)
     ]
     capability = await repo.model_service_capability(row.model_service_id)
     model = capability[1] if capability else None
@@ -99,7 +139,7 @@ async def resolve_bound_tool(
     if av is None:
         raise not_found
     agent = await repo.get_agent(av.agent_id)
-    if agent is None or agent.tenant_id != tenant_id:
+    if agent is None or not _runs_for(agent, tenant_id):
         raise not_found
     binding = await repo.get_binding(agent_version_id, exposed_name)
     if binding is None:
@@ -108,8 +148,12 @@ async def resolve_bound_tool(
     if chain is None:
         raise not_found
     tv, tool, server, cred = chain
-    if tool.tenant_id not in (tenant_id, None):
-        raise not_found
+    if not _tool_shared_with(tool, cred is not None, agent.tenant_id, tenant_id):
+        raise AppError(
+            f"Tool '{exposed_name}' is no longer shared with this institution.",
+            code="TOOL_NOT_SHARED",
+            status_code=403,
+        )
 
     credential = credential_payload(cred)
     return ResolvedToolBinding(

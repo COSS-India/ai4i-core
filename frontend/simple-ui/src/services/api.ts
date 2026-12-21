@@ -131,7 +131,7 @@ const SERVICE_BASE_PATHS = [
   apiEndpoints.platform.configs,
   // Agentic framework registry (platform-core) and runtime.
   apiEndpoints.agentRegistry.toolServers,
-  apiEndpoints.agentRegistry.toolsBase,
+  apiEndpoints.agentRegistry.tools,
   apiEndpoints.agentRegistry.toolVersionsCatalog,
   apiEndpoints.agentRegistry.toolCredentials,
   apiEndpoints.agentRegistry.toolCapabilityMarker,

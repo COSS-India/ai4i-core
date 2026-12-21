@@ -15,15 +15,16 @@ from opentelemetry.trace import NonRecordingSpan, SpanContext, Status, StatusCod
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
+from app.agent.context import RunContext
+from app.agent.graph import build_graph
+from app.agent.guards import Guard, GuardState, check_agent
+from app.agent.messages import close_dangling_tool_calls, input_to_messages, last_assistant_text
 from app.clients import Clients, HTTPFailure
 from app.core import errors, semconv
 from app.core.config import Settings
 from app.core.errors import LeaseLost, RunCancelled, RunTerminated, TransientError
 from app.models import ACTIVE_STATUSES
 from app.repositories.runs import RunStore, Totals
-from app.runtime.graph import ReactGraph, RunBindings
-from app.runtime.guards import Guard, GuardState, check_agent
-from app.runtime.messages import close_dangling_tool_calls, input_to_messages, last_assistant_text
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(semconv.TRACER_NAME)
@@ -83,6 +84,7 @@ class RunExecutor:
         self.clients = clients
         self.redis = redis
         self.checkpointer = checkpointer
+        self.graph = build_graph(checkpointer)
 
     # ── lease (the per-run heartbeat key) ─────────────────────────────────
     async def _acquire(self, run_id, owner: str) -> bool:
@@ -256,7 +258,7 @@ class RunExecutor:
         }
         latest = await self.checkpointer.aget_tuple(config)
         resuming = latest is not None and (latest.metadata or {}).get("run_id") == str(run_id)
-        bindings = RunBindings(
+        context = RunContext(
             run_id=run_id,
             token=token,
             store=self.store,
@@ -266,9 +268,8 @@ class RunExecutor:
             trace_id=trace_id,
             input_pending=not resuming,
         )
-        graph = ReactGraph(bindings).compile(self.checkpointer)
         if resuming:
-            snapshot = await graph.aget_state(config)
+            snapshot = await self.graph.aget_state(config)
             if not snapshot.next:
                 return snapshot.values
             graph_input = None
@@ -281,7 +282,7 @@ class RunExecutor:
                 )
                 + input_to_messages(row.input["messages"])
             }
-        return await graph.ainvoke(graph_input, config, durability="sync")
+        return await self.graph.ainvoke(graph_input, config, context=context, durability="sync")
 
     async def _execute(self, row, first_start, agent, state: GuardState, guard: Guard, root_context, trace_id) -> str:
         run_id = row.id

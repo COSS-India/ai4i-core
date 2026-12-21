@@ -1,4 +1,4 @@
-import { Alert, AlertDescription, AlertIcon, Box, Button, Text } from "@chakra-ui/react";
+import { Alert, AlertDescription, AlertIcon, Box, Button, Tab, TabList, TabPanel, TabPanels, Tabs, Text } from "@chakra-ui/react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/router";
 import React, { useMemo, useState } from "react";
@@ -7,6 +7,7 @@ import CreateButton from "../common/CreateButton";
 import ManagementPageHeader from "../common/ManagementPageHeader";
 import { SOURCE_TYPE_LABELS, StatusBadge } from "../agentic/agenticDisplay";
 import RegisterToolServerDrawer from "./RegisterToolServerDrawer";
+import ToolCatalog from "./ToolCatalog";
 import { agentRegistryKeys, listToolServers, type ToolServerListItem } from "../../services/agentRegistryService";
 import { parseAgenticError } from "../../utils/agenticErrors";
 import { EMPTY_VALUE } from "../../utils/valueFormatters";
@@ -70,12 +71,24 @@ const COLUMNS: DataTableColumn<ToolServerListItem>[] = [
   },
 ];
 
+const TABS = ["tools", "servers"] as const;
+
+/** Fills the page height inside the tabs, as the tables expect (see DataTable `fillHeight`). */
+const FILL = { display: "flex", flexDirection: "column", minH: 0, flex: 1 } as const;
+
 type ToolServersManagementProps = { canManage: boolean };
 
 export default function ToolServersManagement({ canManage }: Readonly<ToolServersManagementProps>) {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [isRegisterOpen, setRegisterOpen] = useState(false);
+  const tabParam = typeof router.query.tab === "string" ? router.query.tab : "";
+  const tabIndex = Math.max(0, (TABS as readonly string[]).indexOf(tabParam));
+  const setTab = (index: number) => {
+    void router.replace({ pathname: router.pathname, query: { ...router.query, tab: TABS[index] } }, undefined, {
+      shallow: true,
+    });
+  };
 
   const serversQuery = useQuery({
     queryKey: agentRegistryKeys.toolServers,
@@ -97,57 +110,70 @@ export default function ToolServersManagement({ canManage }: Readonly<ToolServer
       <ManagementPageHeader
         crumbs={false}
         title="Tools"
-        description="Register MCP and OpenAPI servers, review the tools they expose, and publish the versions agents can call."
+        description="Find the tools your institution can use, including the ones other institutions share. Register MCP and OpenAPI servers, publish the versions agents can call, and choose which tools to share."
         actions={
           canManage ? (
             <CreateButton onClick={() => setRegisterOpen(true)}>Register server</CreateButton>
           ) : undefined
         }
       />
-      <DataTable
-        layout="admin"
-        fillHeight
-        items={filtered}
-        columns={COLUMNS}
-        getRowKey={(s) => s.id}
-        onRowClick={(s) => void router.push(`/tools/${s.id}`)}
-        rowAriaLabel={(s) => `Open tool server ${s.name}`}
-        showRowChevron
-        isLoading={serversQuery.isLoading}
-        loadingMessage="Loading tool servers..."
-        emptyMessage={
-          canManage
-            ? "No tool servers yet. Register one to discover its tools."
-            : "No tool servers yet."
-        }
-        emptyContent={
-          loadError ? (
-            <Alert status="error" borderRadius="md">
-              <AlertIcon />
-              <AlertDescription flex="1">{loadError.message}</AlertDescription>
-              <Button size="sm" onClick={() => void serversQuery.refetch()}>
-                Retry
-              </Button>
-            </Alert>
-          ) : undefined
-        }
-        noResultsMessage="No tool servers match your search."
-        unfilteredCount={servers.length}
-        hasActiveFilters={search.trim() !== ""}
-        onClearFilters={() => setSearch("")}
-        paginate="client"
-        paginationPosition="bottom"
-        pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
-        search={{
-          label: "Search",
-          value: search,
-          onChange: setSearch,
-          placeholder: "Search by name",
-          fields: ["name"],
-          width: { base: "full", sm: "240px" },
-        }}
-        autoColumnSort
-      />
+      <Tabs colorScheme="blue" isLazy index={tabIndex} onChange={setTab} {...FILL}>
+        <TabList>
+          <Tab fontWeight="semibold">Tools</Tab>
+          <Tab fontWeight="semibold">Servers</Tab>
+        </TabList>
+        <TabPanels {...FILL}>
+          <TabPanel px={0} pt={4} {...FILL}>
+            <ToolCatalog canManage={canManage} />
+          </TabPanel>
+          <TabPanel px={0} pt={4} {...FILL}>
+            <DataTable
+              layout="admin"
+              fillHeight
+              items={filtered}
+              columns={COLUMNS}
+              getRowKey={(s) => s.id}
+              onRowClick={(s) => void router.push(`/tools/${s.id}`)}
+              rowAriaLabel={(s) => `Open tool server ${s.name}`}
+              showRowChevron
+              isLoading={serversQuery.isLoading}
+              loadingMessage="Loading tool servers..."
+              emptyMessage={
+                canManage
+                  ? "No tool servers yet. Register one to discover its tools."
+                  : "No tool servers yet."
+              }
+              emptyContent={
+                loadError ? (
+                  <Alert status="error" borderRadius="md">
+                    <AlertIcon />
+                    <AlertDescription flex="1">{loadError.message}</AlertDescription>
+                    <Button size="sm" onClick={() => void serversQuery.refetch()}>
+                      Retry
+                    </Button>
+                  </Alert>
+                ) : undefined
+              }
+              noResultsMessage="No tool servers match your search."
+              unfilteredCount={servers.length}
+              hasActiveFilters={search.trim() !== ""}
+              onClearFilters={() => setSearch("")}
+              paginate="client"
+              paginationPosition="bottom"
+              pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+              search={{
+                label: "Search",
+                value: search,
+                onChange: setSearch,
+                placeholder: "Search by name",
+                fields: ["name"],
+                width: { base: "full", sm: "240px" },
+              }}
+              autoColumnSort
+            />
+          </TabPanel>
+        </TabPanels>
+      </Tabs>
       {canManage ? (
         <RegisterToolServerDrawer
           isOpen={isRegisterOpen}
