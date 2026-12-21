@@ -19,6 +19,7 @@ from app.dependencies.services import ServiceService, get_service_service
 from app.models.policy_management.audit_log import PolicyAuditLog
 from app.repositories.policy_management.policy_repository import PolicyRepository
 from app.schemas.agent_registry.agent import ResolvedAgent, ResolvedToolBinding
+from app.schemas.model_management.service import ModelServiceCapability
 from app.services.agent_registry import internal_service as registry_internal
 from app.services.pay_per_use import tier_service
 from app.services.policy_management.policy_cache import (
@@ -183,6 +184,21 @@ async def internal_get_policy(
             detail=f"Failed to cache policy {policy_id}; unable to serve guardrail data",
         )
     return {"success": True, "data": data}
+
+
+@router.get(
+    "/model-services/{service_id:path}/capability",
+    include_in_schema=False,
+    dependencies=[Depends(_require_internal_caller)],
+)
+async def internal_model_service_capability(
+    service_id: str,
+    svc: ServiceService = Depends(get_service_service),
+) -> ModelServiceCapability:
+    """Published state and tool flags of a model service, for harness-service
+    when an agent version is published. 404 when the service doesn't exist.
+    No credentials, unlike GET /internal/services/{service_id}."""
+    return await svc.get_tool_capability(service_id)
 
 
 @router.get(

@@ -71,3 +71,25 @@ class TestInternalGetService:
 
         assert result["data"]["api_key"] == "super-secret-key"
         assert result["data"]["inferenceEndPoint"]["authenticationToken"] == "sk-vllm-secret"
+
+
+internal_model_service_capability = _internal_route_mod.internal_model_service_capability
+
+
+class TestInternalModelServiceCapability:
+    @pytest.mark.asyncio
+    async def test_returns_the_services_capability(self) -> None:
+        svc = MagicMock()
+        svc.get_tool_capability = AsyncMock(return_value="capability")
+        assert await internal_model_service_capability(service_id="ai4bharat/llm-7b", svc=svc) == "capability"
+        svc.get_tool_capability.assert_awaited_once_with("ai4bharat/llm-7b")
+
+    def test_route_requires_the_internal_caller_token(self) -> None:
+        # The capability route must carry the same shared-secret gate as the
+        # other internal routes, and keep service ids that contain slashes.
+        route = next(
+            r for r in _internal_route_mod.router.routes
+            if getattr(r, "path", "") == "/model-services/{service_id:path}/capability"
+        )
+        assert _require_internal_caller in [d.dependency for d in route.dependencies]
+        assert route.matches({"type": "http", "path": "/model-services/ai4bharat/llm-7b/capability", "method": "GET"})[0].name == "FULL"

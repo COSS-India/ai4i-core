@@ -48,6 +48,7 @@ from app.repositories.model_management.service_repository import (
 from app.schemas.model_management.service import (
     DESCRIPTION_MAX_LEN,
     LLM_TASK_TYPE,
+    ModelServiceCapability,
     ServiceCreateRequest,
     ServiceEndpointUpdateItem,
     ServiceUpdateRequest,
@@ -296,6 +297,19 @@ class ServiceService:
         data = service_detail_dict(service, model, tier_names=tier_names)
         self._cache.set_service(service.service_id, data)
         return data
+
+    async def get_tool_capability(self, service_id: str) -> ModelServiceCapability:
+        """Published state and tool flags of a (non-deleted) service, for agent publish."""
+        service = await self._services.get_by_service_id(service_id)
+        if service is None:
+            raise EntityNotFoundError(f"Service '{service_id}'")
+        model = await self._models.get_by_id_version(service.model_id, service.model_version)
+        return ModelServiceCapability(
+            service_id=service.service_id,
+            published=bool(service.is_published),
+            supports_tools=bool(model is not None and model.supports_tools),
+            supports_parallel_tool_calls=bool(model is not None and model.supports_parallel_tool_calls),
+        )
 
     async def list_services(
         self,

@@ -1107,3 +1107,13 @@ class DeleteServiceResponse(SuccessResponseWithMeta):
 
     data: DeleteServiceData
     meta: MessageMeta
+
+
+class ModelServiceCapability(BaseSchema):
+    """Whether a model service can back an agent: GET /internal/model-services/{service_id}/capability.
+    The tool flags come from the service's model version; False when that model row is missing."""
+
+    service_id: str
+    published: bool
+    supports_tools: bool
+    supports_parallel_tool_calls: bool
