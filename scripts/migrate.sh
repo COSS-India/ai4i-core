@@ -41,6 +41,7 @@ DATABASES=(
   "ai4iplatform_auth"
   "ai4i_platform_db"
   "ai4iplatform_core"
+  "ai4iplatform_harness"
 )
 
 print_db_header() {

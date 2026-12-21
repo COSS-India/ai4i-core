@@ -93,9 +93,9 @@ services/harness-service/
 Deleted from platform-core: `routes/{agent,tool,skill}_registry.py` (except the tool-capability endpoint, which moves to model management), `{models,schemas,services,repositories}/agent_registry/`, the registry part of `routes/internal.py`. Deleted from the harness: `gateway/services/registry_client.py`, `clients.resolve_agent`, `CORE_DB_NAME`. `PLATFORM_CORE_URL` remains, used only by the capability call at publish.
 
 ## 7. Database
-- New database `ai4iplatform_harness`. Registry tables in schema `public`, runtime and checkpoint tables in schema `agent_runtime`, as in `ai4iplatform_core`.
+- New database `ai4iplatform_harness` (setting `HARNESS_DB_NAME`; `HARNESS_DB_USER`, `HARNESS_DB_PASSWORD`, `HARNESS_DB_HOST`, `HARNESS_DB_PORT`, each falling back to `POSTGRES_*`). Registry tables in schema `public`, runtime and checkpoint tables in schema `agent_runtime`, as in `ai4iplatform_core`.
 - Migrations live in `infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_harness/` and run through `scripts/migrate.sh`, which gets `ai4iplatform_harness` added to its database list next to `ai4iplatform_auth` and `ai4iplatform_core`.
-- The first revision creates the 15 tables as the five registry and runtime revisions of `ai4iplatform_core` leave them (`a9e1c0d2b3f4`, `b8f2d1e3c4a5`, `d7a3c9e5b1f8`, `54d7fcf3a374`, `f3b8a1c6d2e7`). None of them seeds data. Later changes are new revisions.
+- The first revision (`66c0340749b5`) creates the 15 tables, their enum types, the two immutability trigger functions and the five triggers exactly as the registry and runtime revisions of `ai4iplatform_core` leave them (`a9e1c0d2b3f4`, `b8f2d1e3c4a5`, `d7a3c9e5b1f8`, `54d7fcf3a374`). None of them seeds data. Later changes are new revisions: registry visibility (`f3b8a1c6d2e7`, PR #2003) is the next harness revision once #2003 merges.
 - `a9e1c0d2b3f4` also adds `supports_tools`, `supports_parallel_tool_calls` and `tool_call_parser` to `mm_models`; those columns are model management's and stay in `ai4iplatform_core`.
 - LangGraph checkpoint tables are created by `AsyncPostgresSaver.setup()` in the harness database.
 
@@ -126,8 +126,8 @@ Rollback up to step 4: previous harness version on `ai4iplatform_core`, freeze l
 | PR | Content |
 |---|---|
 | 1 | Platform-core: capability endpoint (§4.2) |
-| 2 | Harness: database settings, `ai4iplatform_harness` in `migrate.sh` and its first revision, harness key |
-| 3 | Harness: registry module (code and tests moved, test database fixtures for the harness database), capability snapshot, in-process resolve, discovery and binding reads |
+| 2 | Database: `ai4iplatform_harness` in the migration registry, `migrate.sh`, `alembic.ini`, the Postgres init script and local setup; its first revision |
+| 3 | Harness: database settings and harness key, registry module (code and tests moved, test database fixtures for the harness database), capability snapshot, in-process resolve, discovery and binding reads |
 | 4 | Ops: copy and re-encrypt script with verification, APISIX route change, runbook |
 | 5 | Contract: new `ai4iplatform_core` revision dropping the old tables; old code and settings removed |
 

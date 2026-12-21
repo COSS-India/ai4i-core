@@ -790,6 +790,8 @@ echo "→ ai4i_platform_db"
 ./scripts/migrate.sh ai4i_platform_db upgrade
 echo "→ ai4iplatform_core (upgrade heads)"
 ./scripts/migrate.sh ai4iplatform_core upgrade heads
+echo "→ ai4iplatform_harness"
+./scripts/migrate.sh ai4iplatform_harness upgrade
 echo "Migrations finished."
 deactivate
 

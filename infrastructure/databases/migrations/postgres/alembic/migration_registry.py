@@ -62,6 +62,7 @@ DATABASE_ORDER = [
     "ai4iplatform_auth",
     "ai4i_platform_db",
     "ai4iplatform_core",
+    "ai4iplatform_harness",
 ]
 
 
@@ -216,6 +217,16 @@ DATABASE_SPECS = {
         database_name_key="CORE_SERVICE_DB_NAME",
         metadata_loader=_load_core_service_metadata,
     ),
+    # harness-service: agent registry and agent runtime. No ORM metadata here,
+    # so revisions are written by hand (autogenerate is skipped).
+    "ai4iplatform_harness": DatabaseSpec(
+        name="ai4iplatform_harness",
+        user_key="HARNESS_DB_USER",
+        password_key="HARNESS_DB_PASSWORD",
+        host_key="HARNESS_DB_HOST",
+        port_key="HARNESS_DB_PORT",
+        database_name_key="HARNESS_DB_NAME",
+    ),
 }
 
 
@@ -247,6 +258,16 @@ def get_connection_parts(name: str) -> dict[str, str]:
             "host": _require_env_any([spec.host_key, "POSTGRES_HOST", "ALEMBIC_DB_HOST"]),
             "port": _require_env_any([spec.port_key, "POSTGRES_PORT", "ALEMBIC_DB_PORT"]),
             "database": db_name,
+        }
+
+    # ai4iplatform_harness falls back to shared POSTGRES_* vars when HARNESS_DB_* are absent.
+    if name == "ai4iplatform_harness":
+        return {
+            "user": _require_env_any([spec.user_key, "POSTGRES_USER"]),
+            "password": _require_env_any([spec.password_key, "POSTGRES_PASSWORD"]),
+            "host": _require_env_any([spec.host_key, "POSTGRES_HOST", "ALEMBIC_DB_HOST"]),
+            "port": _require_env_any([spec.port_key, "POSTGRES_PORT", "ALEMBIC_DB_PORT"]),
+            "database": os.getenv("HARNESS_DB_NAME") or "ai4iplatform_harness",
         }
 
     # ai4iplatform_auth falls back to shared AUTH_DB_* vars when AUTH_SERVICE_DB_NAME is absent,
@@ -373,6 +394,10 @@ def _ensure_ai4iplatform_core() -> None:
     )
 
 
+def _ensure_ai4iplatform_harness() -> None:
+    _ensure_database(os.getenv("HARNESS_DB_NAME") or "ai4iplatform_harness", "ai4iplatform_harness")
+
+
 # Dispatch table keyed by logical database name.  ensure_database_exists()
 # looks up the callable here so the CLI argument is only ever used as a
 # dict key for lookup — it is never passed as a value to the SQL path.
@@ -380,6 +405,7 @@ _ENSURE_DISPATCH: dict[str, object] = {
     "ai4iplatform_auth": _ensure_ai4iplatform_auth,
     "ai4i_platform_db": _ensure_ai4i_platform_db,
     "ai4iplatform_core": _ensure_ai4iplatform_core,
+    "ai4iplatform_harness": _ensure_ai4iplatform_harness,
 }
 
 
