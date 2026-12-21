@@ -163,6 +163,13 @@ class TestSharedTools:
         )
         assert await code_of(tool_service.set_tool_visibility(db, A, server.tools[0].id, PUBLIC)) == "NOT_PUBLISHED"
 
+    async def test_server_detail_shows_which_tools_can_be_shared(self, db, monkeypatch):
+        # The server page disables the switch for a tool with no published version.
+        server, (tool,), _ = await open_server(db, monkeypatch)
+        assert (await tool_service.get_server(db, A, server.id)).tools[0].latest_published_version == 1
+        await tool_service.step_tool_version_status(db, A, tool.id, 1, "deprecated")
+        assert (await tool_service.get_server(db, A, server.id)).tools[0].latest_published_version is None
+
     async def test_a_tool_with_only_deprecated_versions_cannot_be_made_public(self, db, monkeypatch):
         _, (tool,), _ = await open_server(db, monkeypatch)
         await tool_service.step_tool_version_status(db, A, tool.id, 1, "deprecated")
@@ -201,7 +208,7 @@ class TestSharedTools:
         with pytest.raises(AppError) as warned:
             await tool_service.set_tool_visibility(db, A, tool.id, PRIVATE)
         assert warned.value.code == "CONFIRMATION_REQUIRED"
-        assert "1 agent version(s) of 1 other institution(s)" in warned.value.message
+        assert "1 agent version of 1 other institution uses it" in warned.value.message
         assert (await tool_service.get_server(db, A, tool.tool_server_id)).tools[0].visibility == "public"
 
         b_agent_id = (await agent_service.get_agent(db, B, version.agent_id)).id
@@ -402,7 +409,7 @@ class TestSharedSkills:
 
         with pytest.raises(AppError) as warned:
             await skill_service.set_skill_visibility(db, A, skill.id, PRIVATE)
-        assert "1 agent version(s) of 1 other institution(s)" in warned.value.message
+        assert "1 agent version of 1 other institution uses it" in warned.value.message
         await skill_service.set_skill_visibility(db, A, skill.id, PRIVATE_CONFIRMED)
         assert (await internal_service.resolve_agent(db, created.agent.id, TENANT_B, None)).skills == []
 

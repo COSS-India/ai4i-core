@@ -60,3 +60,13 @@ export default function ApiErrorAlert({ error, title }: Readonly<ApiErrorAlertPr
     </Alert>
   );
 }
+
+/** A missing item, or one another institution doesn't share: a sentence, no code or id. */
+export function NotFoundAlert({ message }: Readonly<{ message: string }>) {
+  return (
+    <Alert status="warning" borderRadius="md" role="alert">
+      <AlertIcon />
+      <AlertDescription fontSize="sm">{message}</AlertDescription>
+    </Alert>
+  );
+}

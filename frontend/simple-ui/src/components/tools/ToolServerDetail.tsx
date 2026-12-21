@@ -22,9 +22,9 @@ import ManagementPageHeader from "../common/ManagementPageHeader";
 import ReadOnlyField from "../common/ReadOnlyField";
 import DataTable, { type DataTableColumn } from "../common/table";
 import { buildManageCrumbs } from "../common/PageBreadcrumb";
-import ApiErrorAlert from "../agentic/ApiErrorAlert";
+import ApiErrorAlert, { NotFoundAlert } from "../agentic/ApiErrorAlert";
 import { SOURCE_TYPE_LABELS, StatusBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
-import VisibilityControl, { OwnerBadge } from "../agentic/VisibilityControl";
+import VisibilityControl, { NOT_PUBLISHED_BLOCKS_SHARING, OwnerBadge } from "../agentic/VisibilityControl";
 import ToolVersionsDrawer from "./ToolVersionsDrawer";
 import {
   agentRegistryKeys,
@@ -122,7 +122,7 @@ const STATUS_ACTIONS: Partial<Record<ToolServerStatus, StatusChange>> = {
 };
 
 const CREDENTIAL_BLOCKS_SHARING =
-  "This server holds a stored credential, which is never used for another institution. Detach it to share these tools.";
+  "Can't be shared: these tools sign in with your institution's credential, which other institutions must never use.";
 
 /** Built outside the component so the cell renderers are not recreated as nested components. */
 function buildToolColumns(
@@ -165,7 +165,13 @@ function buildToolColumns(
             name={t.name}
             visibility={t.visibility}
             canChange={canShare}
-            blockedReason={server.credential_id ? CREDENTIAL_BLOCKS_SHARING : undefined}
+            blockedReason={
+              server.credential_id
+                ? CREDENTIAL_BLOCKS_SHARING
+                : t.latest_published_version === null
+                  ? NOT_PUBLISHED_BLOCKS_SHARING
+                  : undefined
+            }
             onChanged={onVisibilityChanged}
           />
         ),
@@ -246,10 +252,11 @@ export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolS
     return (
       <Box>
         <ManagementPageHeader title="Tool server" crumbs={crumbs} />
-        <ApiErrorAlert
-          error={error}
-          title={error.status === 404 ? "Tool server not found" : "Could not load the tool server"}
-        />
+        {error.status === 404 ? (
+          <NotFoundAlert message="This tool server doesn't exist, or belongs to another institution." />
+        ) : (
+          <ApiErrorAlert error={error} title="Could not load the tool server" />
+        )}
       </Box>
     );
   }

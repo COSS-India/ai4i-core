@@ -36,10 +36,14 @@ def ensure_tenant_scoped(row_tenant_id: Optional[int], label: str) -> None:
 def ensure_publishable(has_published_version: bool, label: str) -> None:
     if not has_published_version:
         raise AppError(
-            f"{label} has no published version; publish one before making it public.",
+            f"{label} has no published version. Publish one before sharing it.",
             code="NOT_PUBLISHED",
             status_code=409,
         )
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
 
 
 def require_confirmation(body: VisibilityUpdate, label: str, in_use: Optional[tuple] = None) -> None:
@@ -49,8 +53,8 @@ def require_confirmation(body: VisibilityUpdate, label: str, in_use: Optional[tu
     if in_use and in_use[0]:
         versions, tenants = in_use
         impact = (
-            f"{versions} agent version(s) of {tenants} other institution(s) use it and will be refused "
-            "when they call it."
+            f"{_count(versions, 'agent version')} of {_count(tenants, 'other institution')} "
+            f"{'uses' if versions == 1 else 'use'} it and will be refused when calling it."
         )
     else:
         impact = "Other institutions will no longer find or use it."

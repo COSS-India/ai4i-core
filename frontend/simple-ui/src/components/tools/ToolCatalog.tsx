@@ -17,7 +17,11 @@ import {
   SideEffectBadge,
   ToolStatusBadge,
 } from "../agentic/agenticDisplay";
-import VisibilityControl, { OwnerCell, VisibilityBadge } from "../agentic/VisibilityControl";
+import VisibilityControl, {
+  NOT_PUBLISHED_BLOCKS_SHARING,
+  OwnerCell,
+  VisibilityBadge,
+} from "../agentic/VisibilityControl";
 import { useRegistryFilters } from "../agentic/useRegistryFilters";
 import ToolVersionsDrawer from "./ToolVersionsDrawer";
 import {
@@ -35,7 +39,7 @@ const OWNER_LABELS = {
 } as const;
 
 const CREDENTIAL_BLOCKS_SHARING =
-  "Its server holds a stored credential, which is never used for another institution. Detach it to share this tool.";
+  "Can't be shared: this tool signs in with your institution's credential, which other institutions must never use.";
 
 /** Built outside the component so the cell renderers are not recreated as nested components. */
 function buildColumns(
@@ -150,7 +154,7 @@ function buildColumns(
       truncate: false,
       cell: (t) =>
         !t.owned ? (
-          institutionName && t.tenant_id !== null ? <VisibilityBadge visibility={t.visibility} /> : null
+          t.tenant_id !== null ? <VisibilityBadge visibility={t.visibility} /> : null
         ) : (
           <VisibilityControl
             target="tool"
@@ -159,7 +163,11 @@ function buildColumns(
             visibility={t.visibility}
             canChange={canManage && t.owned}
             blockedReason={
-              t.credential_attached ? CREDENTIAL_BLOCKS_SHARING : undefined
+              t.credential_attached
+                ? CREDENTIAL_BLOCKS_SHARING
+                : t.latest_published_version === null
+                  ? NOT_PUBLISHED_BLOCKS_SHARING
+                  : undefined
             }
             onChanged={onVisibilityChanged}
           />
@@ -279,6 +287,7 @@ export default function ToolCatalog({ canManage }: Readonly<ToolCatalogProps>) {
                 name: selected.name,
                 status: selected.status,
                 visibility: selected.visibility,
+                latest_published_version: selected.latest_published_version,
               }
             : null
         }

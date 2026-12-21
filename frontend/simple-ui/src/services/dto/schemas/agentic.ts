@@ -32,6 +32,7 @@ export const toolItemSchema = z.object({
   name: z.string(),
   status: z.string(),
   visibility: visibilitySchema,
+  latest_published_version: z.number().int().nullable(),
 });
 
 export const toolServerItemSchema = z.object({

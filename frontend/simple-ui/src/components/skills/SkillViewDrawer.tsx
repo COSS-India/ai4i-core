@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useMemo, useState } from "react";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
 import { StatusBadge } from "../agentic/agenticDisplay";
-import VisibilityControl from "../agentic/VisibilityControl";
+import VisibilityControl, { NOT_PUBLISHED_BLOCKS_SHARING } from "../agentic/VisibilityControl";
 import ConfirmDialog from "../common/ConfirmDialog";
 import FieldLabel from "../common/FieldLabel";
 import FormDrawer from "../common/FormDrawer";
@@ -101,8 +101,8 @@ type VersionFieldsProps = {
 };
 
 function scopeLabel(skill: SkillDetail): string {
-  if (skill.tenant_id === null) return "Global";
-  return skill.owned ? "This organization" : "Shared by another institution";
+  if (skill.tenant_id === null) return "Platform";
+  return skill.owned ? "Your institution" : "Another institution";
 }
 
 function VersionFields({ skill, version, canManage, onVisibilityChanged }: Readonly<VersionFieldsProps>) {
@@ -120,6 +120,9 @@ function VersionFields({ skill, version, canManage, onVisibilityChanged }: Reado
             name={skill.name}
             visibility={skill.visibility}
             canChange={canManage && skill.owned}
+            blockedReason={
+              skill.versions.some((v) => v.status === "published") ? undefined : NOT_PUBLISHED_BLOCKS_SHARING
+            }
             onChanged={onVisibilityChanged}
           />
         </ReadOnlyField>

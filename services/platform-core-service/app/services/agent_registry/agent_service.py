@@ -604,9 +604,9 @@ async def set_agent_visibility(
         credentialed = await repo.credentialed_tool_names(await repo.runnable_version_ids(agent.id))
         if credentialed:
             raise AppError(
-                f"{label} calls {', '.join(credentialed)} with a stored credential, which is never used "
-                "for another institution. Publish a version without them, and retire the versions that bind "
-                "them, to make it public.",
+                f"{label} can't be shared: it calls {', '.join(credentialed)}, which sign in with your "
+                "institution's credential. Publish a version without them and retire the versions "
+                "that use them first.",
                 code="CREDENTIAL_NOT_SHAREABLE",
                 status_code=409,
             )

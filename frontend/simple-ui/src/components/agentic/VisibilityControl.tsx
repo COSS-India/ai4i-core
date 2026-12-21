@@ -14,6 +14,9 @@ import { parseAgenticError } from "../../utils/agenticErrors";
 import { showError } from "../../utils/errorHandler";
 import { showToast } from "../../utils/toast";
 
+/** Why the switch is off for an item with no published version. */
+export const NOT_PUBLISHED_BLOCKS_SHARING = "Publish a version first to share it.";
+
 const LABELS: Record<VisibilityTarget, string> = {
   tool: "tool",
   agent: "agent",
@@ -38,7 +41,7 @@ export function VisibilityBadge({
   );
 }
 
-/** Whose item a list row is: the caller's institution's, or shared with it. */
+/** Whose item a list row is: the caller's institution's, the platform's, or another institution's. */
 export function OwnerBadge({
   owned,
   global = false,
@@ -58,7 +61,7 @@ export function OwnerBadge({
       py={0.5}
       borderRadius="md"
     >
-      {global ? "Platform" : "Shared"}
+      {global ? "Platform" : "Other institution"}
     </Badge>
   );
 }

@@ -96,7 +96,7 @@ Each of the four endpoints needs its own APISIX route (forward-auth to `/api/v1/
 
 ### 5.3 Making an item private
 
-- Without `confirm: true` the call answers 409 `CONFIRMATION_REQUIRED` and changes nothing. For tools and skills the message counts the other institutions' agent versions that bind it, e.g. "1 agent version(s) of 1 other institution(s) use it and will be refused when they call it." Messages are written for the person changing it, and the UI shows them as they are.
+- Without `confirm: true` the call answers 409 `CONFIRMATION_REQUIRED` and changes nothing. For tools and skills the message counts the other institutions' agent versions that bind it, e.g. "1 agent version of 1 other institution uses it and will be refused when calling it." Messages are written for the person changing it, and the UI shows them as they are.
 - With `confirm: true` the item is private at once.
 - Setting the current value again changes nothing.
 - Locks: making a tool public takes its server FOR SHARE, then the tool FOR UPDATE, the order refresh and credential changes use. Publishing an agent version takes the agent FOR SHARE, so a concurrent make-public checks the new version too.

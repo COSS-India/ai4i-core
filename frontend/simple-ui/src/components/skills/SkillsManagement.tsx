@@ -77,7 +77,7 @@ function buildColumns(
       truncate: false,
       // Another institution's skill is shared by definition, except in the adopter admin's view.
       cell: (s) =>
-        s.tenant_id !== null && (s.owned || institutionName) ? <VisibilityBadge visibility={s.visibility} /> : null,
+        s.tenant_id !== null ? <VisibilityBadge visibility={s.visibility} /> : null,
     },
     {
       id: "updated",
