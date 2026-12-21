@@ -12,18 +12,17 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from langchain_core.messages import HumanMessage
 
-from app.clients import ResolvedAgent, ResolvedSkill, ResolvedTool
-from app.core import errors
-from app.repositories.runs import Totals
-from app.runtime.graph import (
+from app.agent.guards import GuardState
+from app.agent.prompts import (
     LOAD_SKILL,
-    RunBindings,
     build_llm_payload,
     load_skill_function,
     skills_block,
     system_prompt,
 )
-from app.runtime.guards import Guard, GuardState
+from app.clients import ResolvedAgent, ResolvedSkill, ResolvedTool
+from app.core import errors
+from app.repositories.runs import Totals
 from tests.conftest import llm_reply, orig, tool_call
 
 INVOICE = {"name": "invoice-summary", "description": "Summarise an invoice into line items.",
@@ -46,15 +45,13 @@ def resolved(skills=(), tools=True, instructions="be brief", supports_parallel=T
     )
 
 
-def bindings(agent: ResolvedAgent) -> RunBindings:
-    state = GuardState(run_id=uuid.uuid4(), tenant_id=1, agent=agent, limits=dict(LIMITS),
-                       deadline=datetime.now(timezone.utc) + timedelta(seconds=60), totals=Totals())
-    return RunBindings(run_id=state.run_id, token="t", store=None, clients=None, guard=Guard(state, None, None, 30),
-                       root_context=None, trace_id="0" * 32, input_pending=False)
+def guard_state(agent: ResolvedAgent) -> GuardState:
+    return GuardState(run_id=uuid.uuid4(), tenant_id=1, agent=agent, limits=dict(LIMITS),
+                      deadline=datetime.now(timezone.utc) + timedelta(seconds=60), totals=Totals())
 
 
 def payload(agent: ResolvedAgent) -> dict:
-    return build_llm_payload(bindings(agent), [HumanMessage("hi")])
+    return build_llm_payload(guard_state(agent), [HumanMessage("hi")])
 
 
 # ── the system prompt block ─────────────────────────────────────────────────
@@ -189,7 +186,7 @@ async def test_load_skill_returns_the_content_without_touching_the_gateway(harne
         llm_reply("", [tool_call("c1", "load_skill", {"name": "invoice-summary"})]),
         llm_reply("summarised"),
     ]
-    caplog.set_level(logging.INFO, logger="app.runtime.graph")
+    caplog.set_level(logging.INFO, logger="app.agent.nodes.tool")
     created = await harness.start_run(agent)
     row = await harness.run_to_end(created["run_id"])
 
