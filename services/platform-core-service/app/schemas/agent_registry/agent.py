@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.agent_registry.sharing import VisibilityValue
+from app.schemas.agent_registry.sharing import CappedList, VisibilityValue
 from app.schemas.common import MessageMeta, SuccessResponse, SuccessResponseWithMeta
 
 INSTRUCTIONS_MAX_BYTES = 32 * 1024
@@ -207,7 +207,7 @@ class AgentCreatedData(BaseModel):
     version: AgentVersionItem
 
 
-class AgentListData(BaseModel):
+class AgentListData(CappedList):
     items: List[AgentListItem]
 
 

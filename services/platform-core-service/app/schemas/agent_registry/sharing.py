@@ -29,3 +29,9 @@ class VisibilityData(BaseModel):
 class UpdateVisibilityResponse(SuccessResponseWithMeta):
     data: VisibilityData
     meta: MessageMeta
+
+
+class CappedList(BaseModel):
+    """A registry list: ``truncated`` when it stopped at REGISTRY_LIST_LIMIT rows."""
+
+    truncated: bool = False

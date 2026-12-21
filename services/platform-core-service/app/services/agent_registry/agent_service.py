@@ -234,7 +234,8 @@ async def list_agents(session: AsyncSession, scope: CallerScope, query: ListQuer
     public ones (``query.owner`` narrows it; ``every`` is every tenant's, for ADMIN)."""
     require_read(scope)
     require_list_access(scope, query.owner.value)
-    rows = await AgentRepository(session).list_agents_with_latest_published(scope.tenant_id, query)
+    found = await AgentRepository(session).list_agents_with_latest_published(scope.tenant_id, query)
+    rows, truncated = query.cut(found)
     items = [
         AgentListItem(
             **AgentItem.model_validate(agent).model_dump(),
@@ -244,7 +245,7 @@ async def list_agents(session: AsyncSession, scope: CallerScope, query: ListQuer
         )
         for agent, version, service_id in rows
     ]
-    return AgentListData(items=items)
+    return AgentListData(items=items, truncated=truncated)
 
 
 async def get_agent(session: AsyncSession, scope: CallerScope, agent_id: UUID) -> AgentDetail:

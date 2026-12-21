@@ -54,6 +54,8 @@ export const toolServerListItemSchema = toolServerItemSchema.extend({
 });
 
 export const toolServerDetailSchema = toolServerItemSchema.extend({
+  /** False for another institution's server the adopter admin opens: read-only. */
+  owned: z.boolean(),
   openapi_doc: jsonObject.nullable(),
   tools: z.array(toolItemSchema),
 });
@@ -173,11 +175,11 @@ export const toolVersionListResponseSchema = z.object({
 });
 export const bindableToolVersionListResponseSchema = z.object({
   success: z.boolean(),
-  data: z.object({ items: z.array(bindableToolVersionSchema) }),
+  data: z.object({ items: z.array(bindableToolVersionSchema), truncated: z.boolean() }),
 });
 export const toolCatalogListResponseSchema = z.object({
   success: z.boolean(),
-  data: z.object({ items: z.array(toolCatalogItemSchema) }),
+  data: z.object({ items: z.array(toolCatalogItemSchema), truncated: z.boolean() }),
 });
 export const visibilityResponseSchema = z.object({
   success: z.boolean(),
@@ -254,7 +256,7 @@ export const skillDetailSchema = skillItemSchema.extend({
 
 export const skillListResponseSchema = z.object({
   success: z.boolean(),
-  data: z.object({ items: z.array(skillListItemSchema) }),
+  data: z.object({ items: z.array(skillListItemSchema), truncated: z.boolean() }),
 });
 export const skillDetailResponseSchema = z.object({
   success: z.boolean(),
@@ -350,7 +352,7 @@ export const agentDetailSchema = agentItemSchema.extend({
 
 export const agentListResponseSchema = z.object({
   success: z.boolean(),
-  data: z.object({ items: z.array(agentListItemSchema) }),
+  data: z.object({ items: z.array(agentListItemSchema), truncated: z.boolean() }),
 });
 export const agentDetailResponseSchema = z.object({
   success: z.boolean(),
@@ -493,3 +495,5 @@ export type RunResponse = z.infer<typeof runResponseSchema>;
 export type RunError = z.infer<typeof runErrorSchema>;
 export type RunSummary = z.infer<typeof runSummarySchema>;
 export type RunList = z.infer<typeof runListSchema>;
+/** A registry list; `truncated` when the server stopped at its row limit (REGISTRY_LIST_LIMIT). */
+export type CappedList<T> = { items: T[]; truncated: boolean };

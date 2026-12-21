@@ -14,6 +14,7 @@ from sqlalchemy import select, text
 
 from app.core.exceptions import AppError, EntityNotFoundError, InsufficientPermissionsError, ValidationError
 from app.models.agent_registry.agent import RegistryAudit
+from app.repositories.agent_registry.visibility import ListQuery, Owner
 from app.schemas.agent_registry.agent import AgentCreate, AgentStatusUpdate, AgentVersionBody, AgentVersionCreate
 from app.schemas.agent_registry.sharing import VisibilityUpdate
 from app.schemas.agent_registry.tool import ToolCredentialCreate, ToolServerCreate, ToolServerUpdate
@@ -511,7 +512,9 @@ class TestAdopterAdminView:
         assert (await agent_service.get_agent(db, ADMIN_X, agent.id)).owned is False
         assert [v.version for v in await tool_service.list_tool_versions(db, ADMIN_X, tool.id)] == [1]
         assert (await skill_service.get_skill(db, ADMIN_X, skill.id)).owned is False
-        assert (await tool_service.get_server(db, ADMIN_X, tool.tool_server_id)).id == tool.tool_server_id
+        server = await tool_service.get_server(db, ADMIN_X, tool.tool_server_id)
+        assert server.id == tool.tool_server_id and server.owned is False
+        assert (await tool_service.get_server(db, A, tool.tool_server_id)).owned is True
 
         for write in (
             agent_service.set_agent_visibility(db, ADMIN_X, agent.id, PUBLIC),
@@ -526,3 +529,25 @@ class TestAdopterAdminView:
         # Runs are the agent's tenant's, or any tenant's once it is public; not the admin's.
         with pytest.raises(EntityNotFoundError):
             await internal_service.resolve_agent(db, agent.id, ADMIN_X.tenant_id, None)
+
+
+@pytest.mark.asyncio
+class TestListLimit:
+    """A list stopped at REGISTRY_LIST_LIMIT says so (``truncated``)."""
+
+    async def test_every_list_reports_when_it_stops_at_the_limit(self, db, monkeypatch):
+        _, _tools, (tv, _) = await open_server(db, monkeypatch, names=("get_usage", "get_plan"))
+        for _ in range(2):
+            await published_agent(db, A, tv.id)
+            await published_skill(db, A, name=f"s-{uuid.uuid4().hex[:8]}")
+        lists = {
+            "tools": lambda q: tool_service.list_tools(db, A, q),
+            "bindable versions": lambda q: tool_service.list_bindable_versions(db, A, None, q),
+            "agents": lambda q: agent_service.list_agents(db, A, q),
+            "skills": lambda q: skill_service.list_skills(db, A, None, q),
+        }
+        for name, list_fn in lists.items():
+            cut = await list_fn(ListQuery(limit=1, owner=Owner.MINE))
+            assert (len(cut.items), cut.truncated) == (1, True), name
+            whole = await list_fn(ListQuery(limit=1000, owner=Owner.MINE))
+            assert len(whole.items) >= 2 and whole.truncated is False, name

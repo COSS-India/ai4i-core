@@ -25,7 +25,7 @@ import React from "react";
 import FieldHint from "../common/FieldHint";
 import FieldLabel from "../common/FieldLabel";
 import FormSection from "../common/FormSection";
-import { SideEffectBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
+import { ListCutNotice, SideEffectBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
 import { FIELD_HINTS } from "../../config/fieldHints";
 import type { BindableToolVersion } from "../../services/agentRegistryService";
 import type { LLMServiceDetailsResponse } from "../../services/llmService";
@@ -53,6 +53,7 @@ type BindingsEditorProps = {
   byVersionId: ReadonlyMap<string, BindableToolVersion>;
   isCatalogLoading: boolean;
   catalogError: string | null;
+  catalogTruncated: boolean;
   errors: AgentFormErrors;
 };
 
@@ -69,6 +70,7 @@ function BindingsEditor({
   byVersionId,
   isCatalogLoading,
   catalogError,
+  catalogTruncated,
   errors,
 }: Readonly<BindingsEditorProps>) {
   // Only published versions can be bound; a version already bound stays listed.
@@ -102,6 +104,7 @@ function BindingsEditor({
           No published tool versions yet. Publish a tool version on the Tools page to bind it.
         </Text>
       ) : null}
+      {catalogTruncated ? <ListCutNotice count={catalog.length} what="tool versions" /> : null}
       {bindings.map((binding, index) => {
         const entry = byVersionId.get(binding.toolVersionId);
         const isWrite = entry?.side_effect === "write";
@@ -228,7 +231,7 @@ type SkillsEditorProps = {
 /** Pick skills from the Skills page. Only skills with a published version can be bound. */
 function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>) {
   const skillsQuery = useQuery({ queryKey: skillsKeys.list("all"), queryFn: () => listSkills("all") });
-  const available = (skillsQuery.data ?? []).filter((s) => s.latest_published_version !== null);
+  const available = (skillsQuery.data?.items ?? []).filter((s) => s.latest_published_version !== null);
   const byId = new Map(available.map((s) => [s.id, s]));
 
   return (
@@ -243,6 +246,9 @@ function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>)
         <Text fontSize="sm" color="ink.500">
           No published skills yet. Upload a skill on the Skills page and publish a version to add it.
         </Text>
+      ) : null}
+      {skillsQuery.data?.truncated ? (
+        <ListCutNotice count={skillsQuery.data.items.length} what="skills" />
       ) : null}
       {skills.map((draft, index) => {
         const skill = byId.get(draft.skillId);
@@ -344,6 +350,7 @@ type AgentVersionFieldsProps = {
   byVersionId: ReadonlyMap<string, BindableToolVersion>;
   isCatalogLoading: boolean;
   catalogError: string | null;
+  catalogTruncated: boolean;
 };
 
 export default function AgentVersionFields({
@@ -358,6 +365,7 @@ export default function AgentVersionFields({
   byVersionId,
   isCatalogLoading,
   catalogError,
+  catalogTruncated,
 }: Readonly<AgentVersionFieldsProps>) {
   const set = <K extends keyof AgentFormState>(key: K, value: AgentFormState[K]) =>
     onChange({ ...form, [key]: value });
@@ -495,6 +503,7 @@ export default function AgentVersionFields({
           byVersionId={byVersionId}
           isCatalogLoading={isCatalogLoading}
           catalogError={catalogError}
+          catalogTruncated={catalogTruncated}
           errors={errors}
         />
       </FormSection>

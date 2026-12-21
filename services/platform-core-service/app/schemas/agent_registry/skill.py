@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.agent_registry.sharing import VisibilityValue
+from app.schemas.agent_registry.sharing import CappedList, VisibilityValue
 from app.schemas.common import MessageMeta, SuccessResponse, SuccessResponseWithMeta
 
 SkillStatusValue = Literal["active", "retired"]
@@ -88,7 +88,7 @@ class SkillCreatedData(BaseModel):
     version: SkillVersionItem
 
 
-class SkillListData(BaseModel):
+class SkillListData(CappedList):
     items: List[SkillListItem]
 
 

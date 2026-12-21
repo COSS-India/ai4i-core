@@ -8,6 +8,7 @@ ordered by name and return at most ``ListQuery.limit`` rows.
 """
 
 import enum
+import logging
 from dataclasses import dataclass
 from typing import Any, Optional, Tuple
 from uuid import UUID
@@ -17,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.agent_registry.tool import RegistryVersionStatus, Visibility
+
+logger = logging.getLogger(__name__)
 
 RUNNABLE_VERSION_STATUSES = (RegistryVersionStatus.PUBLISHED.value, RegistryVersionStatus.DEPRECATED.value)
 
@@ -34,11 +37,23 @@ class Owner(str, enum.Enum):
 
 @dataclass(frozen=True)
 class ListQuery:
-    # Most rows returned (REGISTRY_LIST_LIMIT).
+    # Most rows returned (REGISTRY_LIST_LIMIT). A list query fetches one more
+    # (fetch_limit) so cut() can tell the caller the list was cut.
     limit: int
     owner: Owner = Owner.ALL
     # Owner.EVERY only: one tenant's rows.
     tenant_id: Optional[int] = None
+
+    @property
+    def fetch_limit(self) -> int:
+        return self.limit + 1
+
+    def cut(self, rows: list) -> Tuple[list, bool]:
+        """The rows to return, and whether the list stopped at ``limit``."""
+        if len(rows) <= self.limit:
+            return rows, False
+        logger.warning("Registry list cut at %d rows; raise REGISTRY_LIST_LIMIT to list more", self.limit)
+        return rows[: self.limit], True
 
 
 @dataclass(frozen=True)

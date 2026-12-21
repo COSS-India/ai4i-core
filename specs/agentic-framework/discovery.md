@@ -75,7 +75,7 @@ ALTER TABLE skills ADD CONSTRAINT ck_skills_visibility_tenant CHECK (tenant_id I
 
 Each of the four endpoints needs its own APISIX route (forward-auth to `/api/v1/auth/validate`, upstream platform-core), like the other registry routes.
 
-`GET /api/v1/tool-servers`, `GET /api/v1/tool-servers/{id}` and the credential endpoints are owner-only.
+`GET /api/v1/tool-servers` and the credential endpoints are owner-only. `GET /api/v1/tool-servers/{id}` is the owner's, and ADMIN reads it too; its `owned` is false for another institution's server.
 
 ### 5.1 Lists
 
@@ -85,6 +85,7 @@ Each of the four endpoints needs its own APISIX route (forward-auth to `/api/v1/
 | `tenant_id` | With `owner=every`: one institution's items (422 with any other `owner`). `GET /tool-versions` refuses `owner=every` (422): another institution's private versions can't be bound |
 
 - Lists are ordered by name and return at most `REGISTRY_LIST_LIMIT` rows (platform-core setting, default 1,000); `GET /tool-versions` keeps its order by server name, tool name, newest version first.
+- A list that stops at that limit answers `truncated: true` (otherwise `false`), platform-core logs a warning, and the UI says only the first rows are listed.
 - One query per list: the visibility rule is its WHERE clause. The partial index `ix_<table>_public_name` serves the other institutions' public rows.
 - Every item carries `visibility` and `owned` (true for the caller's institution). Tool items carry `credential_attached` for the caller's own tools only.
 
@@ -138,7 +139,7 @@ Each of the four endpoints needs its own APISIX route (forward-auth to `/api/v1/
 | Agent builder | Bindable tools include other institutions' public ones, labelled `shared` |
 
 - Making an item private shows the platform's `CONFIRMATION_REQUIRED` message in a confirm dialog; confirming repeats the call with `confirm: true`.
-- The adopter admin's filter has a fourth option, **All institutions**, and then an institution picker (names from the tenant directory). Rows of other institutions show the institution's name as owner and their visibility. Another institution's agent opens read-only; a private one has no Runs or Playground, since only its institution can run it.
+- The adopter admin's filter has a fourth option, **All institutions**, and then an institution picker (names from the tenant directory). Rows of other institutions show the institution's name as owner and their visibility. Another institution's agent opens read-only; a private one has no Runs or Playground, since only its institution can run it. Another institution's tool server opens read-only: no refresh, status, sharing or publish controls.
 - List views load the list once, then search and page in the browser.
 
 ## 8. Out of scope

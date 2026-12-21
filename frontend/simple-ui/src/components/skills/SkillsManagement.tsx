@@ -7,6 +7,7 @@ import ManagementPageHeader from "../common/ManagementPageHeader";
 import SkillViewDrawer from "./SkillViewDrawer";
 import UploadSkillDrawer from "./UploadSkillDrawer";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
+import { ListCutNotice } from "../agentic/agenticDisplay";
 import { OwnerCell, VisibilityBadge } from "../agentic/VisibilityControl";
 import { useRegistryFilters } from "../agentic/useRegistryFilters";
 import { listSkills, skillsKeys, type SkillListItem } from "../../services/skillsService";
@@ -110,7 +111,7 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
     queryKey: skillsKeys.list(owner, tenantId),
     queryFn: () => listSkills(owner, tenantId),
   });
-  const skills = useMemo(() => skillsQuery.data ?? [], [skillsQuery.data]);
+  const skills = useMemo(() => skillsQuery.data?.items ?? [], [skillsQuery.data]);
   const selected = useMemo(() => skills.find((s) => s.id === selectedId) ?? null, [skills, selectedId]);
   // The institution's own skills; a global skill only by a platform admin; never another institution's.
   const canManageSelected =
@@ -175,6 +176,9 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
           width: { base: "full", sm: "280px" },
         }}
         filterDefs={filters.filterDefs}
+        filterToolbarRightContent={
+          skillsQuery.data?.truncated ? <ListCutNotice count={skills.length} what="skills" /> : undefined
+        }
         autoColumnSort
       />
       {canManage ? (

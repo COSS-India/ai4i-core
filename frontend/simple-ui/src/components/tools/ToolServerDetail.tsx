@@ -179,9 +179,9 @@ function buildToolColumns(
   ];
 }
 
-type ToolServerDetailProps = { serverId: string; canManage: boolean };
+type ToolServerDetailProps = { serverId: string; canManage: boolean; isPlatformAdmin: boolean };
 
-export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolServerDetailProps>) {
+export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin }: Readonly<ToolServerDetailProps>) {
   const queryClient = useQueryClient();
   const [selectedTool, setSelectedTool] = useState<ToolItem | null>(null);
   const [refreshResult, setRefreshResult] = useState<RefreshData | null>(null);
@@ -263,7 +263,10 @@ export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolS
 
   const statusAction = STATUS_ACTIONS[server.status] ?? null;
   const isRetired = server.status === "retired";
-  const toolColumns = buildToolColumns(server, canManage && !isRetired, async () => {
+  // Only the owning institution changes a server (even the adopter admin can't change
+  // another institution's); a platform-wide one only the adopter admin.
+  const canEdit = canManage && !isRetired && (server.owned || (server.tenant_id === null && isPlatformAdmin));
+  const toolColumns = buildToolColumns(server, canEdit, async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServer(serverId) }),
       queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
@@ -278,7 +281,7 @@ export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolS
         description={server.endpoint_url}
         crumbs={crumbs}
         actions={
-          canManage && !isRetired ? (
+          canEdit ? (
             <HStack spacing={2}>
               <Button
                 size="sm"
@@ -345,7 +348,7 @@ export default function ToolServerDetail({ serverId, canManage }: Readonly<ToolS
       <ToolVersionsDrawer
         tool={selectedTool ? server.tools.find((t) => t.id === selectedTool.id) ?? selectedTool : null}
         serverId={serverId}
-        canPublish={canManage && !isRetired}
+        canPublish={canEdit}
         onClose={() => setSelectedTool(null)}
       />
       <ConfirmDialog

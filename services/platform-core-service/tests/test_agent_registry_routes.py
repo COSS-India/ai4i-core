@@ -265,7 +265,7 @@ class TestTenantIsolation:
         monkeypatch.setattr(AgentRepository, "list_agents_with_latest_published", rows)
         r = _client().get("/agents", headers=_headers(tenant=None, roles="[1]"))
         assert r.status_code == 200
-        assert r.json()["data"] == {"items": []}
+        assert r.json()["data"] == {"items": [], "truncated": False}
         assert rows.await_args.args[0] is None
 
     def test_binding_another_tenants_tool_version_is_404(self, monkeypatch):
@@ -1028,7 +1028,7 @@ class TestLists:
             "version": 2, "status": "published", "upstream_name": "search", "side_effect": "read",
             "description": "Usage",
             "input_schema": tv.input_schema,
-        }]}
+        }], "truncated": False}
 
     def test_bindable_versions_without_filter(self, monkeypatch):
         rows = AsyncMock(return_value=[])

@@ -13,6 +13,7 @@ import DataTable, {
   type DataTableColumn,
 } from "../common/table";
 import {
+  ListCutNotice,
   SOURCE_TYPE_LABELS,
   SideEffectBadge,
   ToolStatusBadge,
@@ -194,7 +195,7 @@ export default function ToolCatalog({ canManage }: Readonly<ToolCatalogProps>) {
     queryFn: () => listTools(owner, tenantId),
     staleTime: 30 * 1000,
   });
-  const tools = useMemo(() => toolsQuery.data ?? [], [toolsQuery.data]);
+  const tools = useMemo(() => toolsQuery.data?.items ?? [], [toolsQuery.data]);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return q
@@ -275,6 +276,9 @@ export default function ToolCatalog({ canManage }: Readonly<ToolCatalogProps>) {
           width: { base: "full", sm: "260px" },
         }}
         filterDefs={filters.filterDefs}
+        filterToolbarRightContent={
+          toolsQuery.data?.truncated ? <ListCutNotice count={tools.length} what="tools" /> : undefined
+        }
         autoColumnSort
       />
       <ToolVersionsDrawer

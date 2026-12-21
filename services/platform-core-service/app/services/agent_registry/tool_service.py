@@ -96,12 +96,13 @@ def _server_snapshot(server: ToolServer) -> Dict[str, Any]:
     }
 
 
-async def _server_detail(repo: ToolRepository, server: ToolServer) -> ToolServerDetail:
+async def _server_detail(repo: ToolRepository, scope: CallerScope, server: ToolServer) -> ToolServerDetail:
     tools = await repo.list_tools(server.id)
     versions = await repo.versions_by_tool([t.id for t in tools])
     published = RegistryVersionStatus.PUBLISHED.value
     return ToolServerDetail(
         **ToolServerItem.model_validate(server).model_dump(),
+        owned=is_owned(scope, server.tenant_id),
         openapi_doc=server.openapi_doc,
         tools=[
             ToolItem.model_validate(t).model_copy(
@@ -234,7 +235,7 @@ async def get_server(session: AsyncSession, scope: CallerScope, server_id: UUID)
         raise EntityNotFoundError(f"Tool server {server_id}")
     # ADMIN reads every tenant's servers; credentials are never returned.
     ensure_visible(scope, server.tenant_id, f"Tool server {server_id}", shared=scope.is_admin)
-    return await _server_detail(repo, server)
+    return await _server_detail(repo, scope, server)
 
 
 async def create_server(
@@ -286,7 +287,7 @@ async def create_server(
         )
         for name, d in discovered.items():
             await _create_tool(repo, audit, server, name, d.tool, d.definition_hash, actor)
-        detail = await _server_detail(repo, server)
+        detail = await _server_detail(repo, scope, server)
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
@@ -430,7 +431,7 @@ async def refresh_server(
         server.updated_by = actor
         await session.flush()
 
-    data = RefreshData(server=await _server_detail(repo, server), new_versions=new_versions, blocked=blocked)
+    data = RefreshData(server=await _server_detail(repo, scope, server), new_versions=new_versions, blocked=blocked)
     await session.commit()
     return data
 
@@ -506,9 +507,11 @@ async def list_tools(session: AsyncSession, scope: CallerScope, query: ListQuery
     require_read(scope)
     require_list_access(scope, query.owner.value)
     repo = ToolRepository(session)
-    rows = await repo.list_visible_tools(scope.tenant_id, query)
+    rows, truncated = query.cut(await repo.list_visible_tools(scope.tenant_id, query))
     versions = await repo.versions_by_tool([tool.id for tool, _server in rows])
-    return ToolCatalogListData(items=[_catalog_item(scope, tool, server, versions[tool.id]) for tool, server in rows])
+    return ToolCatalogListData(
+        items=[_catalog_item(scope, tool, server, versions[tool.id]) for tool, server in rows], truncated=truncated
+    )
 
 
 async def list_bindable_versions(
@@ -521,7 +524,7 @@ async def list_bindable_versions(
     require_read(scope)
     if query.owner is Owner.EVERY:
         raise ValidationError(message="owner=every lists nothing that can be bound.", code="INVALID_PARAMETER")
-    rows = await ToolRepository(session).list_versions_with_tools(scope.tenant_id, query, status)
+    rows, truncated = query.cut(await ToolRepository(session).list_versions_with_tools(scope.tenant_id, query, status))
     items = [
         BindableToolVersion(
             id=tv.id,
@@ -542,7 +545,7 @@ async def list_bindable_versions(
         )
         for tv, tool, server in rows
     ]
-    return BindableToolVersionListData(items=items)
+    return BindableToolVersionListData(items=items, truncated=truncated)
 
 
 async def set_tool_visibility(

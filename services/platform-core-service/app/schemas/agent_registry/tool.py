@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.schemas.agent_registry.sharing import VisibilityValue
+from app.schemas.agent_registry.sharing import CappedList, VisibilityValue
 from app.schemas.common import MessageMeta, SuccessResponse, SuccessResponseWithMeta
 
 # Reverse-DNS, e.g. in.acme.crm: at least two dot-separated lowercase labels.
@@ -148,6 +148,8 @@ class ToolServerListItem(ToolServerItem):
 
 
 class ToolServerDetail(ToolServerItem):
+    # False for another institution's server an ADMIN opens: readable, not writable.
+    owned: bool
     openapi_doc: Optional[Dict[str, Any]] = None
     tools: List[ToolItem]
 
@@ -314,11 +316,11 @@ class ToolVersionListData(BaseModel):
     items: List[ToolVersionItem]
 
 
-class BindableToolVersionListData(BaseModel):
+class BindableToolVersionListData(CappedList):
     items: List[BindableToolVersion]
 
 
-class ToolCatalogListData(BaseModel):
+class ToolCatalogListData(CappedList):
     items: List[ToolCatalogItem]
 
 
