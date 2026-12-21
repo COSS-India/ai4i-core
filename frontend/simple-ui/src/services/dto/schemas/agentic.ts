@@ -371,7 +371,7 @@ export const runListSchema = z.object({
   next_cursor: z.string().nullable(),
 });
 
-/** `data` of each SSE event type (written in harness-service `runtime/graph.py` and `repositories/runs.py`). */
+/** `data` of each SSE event type (written in harness-service `app/agent/nodes/`, `app/agent/events.py` and `repositories/runs.py`). */
 export const runStartedEventSchema = z.object({
   run_id: z.string(),
   thread_id: z.string(),
