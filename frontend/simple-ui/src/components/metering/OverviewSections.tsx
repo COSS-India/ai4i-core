@@ -85,7 +85,11 @@ export const OverviewKpiCards: React.FC<OverviewKpiCardsProps> = ({
   }, [data.kpis]);
 
   return (
-    <SimpleGrid columns={{ base: 1, sm: 2, lg: Math.max(kpis.length, 4) }} spacing={4}>
+    <SimpleGrid
+      // More than four cards share one row only on wide screens; below that they wrap to two rows.
+      columns={kpis.length > 4 ? { base: 1, sm: 2, lg: 4, "2xl": kpis.length } : { base: 1, sm: 2, lg: 4 }}
+      spacing={4}
+    >
       {kpis.map((kpi) => {
         const fallbackHelper =
           kpi.key === KPI_KEYS.TOTAL_REQUESTS && !isPlatformWide

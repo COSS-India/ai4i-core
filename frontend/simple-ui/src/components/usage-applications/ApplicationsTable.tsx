@@ -7,7 +7,7 @@ import { applicationTag } from "../../utils/usageApplicationsModel";
 import { formatCount, formatPct } from "../../utils/usageBudgetFormat";
 import DataTable, { type DataTableColumn, type DataTableFilterDef } from "../common/table";
 import { NUM } from "../usage-budget/BudgetPrimitives";
-import { CountShareCell, RequestHealthCell, RowTag } from "./ApplicationsPrimitives";
+import { CountShareCell, NoRequestsDash, RequestHealthCell, RowTag } from "./ApplicationsPrimitives";
 
 const { COPY, TABLE, SHOW_OPTIONS } = USAGE_APPLICATIONS;
 
@@ -101,16 +101,19 @@ function buildColumns(isAllInstitutions: boolean): DataTableColumn<ApplicationUs
       sortable: true,
       align: "right",
       width: "14%",
-      cell: (r) => (
-        <Box textAlign="right" sx={NUM}>
-          <Text fontSize="sm" fontWeight="semibold" color="gray.800">
-            {formatCount(r.fallback.count)}
-          </Text>
-          <Text fontSize="xs" color="gray.500">
-            {r.requests.count > 0 ? COPY.FALLBACK_RATE(formatPct(r.fallback.rate)) : "—"}
-          </Text>
-        </Box>
-      ),
+      cell: (r) =>
+        r.requests.count === 0 ? (
+          <NoRequestsDash />
+        ) : (
+          <Box textAlign="right" sx={NUM}>
+            <Text fontSize="sm" fontWeight="semibold" color="gray.800">
+              {formatCount(r.fallback.count)}
+            </Text>
+            <Text fontSize="xs" color="gray.500">
+              {COPY.FALLBACK_RATE(formatPct(r.fallback.rate))}
+            </Text>
+          </Box>
+        ),
     },
   );
   return columns;
