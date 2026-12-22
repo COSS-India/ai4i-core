@@ -883,7 +883,9 @@ def main():
     check("two-step chain run completes", res["status"] == "completed", json.dumps(res)[:400])
     out = json.dumps(res.get("output"))
     check("answer uses tool result (12840)", "12840" in out or "12,840" in out, out[:300])
-    check("totals: 2 tool calls, tokens counted", res["totals"]["tool_calls"] >= 2 and res["totals"]["input_tokens"] > 0, str(res["totals"]))
+    # The scripted model always chains both tools; a real one may answer after one call.
+    check("totals: tool calls (2 when scripted), tokens counted",
+          res["totals"]["tool_calls"] >= (2 if SCRIPTED else 1) and res["totals"]["input_tokens"] > 0, str(res["totals"]))
 
     ev = events(res["run_id"])
     types = [e["type"] for e in ev]
@@ -1029,7 +1031,8 @@ def main():
     q = "What is the usage of Key Rotation Test Institute for 2026-11?" if not SCRIPTED else "usage of Key Rotation Test Institute"
     res = run(agent["id"], q)
     check("re-reviewed and published, the tool runs again for the agent",
-          res["status"] == "completed" and "12840" in json.dumps(res.get("output")), json.dumps(res)[:300])
+          res["status"] == "completed" and any(v in json.dumps(res.get("output")) for v in ("12840", "12,840")),
+          json.dumps(res)[:300])
 
     r = c.post(f"{EDGE}/tools/{usage_id}/disable", headers=h(TA))
     check("disable: a published tool is disabled", r.status_code == 200 and data(r)["status"] == "disabled", r.text[:200])
