@@ -24,29 +24,24 @@ import FormActions from "../common/FormActions";
 import FormDrawer from "../common/FormDrawer";
 import FormSection from "../common/FormSection";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
+import VisibilityChoice from "../agentic/VisibilityChoice";
 import { FIELD_HINTS } from "../../config/fieldHints";
 import {
   agentRegistryKeys,
-  createToolCredential,
   createToolServer,
-  type ToolCredentialKind,
+  type AuthScheme,
   type ToolServerDetail,
   type ToolSourceType,
+  type Visibility,
 } from "../../services/agentRegistryService";
 import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
 import { showToast } from "../../utils/toast";
 
 const HINTS = FIELD_HINTS.toolServer;
 const SERVER_NAME_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
-const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
+const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,100}$/;
 
-const CREDENTIAL_KIND_LABELS: Record<ToolCredentialKind, string> = {
-  api_key_header: "API key header",
-  bearer: "Bearer token",
-  basic: "Basic auth",
-};
-
-type CredentialMode = "none" | "new";
+type CredentialMode = "none" | "key";
 
 interface FormState {
   name: string;
@@ -54,8 +49,10 @@ interface FormState {
   endpointUrl: string;
   openapiDoc: string;
   credentialMode: CredentialMode;
-  credentialKind: ToolCredentialKind;
   headerName: string;
+  /** "" = the key is sent as entered. */
+  authScheme: AuthScheme | "";
+  visibility: Visibility;
 }
 
 const INITIAL_FORM: FormState = {
@@ -64,8 +61,9 @@ const INITIAL_FORM: FormState = {
   endpointUrl: "",
   openapiDoc: "",
   credentialMode: "none",
-  credentialKind: "api_key_header",
-  headerName: "",
+  headerName: "X-Api-Key",
+  authScheme: "",
+  visibility: "public",
 };
 
 type FieldErrors = Partial<Record<"name" | "endpointUrl" | "openapiDoc" | "headerName" | "secret", string>>;
@@ -99,17 +97,14 @@ function endpointUrlError(endpointUrl: string): string | undefined {
   }
 }
 
-function validate(form: FormState, secret: string, reuseCredential: boolean): FieldErrors {
-  const needsCredential = form.credentialMode === "new" && !reuseCredential;
+function validate(form: FormState, secret: string): FieldErrors {
+  const needsKey = form.credentialMode === "key";
   const checks: FieldErrors = {
     name: nameError(form.name),
     endpointUrl: endpointUrlError(form.endpointUrl),
     openapiDoc: form.sourceType === "openapi" ? parseOpenapiDoc(form.openapiDoc).error : undefined,
-    headerName:
-      needsCredential && form.credentialKind === "api_key_header" && !HEADER_NAME_RE.test(form.headerName)
-        ? "Letters, digits and hyphens only."
-        : undefined,
-    secret: needsCredential && !secret ? "Enter the secret." : undefined,
+    headerName: needsKey && !HEADER_NAME_RE.test(form.headerName) ? "Letters, digits and hyphens only." : undefined,
+    secret: needsKey && !secret ? "Enter the API key." : undefined,
   };
   // Keep only fields that failed: callers treat any key as a blocking error.
   return Object.fromEntries(Object.entries(checks).filter(([, message]) => message)) as FieldErrors;
@@ -121,32 +116,18 @@ function discoveryErrorTitle(code: string | null): string {
   return "Could not register the server";
 }
 
-/**
- * Stores a new credential when one is needed (and none was saved by an earlier
- * attempt), then registers the server, which runs tool discovery.
- */
-async function registerServer(
-  form: FormState,
-  secret: string,
-  savedCredentialId: string | null,
-  onCredentialSaved: (credentialId: string) => void,
-): Promise<ToolServerDetail> {
-  let credentialId = savedCredentialId ?? undefined;
-  if (form.credentialMode === "new" && !credentialId) {
-    const credential = await createToolCredential({
-      kind: form.credentialKind,
-      header_name: form.credentialKind === "api_key_header" ? form.headerName : undefined,
-      secret,
-    });
-    credentialId = credential.id;
-    onCredentialSaved(credential.id);
-  }
+/** Registers the server, which runs tool discovery with the key, and stores the key as the institution's. */
+function registerServer(form: FormState, secret: string): Promise<ToolServerDetail> {
+  const withKey = form.credentialMode === "key";
   return createToolServer({
     name: form.name,
     source_type: form.sourceType,
     endpoint_url: form.endpointUrl,
     openapi_doc: form.sourceType === "openapi" ? parseOpenapiDoc(form.openapiDoc).value : undefined,
-    credential_id: form.credentialMode === "new" ? credentialId : undefined,
+    ...(withKey
+      ? { auth_header: form.headerName, api_key: secret, ...(form.authScheme ? { auth_scheme: form.authScheme } : {}) }
+      : {}),
+    visibility: form.visibility,
   });
 }
 
@@ -262,11 +243,9 @@ type CredentialSectionProps = SectionProps & {
   onSecretChange: (value: string) => void;
   showSecret: boolean;
   onToggleShowSecret: () => void;
-  /** A credential saved by an earlier attempt will be reused, so no secret is asked for. */
-  reuseCredential: boolean;
 };
 
-function NewCredentialFields({
+function CredentialSection({
   form,
   errors,
   update,
@@ -274,78 +253,71 @@ function NewCredentialFields({
   onSecretChange,
   showSecret,
   onToggleShowSecret,
-  reuseCredential,
 }: Readonly<CredentialSectionProps>) {
   return (
-    <>
-      {reuseCredential ? (
-        <Alert status="info" borderRadius="md">
-          <AlertIcon />
-          <AlertDescription fontSize="sm">
-            The credential from your last attempt is saved and will be reused. Change the
-            credential type or header to enter a new secret.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      <FormControl isRequired>
-        <FieldLabel hint={HINTS.credentialKind.tip}>Type</FieldLabel>
-        <Select
-          value={form.credentialKind}
-          onChange={(e) => update("credentialKind", e.target.value as ToolCredentialKind)}
-        >
-          {(Object.keys(CREDENTIAL_KIND_LABELS) as ToolCredentialKind[]).map((kind) => (
-            <option key={kind} value={kind}>
-              {CREDENTIAL_KIND_LABELS[kind]}
-            </option>
-          ))}
-        </Select>
-      </FormControl>
-      {form.credentialKind === "api_key_header" ? (
-        <FormControl isRequired isInvalid={!!errors.headerName}>
-          <FieldLabel hint={HINTS.headerName.tip}>Header name</FieldLabel>
-          <Input
-            value={form.headerName}
-            onChange={(e) => update("headerName", e.target.value.trim())}
-            placeholder={HINTS.headerName.placeholder}
-            maxLength={100}
-            autoComplete="off"
-          />
-          <FieldFeedback error={errors.headerName} />
-        </FormControl>
-      ) : null}
-      {reuseCredential ? null : (
-        <SecretField
-          value={secret}
-          onChange={onSecretChange}
-          showSecret={showSecret}
-          onToggleShowSecret={onToggleShowSecret}
-          error={errors.secret}
-          hint={form.credentialKind === "basic" ? HINTS.secret.helper : undefined}
-        />
-      )}
-    </>
-  );
-}
-
-function CredentialSection(props: Readonly<CredentialSectionProps>) {
-  const { form, update } = props;
-  return (
-    <FormSection title="Credential">
+    <FormSection title="API key">
       <FormControl as="fieldset">
         <FieldLabel hint={HINTS.credential.tip} formLabelProps={{ as: "legend" }}>
           Authentication
         </FieldLabel>
-        <RadioGroup
-          value={form.credentialMode}
-          onChange={(v) => update("credentialMode", v as CredentialMode)}
-        >
+        <RadioGroup value={form.credentialMode} onChange={(v) => update("credentialMode", v as CredentialMode)}>
           <Stack direction="row" spacing={6}>
             <Radio value="none">None</Radio>
-            <Radio value="new">New credential</Radio>
+            <Radio value="key">API key in a header</Radio>
           </Stack>
         </RadioGroup>
       </FormControl>
-      {form.credentialMode === "new" ? <NewCredentialFields {...props} /> : null}
+      {form.credentialMode === "key" ? (
+        <>
+          <FormControl>
+            <FieldLabel hint={HINTS.authScheme.tip}>Key format</FieldLabel>
+            <Select
+              value={form.authScheme}
+              onChange={(e) => {
+                const scheme = e.target.value as AuthScheme | "";
+                update("authScheme", scheme);
+                // Bearer and Basic go in Authorization.
+                if (scheme && form.headerName === INITIAL_FORM.headerName) update("headerName", "Authorization");
+              }}
+            >
+              <option value="">As entered</option>
+              <option value="Bearer">Bearer token (sent as &quot;Bearer &lt;key&gt;&quot;)</option>
+              <option value="Basic">Basic auth (enter user:password)</option>
+            </Select>
+          </FormControl>
+          <FormControl isRequired isInvalid={!!errors.headerName}>
+            <FieldLabel hint={HINTS.headerName.tip}>Header name</FieldLabel>
+            <Input
+              value={form.headerName}
+              onChange={(e) => update("headerName", e.target.value.trim())}
+              placeholder={HINTS.headerName.placeholder}
+              maxLength={100}
+              autoComplete="off"
+            />
+            <FieldFeedback error={errors.headerName} hint={HINTS.headerName.helper} />
+          </FormControl>
+          <SecretField
+            value={secret}
+            onChange={onSecretChange}
+            showSecret={showSecret}
+            onToggleShowSecret={onToggleShowSecret}
+            error={errors.secret}
+            hint={form.authScheme ? HINTS.secret.schemeHelper : HINTS.secret.helper}
+          />
+        </>
+      ) : null}
+    </FormSection>
+  );
+}
+
+function SharingSection({ form, update }: Readonly<SectionProps>) {
+  return (
+    <FormSection title="Sharing">
+      <VisibilityChoice
+        value={form.visibility}
+        onChange={(v) => update("visibility", v)}
+        what="its tools once they are tested and approved, with their own API key"
+      />
     </FormSection>
   );
 }
@@ -363,23 +335,19 @@ export default function RegisterToolServerDrawer({
 }: Readonly<RegisterToolServerDrawerProps>) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
-  // The secret lives only here until it is submitted, then is cleared.
+  // The key lives only here until it is submitted, then is cleared.
   const [secret, setSecret] = useState("");
   const [showSecret, setShowSecret] = useState(false);
-  // A credential already stored by an earlier attempt whose discovery failed.
-  const [savedCredentialId, setSavedCredentialId] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [isSubmitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState<AgenticApiError | null>(null);
 
-  const reuseCredential = form.credentialMode === "new" && savedCredentialId !== null;
-  const errors = submitted ? validate(form, secret, reuseCredential) : {};
+  const errors = submitted ? validate(form, secret) : {};
 
   const reset = () => {
     setForm(INITIAL_FORM);
     setSecret("");
     setShowSecret(false);
-    setSavedCredentialId(null);
     setSubmitted(false);
     setApiError(null);
   };
@@ -389,32 +357,21 @@ export default function RegisterToolServerDrawer({
     onClose();
   };
 
-  const update: UpdateField = (key, value) => {
-    setForm((prev) => ({ ...prev, [key]: value }));
-    if (key === "credentialMode" || key === "credentialKind" || key === "headerName") {
-      setSavedCredentialId(null);
-    }
-  };
-
-  const handleCredentialSaved = (credentialId: string) => {
-    setSavedCredentialId(credentialId);
-    setSecret("");
-  };
+  const update: UpdateField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
   const handleSubmit = async () => {
     setSubmitted(true);
     setApiError(null);
-    if (Object.keys(validate(form, secret, reuseCredential)).length > 0) return;
+    if (Object.keys(validate(form, secret)).length > 0) return;
     setSubmitting(true);
     try {
-      const server = await registerServer(form, secret, savedCredentialId, handleCredentialSaved);
+      const server = await registerServer(form, secret);
       await queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServers });
-      await queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolCatalog });
       await queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists });
       queryClient.setQueryData(agentRegistryKeys.toolServer(server.id), server);
       showToast({
         type: "success",
-        message: `Tool server '${server.name}' registered with ${server.tools.length} tool(s).`,
+        message: `Tool server '${server.name}' registered with ${server.tools.length} draft tool(s). Test and review them to publish them.`,
       });
       reset();
       onClose();
@@ -433,7 +390,7 @@ export default function RegisterToolServerDrawer({
       size="wide"
       lockDismiss={isSubmitting}
       title="Register tool server"
-      description="The platform connects to the server and discovers its tools. Each tool starts as a draft version."
+      description="The platform connects to the server and discovers its tools. Each tool starts as a draft: set its output schema, test it and approve it to publish it."
       footer={
         <FormActions
           submitLabel="Register server"
@@ -457,8 +414,8 @@ export default function RegisterToolServerDrawer({
           onSecretChange={setSecret}
           showSecret={showSecret}
           onToggleShowSecret={() => setShowSecret((v) => !v)}
-          reuseCredential={reuseCredential}
         />
+        <SharingSection form={form} errors={errors} update={update} />
       </VStack>
     </FormDrawer>
   );

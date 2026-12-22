@@ -25,11 +25,12 @@ TOOL_CALL_RECORD = "tool-call"
 TOOL_CALL_INFERENCE_TYPE = "tool_call"
 
 # Billed: calls that reached the upstream, whatever it answered. Calls the
-# gateway refused before that (TOOL_NOT_BOUND, TOOL_NOT_SHARED, TOOL_BLOCKED,
-# TOOL_SUSPENDED, AGENT_SUSPENDED, AGENT_VERSION_NOT_PUBLISHED,
-# INVALID_ARGUMENTS, EGRESS_DENIED) cost the tenant nothing upstream and are
-# not billed.
-_BILLABLE_ERROR_CODES = frozenset({None, ec.UPSTREAM_ERROR, ec.UPSTREAM_TIMEOUT})
+# gateway refused before that (TOOL_NOT_BOUND, TOOL_NOT_SHARED, TOOL_NOT_PUBLISHED,
+# TOOL_CREDENTIAL_MISSING, TOOL_SUSPENDED, AGENT_SUSPENDED,
+# AGENT_VERSION_NOT_PUBLISHED, INVALID_ARGUMENTS, EGRESS_DENIED) cost the tenant
+# nothing upstream and are not billed. An output that breaks the output schema
+# came from the upstream, so it is billed.
+_BILLABLE_ERROR_CODES = frozenset({None, ec.UPSTREAM_ERROR, ec.UPSTREAM_TIMEOUT, ec.OUTPUT_SCHEMA_MISMATCH})
 
 
 def is_billable(response: ToolCallResponse) -> bool:
@@ -46,7 +47,6 @@ def build_tool_call_record(
     span_id: Optional[int],
     parent_span_id: Optional[int],
     tool_id: Optional[str],
-    tool_version_id: Optional[str],
     start_time_ns: int,
     end_time_ns: int,
     service_name: str,
@@ -74,7 +74,6 @@ def build_tool_call_record(
         "userId": identity.user_id,
         "error_code": response.error_code,
         semconv.AI4I_TOOL_ID: tool_id,
-        semconv.AI4I_TOOL_VERSION_ID: tool_version_id,
     }
     attributes.update({k: v for k, v in optional.items() if v is not None})
     return {

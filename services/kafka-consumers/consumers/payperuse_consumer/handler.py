@@ -98,7 +98,6 @@ _RUN_METADATA = (
 )
 _TOOL_CALL_METADATA = (
     ("ai4i.tool_id", "tool_id"),
-    ("ai4i.tool_version_id", "tool_version_id"),
     ("gen_ai.tool.name", "exposed_name"),
     ("status", "status"),
     ("error_code", "error_code"),

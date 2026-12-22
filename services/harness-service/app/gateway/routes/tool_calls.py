@@ -96,8 +96,8 @@ async def run_tool_call(
             raise
         response = result.response
         response.latency_ms = int((time.perf_counter() - started) * 1000)
-        if result.tool_version_id:
-            span.set_attribute(semconv.AI4I_TOOL_VERSION_ID, result.tool_version_id)
+        if result.tool_id:
+            span.set_attribute(semconv.AI4I_TOOL_ID, result.tool_id)
         if response.error_code:
             span.set_attribute(semconv.ERROR_TYPE, response.error_code)
             span.set_status(Status(StatusCode.ERROR))
@@ -115,7 +115,6 @@ async def run_tool_call(
                 span_id=None,
                 parent_span_id=span_context.span_id,
                 tool_id=result.tool_id,
-                tool_version_id=result.tool_version_id,
                 start_time_ns=started_ns,
                 end_time_ns=time.time_ns(),
                 service_name=state.settings.service_name,
@@ -131,7 +130,7 @@ async def run_tool_call(
                 "agent_id": identity.agent_id,
                 "tool_call_id": body.tool_call_id,
                 "exposed_name": body.exposed_name,
-                "tool_version_id": result.tool_version_id,
+                "tool_id": result.tool_id,
                 "status": response.status,
                 "error_code": response.error_code,
                 "truncated": response.truncated,

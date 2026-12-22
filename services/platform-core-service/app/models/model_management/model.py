@@ -66,7 +66,6 @@ class Model(Base):
     # model passes the tool-calling harness; read by agent publish validation.
     supports_tools = Column(Boolean, nullable=False, server_default=text("false"))
     supports_parallel_tool_calls = Column(Boolean, nullable=False, server_default=text("false"))
-    tool_call_parser = Column(String(32), nullable=True)
     created_by = Column(String(255), nullable=True)
     updated_by = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

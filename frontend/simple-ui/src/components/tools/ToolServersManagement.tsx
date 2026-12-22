@@ -55,10 +55,10 @@ const COLUMNS: DataTableColumn<ToolServerListItem>[] = [
     sortable: true,
     sortAccessor: (s) => s.tool_count,
     cell: (s) => (
-      <Text fontSize="sm">
+      <Text fontSize="sm" title={`${s.published_count} published, ${s.draft_count} to review`}>
         {s.tool_count}
-        {s.blocked_count > 0 ? (
-          <Text as="span" color="red.600">{` (${s.blocked_count} blocked)`}</Text>
+        {s.draft_count > 0 ? (
+          <Text as="span" color="orange.600">{` (${s.draft_count} to review)`}</Text>
         ) : null}
       </Text>
     ),

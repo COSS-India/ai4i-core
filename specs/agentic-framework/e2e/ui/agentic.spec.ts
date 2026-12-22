@@ -1,6 +1,7 @@
 /**
- * UI end-to-end: register an MCP tool server, publish tools, create and publish an
- * agent, run it in the Playground, and see the run in history — all through the UI
+ * UI end-to-end: register an MCP tool server, review its tools (output schema, test,
+ * approve or reject with a comment), create an agent, test and approve it, run it in
+ * the Playground, and see the run in history — all through the UI
  * against the local stack (auth, platform-core, inference, tool-gateway, agent-runtime,
  * the test MCP server from ../mcp_server.py and a local tool-capable model).
  *
@@ -52,20 +53,21 @@ test.describe.serial("agentic framework UI", () => {
     await expect(page.getByRole("button", { name: "Skills", exact: true }).first()).toBeVisible();
   });
 
-  test("register an MCP tool server with a credential", async () => {
+  test("register an MCP tool server with its API key", async () => {
     await page.goto("/tools");
     await page.getByRole("button", { name: "Register server" }).first().click();
     const d = dialog(page);
     await d.getByPlaceholder("e.g. in.acme.crm").fill(SERVER);
     await d.getByPlaceholder("https://tools.example.com/mcp").fill(MCP_URL);
-    await d.getByText("New credential", { exact: true }).click();
-    await d.getByPlaceholder("e.g. X-Api-Key").fill("X-Api-Key");
+    await d.getByText("API key in a header", { exact: true }).click();
+    await expect(d.getByPlaceholder("e.g. X-Api-Key")).toHaveValue("X-Api-Key");
     await d.locator("input[type=password]").fill("e2e-tool-secret");
+    await d.getByText("Private", { exact: true }).click();
     await d.getByRole("button", { name: "Register server" }).click();
     await expect(page.getByText(SERVER).first()).toBeVisible();
   });
 
-  test("server detail lists the five discovered tools", async () => {
+  test("server detail lists the five discovered tools as drafts, and the key without its value", async () => {
     if (!page.url().includes("/tools/")) {
       await page.goto("/tools?tab=servers");
       await page.getByText(SERVER).first().click();
@@ -74,23 +76,59 @@ test.describe.serial("agentic framework UI", () => {
     for (const name of ["get_tenant_usage", "find_tenant", "translate_text", "list_tiers", "set_tenant_status"]) {
       await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
     }
+    await expect(page.getByText(/^Draft$/)).toHaveCount(5);
+    await expect(page.getByText("Your key is set")).toBeVisible();
     await expect(page.getByText("e2e-tool-secret")).toHaveCount(0);
   });
 
-  for (const tool of ["list_tiers", "get_tenant_usage"]) {
-    test(`publish ${tool} after reviewing what the model will see`, async () => {
-      await page.getByText(tool, { exact: true }).first().click();
-      const drawer = dialog(page);
-      await expect(drawer.getByText(/^read$/i).first()).toBeVisible();
-      await drawer.getByRole("button", { name: /^Publish/ }).first().click();
-      const confirm = dialog(page);
-      await expect(confirm.getByText(/exactly what the model will see/i)).toBeVisible();
-      await expect(confirm.getByText(tool).first()).toBeVisible();
-      await confirm.getByRole("button", { name: /^Publish/ }).last().click();
-      const after = dialog(page);
-      await expect(after.getByText(/^published$/i).first()).toBeVisible();
-      await expect(after.getByRole("button", { name: /^Deprecate/ }).first()).toBeVisible();
-      await after.getByRole("button", { name: "Close" }).first().click();
+  async function openTool(name: string) {
+    await page.getByText(name, { exact: true }).first().click();
+    const drawer = dialog(page);
+    await expect(drawer.getByText(name).first()).toBeVisible();
+    return drawer;
+  }
+
+  async function setOutputSchema(drawer: ReturnType<typeof dialog>, schema: string) {
+    await drawer.getByPlaceholder('{"type": "object", "properties": {...}, "required": [...]}').fill(schema);
+    await drawer.getByRole("button", { name: "Save output schema" }).click();
+    await expect(page.getByText("Output schema saved").first()).toBeVisible();
+  }
+
+  test("a test whose output breaks the output schema fails; the reviewer rejects it with a comment", async () => {
+    const drawer = await openTool("get_tenant_usage");
+    await expect(drawer.getByText("Set an output schema first", { exact: false })).toBeVisible();
+    await setOutputSchema(drawer, '{"type": "array"}');
+    await drawer.getByRole("button", { name: "Run test" }).click();
+    await expect(drawer.getByText(/^Failed$/).first()).toBeVisible();
+    await expect(drawer.getByText("OUTPUT_SCHEMA_MISMATCH").first()).toBeVisible();
+    await expect(drawer.getByText("is not of type 'array'", { exact: false }).first()).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "Approve and publish" })).toBeDisabled();
+    await drawer.getByRole("button", { name: "Reject" }).click();
+    await expect(drawer.getByText("Say why it failed", { exact: false })).toBeVisible();
+    await drawer.getByPlaceholder("Required to reject; optional when approving.").fill("Returns an object, not a list.");
+    await drawer.getByRole("button", { name: "Reject" }).click();
+    await expect(drawer.getByText("Returns an object, not a list.").first()).toBeVisible();
+    await expect(drawer.getByText(/^Review failed$/).first()).toBeVisible();
+  });
+
+  for (const [tool, schema] of [
+    ["get_tenant_usage", '{"type": "object", "required": ["requests"]}'],
+    ["list_tiers", '{"type": "array"}'],
+  ] as const) {
+    test(`${tool}: set its output schema, test it and approve it`, async () => {
+      let drawer = dialog(page);
+      if (!(await drawer.isVisible().catch(() => false)) || !(await drawer.getByText(tool).first().isVisible())) {
+        if (await drawer.isVisible().catch(() => false)) await drawer.getByRole("button", { name: "Close" }).first().click();
+        drawer = await openTool(tool);
+      }
+      await setOutputSchema(drawer, schema);
+      await drawer.getByRole("button", { name: "Run test" }).click();
+      await expect(drawer.getByText(/^Passed$/).first()).toBeVisible();
+      await drawer.getByRole("button", { name: "Approve and publish" }).click();
+      await expect(page.getByText(`${tool} is published.`).first()).toBeVisible();
+      await expect(dialog(page).getByText(/^Published$/).first()).toBeVisible();
+      await expect(dialog(page).getByRole("button", { name: "Disable tool" })).toBeVisible();
+      await dialog(page).getByRole("button", { name: "Close" }).first().click();
       await expect(page.getByRole("dialog")).toHaveCount(0);
     });
   }
@@ -100,6 +138,8 @@ test.describe.serial("agentic framework UI", () => {
     await page.getByRole("button", { name: "Create agent" }).first().click();
     const d = dialog(page);
     await d.getByPlaceholder("e.g. usage-helper").fill(AGENT);
+    await expect(d.getByRole("radio", { name: "Shared with every institution" })).toBeChecked();
+    await d.getByText("Private", { exact: true }).click();
     const model = d.locator("select").first();
     const option = model.locator("option", { hasText: MODEL_LABEL }).first();
     await model.selectOption({ value: (await option.getAttribute("value"))! });
@@ -108,25 +148,35 @@ test.describe.serial("agentic framework UI", () => {
     );
     for (const [i, tool] of ["list_tiers", "get_tenant_usage"].entries()) {
       await d.getByRole("button", { name: "Add tool" }).click();
-      const row = d.locator("select").filter({ hasText: "Select a published tool version" }).nth(i);
-      const opt = row.locator(`optgroup[label="${SERVER}"] option`, { hasText: new RegExp(`^${tool} · v\\d+`) }).last();
+      const row = d.locator("select").filter({ hasText: "Select a published tool" }).nth(i);
+      const opt = row.locator(`optgroup[label="${SERVER}"] option`, { hasText: new RegExp(`^${tool} · `) }).last();
       await row.selectOption({ value: (await opt.getAttribute("value"))! });
       await expect(row).not.toHaveValue("");
     }
     await d.getByRole("button", { name: "Create agent" }).click();
     await expect(page.getByText(AGENT).first()).toBeVisible();
+    // Created private, as chosen.
+    await expect(page).toHaveURL(/\/agents\/[0-9a-f-]{36}/);
+    await expect(page.getByLabel(`Share ${AGENT} with every institution`)).not.toBeChecked();
   });
 
-  test("publish agent version 1", async () => {
+  test("test agent version 1 (every tool called once) and approve it", async () => {
     if (!/\/agents\/[0-9a-f-]{36}/.test(page.url())) {
       await page.getByText(AGENT).first().click();
     }
     await expect(page).toHaveURL(/\/agents\/[0-9a-f-]{36}/);
-    await page.getByRole("button", { name: /^Publish/ }).first().click();
-    const confirm = page.getByRole("alertdialog").or(page.getByRole("dialog")).last();
-    const confirmBtn = confirm.getByRole("button", { name: /^Publish/ });
-    if (await confirmBtn.count()) await confirmBtn.last().click();
-    await expect(page.getByText(/published/i).first()).toBeVisible();
+    await page.getByRole("button", { name: "Test and review version 1" }).click();
+    const drawer = dialog(page);
+    await expect(drawer.getByRole("button", { name: "Approve and publish" })).toBeDisabled();
+    await drawer.getByRole("button", { name: "Test version" }).click();
+    await expect(drawer.getByText(/^Passed$/).first()).toBeVisible();
+    for (const tool of ["list_tiers", "get_tenant_usage"]) {
+      await expect(drawer.getByText(tool, { exact: true }).first()).toBeVisible();
+    }
+    await drawer.getByRole("button", { name: "Approve and publish" }).click();
+    await expect(page.getByText("Version 1 is published.").first()).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByText(/^Published$/).first()).toBeVisible();
   });
 
   test("playground: run the agent and watch the tool call", async () => {

@@ -6,10 +6,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class Credential(BaseModel):
+    """The API key for one call: sent in ``header_name``, written per ``scheme``
+    (as is, ``Bearer <secret>``, or ``Basic base64(<secret>)`` for ``user:password``)."""
+
     model_config = ConfigDict(extra="ignore")
 
-    kind: Literal["api_key_header", "bearer", "basic"]
-    header_name: Optional[str] = None
+    header_name: str
+    scheme: Optional[Literal["Bearer", "Basic"]] = None
     secret: str
 
 
@@ -31,7 +34,7 @@ class ToolCallResponse(BaseModel):
     latency_ms: int = 0
 
 
-# ── Binding (platform-core GET /internal/agent-versions/{id}/tools/{exposed_name}) ──
+# ── What a tool call needs (registry resolve.py) ──
 
 
 class BindingServer(BaseModel):
@@ -42,19 +45,18 @@ class BindingServer(BaseModel):
     source_type: Literal["mcp_remote", "openapi"]
     endpoint_url: str
     protocol_version: Optional[str] = None
+    # Header the server takes its API key in; None = no key.
+    auth_header: Optional[str] = None
 
 
-class Binding(BaseModel):
+class CallTarget(BaseModel):
+    """One tool as the gateway calls it, with the key for the caller's tenant."""
+
     # hide_input_in_errors: a validation error may be logged, and the input holds the credential.
     model_config = ConfigDict(extra="ignore", hide_input_in_errors=True)
 
-    agent_id: str
-    agent_status: str
-    agent_version_status: str
-    tool_version_id: str
     tool_id: str
     tool_status: str
-    tool_version_status: str
     upstream_name: str
     input_schema: dict[str, Any]
     output_schema: Optional[dict[str, Any]] = None
@@ -62,13 +64,19 @@ class Binding(BaseModel):
     side_effect: Literal["read", "write"]
     timeout_ms: int
     max_output_bytes: int
-    approval_mode: Optional[Literal["never"]] = None
-    arg_constraints: Optional[dict[str, Any]] = None
     server: BindingServer
     credential: Optional[Credential] = None
 
 
-# ── POST /internal/v1/discover ──
+class Binding(CallTarget):
+    """A tool bound to an agent version, as a run calls it."""
+
+    agent_id: str
+    agent_status: str
+    agent_version_status: str
+
+
+# ── Tool discovery (registry registration and refresh) ──
 
 
 class DiscoverRequest(BaseModel):

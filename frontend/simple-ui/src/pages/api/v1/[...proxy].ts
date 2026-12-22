@@ -18,8 +18,8 @@ const PLATFORM_CORE_SERVICE =
 const HARNESS_SERVICE =
   process.env.HARNESS_SERVICE_URL || "http://localhost:8096";
 
-// Agent runs and threads are served by harness-service.
-const HARNESS_SEGMENTS = new Set(["runs", "threads"]);
+// Agent runtime and agent registry (harness-service).
+const HARNESS_SEGMENTS = new Set(["runs", "threads", "tool-servers", "tools", "agents", "skills"]);
 
 // PASSTHROUGH mode. When set (e.g. DEV_BACKEND_ORIGIN=https://dev.ai4inclusion.org),
 // every /api/v1/* request is relayed verbatim to this origin — a REAL gateway that

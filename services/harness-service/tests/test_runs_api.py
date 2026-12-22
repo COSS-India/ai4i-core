@@ -43,6 +43,17 @@ async def test_suspended_agent_rejects_new_runs(harness):
     assert r.json()["detail"]["code"] == errors.AGENT_SUSPENDED
 
 
+async def test_an_agent_with_an_unavailable_tool_rejects_new_runs(harness):
+    agent = harness.up.add_agent(unavailable_tools=["'create_ticket' is draft"])
+    body = {"agent_id": agent["agent_id"], "input": {"messages": [{"role": "user", "content": "x"}]}}
+    r = await harness.api.post("/api/v1/runs", json=body, headers=harness.headers(1))
+    assert r.status_code == 409
+    detail = r.json()["detail"]
+    assert detail["code"] == errors.AGENT_TOOL_UNAVAILABLE
+    assert "'create_ticket' is draft" in detail["message"]
+    assert harness.up.minted == []
+
+
 async def test_unknown_thread_is_404(harness):
     agent = harness.up.add_agent()
     r = await harness.api.post(

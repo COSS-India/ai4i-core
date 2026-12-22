@@ -13,7 +13,6 @@ ERROR_TYPE = "error.type"
 
 AI4I_RUN_ID = "ai4i.run_id"
 AI4I_TENANT_ID = "ai4i.tenant_id"
-AI4I_TOOL_VERSION_ID = "ai4i.tool_version_id"
 AI4I_TOOL_ID = "ai4i.tool_id"
 AI4I_AGENT_VERSION_ID = "ai4i.agent_version_id"
 

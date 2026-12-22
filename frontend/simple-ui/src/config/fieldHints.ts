@@ -506,13 +506,21 @@ export const FIELD_HINTS = {
       tip: "Each operation with an operationId becomes a tool.",
       helper: "OpenAPI document as JSON",
     },
-    credential: { tip: "Sent with every call to this server. Stored encrypted." },
-    credentialKind: { tip: "How the secret is sent to the server." },
-    headerName: { placeholder: "e.g. X-Api-Key", tip: "Header that carries the key." },
+    credential: {
+      tip: `Your ${org}'s key, sent with each of its calls. Stored encrypted. Every ${org} using the server sets its own.`,
+    },
+    headerName: {
+      placeholder: "e.g. X-Api-Key",
+      tip: "Header that carries the key.",
+      helper: "Usually X-Api-Key, or Authorization for bearer and basic",
+    },
+    authScheme: { tip: "How the key is written in its header." },
     secret: {
       tip: "Write-only. It can't be viewed after saving.",
-      helper: "For basic auth, enter user:password",
+      helper: "Sent exactly as entered in the header",
+      schemeHelper: "The token, or user:password for Basic; the platform adds the scheme",
     },
+
   },
   agent: {
     name: {

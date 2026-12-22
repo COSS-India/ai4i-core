@@ -1,26 +1,24 @@
-"""POST /internal/v1/discover."""
+"""Tool discovery as the registry runs it (app/registry/services/discovery.py)
+through the gateway's discoverer: egress checks, MCP paging, OpenAPI mapping."""
+
+from types import SimpleNamespace
 
 import pytest
+from ai4i_core.exceptions import AppError
 
-from tests.gateway.conftest import INTERNAL_TOKEN
-
-
-async def _discover(env, body, token=INTERNAL_TOKEN):
-    return await env.client.post(
-        "/internal/v1/discover", json=body, headers={"X-Internal-Service-Token": token}
-    )
+from app.registry.services import discovery
 
 
-@pytest.mark.parametrize("token", ["", "wrong"])
-async def test_discover_requires_internal_token(env, token):
-    resp = await _discover(env, {"source_type": "mcp_remote", "endpoint_url": "https://mcp.tools.test/mcp"}, token)
-    assert resp.status_code == 403
-
-
-@pytest.mark.parametrize("settings_overrides", [{"internal_service_token": ""}])
-async def test_discover_disabled_when_token_unset(env, settings_overrides):
-    resp = await _discover(env, {"source_type": "mcp_remote", "endpoint_url": "https://mcp.tools.test/mcp"}, "")
-    assert resp.status_code == 403
+async def _discover(env, body):
+    """The discovery result in the shape of an HTTP answer: 200 and the tools, or the error's status and code."""
+    args = {"openapi_doc": None, "credential": None, **body}
+    try:
+        result = await discovery.discover(env.state.discoverer, **args)
+    except AppError as exc:
+        error = {"error_code": exc.code, "message": exc.message}
+        return SimpleNamespace(status_code=exc.status_code, json=lambda: error)
+    data = result.model_dump(mode="json")
+    return SimpleNamespace(status_code=200, json=lambda: data)
 
 
 # ── MCP ──
@@ -44,7 +42,7 @@ async def test_discover_mcp_paginates_and_maps_read_only_hint(env):
     resp = await _discover(
         env,
         {"source_type": "mcp_remote", "endpoint_url": "https://mcp.tools.test/mcp",
-         "credential": {"kind": "bearer", "header_name": None, "secret": "tok"}},
+         "credential": {"header_name": "Authorization", "secret": "Bearer tok"}},
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()

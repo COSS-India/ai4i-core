@@ -1,4 +1,4 @@
-import { Alert, AlertDescription, AlertIcon, VStack } from "@chakra-ui/react";
+import { VStack } from "@chakra-ui/react";
 import { useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import FormActions from "../common/FormActions";
@@ -20,11 +20,9 @@ import {
   bodyFromForm,
   emptyAgentForm,
   formFromVersion,
-  unapprovedWriteBindings,
   validateAgentForm,
   type AgentFormErrors,
   type AgentFormState,
-  type BindingDraft,
 } from "./agentForm";
 
 export type AgentVersionDrawerTarget =
@@ -49,8 +47,8 @@ type LlmServices = ReturnType<typeof useLlmServices>;
 type ToolCatalog = ReturnType<typeof useToolCatalog>;
 
 const DESCRIPTIONS: Record<AgentVersionDrawerTarget["mode"], string> = {
-  create: "The agent starts with a draft version 1. Publish it to run it.",
-  edit: "Drafts can be edited until they are published.",
+  create: "The agent starts with a draft version 1. Test and approve it to publish it.",
+  edit: "Drafts and failed versions can be edited; saving a failed version makes it a draft again.",
   view: "Published versions are read-only. Create a new version to change them.",
 };
 
@@ -60,17 +58,11 @@ function drawerTitle(target: AgentVersionDrawerTarget | null): string {
   return `Version ${target.version.version}`;
 }
 
-function unapprovedMessage(unapproved: BindingDraft[]): string {
-  const plural = unapproved.length > 1;
-  const names = unapproved.map((b) => b.exposedName || "(unnamed)").join(", ");
-  return `Write tool${plural ? "s" : ""} ${names} need${plural ? "" : "s"} your approval below before this version can be published.`;
-}
-
 /** Persist the form; resolves to the new agent when one was created, otherwise null. */
 async function saveTarget(target: EditableTarget, form: AgentFormState, queryClient: QueryClient): Promise<AgentItem | null> {
   const body = bodyFromForm(form);
   if (target.mode === "create") {
-    const created = await createAgent({ ...body, name: form.name });
+    const created = await createAgent({ ...body, name: form.name, visibility: form.visibility });
     await queryClient.invalidateQueries({ queryKey: agentRegistryKeys.agents });
     showToast({ type: "success", message: `Agent '${created.agent.name}' created as a draft.` });
     return created.agent;
@@ -116,7 +108,6 @@ type AgentVersionEditorProps = {
 };
 
 function AgentVersionEditor({ form, onChange, errors, isCreate, apiError, llm, catalog }: Readonly<AgentVersionEditorProps>) {
-  const unapproved = unapprovedWriteBindings(form, catalog.byVersionId);
   const errorTitle = isCreate ? "Could not create the agent" : "Could not save";
   const servicesError = llm.query.isError ? "Could not load LLM services." : null;
   const catalogError = catalog.query.isError
@@ -126,12 +117,6 @@ function AgentVersionEditor({ form, onChange, errors, isCreate, apiError, llm, c
   return (
     <VStack align="stretch" spacing={4}>
       {apiError ? <ApiErrorAlert error={apiError} title={errorTitle} /> : null}
-      {unapproved.length > 0 ? (
-        <Alert status="warning" borderRadius="md">
-          <AlertIcon />
-          <AlertDescription fontSize="sm">{unapprovedMessage(unapproved)}</AlertDescription>
-        </Alert>
-      ) : null}
       <AgentVersionFields
         form={form}
         onChange={onChange}
@@ -141,7 +126,7 @@ function AgentVersionEditor({ form, onChange, errors, isCreate, apiError, llm, c
         isServicesLoading={llm.query.isLoading}
         servicesError={servicesError}
         catalog={catalog.entries}
-        byVersionId={catalog.byVersionId}
+        byToolId={catalog.byToolId}
         isCatalogLoading={catalog.query.isLoading}
         catalogError={catalogError}
         catalogTruncated={catalog.truncated}
@@ -213,7 +198,7 @@ export default function AgentVersionDrawer({ target, onClose, onCreated }: Reado
         <AgentVersionView
           version={target.version}
           modelName={llm.nameById.get(target.version.model_service_id)}
-          byVersionId={catalog.byVersionId}
+          byToolId={catalog.byToolId}
         />
       ) : null}
       {target && target.mode !== "view" ? (

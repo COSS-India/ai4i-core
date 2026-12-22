@@ -4,7 +4,6 @@ import {
   AlertIcon,
   Box,
   Button,
-  Checkbox,
   FormControl,
   FormErrorMessage,
   HStack,
@@ -26,13 +25,14 @@ import FieldHint from "../common/FieldHint";
 import FieldLabel from "../common/FieldLabel";
 import FormSection from "../common/FormSection";
 import { ListCutNotice, SideEffectBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
+import VisibilityChoice from "../agentic/VisibilityChoice";
 import { FIELD_HINTS } from "../../config/fieldHints";
-import type { BindableToolVersion } from "../../services/agentRegistryService";
+import type { ToolCatalogItem } from "../../services/agentRegistryService";
 import type { LLMServiceDetailsResponse } from "../../services/llmService";
 import { listSkills, skillsKeys } from "../../services/skillsService";
 import {
   LIMIT_FIELDS,
-  bindableToolVersions,
+  bindableTools,
   PLATFORM_LIMIT_MAXIMA,
   newBindingKey,
   newSkillKey,
@@ -49,46 +49,41 @@ const LIMIT_HINTS = HINTS as unknown as Record<string, { tip: string }>;
 type BindingsEditorProps = {
   bindings: BindingDraft[];
   onChange: (bindings: BindingDraft[]) => void;
-  catalog: BindableToolVersion[];
-  byVersionId: ReadonlyMap<string, BindableToolVersion>;
+  catalog: ToolCatalogItem[];
+  byToolId: ReadonlyMap<string, ToolCatalogItem>;
   isCatalogLoading: boolean;
   catalogError: string | null;
   catalogTruncated: boolean;
   errors: AgentFormErrors;
 };
 
-function optionLabel(entry: BindableToolVersion): string {
-  // Another institution's public tool; a global one has no tenant.
+function optionLabel(entry: ToolCatalogItem): string {
+  // Another institution's shared tool; a global one has no tenant.
   const shared = !entry.owned && entry.tenant_id !== null ? " · shared" : "";
-  return `${entry.tool_name} · v${entry.version} · ${entry.side_effect}${shared}`;
+  return `${entry.name} · ${entry.side_effect}${shared}`;
 }
 
 function BindingsEditor({
   bindings,
   onChange,
   catalog,
-  byVersionId,
+  byToolId,
   isCatalogLoading,
   catalogError,
   catalogTruncated,
   errors,
 }: Readonly<BindingsEditorProps>) {
-  // Only published versions can be bound; a version already bound stays listed.
-  const bindable = bindableToolVersions(catalog);
-  const servers = Array.from(new Map(bindable.map((e) => [e.tool_server_id, e.tool_server_name])).entries());
+  // Only published tools are offered; a tool already bound stays listed, whatever its status.
+  const bindable = bindableTools(catalog);
+  const servers = Array.from(new Map(bindable.map((e) => [e.tool_server.id, e.tool_server.name])).entries());
 
   const patch = (key: string, change: Partial<BindingDraft>) =>
     onChange(bindings.map((b) => (b.key === key ? { ...b, ...change } : b)));
 
-  const pickVersion = (binding: BindingDraft, versionId: string) => {
-    const entry = byVersionId.get(versionId);
-    const keepName = binding.exposedName && binding.toolVersionId;
-    patch(binding.key, {
-      toolVersionId: versionId,
-      exposedName: keepName ? binding.exposedName : (entry?.tool_name ?? ""),
-      // A different tool needs a fresh decision.
-      allowWithoutApproval: false,
-    });
+  const pickTool = (binding: BindingDraft, toolId: string) => {
+    const entry = byToolId.get(toolId);
+    const keepName = binding.exposedName && binding.toolId;
+    patch(binding.key, { toolId, exposedName: keepName ? binding.exposedName : (entry?.name ?? "") });
   };
 
   return (
@@ -101,16 +96,15 @@ function BindingsEditor({
       ) : null}
       {!isCatalogLoading && !catalogError && bindable.length === 0 ? (
         <Text fontSize="sm" color="ink.500">
-          No published tool versions yet. Publish a tool version on the Tools page to bind it.
+          No published tools yet. Test and approve a tool on the Tools page to bind it.
         </Text>
       ) : null}
-      {catalogTruncated ? <ListCutNotice count={catalog.length} what="tool versions" /> : null}
+      {catalogTruncated ? <ListCutNotice count={catalog.length} what="tools" /> : null}
       {bindings.map((binding, index) => {
-        const entry = byVersionId.get(binding.toolVersionId);
-        const isWrite = entry?.side_effect === "write";
+        const entry = byToolId.get(binding.toolId);
         const toolError = errors[`binding.${binding.key}.tool`];
         const nameError = errors[`binding.${binding.key}.name`];
-        const boundElsewhere = binding.toolVersionId && !bindable.some((e) => e.id === binding.toolVersionId);
+        const notOffered = binding.toolId && !bindable.some((e) => e.id === binding.toolId);
         return (
           <Box key={binding.key} borderWidth="1px" borderColor="ink.200" borderRadius="md" p={4}>
             <HStack justify="space-between" mb={3}>
@@ -127,22 +121,22 @@ function BindingsEditor({
             </HStack>
             <SimpleGrid columns={{ base: 1, md: 2 }} spacing={3}>
               <FormControl isRequired isInvalid={!!toolError}>
-                <FieldLabel>Tool version</FieldLabel>
+                <FieldLabel>Tool</FieldLabel>
                 <Select
-                  value={binding.toolVersionId}
-                  onChange={(e) => pickVersion(binding, e.target.value)}
-                  placeholder={isCatalogLoading ? "Loading tools..." : "Select a published tool version"}
+                  value={binding.toolId}
+                  onChange={(e) => pickTool(binding, e.target.value)}
+                  placeholder={isCatalogLoading ? "Loading tools..." : "Select a published tool"}
                   isDisabled={isCatalogLoading}
                 >
-                  {boundElsewhere ? (
-                    <option value={binding.toolVersionId}>
-                      {entry ? `${optionLabel(entry)} (${entry.status})` : `Unavailable version ${binding.toolVersionId}`}
+                  {notOffered ? (
+                    <option value={binding.toolId}>
+                      {entry ? `${optionLabel(entry)} (${entry.status})` : `Unavailable tool ${binding.toolId}`}
                     </option>
                   ) : null}
                   {servers.map(([serverId, serverName]) => (
                     <optgroup key={serverId} label={serverName}>
                       {bindable
-                        .filter((e) => e.tool_server_id === serverId)
+                        .filter((e) => e.tool_server.id === serverId)
                         .map((e) => (
                           <option key={e.id} value={e.id}>
                             {optionLabel(e)}
@@ -172,32 +166,16 @@ function BindingsEditor({
             {entry ? (
               <HStack spacing={2} mt={3} flexWrap="wrap">
                 <SideEffectBadge sideEffect={entry.side_effect} />
-                {entry.tool_status !== "active" ? <ToolStatusBadge status={entry.tool_status} /> : null}
+                {entry.status !== "published" ? <ToolStatusBadge status={entry.status} /> : null}
                 <Text fontSize="xs" color="ink.500">
-                  {entry.tool_server_name} · {entry.upstream_name}
+                  {entry.tool_server.name}
                 </Text>
               </HStack>
             ) : null}
-            {isWrite ? (
-              <Box mt={3} p={3} bg="orange.50" borderRadius="md" borderWidth="1px" borderColor="orange.200">
-                <Checkbox
-                  isChecked={binding.allowWithoutApproval}
-                  onChange={(e) => patch(binding.key, { allowWithoutApproval: e.target.checked })}
-                  colorScheme="orange"
-                  alignItems="flex-start"
-                >
-                  <Text fontSize="sm">Allow this agent to call this write tool without human approval</Text>
-                </Checkbox>
-                {!binding.allowWithoutApproval ? (
-                  <Text fontSize="xs" color="orange.800" mt={1} ml={6}>
-                    This tool can change data. The version can be saved, but not published, until you allow it.
-                  </Text>
-                ) : null}
-              </Box>
-            ) : null}
-            {binding.argConstraints ? (
-              <Text fontSize="xs" color="ink.500" mt={2}>
-                Fixed arguments set through the API are kept: {Object.keys(binding.argConstraints).join(", ") || "none"}.
+            {entry && entry.status !== "published" ? (
+              <Text fontSize="xs" color="orange.700" mt={2}>
+                This tool is {entry.status.replace("_", " ")}. The version can be saved, but the review
+                publishes it only once the tool is published.
               </Text>
             ) : null}
           </Box>
@@ -208,12 +186,7 @@ function BindingsEditor({
           size="sm"
           variant="outline"
           leftIcon={<AddIcon />}
-          onClick={() =>
-            onChange([
-              ...bindings,
-              { key: newBindingKey(), toolVersionId: "", exposedName: "", allowWithoutApproval: false, argConstraints: null },
-            ])
-          }
+          onClick={() => onChange([...bindings, { key: newBindingKey(), toolId: "", exposedName: "" }])}
         >
           Add tool
         </Button>
@@ -346,8 +319,8 @@ type AgentVersionFieldsProps = {
   services: LLMServiceDetailsResponse[];
   isServicesLoading: boolean;
   servicesError: string | null;
-  catalog: BindableToolVersion[];
-  byVersionId: ReadonlyMap<string, BindableToolVersion>;
+  catalog: ToolCatalogItem[];
+  byToolId: ReadonlyMap<string, ToolCatalogItem>;
   isCatalogLoading: boolean;
   catalogError: string | null;
   catalogTruncated: boolean;
@@ -362,7 +335,7 @@ export default function AgentVersionFields({
   isServicesLoading,
   servicesError,
   catalog,
-  byVersionId,
+  byToolId,
   isCatalogLoading,
   catalogError,
   catalogTruncated,
@@ -387,6 +360,9 @@ export default function AgentVersionFields({
             />
             {errors.name ? <FormErrorMessage>{errors.name}</FormErrorMessage> : <FieldHint>{HINTS.name.helper}</FieldHint>}
           </FormControl>
+        ) : null}
+        {showName ? (
+          <VisibilityChoice value={form.visibility} onChange={(v) => set("visibility", v)} what="it once a version is published" />
         ) : null}
         <FormControl isRequired isInvalid={!!errors.modelServiceId}>
           <FieldLabel hint={HINTS.model.tip}>Model</FieldLabel>
@@ -500,7 +476,7 @@ export default function AgentVersionFields({
           bindings={form.bindings}
           onChange={(bindings) => set("bindings", bindings)}
           catalog={catalog}
-          byVersionId={byVersionId}
+          byToolId={byToolId}
           isCatalogLoading={isCatalogLoading}
           catalogError={catalogError}
           catalogTruncated={catalogTruncated}

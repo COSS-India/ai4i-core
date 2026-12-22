@@ -8,12 +8,15 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Optional
 
 import httpx
+from ai4i_core.exceptions import AppError, EntityNotFoundError
 from opentelemetry import propagate, trace
 from opentelemetry.context import Context
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import Settings
 from app.core import errors
@@ -22,6 +25,8 @@ from app.gateway.routes.tool_calls import ToolCallRejected, run_tool_call
 from app.gateway.schemas import ToolCallRequest
 from app.gateway.services.registry_client import RegistryUnavailable
 from app.gateway.state import GatewayState
+from app.registry.database import session_factory
+from app.registry.services import resolve as registry_resolve
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +107,8 @@ class ResolvedAgent:
     supports_parallel_tool_calls: bool
     tools: list[ResolvedTool]
     skills: list[ResolvedSkill] = field(default_factory=list)
+    # Bound tools the run can't call now, with the reason; a run doesn't start while any exist.
+    unavailable_tools: list[str] = field(default_factory=list)
 
     @classmethod
     def from_json(cls, body: dict) -> "ResolvedAgent":
@@ -128,6 +135,7 @@ class ResolvedAgent:
                 ResolvedSkill(name=s["name"], description=s.get("description") or "", content=s.get("content") or "")
                 for s in body.get("skills") or []
             ],
+            unavailable_tools=list(body.get("unavailable_tools") or []),
         )
 
 
@@ -158,27 +166,23 @@ class Clients:
     def _internal_headers(self) -> dict[str, str]:
         return {"X-Internal-Service-Token": self.settings.internal_service_token}
 
-    # ── platform-core ─────────────────────────────────────────────────────
+    # ── agent registry (same process) ─────────────────────────────────────
     async def resolve_agent(self, agent_id: str, tenant_id: int, version: Optional[int]) -> Optional[ResolvedAgent]:
-        """GET /internal/agents/{id}/resolved. None on 404."""
-        params: dict[str, Any] = {"tenant_id": tenant_id}
-        if version is not None:
-            params["version"] = version
+        """The runnable agent version; None when the agent or a published version isn't there."""
         try:
-            response = await self.http.get(
-                f"{self.settings.platform_core_url}/internal/agents/{agent_id}/resolved",
-                params=params,
-                headers={**self._internal_headers(), **_trace_headers()},
-            )
-        except httpx.HTTPError as exc:
-            raise TransientError(f"platform-core unreachable: {type(exc).__name__}") from exc
-        if response.status_code == 404:
+            agent_uuid = uuid.UUID(agent_id)
+        except ValueError:
             return None
-        if response.status_code >= 500:
-            raise TransientError(f"platform-core resolve returned {response.status_code}")
-        if response.status_code != 200:
-            raise HTTPFailure(response.status_code, _error_code(response))
-        return ResolvedAgent.from_json(response.json())
+        try:
+            async with session_factory()() as session:
+                resolved = await registry_resolve.resolve_agent(session, agent_uuid, tenant_id, version)
+        except EntityNotFoundError:
+            return None
+        except AppError as exc:
+            raise HTTPFailure(exc.status_code, exc.code) from exc
+        except (SQLAlchemyError, OSError) as exc:
+            raise TransientError(f"registry unavailable: {type(exc).__name__}") from exc
+        return ResolvedAgent.from_json(resolved.model_dump(mode="json"))
 
     # ── auth-service ──────────────────────────────────────────────────────
     async def mint_run_token(self, body: dict) -> str:

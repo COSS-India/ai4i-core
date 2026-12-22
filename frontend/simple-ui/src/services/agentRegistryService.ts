@@ -6,55 +6,63 @@ import {
   agentListResponseSchema,
   agentUpdateResponseSchema,
   agentVersionResponseSchema,
-  bindableToolVersionListResponseSchema,
+  agentVersionTestListResponseSchema,
+  agentVersionTestResponseSchema,
+  credentialStateResponseSchema,
   refreshResponseSchema,
   toolCapabilityResponseSchema,
   toolCatalogListResponseSchema,
-  toolCredentialResponseSchema,
+  toolDetailResponseSchema,
   toolServerDetailResponseSchema,
   toolServerListResponseSchema,
   toolServerUpdateResponseSchema,
-  toolVersionListResponseSchema,
-  toolVersionPublishResponseSchema,
+  toolTestListResponseSchema,
+  toolTestResponseSchema,
   visibilityResponseSchema,
   type AgentDetail,
   type AgentItem,
   type AgentListItem,
   type AgentStatus,
   type AgentVersionItem,
-  type BindableToolVersion,
+  type AgentVersionTestItem,
+  type AuthScheme,
+  type CappedList,
+  type CredentialState,
   type OwnerFilter,
   type RefreshData,
-  type CappedList,
   type ToolCapabilityData,
   type ToolCatalogItem,
-  type ToolCredentialItem,
-  type ToolCredentialKind,
+  type ToolDetail,
   type ToolServerDetail,
   type ToolServerItem,
   type ToolServerListItem,
   type ToolServerStatus,
   type ToolSourceType,
-  type ToolVersionItem,
+  type ToolStatus,
+  type ToolTestItem,
   type Visibility,
 } from "./dto/schemas/agentic";
 
 export type {
+  AuthScheme,
   AgentDetail,
   AgentItem,
   AgentListItem,
   AgentStatus,
+  AgentToolTestResult,
   AgentVersionItem,
   AgentVersionSummary,
-  BindableToolVersion,
+  AgentVersionTestItem,
   BindingItem,
+  CappedList,
+  CredentialState,
   OwnerFilter,
   RefreshData,
-  CappedList,
   SkillBindingItem,
+  TestCallResult,
   ToolCapabilityData,
   ToolCatalogItem,
-  ToolCredentialKind,
+  ToolDetail,
   ToolItem,
   ToolServerDetail,
   ToolServerItem,
@@ -62,7 +70,8 @@ export type {
   ToolServerStatus,
   ToolSideEffect,
   ToolSourceType,
-  ToolVersionItem,
+  ToolStatus,
+  ToolTestItem,
   Visibility,
 } from "./dto/schemas/agentic";
 
@@ -71,16 +80,24 @@ const ep = apiEndpoints.agentRegistry;
 export const agentRegistryKeys = {
   toolServers: ["tool-servers"] as const,
   toolServer: (id: string) => ["tool-servers", id] as const,
-  toolVersions: (toolId: string) => ["tool-versions", toolId] as const,
-  toolCatalog: ["tool-catalog"] as const,
-  /** Every tool catalog list, whatever its owner filter. */
+  /** Every tool catalog list, whatever its filters. */
   toolLists: ["tools"] as const,
-  tools: (owner: OwnerFilter, tenantId?: number) => ["tools", owner, tenantId ?? null] as const,
+  tools: (owner: OwnerFilter, tenantId?: number, status?: ToolStatus) =>
+    ["tools", owner, tenantId ?? null, status ?? null] as const,
+  tool: (id: string) => ["tool", id] as const,
+  toolTests: (id: string) => ["tool", id, "tests"] as const,
   agents: ["agents"] as const,
   agentList: (owner: OwnerFilter, tenantId?: number) => ["agents", "list", owner, tenantId ?? null] as const,
   agent: (id: string) => ["agents", id] as const,
   agentVersion: (id: string, version: number) => ["agents", id, "versions", version] as const,
+  agentVersionTests: (id: string, version: number) => ["agents", id, "versions", version, "tests"] as const,
 };
+
+/** A review: `approve` publishes (after a passing test); `reject` needs a comment. */
+export interface ReviewBody {
+  decision: "approve" | "reject";
+  comment?: string;
+}
 
 // ── Tool servers ────────────────────────────────────────────────────────────
 
@@ -89,10 +106,16 @@ export interface ToolServerCreateBody {
   source_type: ToolSourceType;
   endpoint_url: string;
   openapi_doc?: Record<string, unknown>;
-  credential_id?: string;
+  /** Header the API key is sent in, e.g. X-Api-Key or Authorization. */
+  auth_header?: string;
+  /** How the key is written in the header; omitted: as entered. */
+  auth_scheme?: AuthScheme;
+  /** Stored encrypted as the institution's key; never returned. */
+  api_key?: string;
+  visibility?: Visibility;
 }
 
-/** Lifecycle step after publish: published → deprecated, deprecated → retired. */
+/** Lifecycle step of an agent version after publish: published → deprecated, deprecated → retired. */
 export type VersionStep = "deprecate" | "retire";
 
 export async function listToolServers(): Promise<ToolServerListItem[]> {
@@ -105,18 +128,33 @@ export async function getToolServer(serverId: string): Promise<ToolServerDetail>
   return toolServerDetailResponseSchema.parse(response.data).data;
 }
 
-/** Registers the server; the platform discovers its tools (each a draft version 1). */
+/** Registers the server; the platform discovers its tools, each a draft to review. */
 export async function createToolServer(body: ToolServerCreateBody): Promise<ToolServerDetail> {
   const response = await apiClient.post(ep.toolServers, body);
   return toolServerDetailResponseSchema.parse(response.data).data;
 }
 
-export async function updateToolServerStatus(
+export async function updateToolServer(
   serverId: string,
-  status: ToolServerStatus,
+  body: { status?: ToolServerStatus; auth_header?: string | null },
 ): Promise<ToolServerItem> {
-  const response = await apiClient.patch(ep.toolServer(serverId), { status });
+  const response = await apiClient.patch(ep.toolServer(serverId), body);
   return toolServerUpdateResponseSchema.parse(response.data).data;
+}
+
+/**
+ * Stores (or replaces) the institution's own API key for a server it can use;
+ * `isDefault` (adopter admin, platform-wide servers) sets the key used by
+ * institutions without their own.
+ */
+export async function setToolServerKey(serverId: string, apiKey: string, isDefault = false): Promise<CredentialState> {
+  const response = await apiClient.put(ep.toolServerCredential(serverId), { api_key: apiKey, default: isDefault });
+  return credentialStateResponseSchema.parse(response.data).data;
+}
+
+export async function deleteToolServerKey(serverId: string, isDefault = false): Promise<CredentialState> {
+  const response = await apiClient.delete(ep.toolServerCredential(serverId), { params: { default: isDefault } });
+  return credentialStateResponseSchema.parse(response.data).data;
 }
 
 export async function refreshToolServer(serverId: string): Promise<RefreshData> {
@@ -124,45 +162,62 @@ export async function refreshToolServer(serverId: string): Promise<RefreshData> 
   return refreshResponseSchema.parse(response.data).data;
 }
 
-export async function listToolVersions(toolId: string): Promise<ToolVersionItem[]> {
-  const response = await apiClient.get(ep.toolVersions(toolId));
-  return toolVersionListResponseSchema.parse(response.data).data.items;
-}
-
-export async function publishToolVersion(toolId: string, version: number): Promise<ToolVersionItem> {
-  const response = await apiClient.post(ep.toolVersionPublish(toolId, version));
-  return toolVersionPublishResponseSchema.parse(response.data).data;
-}
-
-export async function stepToolVersion(toolId: string, version: number, step: VersionStep): Promise<ToolVersionItem> {
-  const response = await apiClient.post(ep.toolVersionStep(toolId, version, step));
-  return toolVersionPublishResponseSchema.parse(response.data).data;
-}
+// ── Tools ───────────────────────────────────────────────────────────────────
 
 /**
- * Every tool version the tenant can bind, each with its tool and server: its
- * own and global ones, and the published versions of other institutions'
- * public tools. Covers the binding picker (published ones) and the names of
- * versions already bound (any status).
+ * The tool catalog, by name: the institution's own and global tools, and
+ * other institutions' published tools on public servers. `owner` "every"
+ * (adopter admin) lists every institution's, or `tenantId`'s.
  */
-export async function listBindableToolVersions(): Promise<CappedList<BindableToolVersion>> {
-  const response = await apiClient.get(ep.toolVersionsCatalog);
-  return bindableToolVersionListResponseSchema.parse(response.data).data;
-}
-
-/**
- * The tool catalog: tools with their server's type and endpoint, by name.
- * `owner` "every" (adopter admin) lists every institution's, or `tenantId`'s.
- */
-export async function listTools(owner: OwnerFilter, tenantId?: number): Promise<CappedList<ToolCatalogItem>> {
-  const response = await apiClient.get(ep.tools, { params: { owner, tenant_id: tenantId } });
+export async function listTools(
+  owner: OwnerFilter,
+  tenantId?: number,
+  status?: ToolStatus,
+): Promise<CappedList<ToolCatalogItem>> {
+  const response = await apiClient.get(ep.tools, { params: { owner, tenant_id: tenantId, status } });
   return toolCatalogListResponseSchema.parse(response.data).data;
 }
 
-export type VisibilityTarget = "tool" | "agent" | "skill";
+export async function getTool(toolId: string): Promise<ToolDetail> {
+  const response = await apiClient.get(ep.tool(toolId));
+  return toolDetailResponseSchema.parse(response.data).data;
+}
+
+/** A new output schema sends a published or failed tool back to draft; limits don't. */
+export async function updateTool(
+  toolId: string,
+  body: { output_schema?: Record<string, unknown> | null; timeout_ms?: number; max_output_bytes?: number },
+): Promise<ToolDetail> {
+  const response = await apiClient.patch(ep.tool(toolId), body);
+  return toolDetailResponseSchema.parse(response.data).data;
+}
+
+/** One test call with `args`; stored with its result. */
+export async function testTool(toolId: string, args: Record<string, unknown>): Promise<ToolTestItem> {
+  const response = await apiClient.post(ep.toolTests(toolId), { arguments: args });
+  return toolTestResponseSchema.parse(response.data).data;
+}
+
+export async function listToolTests(toolId: string): Promise<ToolTestItem[]> {
+  const response = await apiClient.get(ep.toolTests(toolId));
+  return toolTestListResponseSchema.parse(response.data).data.items;
+}
+
+export async function reviewTool(toolId: string, body: ReviewBody): Promise<ToolDetail> {
+  const response = await apiClient.post(ep.toolReview(toolId), body);
+  return toolDetailResponseSchema.parse(response.data).data;
+}
+
+/** `disable`: published → disabled. `enable`: disabled → draft, to be reviewed again. */
+export async function stepTool(toolId: string, step: "disable" | "enable"): Promise<ToolDetail> {
+  const response = await apiClient.post(ep.toolStep(toolId, step));
+  return toolDetailResponseSchema.parse(response.data).data;
+}
+
+export type VisibilityTarget = "toolServer" | "agent" | "skill";
 
 const VISIBILITY_ENDPOINT: Record<VisibilityTarget, (id: string) => string> = {
-  tool: ep.toolVisibility,
+  toolServer: ep.toolServerVisibility,
   agent: ep.agentVisibility,
   skill: ep.skillVisibility,
 };
@@ -182,22 +237,9 @@ export async function setVisibility(
   return visibilityResponseSchema.parse(response.data).data.visibility;
 }
 
-export interface ToolCredentialCreateBody {
-  kind: ToolCredentialKind;
-  header_name?: string;
-  secret: string;
-}
-
-/** Write-only: the secret is encrypted server-side and never returned. */
-export async function createToolCredential(body: ToolCredentialCreateBody): Promise<ToolCredentialItem> {
-  const response = await apiClient.post(ep.toolCredentials, body);
-  return toolCredentialResponseSchema.parse(response.data).data;
-}
-
 export interface ToolCapabilityBody {
   supports_tools: boolean;
   supports_parallel_tool_calls: boolean;
-  tool_call_parser: string | null;
 }
 
 export async function updateModelToolCapability(
@@ -228,10 +270,8 @@ export interface AgentSpec {
 }
 
 export interface BindingBody {
-  tool_version_id: string;
+  tool_id: string;
   exposed_name: string;
-  approval_mode?: "never";
-  arg_constraints?: Record<string, unknown>;
 }
 
 export interface SkillBindingBody {
@@ -263,7 +303,7 @@ export async function getAgent(agentId: string): Promise<AgentDetail> {
 
 /** Creates the agent and its version 1 as a draft. */
 export async function createAgent(
-  body: AgentVersionBody & { name: string },
+  body: AgentVersionBody & { name: string; visibility?: Visibility },
 ): Promise<{ agent: AgentItem; version: AgentVersionItem }> {
   const response = await apiClient.post(ep.agents, body);
   return agentCreateResponseSchema.parse(response.data).data;
@@ -295,8 +335,27 @@ export async function createAgentVersion(agentId: string, fromVersion: number): 
   return agentVersionResponseSchema.parse(response.data).data;
 }
 
-export async function publishAgentVersion(agentId: string, version: number): Promise<AgentVersionItem> {
-  const response = await apiClient.post(ep.agentVersionPublish(agentId, version));
+/**
+ * Calls every bound tool once; `args` per exposed name, the rest use their
+ * newest passing review test's arguments. Any failing tool fails the test.
+ */
+export async function testAgentVersion(
+  agentId: string,
+  version: number,
+  args: Record<string, Record<string, unknown>> = {},
+): Promise<AgentVersionTestItem> {
+  const response = await apiClient.post(ep.agentVersionTests(agentId, version), { arguments: args });
+  return agentVersionTestResponseSchema.parse(response.data).data;
+}
+
+export async function listAgentVersionTests(agentId: string, version: number): Promise<AgentVersionTestItem[]> {
+  const response = await apiClient.get(ep.agentVersionTests(agentId, version));
+  return agentVersionTestListResponseSchema.parse(response.data).data.items;
+}
+
+/** `approve` publishes the version (after a passing test of it as it is now); `reject` needs a comment. */
+export async function reviewAgentVersion(agentId: string, version: number, body: ReviewBody): Promise<AgentVersionItem> {
+  const response = await apiClient.post(ep.agentVersionReview(agentId, version), body);
   return agentVersionResponseSchema.parse(response.data).data;
 }
 

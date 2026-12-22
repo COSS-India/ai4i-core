@@ -842,7 +842,6 @@ const ModelManagementPage: React.FC = () => {
             ...current,
             supportsTools: saved.supports_tools,
             supportsParallelToolCalls: saved.supports_parallel_tool_calls,
-            toolCallParser: saved.tool_call_parser,
           }
         : current,
     );

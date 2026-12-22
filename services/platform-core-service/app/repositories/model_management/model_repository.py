@@ -338,6 +338,25 @@ class ModelRepository:
         )
         return int(result.rowcount or 0)
 
+    async def set_tool_capability(
+        self,
+        model_id: str,
+        supports_tools: bool,
+        supports_parallel_tool_calls: bool,
+        actor: Optional[str],
+    ) -> int:
+        """Rows updated: 1, or 0 when no model has this model_id."""
+        result = await self._db.execute(
+            update(Model)
+            .where(Model.model_id == model_id)
+            .values(
+                supports_tools=supports_tools,
+                supports_parallel_tool_calls=supports_parallel_tool_calls,
+                updated_by=actor,
+            )
+        )
+        return result.rowcount
+
     async def commit(self) -> None:
         await self._db.commit()
 

@@ -2,12 +2,14 @@
 
 Unit tests need nothing external. DB-backed tests (marker ``db``) need the
 local Postgres and Redis from this service's .env; each test session creates
-a throwaway database, applies the agent_runtime migrations' upgrade() to it
-(MIGRATIONS, in order), and drops it at the end. Upstream HTTP services are respx routers mounted as the
-httpx transport.
+a throwaway database, applies the ai4iplatform_core revisions the harness
+owns (MIGRATIONS, in order: agent_runtime and the registry) on top of a stub
+of the two model-management tables the registry reads, and drops it at the
+end. Upstream HTTP services are respx routers mounted as the httpx transport.
 """
 
 import asyncio
+import base64
 import importlib.util
 import json
 import os
@@ -22,9 +24,25 @@ import pytest
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = SERVICE_ROOT.parents[1]
 _VERSIONS = REPO_ROOT / "infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_core"
+# model management's tables, as far as the registry migrations and reads need them.
+MODEL_MANAGEMENT_STUB = """
+CREATE TABLE mm_models (
+    id SERIAL PRIMARY KEY, model_id VARCHAR(255) NOT NULL, version VARCHAR(100) NOT NULL
+);
+CREATE TABLE mm_services (
+    id SERIAL PRIMARY KEY, service_id VARCHAR(255) NOT NULL UNIQUE, model_id VARCHAR(255) NOT NULL,
+    model_version VARCHAR(100) NOT NULL, is_published BOOLEAN NOT NULL DEFAULT false,
+    deleted_at TIMESTAMPTZ
+);
+"""
 MIGRATIONS = (
     _VERSIONS / "b8f2d1e3c4a5_create_agent_runtime_schema.py",
     _VERSIONS / "54d7fcf3a374_add_runs_tenant_agent_created_index.py",
+    MODEL_MANAGEMENT_STUB,
+    _VERSIONS / "a9e1c0d2b3f4_add_agent_registry_tables.py",
+    _VERSIONS / "d7a3c9e5b1f8_add_skills_tables.py",
+    _VERSIONS / "f3b8a1c6d2e7_add_registry_visibility.py",
+    _VERSIONS / "daa7fb3057c7_registry_review_flow.py",
 )
 sys.path.insert(0, str(SERVICE_ROOT))
 os.chdir(SERVICE_ROOT)
@@ -49,7 +67,7 @@ trace.set_tracer_provider(_provider)
 
 INTERNAL_TOKEN = "test-internal-token"
 AUTH = "http://auth.test"
-CORE = "http://core.test"
+CREDENTIALS_KEY = base64.b64encode(os.urandom(32)).decode()
 LLM = "http://llm.test/api/v1"
 
 
@@ -57,8 +75,8 @@ def base_settings(**overrides) -> Settings:
     values = dict(
         internal_service_token=INTERNAL_TOKEN,
         auth_service_url=AUTH,
-        platform_core_url=CORE,
         llm_base_url=LLM,
+        service_credentials_encryption_key=CREDENTIALS_KEY,
     )
     values.update(overrides)
     return Settings(**values)
@@ -71,13 +89,22 @@ def _apply_migration(sync_conn) -> None:
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
+    from sqlalchemy import text
+
+    # One transaction per revision, owned by alembic, as `alembic upgrade` runs
+    # them (a revision may commit part of its work in an autocommit block).
     ctx = MigrationContext.configure(sync_conn)
     for path in MIGRATIONS:
-        spec = importlib.util.spec_from_file_location(f"agent_runtime_migration_{path.stem}", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        with Operations.context(ctx):
-            module.upgrade()
+        with ctx.begin_transaction():
+            if isinstance(path, str):
+                for statement in filter(str.strip, path.split(";")):
+                    sync_conn.execute(text(statement))
+                continue
+            spec = importlib.util.spec_from_file_location(f"core_migration_{path.stem}", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            with Operations.context(ctx):
+                module.upgrade()
 
 
 async def _create_test_db(cfg: Settings, name: str) -> Optional[str]:
@@ -97,7 +124,7 @@ async def _create_test_db(cfg: Settings, name: str) -> Optional[str]:
         await admin.close()
     url = cfg.get_database_url().rsplit("/", 1)[0] + f"/{name}"
     engine = create_async_engine(url)
-    async with engine.begin() as conn:
+    async with engine.connect() as conn:
         await conn.run_sync(_apply_migration)
     await engine.dispose()
     return None
@@ -183,7 +210,8 @@ class Upstreams:
 
     def add_agent(self, *, tenant_id: int = 1, tools: Optional[list] = None, limits: Optional[dict] = None,
                   llm: Optional[dict] = None, output_schema: Optional[dict] = None,
-                  supports_parallel: bool = True, status: str = "active", skills: Optional[list] = None) -> dict:
+                  supports_parallel: bool = True, status: str = "active", skills: Optional[list] = None,
+                  unavailable_tools: Optional[list] = None) -> dict:
         agent_id = str(uuid.uuid4())
         spec = {
             "instructions": "You are a test agent.",
@@ -209,21 +237,23 @@ class Upstreams:
                  "side_effect": "write"},
             ],
             "skills": skills or [],
+            "unavailable_tools": unavailable_tools or [],
         }
         self.agents[agent_id] = agent
         return agent
 
+    async def resolve_agent(self, agent_id: str, tenant_id: int, version: Optional[int]):
+        """Stands in for Clients.resolve_agent (the in-process registry read)."""
+        from app.clients import ResolvedAgent
+
+        self.resolve_calls += 1
+        agent = self.agents.get(agent_id)
+        if agent is None or agent["tenant_id"] != tenant_id:
+            return None
+        return ResolvedAgent.from_json(agent)
+
     def router(self) -> respx.MockRouter:
         router = respx.MockRouter(assert_all_called=False, assert_all_mocked=True)
-
-        def resolve(request: httpx.Request, agent_id: str):
-            assert request.headers["X-Internal-Service-Token"] == INTERNAL_TOKEN
-            self.resolve_calls += 1
-            agent = self.agents.get(agent_id)
-            tenant = int(request.url.params["tenant_id"])
-            if agent is None or agent["tenant_id"] != tenant:
-                return httpx.Response(404, json={"detail": {"code": "NOT_FOUND"}})
-            return httpx.Response(200, json=agent)
 
         def mint(request: httpx.Request):
             assert request.headers["X-Internal-Service-Token"] == INTERNAL_TOKEN
@@ -246,7 +276,6 @@ class Upstreams:
                 return step
             return httpx.Response(200, json=step)
 
-        router.get(url__regex=rf"^{CORE}/internal/agents/(?P<agent_id>[^/]+)/resolved").mock(side_effect=resolve)
         router.post(f"{AUTH}/internal/run-tokens").mock(side_effect=mint)
         router.post(url__regex=rf"^{AUTH}/internal/runs/(?P<run_id>[^/]+)/revoke$").mock(side_effect=revoke)
         router.post(f"{LLM}/chat/completions").mock(side_effect=chat)
@@ -455,6 +484,7 @@ async def harness(test_database):
     gateway = fake_gateway_state(cfg, up, http)
     store = RunStore(engine, redis)
     clients = Clients(http, cfg, gateway)
+    clients.resolve_agent = up.resolve_agent
     executor = RunExecutor(cfg, store, clients, redis, checkpointer)
     worker = RunWorker(cfg, redis, store, executor)
     await worker.ensure_group()

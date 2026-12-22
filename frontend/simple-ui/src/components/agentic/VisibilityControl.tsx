@@ -5,7 +5,6 @@ import {
   HStack,
   Switch,
   Text,
-  Tooltip,
 } from "@chakra-ui/react";
 import React, { useState } from "react";
 import ConfirmDialog from "../common/ConfirmDialog";
@@ -14,16 +13,13 @@ import { parseAgenticError } from "../../utils/agenticErrors";
 import { showError } from "../../utils/errorHandler";
 import { showToast } from "../../utils/toast";
 
-/** Why the switch is off for an item with no published version. */
-export const NOT_PUBLISHED_BLOCKS_SHARING = "Publish a version first to share it.";
-
 const LABELS: Record<VisibilityTarget, string> = {
-  tool: "tool",
+  toolServer: "tool server",
   agent: "agent",
   skill: "skill",
 };
 
-/** "Private" / "Shared" badge for a tool, agent or skill. */
+/** "Private" / "Shared" badge for a tool server, agent or skill. */
 export function VisibilityBadge({
   visibility,
 }: Readonly<{ visibility: Visibility }>) {
@@ -73,13 +69,12 @@ type VisibilityControlProps = {
   visibility: Visibility;
   /** The caller's institution owns the item and the caller may change it. */
   canChange: boolean;
-  /** Why it can't be shared now (e.g. a stored credential); shown instead of the switch. */
-  blockedReason?: string;
   onChanged: (visibility: Visibility) => void | Promise<void>;
 };
 
 /**
- * Owner's switch between private and shared with every institution. Making it
+ * Owner's switch between private and shared with every institution. Other
+ * institutions see a shared item once something of it is published. Making it
  * private first asks the platform, which answers with what other institutions
  * still use; the owner confirms that before it takes effect.
  */
@@ -89,7 +84,6 @@ export default function VisibilityControl({
   name,
   visibility,
   canChange,
-  blockedReason,
   onChanged,
 }: Readonly<VisibilityControlProps>) {
   const [isSaving, setSaving] = useState(false);
@@ -106,7 +100,7 @@ export default function VisibilityControl({
         type: "success",
         message:
           saved === "public"
-            ? `${name} is shared with every institution.`
+            ? `${name} is shared: every institution sees what of it is published.`
             : `${name} is private to your institution.`,
       });
       await onChanged(saved);
@@ -133,7 +127,7 @@ export default function VisibilityControl({
       display="flex"
       alignItems="center"
       w="auto"
-      isDisabled={isSaving || (!shared && !!blockedReason)}
+      isDisabled={isSaving}
     >
       <Switch
         id={switchId}
@@ -158,13 +152,7 @@ export default function VisibilityControl({
   // Rows that hold this control are clickable; a click here must not open the row.
   return (
     <HStack spacing={2} onClick={(event) => event.stopPropagation()}>
-      {blockedReason && !shared ? (
-        <Tooltip label={blockedReason} hasArrow placement="top">
-          <span>{control}</span>
-        </Tooltip>
-      ) : (
-        control
-      )}
+      {control}
       <ConfirmDialog
         isOpen={warning !== null}
         onClose={() => {

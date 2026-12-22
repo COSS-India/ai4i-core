@@ -7,8 +7,9 @@ const STATUS_BADGES: Record<string, BadgeDef> = {
   active: { label: "Active", colorScheme: "green" },
   suspended: { label: "Suspended", colorScheme: "orange" },
   retired: { label: "Retired", colorScheme: "gray" },
-  blocked: { label: "Blocked", colorScheme: "red" },
   draft: { label: "Draft", colorScheme: "blue" },
+  review_failed: { label: "Review failed", colorScheme: "red" },
+  disabled: { label: "Disabled", colorScheme: "gray" },
   published: { label: "Published", colorScheme: "green" },
   deprecated: { label: "Deprecated", colorScheme: "orange" },
   queued: { label: "Queued", colorScheme: "gray" },
@@ -29,18 +30,21 @@ export function StatusBadge({ status }: Readonly<{ status: string }>) {
   );
 }
 
-/** Drift detection blocks a tool when its upstream definition changes or disappears. */
+const TOOL_STATUS_TIPS: Record<string, string> = {
+  draft: "Not callable yet: test it and approve it to publish it.",
+  review_failed: "Not callable: the review failed. Fix it, test it again and approve it.",
+  disabled: "Not callable: disabled by its owner. Enabling it makes it a draft to review again.",
+};
+
+/** A tool's review status; agents call published tools only. */
 export function ToolStatusBadge({ status }: Readonly<{ status: string }>) {
-  if (status !== "blocked") return <StatusBadge status={status} />;
+  const tip = TOOL_STATUS_TIPS[status];
+  if (!tip) return <StatusBadge status={status} />;
   return (
-    <Tooltip
-      label="Calls fail until a new version is published and agents bind it."
-      hasArrow
-      placement="top"
-    >
-      <Badge colorScheme="red" fontSize="xs" px={2} py={0.5} borderRadius="md">
-        Blocked: definition changed upstream
-      </Badge>
+    <Tooltip label={tip} hasArrow placement="top">
+      <span>
+        <StatusBadge status={status} />
+      </span>
     </Tooltip>
   );
 }

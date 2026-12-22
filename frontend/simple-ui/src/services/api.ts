@@ -129,11 +129,9 @@ const SERVICE_BASE_PATHS = [
   apiEndpoints.notificationAlerts.catalog.replace(/\/catalog$/, ""),
   apiEndpoints.platform.inferenceTypes,
   apiEndpoints.platform.configs,
-  // Agentic framework registry (platform-core) and runtime.
+  // Agentic framework registry and runtime (harness-service); tool capability (platform-core).
   apiEndpoints.agentRegistry.toolServers,
   apiEndpoints.agentRegistry.tools,
-  apiEndpoints.agentRegistry.toolVersionsCatalog,
-  apiEndpoints.agentRegistry.toolCredentials,
   apiEndpoints.agentRegistry.toolCapabilityMarker,
   apiEndpoints.agentRegistry.skills,
   apiEndpoints.agentRegistry.agents,

@@ -38,9 +38,10 @@ _MIGRATION_PATH = (
 )
 _ROUTE_FILES = {
     # file: (prefix the router is mounted under)
-    _REPO / "services/platform-core-service/app/routes/tool_registry.py": "/api/v1",
-    _REPO / "services/platform-core-service/app/routes/agent_registry.py": "/api/v1",
-    _REPO / "services/platform-core-service/app/routes/skill_registry.py": "/api/v1",
+    _REPO / "services/harness-service/app/registry/routes/tools.py": "/api/v1",
+    _REPO / "services/harness-service/app/registry/routes/agents.py": "/api/v1",
+    _REPO / "services/harness-service/app/registry/routes/skills.py": "/api/v1",
+    _REPO / "services/platform-core-service/app/routes/model_tool_capability.py": "/api/v1",
     _REPO / "services/harness-service/app/routes/runs.py": "/api/v1",
     _REPO / "services/harness-service/app/routes/threads.py": "/api/v1",
     _REPO / "services/harness-service/app/a2a/routes.py": "/api/v1",
@@ -56,15 +57,19 @@ EXPECTED = {
     "GET:/api/v1/tool-servers/{server_id}": "tools.read",
     "PATCH:/api/v1/tool-servers/{server_id}": "tools.write",
     "POST:/api/v1/tool-servers/{server_id}/refresh": "tools.write",
-    "GET:/api/v1/tools/{tool_id}/versions": "tools.read",
-    "POST:/api/v1/tools/{tool_id}/versions/{version}/publish": "tools.publish",
-    "POST:/api/v1/tools/{tool_id}/versions/{version}/deprecate": "tools.publish",
-    "POST:/api/v1/tools/{tool_id}/versions/{version}/retire": "tools.publish",
-    "GET:/api/v1/tools": "tools.read",
+    "PUT:/api/v1/tool-servers/{server_id}/credential": "tools.write",
+    "DELETE:/api/v1/tool-servers/{server_id}/credential": "tools.write",
     # Sharing decides who may use an item, so it needs the publish permission.
-    "PATCH:/api/v1/tools/{tool_id}/visibility": "tools.publish",
-    "GET:/api/v1/tool-versions": "tools.read",
-    "POST:/api/v1/tool-credentials": "tools.write",
+    "PATCH:/api/v1/tool-servers/{server_id}/visibility": "tools.publish",
+    "GET:/api/v1/tools": "tools.read",
+    "GET:/api/v1/tools/{tool_id}": "tools.read",
+    "PATCH:/api/v1/tools/{tool_id}": "tools.write",
+    "POST:/api/v1/tools/{tool_id}/tests": "tools.write",
+    "GET:/api/v1/tools/{tool_id}/tests": "tools.read",
+    # The review decides what agents may call: publish permission.
+    "POST:/api/v1/tools/{tool_id}/review": "tools.publish",
+    "POST:/api/v1/tools/{tool_id}/disable": "tools.publish",
+    "POST:/api/v1/tools/{tool_id}/enable": "tools.publish",
     # Skills reuse the tool permissions: whoever manages tools manages skills.
     "GET:/api/v1/skills": "tools.read",
     "POST:/api/v1/skills": "tools.write",
@@ -82,7 +87,9 @@ EXPECTED = {
     "POST:/api/v1/agents/{agent_id}/versions": "agents.write",
     "GET:/api/v1/agents/{agent_id}/versions/{version}": "agents.read",
     "PUT:/api/v1/agents/{agent_id}/versions/{version}": "agents.write",
-    "POST:/api/v1/agents/{agent_id}/versions/{version}/publish": "agents.publish",
+    "POST:/api/v1/agents/{agent_id}/versions/{version}/tests": "agents.write",
+    "GET:/api/v1/agents/{agent_id}/versions/{version}/tests": "agents.read",
+    "POST:/api/v1/agents/{agent_id}/versions/{version}/review": "agents.publish",
     "POST:/api/v1/agents/{agent_id}/versions/{version}/deprecate": "agents.publish",
     "POST:/api/v1/agents/{agent_id}/versions/{version}/retire": "agents.publish",
     "PATCH:/api/v1/agents/{agent_id}/visibility": "agents.publish",
@@ -169,14 +176,17 @@ class TestMapping:
         "method,path,name",
         [
             ("PUT", "/api/v1/agents/5b0e/versions/3", "agents.write"),
-            ("POST", "/api/v1/agents/5b0e/versions/3/publish", "agents.publish"),
+            ("POST", "/api/v1/agents/5b0e/versions/3/review", "agents.publish"),
+            ("POST", "/api/v1/agents/5b0e/versions/3/tests", "agents.write"),
             ("GET", "/api/v1/runs/9f1c/events", "agents.run"),
-            ("POST", "/api/v1/tools/7/versions/2/publish", "tools.publish"),
-            ("POST", "/api/v1/tools/7/versions/2/retire", "tools.publish"),
+            ("POST", "/api/v1/tools/7/review", "tools.publish"),
+            ("POST", "/api/v1/tools/7/tests", "tools.write"),
+            ("GET", "/api/v1/tools/7", "tools.read"),
+            ("PUT", "/api/v1/tool-servers/7/credential", "tools.write"),
             ("POST", "/api/v1/agents/5b0e/versions/3/deprecate", "agents.publish"),
             ("GET", "/api/v1/runs", "agents.run"),
             ("GET", "/api/v1/runs/9f1c", "agents.run"),
-            ("GET", "/api/v1/tool-versions", "tools.read"),
+            ("GET", "/api/v1/tools/7/tests", "tools.read"),
             ("GET", "/api/v1/a2a/5b0e/.well-known/agent-card.json", "agents.run"),
             ("POST", "/api/v1/a2a/5b0e", "agents.run"),
             ("GET", "/api/v1/skills", "tools.read"),
@@ -255,7 +265,7 @@ class TestValidateJwt:
 
     async def test_user_cannot_retire_agent_version(self, real_map, name_to_id):
         user = [name_to_id[n] for n in ("tools.read", "agents.read", "agents.run")]
-        for uri in ("/api/v1/agents/a1/versions/1/retire", "/api/v1/tools/t1/versions/1/deprecate"):
+        for uri in ("/api/v1/agents/a1/versions/1/retire", "/api/v1/tools/t1/review", "/api/v1/tools/t1/disable"):
             assert (await _validate_with(user, "POST", uri)).status_code == 403, uri
 
     async def test_usage_viewer_cannot_set_tool_capability(self, real_map):

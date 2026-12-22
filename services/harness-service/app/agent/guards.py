@@ -73,6 +73,10 @@ def check_agent(agent: Optional[ResolvedAgent]) -> None:
         raise RunTerminated("failed", errors.AGENT_SUSPENDED, f"Agent status is {agent.status}.")
 
 
+def unavailable_tools_message(agent: ResolvedAgent) -> str:
+    return f"Agent '{agent.name}' can't run: tool {'; '.join(agent.unavailable_tools)}."
+
+
 class Guard:
     def __init__(
         self,

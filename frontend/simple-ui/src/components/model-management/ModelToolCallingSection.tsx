@@ -1,13 +1,4 @@
-import {
-  Box,
-  Button,
-  FormControl,
-  FormErrorMessage,
-  HStack,
-  Input,
-  Switch,
-  VStack,
-} from "@chakra-ui/react";
+import { Box, Button, FormControl, HStack, Switch, VStack } from "@chakra-ui/react";
 import React, { useState } from "react";
 import FieldLabel from "../common/FieldLabel";
 import FormSection from "../common/FormSection";
@@ -25,7 +16,6 @@ type ModelToolCallingSectionProps = {
   /** Current flags, from the model response. */
   supportsTools: boolean;
   supportsParallelToolCalls: boolean;
-  toolCallParser: string | null;
   /** Called with the saved flags so the caller can refresh the model. */
   onSaved?: (data: ToolCapabilityData) => void;
 };
@@ -38,26 +28,20 @@ export default function ModelToolCallingSection({
   modelId,
   supportsTools: initialTools,
   supportsParallelToolCalls: initialParallel,
-  toolCallParser: initialParser,
   onSaved,
 }: Readonly<ModelToolCallingSectionProps>) {
   const [supportsTools, setSupportsTools] = useState(initialTools);
   const [supportsParallel, setSupportsParallel] = useState(initialTools && initialParallel);
-  const [parser, setParser] = useState(initialParser ?? "");
   const [isSaving, setSaving] = useState(false);
   const [error, setError] = useState<AgenticApiError | null>(null);
 
-  const parserError = parser.trim().length > 32 ? "Up to 32 characters." : null;
-
   const handleSave = async () => {
-    if (parserError) return;
     setSaving(true);
     setError(null);
     try {
       const result = await updateModelToolCapability(modelId, {
         supports_tools: supportsTools,
         supports_parallel_tool_calls: supportsTools && supportsParallel,
-        tool_call_parser: parser.trim() || null,
       });
       showToast({ type: "success", message: "Tool calling settings saved." });
       onSaved?.(result);
@@ -99,18 +83,6 @@ export default function ModelToolCallingSection({
             >
               Supports parallel tool calls
             </FieldLabel>
-          </FormControl>
-          <FormControl isInvalid={!!parserError} maxW="320px">
-            <FieldLabel hint="Parser the serving engine uses for tool calls, if any.">Tool call parser</FieldLabel>
-            <Input
-              size="sm"
-              value={parser}
-              onChange={(e) => setParser(e.target.value)}
-              placeholder="e.g. hermes"
-              maxLength={32}
-              autoComplete="off"
-            />
-            {parserError ? <FormErrorMessage>{parserError}</FormErrorMessage> : null}
           </FormControl>
           <HStack>
             <Button size="sm" onClick={() => void handleSave()} isLoading={isSaving} loadingText="Saving...">
