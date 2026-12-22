@@ -1,4 +1,4 @@
-import { Badge, Box, Flex, Text } from "@chakra-ui/react";
+import { Badge, Box, Flex, Text, VisuallyHidden } from "@chakra-ui/react";
 import React from "react";
 import { USAGE_APPLICATIONS } from "../../config/usageApplicationsConstants";
 import type { CountPercent } from "../../types/applicationUsage";
@@ -7,10 +7,14 @@ import { NUM } from "../usage-budget/BudgetPrimitives";
 
 const { COPY, COLORS } = USAGE_APPLICATIONS;
 
-/** A single right-aligned "—" for a count cell when there were no requests in the period. */
+/**
+ * A single right-aligned "—" for a count cell when there were no requests in the period.
+ * Screen readers hear "No requests in this period" instead of the dash.
+ */
 export const NoRequestsDash: React.FC = () => (
-  <Text fontSize="sm" color="gray.500" textAlign="right" aria-label={COPY.NO_REQUESTS}>
-    —
+  <Text fontSize="sm" color="gray.500" textAlign="right">
+    <span aria-hidden="true">—</span>
+    <VisuallyHidden>{COPY.NO_REQUESTS}</VisuallyHidden>
   </Text>
 );
 

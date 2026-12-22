@@ -121,18 +121,11 @@ export const KpiCard: React.FC<KpiCardProps> = ({
       <CardBody py={5} px={5}>
         <VStack align="stretch" spacing={3}>
           {/*
-            Two lines reserved for every label, so values line up across a row when one wraps.
+            At least two lines for every label, so values line up across a row when one wraps.
+            Never clamped: a longer label pushes the value down rather than hiding text or the icon.
             The info icon sits in the text, right after the last word, and wraps with it.
           */}
-          <Text
-            fontSize="sm"
-            fontWeight="semibold"
-            color="gray.600"
-            lineHeight="1.25"
-            minH="2.5em"
-            noOfLines={2}
-            title={tooltip ? undefined : label}
-          >
+          <Text fontSize="sm" fontWeight="semibold" color="gray.600" lineHeight="1.25" minH="2.5em">
             {labelHead}
             <Box as="span" whiteSpace="nowrap">
               {labelTail}
