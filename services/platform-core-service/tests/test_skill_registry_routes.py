@@ -20,6 +20,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from starlette.datastructures import FormData
 
 import ai4i_core.kafka  # noqa: F401  (internal.py → tier_service needs it)
 from app.core.database import get_db
@@ -205,6 +206,32 @@ class TestCreateRequestParsing:
         r = _client().post("/skills", headers=_headers(), data={"global": "false"}, files={"x": ("a", b"b")})
         assert r.status_code == 422
         create.assert_not_called()
+
+    def test_more_parts_than_an_upload_has_are_422(self, create):
+        files = [("file", (f"{i}.md", b"x", "text/markdown")) for i in range(3)]
+        r = _client().post("/skills", headers=_headers(), files=files)
+        assert (r.status_code, r.json()["detail"]["code"]) == (422, "SKILL_FILE_INVALID")
+
+        fields = {f"f{i}": "v" for i in range(10)}
+        r = _client().post(
+            "/skills", headers=_headers(), data=fields, files={"file": ("a.md", b"x", "text/markdown")}
+        )
+        assert (r.status_code, r.json()["detail"]["code"]) == (422, "SKILL_FILE_INVALID")
+        create.assert_not_called()
+
+    def test_the_parsed_upload_is_closed(self, create, monkeypatch):
+        closed = []
+        original = FormData.close
+
+        async def close(form):
+            closed.append(True)
+            await original(form)
+
+        monkeypatch.setattr(FormData, "close", close)
+        assert _client().post("/skills", headers=_headers(), **_upload()).status_code == 201
+        r = _client().post("/skills", headers=_headers(), files={"file": ("a.txt", b"x", "text/plain")})
+        assert r.status_code == 422
+        assert closed == [True, True]
 
     def test_oversize_content_is_422(self, create, monkeypatch):
         monkeypatch.setattr(_skill_routes.settings, "skill_content_max_bytes", 50)

@@ -17,6 +17,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Path, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import settings
 from app.core.database import get_db
@@ -46,6 +47,8 @@ _VERSION = Path(..., gt=0, le=2_147_483_647)
 # larger than the instructions it carries; anything past this is not read.
 _UPLOAD_FACTOR = 4
 _UPLOAD_ENVELOPE_BYTES = 64 * 1024
+# An upload has the 'file' part and the 'global' flag; parsing stops past this.
+_MAX_FORM_FIELDS = 4
 
 _UPLOAD_BODY = {
     "requestBody": {
@@ -89,19 +92,27 @@ async def _read_skill_request(request: Request) -> Tuple[ParsedSkill, bool]:
             raise AppError(
                 f"The upload is larger than {upload_limit} bytes.", code="PAYLOAD_TOO_LARGE", status_code=413
             )
-        form = await request.form()
-        files = form.getlist("file")
-        if len(files) != 1 or not isinstance(files[0], UploadFile):
+        try:
+            form = await request.form(max_files=1, max_fields=_MAX_FORM_FIELDS)
+        except StarletteHTTPException:
             raise ValidationError(message="Upload exactly one .md file in the 'file' field.", code="SKILL_FILE_INVALID")
-        upload = files[0]
-        if not (upload.filename or "").lower().endswith(".md"):
-            raise ValidationError(message="The file must be a Markdown (.md) file.", code="SKILL_FILE_INVALID")
-        raw = await upload.read(upload_limit + 1)
+        try:
+            files = form.getlist("file")
+            if len(files) != 1 or not isinstance(files[0], UploadFile):
+                raise ValidationError(
+                    message="Upload exactly one .md file in the 'file' field.", code="SKILL_FILE_INVALID"
+                )
+            upload = files[0]
+            if not (upload.filename or "").lower().endswith(".md"):
+                raise ValidationError(message="The file must be a Markdown (.md) file.", code="SKILL_FILE_INVALID")
+            raw = await upload.read(upload_limit + 1)
+            is_global = str(form.get("global", "")).strip().lower() in ("true", "1", "yes")
+        finally:
+            await form.close()
         if len(raw) > upload_limit:
             raise ValidationError(
                 message=f"The file is larger than {upload_limit} bytes.", code="SKILL_CONTENT_TOO_LARGE"
             )
-        is_global = str(form.get("global", "")).strip().lower() in ("true", "1", "yes")
         return parse_skill_markdown(raw, max_content_bytes=max_bytes), is_global
 
     if content_type == "application/json":
