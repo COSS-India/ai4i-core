@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from tests.conftest import MIGRATIONS, _create_test_db, _drop_test_db, base_settings, run_revisions
 
-REVIEW_FLOW = MIGRATIONS[-1]
-assert REVIEW_FLOW.stem.startswith("daa7fb3057c7"), REVIEW_FLOW
+(REVIEW_FLOW,) = [m for m in MIGRATIONS if not isinstance(m, str) and m.stem.startswith("daa7fb3057c7")]
+BEFORE = MIGRATIONS[: MIGRATIONS.index(REVIEW_FLOW)]
 
 ID = {key: str(uuid.uuid4()) for key in (
     "cred_header", "cred_bearer", "cred_basic",
@@ -191,7 +191,7 @@ def _check_downgraded(conn) -> None:
 def old_shape_database():
     cfg = base_settings()
     name = f"registry_migration_test_{uuid.uuid4().hex[:10]}"
-    reason = asyncio.run(_create_test_db(cfg, name, MIGRATIONS[:-1]))
+    reason = asyncio.run(_create_test_db(cfg, name, BEFORE))
     if reason is not None:
         pytest.skip(reason)
     yield cfg.get_database_url().rsplit("/", 1)[0] + f"/{name}"

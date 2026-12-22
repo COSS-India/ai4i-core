@@ -261,8 +261,9 @@ class AgentToolTestResult(BaseModel):
     passed: bool
     # Set when the tool was called.
     arguments: Optional[Dict[str, Any]] = None
+    # The output: only in the answer to the test call, never stored.
     result: Optional[TestCallResult] = None
-    # Set when it wasn't: why.
+    # Why it failed, or why the tool wasn't called.
     error_code: Optional[str] = None
     message: Optional[str] = None
 

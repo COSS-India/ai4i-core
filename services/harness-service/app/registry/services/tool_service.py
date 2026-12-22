@@ -31,6 +31,7 @@ from ai4i_core.exceptions import AppError, DuplicateEntityError, EntityNotFoundE
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.gateway.core import error_codes as ec
 from app.gateway.schemas import CallTarget
 from app.registry.services.call_targets import call_target, server_config_of
 from app.gateway.services.discovery import Discoverer
@@ -201,7 +202,7 @@ def _tool_detail(scope: CallerScope, tool: Tool, server: ToolServer) -> ToolDeta
     )
 
 
-def _test_item(test: ToolTest, current_hash: str) -> ToolTestItem:
+def _test_item(test: ToolTest, current_hash: str, result: Optional[TestCallResult] = None) -> ToolTestItem:
     return ToolTestItem(
         id=test.id,
         tool_id=test.tool_id,
@@ -209,7 +210,8 @@ def _test_item(test: ToolTest, current_hash: str) -> ToolTestItem:
         current=test.definition_hash == current_hash,
         arguments=test.arguments,
         passed=test.passed,
-        result=TestCallResult.model_validate(test.result),
+        error_code=test.error_code,
+        result=result,
         tested_by=test.tested_by,
         tested_at=test.tested_at,
     )
@@ -324,6 +326,13 @@ async def run_test_call(executor: ToolExecutor, target: CallTarget, arguments: D
 
 def test_passed(result: TestCallResult) -> bool:
     return result.status == "ok" and not result.output_errors
+
+
+def test_error_code(result: TestCallResult) -> Optional[str]:
+    """Why a test call failed; None when it passed."""
+    if result.status != "ok":
+        return result.error_code
+    return ec.OUTPUT_SCHEMA_MISMATCH if result.output_errors else None
 
 
 # ── servers ──
@@ -729,8 +738,8 @@ async def test_tool(
     session: AsyncSession, scope: CallerScope, tool_id: UUID, body: ToolTestBody, executor: ToolExecutor
 ) -> ToolTestItem:
     """Call the tool once with ``body.arguments`` using the caller's key (or
-    the server's default) and store the result. No row is locked while the
-    upstream answers."""
+    the server's default). Stores the arguments and the verdict; the output is
+    in the answer only. No row is locked while the upstream answers."""
     require_write(scope)
     repo = ToolRepository(session)
     tool, server = await _visible_tool(repo, scope, tool_id)
@@ -750,12 +759,12 @@ async def test_tool(
         definition_hash=tested_hash,
         arguments=body.arguments,
         passed=test_passed(result),
-        result=result.model_dump(),
+        error_code=test_error_code(result),
         tested_by=scope.user_id,
     )
     await repo.add(test)
     current = await repo.get_tool(tool_id)
-    item = _test_item(test, current.definition_hash)
+    item = _test_item(test, current.definition_hash, result)
     await session.commit()
     return item
 

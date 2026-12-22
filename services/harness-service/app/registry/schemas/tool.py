@@ -374,7 +374,9 @@ class ToolTestItem(BaseModel):
     current: bool = True
     arguments: Dict[str, Any]
     passed: bool
-    result: TestCallResult
+    error_code: Optional[str] = None
+    # The output: only in the answer to the test call, never stored.
+    result: Optional[TestCallResult] = None
     tested_by: Optional[str] = None
     tested_at: datetime
 

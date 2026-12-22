@@ -76,7 +76,7 @@ from app.registry.services.scope import (
     require_read,
     require_write,
 )
-from app.registry.services.tool_service import run_test_call, test_passed
+from app.registry.services.tool_service import run_test_call, test_error_code, test_passed
 
 _IN_REVIEW = (RegistryVersionStatus.DRAFT.value, RegistryVersionStatus.REVIEW_FAILED.value)
 TEST_LIST_LIMIT = 50
@@ -463,7 +463,9 @@ async def _test_one(
             message="No arguments given, and your institution has no passing test of the tool to take them from.",
         )
     result = await run_test_call(executor, call_target(tool, server, credential), arguments)
-    return AgentToolTestResult(**base, passed=test_passed(result), arguments=arguments, result=result)
+    return AgentToolTestResult(
+        **base, passed=test_passed(result), arguments=arguments, result=result, error_code=test_error_code(result)
+    )
 
 
 async def test_agent_version(
@@ -474,8 +476,9 @@ async def test_agent_version(
     body: AgentTestBody,
     executor: ToolExecutor,
 ) -> AgentVersionTestItem:
-    """Call each bound tool once, with the owner's keys, and store the
-    results; the test passes when every tool does. No row is locked while
+    """Call each bound tool once, with the owner's keys, and store each
+    tool's arguments and verdict (outputs are in the answer only); the test
+    passes when every tool does. No row is locked while
     the tools answer."""
     require_write(scope)
     repo = AgentRepository(session)
@@ -507,12 +510,14 @@ async def test_agent_version(
         agent_version_id=version_id,
         spec_hash=tested_hash,
         passed=all(r.passed for r in results),
-        results=[r.model_dump(mode="json") for r in results],
+        # The outputs are in the answer only, not stored.
+        results=[r.model_dump(mode="json", exclude={"result"}) for r in results],
         tested_by=scope.user_id,
     )
     await repo.add(test)
     current_hash, _b, _t = await _review_hash(session, repo, await repo.get_version_by_id(version_id))
     item = _test_item(test, current_hash)
+    item.results = results
     await session.commit()
     return item
 

@@ -85,6 +85,11 @@ class TestReviewTest:
         (result,) = test.results
         assert (result.exposed_name, result.passed, result.arguments) == ("get_usage", True, {"month": "2026-12"})
         assert result.result.status == "ok"
+        # The record keeps each tool's arguments and verdict, not its output.
+        (stored,) = (await agent_service.list_agent_version_tests(session, A, created.agent.id, 1))[0].results
+        assert (stored.passed, stored.arguments, stored.result) == (True, {"month": "2026-12"}, None)
+        raw = await session.scalar(text("SELECT results FROM agent_version_tests ORDER BY tested_at DESC LIMIT 1"))
+        assert "result" not in raw[0]
         assert len(gateway.upstream.calls("tools/call")) == calls_before + 1
         assert gateway.upstream.calls("tools/call")[-1]["headers"]["x-api-key"] == KEY_A
 

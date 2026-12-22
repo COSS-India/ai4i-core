@@ -44,6 +44,7 @@ import {
   testTool,
   updateTool,
   type ReviewBody,
+  type TestCallResult,
   type ToolDetail,
   type ToolTestItem,
 } from "../../services/agentRegistryService";
@@ -53,6 +54,23 @@ import { showToast } from "../../utils/toast";
 import { fmtDate } from "../../utils/valueFormatters";
 
 /** Why the reviewer can't approve yet; null when the newest test of the current definition passed. */
+/** A test's output when this drawer ran it; otherwise only why it failed. */
+function TestOutput({ test, result }: Readonly<{ test: ToolTestItem; result: TestCallResult | null }>) {
+  if (result) return <TestResultView result={result} label={`Output of the test at ${test.tested_at}`} />;
+  return (
+    <HStack spacing={2}>
+      {test.error_code ? (
+        <Text fontSize="xs" fontFamily="mono" color="red.600">
+          {test.error_code}
+        </Text>
+      ) : null}
+      <Text fontSize="xs" color="ink.500">
+        The output isn&apos;t kept. Run the test again to see it.
+      </Text>
+    </HStack>
+  );
+}
+
 export function toolApproveBlockedReason(tool: ToolDetail, tests: ToolTestItem[]): string | null {
   if (!tool.output_schema) return "Set an output schema first: every result of the tool is checked against it.";
   const latest = tests[0];
@@ -346,6 +364,8 @@ function ToolTester({
   const [text, setText] = useState(() => pretty(tests[0]?.arguments ?? exampleFromSchema(tool.input_schema) ?? {}));
   const [isTesting, setTesting] = useState(false);
   const [error, setError] = useState<AgenticApiError | null>(null);
+  // Outputs aren't stored: the last run's is kept here while the drawer is open.
+  const [lastRun, setLastRun] = useState<{ id: string; result: TestCallResult } | null>(null);
   const parsed = parseJsonObject(text);
 
   const run = async () => {
@@ -354,6 +374,7 @@ function ToolTester({
     setError(null);
     try {
       const test = await testTool(tool.id, parsed.value);
+      if (test.result) setLastRun({ id: test.id, result: test.result });
       queryClient.setQueryData<ToolTestItem[]>(agentRegistryKeys.toolTests(tool.id), (old) => [test, ...(old ?? [])]);
       showToast({ type: test.passed ? "success" : "warning", message: test.passed ? "Test passed." : "Test failed." });
       await onTested();
@@ -420,7 +441,7 @@ function ToolTester({
                     </Text>
                     <JsonBlock value={test.arguments} label="Test arguments" maxH="160px" />
                   </Box>
-                  <TestResultView result={test.result} label={`Output of the test at ${test.tested_at}`} />
+                  <TestOutput test={test} result={test.result ?? (lastRun?.id === test.id ? lastRun.result : null)} />
                 </VStack>
               </AccordionPanel>
             </AccordionItem>

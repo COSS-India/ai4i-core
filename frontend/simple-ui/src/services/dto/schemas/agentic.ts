@@ -146,7 +146,10 @@ export const toolTestItemSchema = z.object({
   current: z.boolean(),
   arguments: jsonObject,
   passed: z.boolean(),
-  result: testCallResultSchema,
+  /** Why it failed; null when it passed. */
+  error_code: z.string().nullable(),
+  /** The output: only in the answer to the test call, never stored. */
+  result: testCallResultSchema.nullable(),
   tested_by: z.string().nullable(),
   tested_at: z.string(),
 });

@@ -127,7 +127,7 @@ A call for tenant T uses T's own key, else the server's default key. Another ten
 | `definition_hash` | char(64) | the definition tested; a test counts for the review only while it matches the tool's |
 | `arguments` | jsonb | as given by the tester |
 | `passed` | bool | the call succeeded and the output matches the output schema |
-| `result` | jsonb | `status`, `content` (cut to `max_output_bytes`), `truncated`, `error_code`, `latency_ms`, `output_errors` |
+| `error_code` | varchar(64) | why it failed (the gateway's code, or `OUTPUT_SCHEMA_MISMATCH`); NULL when it passed. The output is returned to the tester and not stored |
 | `tested_by`, `tested_at` | | |
 
 **`agents`**
@@ -172,7 +172,7 @@ There is no row for "all tools". An empty set means the agent has no tools. The 
 | `agent_version_id` | UUID FK | |
 | `spec_hash` | char(64) | the version as tested: `spec_hash` over its tool rows with each tool's `definition_hash`, so a change to the version or to one of its tools needs a new test |
 | `passed` | bool | every tool passed |
-| `results` | jsonb | one entry per tool: `exposed_name`, `tool_id`, `passed`, and `arguments` + `result` when called, or `error_code` + `message` when not |
+| `results` | jsonb | one entry per tool: `exposed_name`, `tool_id`, `passed`, `arguments` when called, `error_code` when it failed or wasn't called, and `message` when it wasn't. Outputs are returned to the tester and not stored |
 | `tested_by`, `tested_at` | | |
 
 **`skills`**
@@ -294,7 +294,7 @@ A draft names its skills in the agent body, next to `bindings`: `"skills": [{"sk
 
 **Tools.** Every tool starts as `draft`. Its owner (ADMIN for global tools):
 1. sets an output schema when the upstream gave none;
-2. tests it: `POST /tools/{id}/tests` with arguments calls the tool once through the gateway (egress checks, input schema, the caller's key) and stores the call with its result in `tool_tests`. It passes when the call succeeds and the output matches the output schema;
+2. tests it: `POST /tools/{id}/tests` with arguments calls the tool once through the gateway (egress checks, input schema, the caller's key) and stores the arguments and the verdict in `tool_tests`; the output is in the answer only. It passes when the call succeeds and the output matches the output schema;
 3. reviews it: `approve` needs an output schema and a passing newest test of the current definition (409 `OUTPUT_SCHEMA_REQUIRED`, `TEST_REQUIRED`, `TEST_FAILED`) and publishes it; `reject` needs a comment and sets `review_failed`.
 
 A `review_failed` tool is fixed (output schema, or upstream), tested again and approved. `disable` takes a published tool out of use; `enable` makes it a `draft` again. Test calls are not metered.

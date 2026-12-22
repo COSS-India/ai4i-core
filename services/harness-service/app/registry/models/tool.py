@@ -211,10 +211,10 @@ class Tool(_Audited, _Reviewed, Base):
 
 
 class ToolTest(Base):
-    """One test call of a tool made for its review, with the arguments, the
-    result and whether it passed (call succeeded and the output matches the
-    output schema). Kept for the record; the newest one for the tool's current
-    definition decides whether it can be published."""
+    """One test call of a tool made for its review: the arguments, whether it
+    passed (call succeeded and the output matches the output schema) and, if
+    not, why. The output is returned to the tester and not stored. The newest
+    test of the tool's current definition decides whether it can be published."""
 
     __tablename__ = "tool_tests"
     __table_args__ = (Index("ix_tool_tests_tool_id_tested_at", "tool_id", "tested_at"),)
@@ -231,7 +231,7 @@ class ToolTest(Base):
     definition_hash = Column(String(64), nullable=False)
     arguments = Column(JSONB, nullable=False)
     passed = Column(Boolean, nullable=False)
-    # status, content, truncated, error_code, latency_ms, output_errors
-    result = Column(JSONB, nullable=False)
+    # Why it failed (the gateway's error code, or OUTPUT_SCHEMA_MISMATCH).
+    error_code = Column(String(64), nullable=True)
     tested_by = Column(String(255), nullable=True)
     tested_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

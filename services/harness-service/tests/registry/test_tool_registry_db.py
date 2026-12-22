@@ -141,8 +141,12 @@ class TestReview:
         assert not test.passed
         assert test.result.error_code == "OUTPUT_SCHEMA_MISMATCH"
         assert test.result.output_errors == ["calls: 42 is not of type 'string'"]
-        # The output the tool gave is kept for the reviewer.
+        # The reviewer gets the output in the answer; the record keeps only the verdict.
         assert '"calls": 42' in test.result.content
+        assert test.error_code == "OUTPUT_SCHEMA_MISMATCH"
+        (stored,) = await tool_service.list_tool_tests(session, A, tool_id)
+        assert (stored.passed, stored.error_code, stored.result) == (False, "OUTPUT_SCHEMA_MISMATCH", None)
+        assert stored.arguments == {"month": "2026-12"}
         with pytest.raises(AppError) as exc:
             await tool_service.review_tool(session, A, tool_id, ReviewBody(decision="approve"))
         assert exc.value.code == "TEST_FAILED"
@@ -153,7 +157,7 @@ class TestReview:
         }
         server = await register(session, gateway)
         test = await tool_service.test_tool(session, A, server.tools[0].id, _test(), gateway.executor)
-        assert not test.passed and test.result.error_code == "UPSTREAM_ERROR"
+        assert not test.passed and test.result.error_code == test.error_code == "UPSTREAM_ERROR"
 
     async def test_arguments_breaking_the_input_schema_fail_without_calling(self, session, gateway):
         server = await register(session, gateway)
