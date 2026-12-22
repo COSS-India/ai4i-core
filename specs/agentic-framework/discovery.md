@@ -9,7 +9,7 @@ An institution (tenant) sees its own tools, agents and skills, the platform-wide
 | `public` (default) | Every institution, once something of it is published |
 | `private` | The owning institution only |
 
-- Set on `tool_servers`, `agents` and `skills`. Tools are shared per server: every institution sees and can bind the published tools of a public, active server. Drafts, failed and disabled tools stay with the owner.
+- Set on `tool_servers`, `agents` and `skills`. Tools are shared per server: every institution sees and can bind the tools of a public, active server that have a published version, and sees their published and deprecated versions. Versions in review and retired ones stay with the owner.
 - Another institution sees only published and deprecated versions of a public agent or skill. Drafts, failed and retired versions and the agent's instructions stay with the owner.
 - Platform-wide items (`tenant_id` NULL) are visible to every institution and have no visibility to change (409 `VISIBILITY_NOT_APPLICABLE`; a database CHECK keeps them `private`).
 
@@ -17,9 +17,9 @@ An institution (tenant) sees its own tools, agents and skills, the platform-wide
 
 A tool server that takes an API key names its header (`config.auth_header`). Each institution that uses the server stores its own key for it (`tool_credentials`, one per server and institution); a platform-wide server can also carry a default key, set by ADMIN, for institutions without their own.
 
-- A call for an institution uses that institution's key, else the server's default key. Another institution's key is never used: the owner's key serves the owner only.
+- A call for an institution uses that institution's key, else the server's default key, else the owner's key when the owner shares it (`share_key`, set on the server). No other institution's key is used.
 - `PUT /tool-servers/{id}/credential` stores the caller's institution's key for a server it can use: its own, a platform-wide one, or another institution's public one. `DELETE` removes it, also after the server stops being shared. Keys are write-only.
-- A public agent can't bind a tool that takes a key on a private server: other institutions could not store theirs (`TOOL_KEY_NOT_SHAREABLE` at review, and 409 when making the agent public). The same 409 refuses making such a server private, or making a private server take a key, while the owner's public agents use its tools.
+- A public agent can't bind a tool that takes a key on a private server unless the owner shares its key: other institutions could not store theirs (`TOOL_KEY_NOT_SHAREABLE` at review, and 409 when making the agent public). The same 409 refuses making such a server private, or making a private server take a key, while the owner's public agents use its tools.
 - Without a key, a call answers `TOOL_CREDENTIAL_MISSING`, and an agent that binds the tool is refused at run start (`AGENT_TOOL_UNAVAILABLE`, "needs an API key your institution has not set").
 - A shared server's detail and catalog rows show its URL without userinfo, query or fragment, which may hold a key; the owner sees it in full.
 

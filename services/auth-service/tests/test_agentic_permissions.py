@@ -63,13 +63,13 @@ EXPECTED = {
     "PATCH:/api/v1/tool-servers/{server_id}/visibility": "tools.publish",
     "GET:/api/v1/tools": "tools.read",
     "GET:/api/v1/tools/{tool_id}": "tools.read",
-    "PATCH:/api/v1/tools/{tool_id}": "tools.write",
-    "POST:/api/v1/tools/{tool_id}/tests": "tools.write",
-    "GET:/api/v1/tools/{tool_id}/tests": "tools.read",
+    "POST:/api/v1/tools/{tool_id}/versions": "tools.write",
+    "PATCH:/api/v1/tools/{tool_id}/versions/{version}": "tools.write",
+    "POST:/api/v1/tools/{tool_id}/versions/{version}/tests": "tools.write",
+    "GET:/api/v1/tools/{tool_id}/versions/{version}/tests": "tools.read",
     # The review decides what agents may call: publish permission.
-    "POST:/api/v1/tools/{tool_id}/review": "tools.publish",
-    "POST:/api/v1/tools/{tool_id}/disable": "tools.publish",
-    "POST:/api/v1/tools/{tool_id}/enable": "tools.publish",
+    "POST:/api/v1/tools/{tool_id}/versions/{version}/review": "tools.publish",
+    "POST:/api/v1/tools/{tool_id}/versions/{version}/status": "tools.publish",
     # Skills reuse the tool permissions: whoever manages tools manages skills.
     "GET:/api/v1/skills": "tools.read",
     "POST:/api/v1/skills": "tools.write",
@@ -179,14 +179,14 @@ class TestMapping:
             ("POST", "/api/v1/agents/5b0e/versions/3/review", "agents.publish"),
             ("POST", "/api/v1/agents/5b0e/versions/3/tests", "agents.write"),
             ("GET", "/api/v1/runs/9f1c/events", "agents.run"),
-            ("POST", "/api/v1/tools/7/review", "tools.publish"),
-            ("POST", "/api/v1/tools/7/tests", "tools.write"),
+            ("POST", "/api/v1/tools/7/versions/2/review", "tools.publish"),
+            ("POST", "/api/v1/tools/7/versions/2/tests", "tools.write"),
             ("GET", "/api/v1/tools/7", "tools.read"),
             ("PUT", "/api/v1/tool-servers/7/credential", "tools.write"),
             ("POST", "/api/v1/agents/5b0e/versions/3/deprecate", "agents.publish"),
             ("GET", "/api/v1/runs", "agents.run"),
             ("GET", "/api/v1/runs/9f1c", "agents.run"),
-            ("GET", "/api/v1/tools/7/tests", "tools.read"),
+            ("GET", "/api/v1/tools/7/versions/2/tests", "tools.read"),
             ("GET", "/api/v1/a2a/5b0e/.well-known/agent-card.json", "agents.run"),
             ("POST", "/api/v1/a2a/5b0e", "agents.run"),
             ("GET", "/api/v1/skills", "tools.read"),
@@ -265,7 +265,11 @@ class TestValidateJwt:
 
     async def test_user_cannot_retire_agent_version(self, real_map, name_to_id):
         user = [name_to_id[n] for n in ("tools.read", "agents.read", "agents.run")]
-        for uri in ("/api/v1/agents/a1/versions/1/retire", "/api/v1/tools/t1/review", "/api/v1/tools/t1/disable"):
+        for uri in (
+            "/api/v1/agents/a1/versions/1/retire",
+            "/api/v1/tools/t1/versions/1/review",
+            "/api/v1/tools/t1/versions/1/status",
+        ):
             assert (await _validate_with(user, "POST", uri)).status_code == 403, uri
 
     async def test_usage_viewer_cannot_set_tool_capability(self, real_map):

@@ -109,11 +109,13 @@ export default function AgentVersionView({ version, modelName, byToolId }: Reado
                     {b.exposed_name}
                   </Text>
                   {entry ? <SideEffectBadge sideEffect={entry.side_effect} /> : null}
-                  {b.tool_status && b.tool_status !== "published" ? <ToolStatusBadge status={b.tool_status} /> : null}
+                  {b.status && b.status !== "published" ? <ToolStatusBadge status={b.status} /> : null}
                 </HStack>
                 {b.tool_id ? (
                   <Text fontSize="xs" color="ink.500" mt={1}>
-                    {entry ? `${entry.tool_server.name} · ${entry.name}` : (b.tool_name ?? `Tool ${b.tool_id}`)}
+                    {`${entry ? `${entry.tool_server.name} · ${entry.name}` : (b.tool_name ?? `Tool ${b.tool_id}`)} · version ${b.version}${
+                      b.pin_latest ? " (follows the latest published)" : ""
+                    }`}
                   </Text>
                 ) : null}
               </Box>

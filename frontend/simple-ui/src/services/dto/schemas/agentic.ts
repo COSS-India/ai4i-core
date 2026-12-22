@@ -15,8 +15,12 @@ const messageMetaSchema = z.object({ message: z.string() }).passthrough().option
 
 export const toolSourceTypeSchema = z.enum(["mcp_remote", "openapi"]);
 export const toolServerStatusSchema = z.enum(["active", "suspended", "retired"]);
-/** draft → (test, review) → published or review_failed; published ⇄ disabled. */
-export const toolStatusSchema = z.enum(["draft", "review_failed", "published", "disabled"]);
+/**
+ * A tool version's status: draft → (test, review) → published or review_failed;
+ * published → deprecated (still runs for agents pinned to it) → retired. Never back to draft:
+ * a change is a new version.
+ */
+export const toolStatusSchema = z.enum(["draft", "review_failed", "published", "deprecated", "retired"]);
 export const toolSideEffectSchema = z.enum(["read", "write"]);
 /** How the API key is written in its header: as entered (null), "Bearer <key>" or "Basic base64(user:password)". */
 export const authSchemeSchema = z.enum(["Bearer", "Basic"]);
@@ -28,18 +32,23 @@ export const visibilitySchema = z.enum(["private", "public"]);
  */
 export type OwnerFilter = "mine" | "shared" | "all" | "every";
 
-/** Which API keys exist for the caller: its institution's own, and the server's default. */
-export const credentialStateSchema = z.object({ own: z.boolean(), default: z.boolean() });
+/**
+ * Which API keys exist for the caller: its institution's own, the server's default, and the
+ * owner's when the owner shares it with other institutions.
+ */
+export const credentialStateSchema = z.object({ own: z.boolean(), default: z.boolean(), owner: z.boolean() });
 
+/** A tool as listed on its server: its newest version, and the newest published one. */
 export const toolItemSchema = z.object({
   id: z.string(),
   name: z.string(),
   upstream_name: z.string(),
   description: z.string(),
   side_effect: toolSideEffectSchema,
+  version: z.number().int(),
   status: toolStatusSchema,
+  published_version: z.number().int().nullable(),
   has_output_schema: z.boolean(),
-  reviewed_at: z.string().nullable(),
   published_at: z.string().nullable(),
 });
 
@@ -57,6 +66,8 @@ export const toolServerItemSchema = z.object({
   auth_scheme: authSchemeSchema.nullable(),
   visibility: visibilitySchema,
   status: toolServerStatusSchema,
+  /** Other institutions' calls use the owner's key when they have none of their own. */
+  share_key: z.boolean(),
   /** False for another institution's server: read-only. */
   owned: z.boolean(),
   created_at: z.string(),
@@ -86,14 +97,13 @@ export const toolServerRefSchema = z.object({
   visibility: visibilitySchema,
   /** Only an active server's tools can be called, whatever their own status. */
   status: toolServerStatusSchema,
+  share_key: z.boolean(),
 });
 
-export const toolDetailSchema = z.object({
-  id: z.string(),
-  tenant_id: z.number().int().nullable(),
-  name: z.string(),
-  owned: z.boolean(),
-  tool_server: toolServerRefSchema,
+/** One version of a tool: its definition, limits and review. */
+export const toolVersionDetailSchema = z.object({
+  version: z.number().int(),
+  status: toolStatusSchema,
   upstream_name: z.string(),
   description: z.string(),
   input_schema: jsonObject,
@@ -104,7 +114,6 @@ export const toolDetailSchema = z.object({
   definition_hash: z.string(),
   timeout_ms: z.number().int(),
   max_output_bytes: z.number().int(),
-  status: toolStatusSchema,
   review_comment: z.string().nullable(),
   reviewed_by: z.string().nullable(),
   reviewed_at: z.string().nullable(),
@@ -114,12 +123,29 @@ export const toolDetailSchema = z.object({
   updated_at: z.string(),
 });
 
-/** `GET /tools` row. `owned` is false for another institution's published shared tool. */
+/** A tool with its versions, newest first; another institution sees the published and deprecated ones. */
+export const toolDetailSchema = z.object({
+  id: z.string(),
+  tenant_id: z.number().int().nullable(),
+  name: z.string(),
+  owned: z.boolean(),
+  tool_server: toolServerRefSchema,
+  versions: z.array(toolVersionDetailSchema),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+/**
+ * `GET /tools` row: the newest version (another institution: newest published) and the newest
+ * published one. `owned` is false for another institution's shared tool.
+ */
 export const toolCatalogItemSchema = z.object({
   id: z.string(),
   tenant_id: z.number().int().nullable(),
   name: z.string(),
+  version: z.number().int(),
   status: toolStatusSchema,
+  published_version: z.number().int().nullable(),
   owned: z.boolean(),
   tool_server: toolServerRefSchema,
   description: z.string(),
@@ -143,8 +169,9 @@ export const testCallResultSchema = z.object({
 export const toolTestItemSchema = z.object({
   id: z.string(),
   tool_id: z.string(),
+  version: z.number().int(),
   definition_hash: z.string(),
-  /** False once the tool's definition changed after this test. */
+  /** False once the version's definition changed after this test. */
   current: z.boolean(),
   arguments: jsonObject,
   passed: z.boolean(),
@@ -159,7 +186,13 @@ export const toolTestItemSchema = z.object({
 export const refreshDataSchema = z.object({
   server: toolServerDetailSchema,
   changes: z.array(
-    z.object({ tool_id: z.string(), name: z.string(), change: z.enum(["added", "changed", "removed"]) }),
+    z.object({
+      tool_id: z.string(),
+      name: z.string(),
+      /** added: version 1; changed: the new or updated draft version; removed: none (its versions are retired). */
+      version: z.number().int().nullable(),
+      change: z.enum(["added", "changed", "removed"]),
+    }),
   ),
 });
 
@@ -270,12 +303,17 @@ export const skillDeleteResponseSchema = z.object({
 
 export const agentStatusSchema = z.enum(["active", "suspended", "retired"]);
 
-/** A bound tool. Only `exposed_name` is set for another institution's shared agent. */
+/** A bound tool version. Only `exposed_name` is set for another institution's shared agent. */
 export const bindingItemSchema = z.object({
   exposed_name: z.string(),
   tool_id: z.string().nullable(),
   tool_name: z.string().nullable(),
-  tool_status: z.string().nullable(),
+  tool_version_id: z.string().nullable(),
+  version: z.number().int().nullable(),
+  /** The bound version's status. */
+  status: z.string().nullable(),
+  /** True while the binding follows the tool's latest published version; publishing the agent pins it. */
+  pin_latest: z.boolean(),
 });
 
 /** The ids are null for another institution's shared agent. */
@@ -364,6 +402,7 @@ export const agentVersionResponseSchema = z.object({
 export const agentToolTestResultSchema = z.object({
   exposed_name: z.string(),
   tool_id: z.string(),
+  version: z.number().int(),
   passed: z.boolean(),
   /** Set when the tool was called. */
   arguments: jsonObject.nullable(),
@@ -487,6 +526,7 @@ export type ToolServerItem = z.infer<typeof toolServerItemSchema>;
 export type ToolServerListItem = z.infer<typeof toolServerListItemSchema>;
 export type ToolServerDetail = z.infer<typeof toolServerDetailSchema>;
 export type ToolDetail = z.infer<typeof toolDetailSchema>;
+export type ToolVersionDetail = z.infer<typeof toolVersionDetailSchema>;
 export type TestCallResult = z.infer<typeof testCallResultSchema>;
 export type ToolTestItem = z.infer<typeof toolTestItemSchema>;
 export type AgentToolTestResult = z.infer<typeof agentToolTestResultSchema>;

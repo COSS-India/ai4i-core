@@ -23,7 +23,7 @@ import ReadOnlyField from "../common/ReadOnlyField";
 import DataTable, { type DataTableColumn } from "../common/table";
 import { buildManageCrumbs } from "../common/PageBreadcrumb";
 import ApiErrorAlert, { NotFoundAlert } from "../agentic/ApiErrorAlert";
-import { SideEffectBadge, SOURCE_TYPE_LABELS, StatusBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
+import { SideEffectBadge, SOURCE_TYPE_LABELS, StatusBadge, ToolVersionStatus } from "../agentic/agenticDisplay";
 import VisibilityControl, { VisibilityBadge } from "../agentic/VisibilityControl";
 import ServerKeyControl from "./ServerKeyControl";
 import ToolDrawer from "./ToolDrawer";
@@ -44,8 +44,8 @@ import { INSTITUTION } from "../../config/constants";
 
 const CHANGE_LABEL: Record<string, string> = {
   added: "added as a draft",
-  changed: "changed upstream: back to draft for a new review",
-  removed: "no longer on the server: disabled",
+  changed: "changed upstream: a draft version to test and review; the published one keeps running",
+  removed: "no longer on the server: its published versions are deprecated",
 };
 
 function RefreshResult({ result, onDismiss }: Readonly<{ result: RefreshData; onDismiss: () => void }>) {
@@ -62,7 +62,8 @@ function RefreshResult({ result, onDismiss }: Readonly<{ result: RefreshData; on
             <UnorderedList>
               {result.changes.map((c) => (
                 <ListItem key={c.tool_id}>
-                  {c.name}: {CHANGE_LABEL[c.change] ?? c.change}
+                  {c.name}
+                  {c.version !== null ? ` (version ${c.version})` : ""}: {CHANGE_LABEL[c.change] ?? c.change}
                 </ListItem>
               ))}
             </UnorderedList>
@@ -117,7 +118,7 @@ const TOOL_COLUMNS: DataTableColumn<ToolItem>[] = [
     truncate: false,
     sortable: true,
     sortAccessor: (t) => t.status,
-    cell: (t) => <ToolStatusBadge status={t.status} />,
+    cell: (t) => <ToolVersionStatus version={t.version} status={t.status} publishedVersion={t.published_version} />,
   },
   { id: "effect", header: "Side effect", grow: 1, truncate: false, cell: (t) => <SideEffectBadge sideEffect={t.side_effect} /> },
   {

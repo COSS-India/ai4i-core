@@ -44,6 +44,8 @@ MIGRATIONS = (
     _VERSIONS / "f3b8a1c6d2e7_add_registry_visibility.py",
     _VERSIONS / "daa7fb3057c7_registry_review_flow.py",
     _VERSIONS / "008d815b36c9_registry_tests_keep_verdict_only.py",
+    _VERSIONS / "80e52382ec8c_tool_servers_share_key.py",
+    _VERSIONS / "cd32564e1034_tool_versions.py",
 )
 sys.path.insert(0, str(SERVICE_ROOT))
 os.chdir(SERVICE_ROOT)

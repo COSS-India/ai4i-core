@@ -65,8 +65,8 @@ The tool gateway runs inside the harness-service process, so there is no separat
 - `tenant_id` is `Integer`, matching `usage_events.tenant_id` and auth-service `tenants.id`. `NULL` marks a platform-global item, which only platform admins can create.
 - User ids are UUIDs (JWT `sub`).
 - Every table carries `created_at`, `created_by`, `updated_at` and `updated_by`.
-- A tool carries its own definition and has no versions; a changed definition sends it back to `draft` for a new review (§5.4, §5.7). `tool_servers.version` counts the changes of a server and its tools.
-- Published agent and skill versions are immutable. The `registry_published_immutable` trigger rejects any update of a version that is not `draft` or `review_failed`, except the status steps `published→deprecated→retired`.
+- A tool is a name on its server; each of its versions carries a definition. A version goes `draft → published → deprecated → retired` (or `draft → review_failed`) and never back to `draft`: a changed definition is a new version (§5.4, §5.7). A tool has at most one version in review. `tool_servers.version` counts the changes of a server and its tools.
+- Published tool, agent and skill versions are immutable. The `registry_published_immutable` trigger rejects any update of a version that is not `draft` or `review_failed`, except the status steps `published→deprecated→retired`.
 - `visibility` is `public` by default (tool servers, agents, skills). Another tenant sees a public item only once something of it is published. A platform-global row is `private` (DB check) and visible to every tenant anyway.
 
 ### 5.2 Tables
@@ -81,8 +81,9 @@ The tool gateway runs inside the harness-service process, so there is no separat
 | `source_type` | enum `mcp_remote`, `openapi` | |
 | `version` | int | starts at 1; +1 when the server's settings or one of its tools' definitions change |
 | `config` | jsonb | one shape per `source_type`, checked in the service: `endpoint_url` (https; resolved IPs must be public, §8), `openapi_doc` (`openapi` only; shown to the owner and ADMIN only), `protocol_version` (from the MCP handshake), `auth_header` (header that carries the API key; absent = no key), `auth_scheme` (`Bearer`: sent as `Bearer <key>`; `Basic`: the key is `user:password`, sent base64-encoded; absent: as stored). No secrets |
-| `visibility` | enum `private`, `public` | sharing is per server: other tenants see and bind its published tools |
+| `visibility` | enum `private`, `public` | sharing is per server: other tenants see and bind its tools that have a published version |
 | `status` | enum `active`, `suspended`, `retired` | `suspended` blocks every call immediately |
+| `share_key` | bool | default false; a tenant's keyed server only: other tenants' calls use the owner's key when they have none of their own |
 
 **`tool_credentials`**: one API key per server and tenant
 
@@ -94,7 +95,7 @@ The tool gateway runs inside the harness-service process, so there is no separat
 | `api_key` | text | the value sent in `auth_header`, AES-GCM (`app/core/crypto.py`, `TOOL_CREDENTIAL_CONTEXT`, key `SERVICE_CREDENTIALS_ENCRYPTION_KEY`); decrypted only in the harness at call time, never returned by an API |
 | `rotated_at` | timestamptz | |
 
-A call for tenant T uses T's own key, else the server's default key. Another tenant's key is never used: the owner's key serves the owner, and an institution using a shared server stores its own. A tenant can always remove its own key, also after the server stops being shared with it.
+A call for tenant T uses T's own key, else the server's default key, else the owner's key when the server has `share_key`. No other tenant's key is used. A tenant can always remove its own key, also after the server stops being shared with it.
 
 **`tools`**
 
@@ -104,6 +105,14 @@ A call for tenant T uses T's own key, else the server's default key. Another ten
 | `tenant_id` | int NULL | equals the server's `tenant_id` |
 | `tool_server_id` | UUID FK | |
 | `name` | varchar(64) | `^[a-zA-Z0-9_-]{1,64}$`. Unique (`tool_server_id`, `name`) |
+
+**`tool_versions`**: one definition of a tool
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `tool_id` | UUID FK | |
+| `version` | int | Unique (`tool_id`, `version`) |
 | `upstream_name` | varchar(255) | MCP tool name or OpenAPI `operationId` |
 | `description` | text | max 4 KB |
 | `input_schema` | jsonb | JSON Schema 2020-12, root `type: object` |
@@ -113,18 +122,18 @@ A call for tenant T uses T's own key, else the server's default key. Another ten
 | `definition_hash` | char(64) | SHA-256 of the canonical JSON of (`upstream_name`, `description`, `input_schema`, `output_schema`, `http_binding`, `side_effect`) |
 | `timeout_ms` | int | default 30000, max 120000 |
 | `max_output_bytes` | int | default 32768, max 262144 |
-| `status` | enum `draft`, `review_failed`, `published`, `disabled` | §5.7 |
+| `status` | enum `draft`, `review_failed`, `published`, `deprecated`, `retired` | §5.7; the `registry_published_immutable` trigger. At most one `draft` or `review_failed` version per tool (partial unique index) |
 | `review_comment`, `reviewed_by`, `reviewed_at` | | the last review; the comment is required to reject |
 | `published_at`, `published_by` | | |
 
-**`tool_tests`**: every review test call of a tool
+**`tool_tests`**: every review test call of a tool version
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | UUID PK | |
-| `tool_id` | UUID FK | |
+| `tool_version_id` | UUID FK | |
 | `tenant_id` | int NULL | whose key the call used |
-| `definition_hash` | char(64) | the definition tested; a test counts for the review only while it matches the tool's |
+| `definition_hash` | char(64) | the definition tested; a test counts for the review only while it matches the version's |
 | `arguments` | jsonb | as given by the tester |
 | `passed` | bool | the call succeeded and the output matches the output schema |
 | `error_code` | varchar(64) | why it failed (the gateway's code, or `OUTPUT_SCHEMA_MISMATCH`); NULL when it passed. The output is returned to the tester and not stored |
@@ -149,7 +158,7 @@ A call for tenant T uses T's own key, else the server's default key. Another ten
 | `version` | int | Unique (`agent_id`, `version`) |
 | `spec` | jsonb | §5.5 |
 | `model_service_id` | varchar(255) | `mm_services.service_id` (logical reference). The service must be published and its model flagged tool-capable |
-| `spec_hash` | char(64) | set at publish: SHA-256 of canonical `spec` + `model_service_id` + sorted tool rows (`exposed_name`, `tool_id`) + sorted skill rows (`name`, `skill_version_id`, `content_hash`) when there are skills |
+| `spec_hash` | char(64) | set at publish: SHA-256 of canonical `spec` + `model_service_id` + sorted tool rows (`exposed_name`, `tool_version_id`) + sorted skill rows (`name`, `skill_version_id`, `content_hash`) when there are skills |
 | `status` | enum `draft`, `review_failed`, `published`, `deprecated`, `retired` | editing a `review_failed` version makes it `draft` |
 | `review_comment`, `reviewed_by`, `reviewed_at` | | |
 | `published_at`, `published_by` | | |
@@ -160,7 +169,8 @@ A call for tenant T uses T's own key, else the server's default key. Another ten
 |---|---|---|
 | `agent_version_id` | UUID FK | PK (`agent_version_id`, `exposed_name`) |
 | `exposed_name` | varchar(64) | the name the model sees |
-| `tool_id` | UUID FK | the tool's own, a global, or a tool on another tenant's public server |
+| `tool_version_id` | UUID FK | a version of the tenant's own tool, a global one, or one on another tenant's public server |
+| `pin_latest` | bool | true while the draft named no version: the binding follows the tool's latest published version, and publish pins it and clears the flag |
 
 There is no row for "all tools". An empty set means the agent has no tools. The `registry_bindings_immutable` trigger allows changes only while the agent version is a `draft`.
 
@@ -170,9 +180,9 @@ There is no row for "all tools". An empty set means the agent has no tools. The 
 |---|---|---|
 | `id` | UUID PK | |
 | `agent_version_id` | UUID FK | |
-| `spec_hash` | char(64) | the version as tested: `spec_hash` over its tool rows with each tool's `definition_hash`, so a change to the version or to one of its tools needs a new test |
+| `spec_hash` | char(64) | the version as tested: `spec_hash` over its tool rows with each bound tool version's `definition_hash`, so a change to the agent version, a newly published tool version it follows, or an edit to a draft tool version needs a new test |
 | `passed` | bool | every tool passed |
-| `results` | jsonb | one entry per tool: `exposed_name`, `tool_id`, `passed`, `arguments` when called, `error_code` when it failed or wasn't called, and `message` when it wasn't. Outputs are returned to the tester and not stored |
+| `results` | jsonb | one entry per tool: `exposed_name`, `tool_id`, `version`, `passed`, `arguments` when called, `error_code` when it failed or wasn't called, and `message` when it wasn't. Outputs are returned to the tester and not stored |
 | `tested_by`, `tested_at` | | |
 
 **`skills`**
@@ -215,18 +225,19 @@ All routes are under `/api/v1`, served by harness-service. Tenant scope comes fr
 
 | Method | Path | Permission | Behaviour |
 |---|---|---|---|
-| POST | `/tool-servers` | `tools.write` | create with `endpoint_url`, `openapi_doc`, `auth_header` + `api_key` (stored as the caller's key), `visibility`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a `draft` tool |
+| POST | `/tool-servers` | `tools.write` | create with `endpoint_url`, `openapi_doc`, `auth_header` + `api_key` (stored as the caller's key), `visibility`, `share_key`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a tool with a `draft` version 1 |
 | POST | `/tool-servers/{id}/refresh` | `tools.write` | re-discover (§5.4) |
-| PATCH | `/tool-servers/{id}` | `tools.write` | `status`, `auth_header` |
+| PATCH | `/tool-servers/{id}` | `tools.write` | `status`, `auth_header`, `share_key` (409 `TOOL_KEY_NOT_SHAREABLE` when turning it off on a private server the owner's public agents use) |
 | PUT, DELETE | `/tool-servers/{id}/credential` | `tools.write` | the caller's own key for a server it can use (own, global, or another tenant's public one); `default: true` (ADMIN, global servers) sets the default key. Write-only |
-| PATCH | `/tool-servers/{id}/visibility` | `tools.publish` | share the server's published tools; back to private needs `confirm: true` |
+| PATCH | `/tool-servers/{id}/visibility` | `tools.publish` | share the server's published tool versions; back to private needs `confirm: true` |
 | GET | `/tool-servers`, `/tool-servers/{id}` | `tools.read` | own tenant + platform-global; a shared server's detail lists its published tools only, with its URL without userinfo or query; `openapi_doc` for the owner and ADMIN only |
-| GET | `/tools?owner=&status=` | `tools.read` | own and global tools (any status), other tenants' published tools on public active servers |
-| GET | `/tools/{id}` | `tools.read` | definition and review |
-| PATCH | `/tools/{id}` | `tools.write` | `output_schema` (a change sends a published or failed tool back to `draft`), `timeout_ms`, `max_output_bytes` |
-| POST, GET | `/tools/{id}/tests` | `tools.write`, `tools.read` | one test call with `arguments`, stored (§5.7); the newest 50, owner and ADMIN only (a platform-global tool's: ADMIN only) |
-| POST | `/tools/{id}/review` | `tools.publish` | `approve` or `reject` with `comment` (§5.7) |
-| POST | `/tools/{id}/disable`, `/enable` | `tools.publish` | `published → disabled`; `disabled → draft` |
+| GET | `/tools?owner=&status=` | `tools.read` | own and global tools, other tenants' tools with a published version on public active servers; each row has its newest version and status and the newest published version; `status`: tools with a version in that status |
+| GET | `/tools/{id}` | `tools.read` | the tool and its versions, newest first; another tenant sees the published and deprecated ones |
+| POST | `/tools/{id}/versions` | `tools.write` | a new `draft` copied from `from_version`; 409 `VERSION_IN_REVIEW` while the tool has a version in review |
+| PATCH | `/tools/{id}/versions/{v}` | `tools.write` | a `draft` or `review_failed` version's `output_schema` (a change makes a failed version `draft`), `timeout_ms`, `max_output_bytes`; 409 `VERSION_NOT_EDITABLE` otherwise |
+| POST, GET | `/tools/{id}/versions/{v}/tests` | `tools.write`, `tools.read` | one test call with `arguments`, stored (§5.7); the newest 50, owner and ADMIN only (a platform-global tool's: ADMIN only) |
+| POST | `/tools/{id}/versions/{v}/review` | `tools.publish` | `approve` or `reject` with `comment` (§5.7) |
+| POST | `/tools/{id}/versions/{v}/status` | `tools.publish` | `{"status": "deprecated"}` (from `published`) or `"retired"` (from `deprecated`; 409 `TOOL_VERSION_IN_USE` while a published or deprecated agent version is pinned to it) |
 | POST | `/agents` | `agents.write` | create agent (`visibility`) + version 1 `draft` |
 | PUT | `/agents/{id}/versions/{v}` | `agents.write` | edit a `draft` or `review_failed` version (the latter becomes `draft`) |
 | POST | `/agents/{id}/versions` | `agents.write` | new `draft` copied from a given version |
@@ -246,9 +257,10 @@ These permissions are rows in `permissions` (ids 150–155; resource `tools`/`ag
 ### 5.4 Refresh and drift
 
 A refresh re-discovers a server's tools, on `POST /tool-servers/{id}/refresh` and every `TOOL_DRIFT_CHECK_INTERVAL_S` (default 21600) for each active server, run by the harness pod holding the Redis lock as actor `system:tool-drift-check`:
-- a new tool is added as a `draft`;
-- a tool whose definition changed is updated in place and goes back to `draft` (from `published` or `review_failed`), its review cleared. Agents bound to it stop running (§6.1) until it is tested and approved again;
-- a tool the server no longer has is `disabled`;
+- a new tool is added with a `draft` version 1;
+- a changed definition updates the tool's `draft` or `review_failed` version (which becomes `draft`, its review cleared), or else becomes a new `draft` version. Published versions don't change: agents pinned to them keep running;
+- a tool the server no longer has has its `published` versions deprecated: agents pinned to them keep their binding, and new agents can't pick them;
+- a tool whose versions are all retired gets a new `draft` version when it is discovered again;
 - the server's `version` goes up when anything changed.
 
 A server whose discovery fails is logged and skipped; nothing of it changes.
@@ -281,25 +293,25 @@ A server whose discovery fails is logged and skipped; nothing of it changes.
 Run by the approving review (§5.7):
 
 1. `model_service_id` exists and is published; its model has `supports_tools=true`.
-2. Every bound tool is `published` and its server `active`.
-3. Every bound tool belongs to the agent's tenant, is platform-global, or is on another tenant's public server. Any other is reported as `TOOL_NOT_FOUND`. A public agent binds no tool that takes an API key on a private server (`TOOL_KEY_NOT_SHAREABLE`): other tenants could not store a key for it. Making an agent public applies the same check to its runnable versions (409), and so do making a keyed server private and making a private server take a key while the owner's public agents use its tools.
+2. Every bound tool version is `published` and its server `active`. A tool bound without a version is pinned to its latest published version first.
+3. Every bound tool belongs to the agent's tenant, is platform-global, or is on another tenant's public server. Any other is reported as `TOOL_NOT_FOUND`. A public agent binds no tool that takes an API key on a private server (`TOOL_KEY_NOT_SHAREABLE`): other tenants could not store a key for it. A server with `share_key` is exempt: other tenants use the owner's key. Making an agent public applies the same check to its runnable versions (409), and so do making a keyed server private, making a private server take a key, and turning `share_key` off on a private server, while the owner's public agents use its tools.
 4. `exposed_name` values are unique.
 5. The spec validates against the spec JSON Schema, and limits are within platform maxima.
 6. Every bound skill version is `published` and its skill `active`, and the skill belongs to the agent's tenant, is global, or is another tenant's public skill. Skill names are unique in the version (`DUPLICATE_SKILL_NAME`), there are at most `AGENT_MAX_SKILLS` (default 20, `TOO_MANY_SKILLS`), and no tool is exposed as `load_skill` (`RESERVED_TOOL_NAME`). A skill bound without a version is pinned to its latest published version first.
 
-A draft names its skills in the agent body, next to `bindings`: `"skills": [{"skill_id": "uuid", "version": 2}]`. `version` is optional; omitted, the binding follows the skill's latest published version until publish pins it (`pin_latest`). Editing a draft replaces its skills; a new draft copies them.
+A draft names its tools in `bindings`: `[{"tool_id": "uuid", "version": 2, "exposed_name": "..."}]`; `version` is optional, and omitted the binding follows the tool's latest published version (for the tenant's own or a global tool without one, its newest version) until publish pins it (`pin_latest`). It names its skills next to them: `"skills": [{"skill_id": "uuid", "version": 2}]`. `version` is optional; omitted, the binding follows the skill's latest published version until publish pins it (`pin_latest`). Editing a draft replaces its skills; a new draft copies them.
 
 
 ### 5.7 Review
 
-**Tools.** Every tool starts as `draft`. Its owner (ADMIN for global tools):
+**Tools.** Every tool starts with a `draft` version 1. For a version in review, its owner (ADMIN for global tools):
 1. sets an output schema when the upstream gave none;
-2. tests it: `POST /tools/{id}/tests` with arguments calls the tool once through the gateway (egress checks, input schema, the caller's key) and stores the arguments and the verdict in `tool_tests`; the output is in the answer only. It passes when the call succeeds and the output matches the output schema;
+2. tests it: `POST /tools/{id}/versions/{v}/tests` with arguments calls the version once through the gateway (egress checks, input schema, the caller's key) and stores the arguments and the verdict in `tool_tests`; the output is in the answer only. It passes when the call succeeds and the output matches the output schema;
 3. reviews it: `approve` needs an output schema and a passing newest test of the current definition (409 `OUTPUT_SCHEMA_REQUIRED`, `TEST_REQUIRED`, `TEST_FAILED`) and publishes it; `reject` needs a comment and sets `review_failed`.
 
-A `review_failed` tool is fixed (output schema, or upstream), tested again and approved. `disable` takes a published tool out of use; `enable` makes it a `draft` again. Test calls are not metered.
+A `review_failed` version is fixed (output schema, or upstream), tested again and approved. A published version is never edited: `POST /tools/{id}/versions` copies it into a new draft. `deprecated` keeps a version running for agents pinned to it while new agents can't pick it; `retired` stops it. Test calls are not metered.
 
-**Agent versions.** A draft is tested with `POST /agents/{id}/versions/{v}/tests`: each bound tool is called once with the owner's keys, with the arguments given for it or else those of the newest passing review test the agent's own tenant ran (another tenant's test arguments are never reused, so a shared tool needs arguments given). A tool that isn't published, isn't shared, is on an inactive server or has no key fails without a call (`TOOL_NOT_PUBLISHED`, `TOOL_NOT_SHARED`, `TOOL_SUSPENDED`, `TOOL_CREDENTIAL_MISSING`); a tool with no arguments to use fails with `TEST_INPUT_MISSING`. Any failing tool fails the test. `approve` needs a passing newest test of the version as it is now, its tools' definitions included, and the §5.6 checks; `reject` needs a comment and sets `review_failed`.
+**Agent versions.** A draft is tested with `POST /agents/{id}/versions/{v}/tests`: each bound tool version (for `pin_latest`, the latest published) is called once with the owner's keys, with the arguments given for it or else those of that version's newest passing review test the agent's own tenant ran (another tenant's test arguments are never reused, so a shared tool needs arguments given). A tool version that isn't published or deprecated, isn't shared, is on an inactive server or has no key fails without a call (`TOOL_NOT_PUBLISHED`, `TOOL_NOT_SHARED`, `TOOL_SUSPENDED`, `TOOL_CREDENTIAL_MISSING`); a tool with no arguments to use fails with `TEST_INPUT_MISSING`. Any failing tool fails the test. `approve` needs a passing newest test of the version as it is now, its tool versions' definitions included, and the §5.6 checks, and pins each tool binding to the version it was tested with; `reject` needs a comment and sets `review_failed`.
 
 ## 6. Runs (harness-service)
 
@@ -367,8 +379,8 @@ Header `Authorization: Bearer <run token>`.
 The gateway:
 1. Verifies the run token (signature, `aud=tool-gateway`, `exp`) and reads `tenant_id`, `agent_version_id` and `run_id` from it, never from the body.
 2. Resolves the binding (`agent_version_id`, `exposed_name`). If none: `TOOL_NOT_BOUND`. If its owner no longer shares the tool with the run's tenant: `TOOL_NOT_SHARED` (discovery.md §6.1).
-3. Checks `tool_servers.status=active` (`TOOL_SUSPENDED`), `tools.status=published` (`TOOL_NOT_PUBLISHED`), and the agent and its version.
-4. Takes the API key of the run's tenant, else the server's default; a server with an `auth_header` and no key answers `TOOL_CREDENTIAL_MISSING`.
+3. Checks `tool_servers.status=active` (`TOOL_SUSPENDED`), that the bound tool version is `published` or `deprecated` (`TOOL_NOT_PUBLISHED`), and the agent and its version.
+4. Takes the API key of the run's tenant, else the server's default, else the owner's when the server has `share_key`; a server with an `auth_header` and no key answers `TOOL_CREDENTIAL_MISSING`.
 5. Validates the arguments against `input_schema`. Failure returns `INVALID_ARGUMENTS` with the validator message, which the runtime passes back to the model as the tool result.
 6. Calls the upstream through the egress proxy with `timeout_ms`, sending the key in `auth_header`. MCP: `tools/call` with `upstream_name`. OpenAPI: request built from `http_binding`. The run token, user JWT and API key are never forwarded.
 7. Checks a successful output against `output_schema`: the output parsed as JSON, or the text itself when it isn't JSON. A mismatch returns `OUTPUT_SCHEMA_MISMATCH` with where it breaks.
@@ -377,7 +389,7 @@ The gateway:
 
 Response: `{status: "ok"|"error", content, truncated, error_code?}`. Upstream errors are returned as tool results, not as HTTP errors, so the model can react.
 
-**Write tools in Phase 1.** Approval pauses per call do not exist until Phase 2. A `write` tool, like any tool, is callable once its review approved it (§5.7), and an agent runs it only after the agent version's own review; the reviews are the recorded human decisions.
+**Write tools in Phase 1.** Approval pauses per call do not exist until Phase 2. A `write` tool, like any tool, is callable once the review approved its version (§5.7), and an agent runs it only after the agent version's own review; the reviews are the recorded human decisions.
 
 ## 7. Run identity (auth-service)
 

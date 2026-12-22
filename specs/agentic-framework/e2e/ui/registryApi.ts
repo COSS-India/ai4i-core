@@ -22,16 +22,19 @@ export function exampleArgs(schema: any): Record<string, unknown> {
   return out;
 }
 
+/** Publishes the tool's newest version; returns the tool detail. */
 export async function publishTool(api: Api, token: string, toolId: string, args?: Record<string, unknown>) {
   const tool = (await api(token, "GET", `/tools/${toolId}`)).data;
-  if (!tool.output_schema) {
-    const r = await api(token, "PATCH", `/tools/${toolId}`, { output_schema: OUTPUT_SCHEMAS[tool.name] ?? ANY_OBJECT });
+  const version = tool.versions[0];
+  const path = `/tools/${toolId}/versions/${version.version}`;
+  if (!version.output_schema) {
+    const r = await api(token, "PATCH", path, { output_schema: OUTPUT_SCHEMAS[tool.name] ?? ANY_OBJECT });
     expect(r.status, JSON.stringify(r.data)).toBe(200);
   }
-  const t = await api(token, "POST", `/tools/${toolId}/tests`, { arguments: args ?? exampleArgs(tool.input_schema) });
+  const t = await api(token, "POST", `${path}/tests`, { arguments: args ?? exampleArgs(version.input_schema) });
   expect(t.status, JSON.stringify(t.data)).toBe(201);
   expect(t.data.passed, JSON.stringify(t.data)).toBe(true);
-  const r = await api(token, "POST", `/tools/${toolId}/review`, { decision: "approve" });
+  const r = await api(token, "POST", `${path}/review`, { decision: "approve" });
   expect(r.status, JSON.stringify(r.data)).toBe(200);
   return r.data;
 }

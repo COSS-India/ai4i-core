@@ -133,9 +133,11 @@ test.describe.serial("agentic framework UI", () => {
       await drawer.getByRole("button", { name: "Run test" }).click();
       await expect(drawer.getByText(/^Passed$/).first()).toBeVisible();
       await drawer.getByRole("button", { name: "Approve and publish" }).click();
-      await expect(page.getByText(`${tool} is published.`).first()).toBeVisible();
+      await expect(page.getByText(`${tool} version 1 is published.`).first()).toBeVisible();
       await expect(dialog(page).getByText(/^Published$/).first()).toBeVisible();
-      await expect(dialog(page).getByRole("button", { name: "Disable tool" })).toBeVisible();
+      // A published version never changes: a change starts a new version.
+      await expect(dialog(page).getByRole("button", { name: "New version from v1" })).toBeVisible();
+      await expect(dialog(page).getByRole("button", { name: "Deprecate" })).toBeVisible();
       await dialog(page).getByRole("button", { name: "Close" }).first().click();
       await expect(page.getByRole("dialog")).toHaveCount(0);
     });

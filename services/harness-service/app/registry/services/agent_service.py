@@ -7,13 +7,13 @@ instructions); every write is the owner's.
 
 A version is edited while it is a draft; editing a ``review_failed``
 version returns it to draft. Its tools may be the tenant's own or global
-tools, or published tools on other tenants' public servers. A skill bound
-without a version follows the skill's latest published version until the
-version is published.
+tools, or tools with a published version on other tenants' public servers.
+A tool or skill bound without a version follows its latest published
+version until the agent version is published, which pins it.
 
-Review, as for tools: the owner tests the version (each bound tool called
-once, with arguments given or those of the tool's newest passing review
-test; any failing tool fails the test) and reviews it. ``approve`` needs a
+Review, as for tools: the owner tests the version (each bound tool version
+called once, with arguments given or those of the version's newest passing
+review test; any failing tool fails the test) and reviews it. ``approve`` needs a
 passing newest test of the version as it is now, tools included, and the
 publish checks (publish_validation.py); it publishes the version.
 ``reject`` needs a comment and sets ``review_failed``.
@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.gateway.services.executor import ToolExecutor
 from app.registry.models.agent import Agent, AgentStatus, AgentTool, AgentVersion, AgentVersionTest
-from app.registry.models.tool import RegistryVersionStatus, Tool, ToolServer, ToolStatus
+from app.registry.models.tool import RegistryVersionStatus, Tool, ToolServer, ToolVersion
 from app.registry.repositories.agent_repository import AgentRepository
 from app.registry.repositories.skill_repository import SkillRepository
 from app.registry.repositories.tool_repository import ToolRepository
@@ -65,7 +65,7 @@ from app.registry.services.auth_client import set_agent_revoked
 from app.registry.services.call_targets import call_target
 from app.registry.services.hashing import binding_row, skill_binding_row, spec_hash
 from app.registry.services.publish_validation import BoundSkill, BoundTool, validate_agent_publish
-from app.registry.services.resolve import key_not_shareable, tool_problem, tool_shared_with_owner
+from app.registry.services.resolve import effective_versions, key_not_shareable, tool_problem, tool_shared_with_owner
 from app.registry.services.scope import (
     CallerScope,
     ensure_visible,
@@ -132,7 +132,7 @@ async def _version_item(
     """``full`` False (another tenant's public agent) leaves out the spec and
     what identifies or configures the owner's tools and skills: their names only."""
     bindings = await repo.get_bindings(row.id)
-    tools = await ToolRepository(session).tools_by_id([b.tool_id for b in bindings]) if full else {}
+    tools = await effective_versions(ToolRepository(session), bindings) if full else {}
     skills = []
     skills_repo = SkillRepository(session)
     for b, sv, skill in await repo.get_skill_bindings(row.id):
@@ -151,9 +151,12 @@ async def _version_item(
         bindings=[
             BindingItem(
                 exposed_name=b.exposed_name,
-                tool_id=b.tool_id,
-                tool_name=tools[b.tool_id][0].name,
-                tool_status=_value(tools[b.tool_id][0].status),
+                tool_id=tools[b.exposed_name][1].id,
+                tool_name=tools[b.exposed_name][1].name,
+                tool_version_id=tools[b.exposed_name][0].id,
+                version=tools[b.exposed_name][0].version,
+                status=_value(tools[b.exposed_name][0].status),
+                pin_latest=b.pin_latest,
             )
             if full
             else BindingItem(exposed_name=b.exposed_name)
@@ -172,22 +175,33 @@ async def _version_item(
     )
 
 
-def _bindable(tenant_id: int, tool: Tool, server: ToolServer) -> bool:
-    """The tenant's own or a global tool (any status: checked at review), or a
-    published tool on another tenant's public server."""
-    if tool.tenant_id in (tenant_id, None):
-        return True
-    return tool_shared_with_owner(tool, server, tenant_id) and _value(tool.status) == ToolStatus.PUBLISHED.value
-
-
-async def _check_bindings_visible(session: AsyncSession, tenant_id: int, bindings: List[BindingIn]) -> None:
-    """Every bound tool exists and is bindable by the tenant (above); anything
-    else is 404, so a draft can't probe another tenant's private ids."""
-    found = await ToolRepository(session).tools_by_id([b.tool_id for b in bindings])
+async def _resolve_bindings(session: AsyncSession, tenant_id: int, bindings: List[BindingIn]) -> List[dict]:
+    """Rows for a draft's tools. Every tool and version must exist and be the
+    tenant's own or global, or a published or deprecated version of another
+    tenant's tool on a public server; anything else is 404, so a draft can't
+    probe another tenant's private ids. A tool named without a version is
+    bound to its latest published version (else, for an own or global tool,
+    its newest version) and marked ``pin_latest``: publish re-points it at
+    the latest published version."""
+    repo = ToolRepository(session)
+    found = await repo.tools_by_id([b.tool_id for b in bindings])
+    published = await repo.latest_published(found)
+    values: List[dict] = []
     for b in bindings:
         pair = found.get(b.tool_id)
-        if pair is None or not _bindable(tenant_id, *pair):
+        own = pair is not None and pair[0].tenant_id in (tenant_id, None)
+        if pair is None or not (own or (tool_shared_with_owner(*pair, tenant_id) and b.tool_id in published)):
             raise EntityNotFoundError(f"Tool {b.tool_id}")
+        if b.version is not None:
+            version = await repo.get_version(b.tool_id, b.version)
+        else:
+            version = published.get(b.tool_id)
+            if version is None and own:
+                version = (await repo.list_versions(b.tool_id))[0]
+        if version is None or not (own or _status(version) in RUNNABLE_VERSION_STATUSES):
+            raise EntityNotFoundError(f"Tool {b.tool_id} version {b.version}")
+        values.append({"tool_version_id": version.id, "exposed_name": b.exposed_name, "pin_latest": b.version is None})
+    return values
 
 
 async def _resolve_skills(session: AsyncSession, tenant_id: int, skills: List[SkillBindingIn]) -> List[dict]:
@@ -230,20 +244,20 @@ async def _resolve_skills(session: AsyncSession, tenant_id: int, skills: List[Sk
     return values
 
 
-def _binding_values(bindings: List[BindingIn]) -> List[dict]:
-    return [{"tool_id": b.tool_id, "exposed_name": b.exposed_name} for b in bindings]
-
-
 async def _review_hash(
     session: AsyncSession, repo: AgentRepository, row: AgentVersion
-) -> Tuple[str, List[AgentTool], Dict[UUID, Tuple[Tool, ToolServer]]]:
+) -> Tuple[str, List[AgentTool], Dict[str, Tuple[ToolVersion, Tool, ToolServer]]]:
     """The hash a review test is recorded with: the version as it is now,
-    including each bound tool's current definition, so a later change to the
-    version or to one of its tools needs a new test. Also returns the
-    bindings and their (tool, server)."""
+    including the tool version each binding uses and its definition, so a
+    later change to the agent version, a newly published tool version it
+    follows, or an edit to a draft tool version needs a new test. Also returns
+    the bindings and the (version, tool, server) each uses."""
     bindings = await repo.get_bindings(row.id)
-    tools = await ToolRepository(session).tools_by_id([b.tool_id for b in bindings])
-    rows = [binding_row(b.exposed_name, b.tool_id, tools[b.tool_id][0].definition_hash) for b in bindings]
+    tools = await effective_versions(ToolRepository(session), bindings)
+    rows = [
+        binding_row(b.exposed_name, tools[b.exposed_name][0].id, tools[b.exposed_name][0].definition_hash)
+        for b in bindings
+    ]
     skills = [
         skill_binding_row(b.skill_name, sv.id, sv.content_hash) for b, sv, _s in await repo.get_skill_bindings(row.id)
     ]
@@ -307,7 +321,7 @@ async def create_agent(session: AsyncSession, scope: CallerScope, body: AgentCre
     repo = AgentRepository(session)
     if await repo.get_agent_by_name(tenant_id, body.name) is not None:
         raise DuplicateEntityError(f"Agent '{body.name}'")
-    await _check_bindings_visible(session, tenant_id, body.bindings)
+    tool_values = await _resolve_bindings(session, tenant_id, body.bindings)
     skill_values = await _resolve_skills(session, tenant_id, body.skills)
 
     actor = scope.user_id
@@ -331,7 +345,7 @@ async def create_agent(session: AsyncSession, scope: CallerScope, body: AgentCre
             updated_by=actor,
         )
         await repo.add(version)
-        await repo.replace_bindings(version, _binding_values(body.bindings), actor)
+        await repo.replace_bindings(version, tool_values, actor)
         await repo.replace_skill_bindings(version, skill_values, actor)
         data = AgentCreatedData(agent=AgentItem.model_validate(agent), version=await _version_item(session, repo, version))
         await session.commit()
@@ -390,11 +404,11 @@ async def update_agent_version(
     agent = await _visible_agent(repo, scope, agent_id)
     _writable_agent_status(agent)
     row = await _version_or_404(repo, agent_id, version, for_update=True)
-    await _check_bindings_visible(session, agent.tenant_id, body.bindings)
+    tool_values = await _resolve_bindings(session, agent.tenant_id, body.bindings)
     skill_values = await _resolve_skills(session, agent.tenant_id, body.skills)
     await repo.reopen(row, scope.user_id)
     await repo.update_draft(row, spec=body.spec.model_dump(), model_service_id=body.model_service_id, actor=scope.user_id)
-    await repo.replace_bindings(row, _binding_values(body.bindings), scope.user_id)
+    await repo.replace_bindings(row, tool_values, scope.user_id)
     await repo.replace_skill_bindings(row, skill_values, scope.user_id)
     item = await _version_item(session, repo, row)
     await session.commit()
@@ -426,7 +440,12 @@ async def create_agent_version(
     )
     await repo.add(row)
     await repo.replace_bindings(
-        row, [{"tool_id": b.tool_id, "exposed_name": b.exposed_name} for b in source_bindings], actor
+        row,
+        [
+            {"tool_version_id": b.tool_version_id, "exposed_name": b.exposed_name, "pin_latest": b.pin_latest}
+            for b in source_bindings
+        ],
+        actor,
     )
     await repo.replace_skill_bindings(
         row,
@@ -443,15 +462,16 @@ async def create_agent_version(
 
 async def _test_one(
     executor: ToolExecutor,
-    binding: AgentTool,
+    exposed_name: str,
+    version: ToolVersion,
     tool: Tool,
     server: ToolServer,
     owner_tenant_id: int,
     credential,
     arguments: Optional[dict],
 ) -> AgentToolTestResult:
-    base = {"exposed_name": binding.exposed_name, "tool_id": binding.tool_id}
-    problem = tool_problem(tool, server, owner_tenant_id, credential is not None)
+    base = {"exposed_name": exposed_name, "tool_id": tool.id, "version": version.version}
+    problem = tool_problem(tool, version, server, owner_tenant_id, credential is not None)
     if problem is not None:
         code, reason = problem
         return AgentToolTestResult(**base, passed=False, error_code=code, message=f"The tool {reason}.")
@@ -460,9 +480,9 @@ async def _test_one(
             **base,
             passed=False,
             error_code="TEST_INPUT_MISSING",
-            message="No arguments given, and your institution has no passing test of the tool to take them from.",
+            message="No arguments given, and your institution has no passing test of this tool version to take them from.",
         )
-    result = await run_test_call(executor, call_target(tool, server, credential), arguments)
+    result = await run_test_call(executor, call_target(tool, version, server, credential), arguments)
     return AgentToolTestResult(
         **base, passed=test_passed(result), arguments=arguments, result=result, error_code=test_error_code(result)
     )
@@ -494,18 +514,22 @@ async def test_agent_version(
             message=f"arguments name tools this version doesn't have: {', '.join(unknown)}.", code="INVALID_PARAMETER"
         )
     tested_hash, bindings, tools = await _review_hash(session, repo, row)
-    passing = await tools_repo.latest_passing_tests([tool for tool, _server in tools.values()], agent.tenant_id)
+    passing = await tools_repo.latest_passing_tests([v for v, _t, _s in tools.values()], agent.tenant_id)
     plans = []
     for b in bindings:
-        tool, server = tools[b.tool_id]
+        version, tool, server = tools[b.exposed_name]
         arguments = body.arguments.get(b.exposed_name)
-        if arguments is None and tool.id in passing:
-            arguments = passing[tool.id].arguments
-        plans.append((b, tool, server, await tools_repo.credential_for(server.id, agent.tenant_id), arguments))
+        if arguments is None and version.id in passing:
+            arguments = passing[version.id].arguments
+        credential = await tools_repo.credential_for(server.id, agent.tenant_id)
+        plans.append((b.exposed_name, version, tool, server, credential, arguments))
     version_id = row.id
     await session.commit()  # end the read transaction before calling the tools
 
-    results = [await _test_one(executor, b, tool, server, agent.tenant_id, cred, args) for b, tool, server, cred, args in plans]
+    results = [
+        await _test_one(executor, name, version, tool, server, agent.tenant_id, cred, args)
+        for name, version, tool, server, cred, args in plans
+    ]
     test = AgentVersionTest(
         agent_version_id=version_id,
         spec_hash=tested_hash,
@@ -533,21 +557,20 @@ async def list_agent_version_tests(
     return [_test_item(t, current_hash) for t in await repo.list_tests(row.id, TEST_LIST_LIMIT)]
 
 
-def _bound_tools(bindings: List[AgentTool], tools: Dict[UUID, Tuple[Tool, ToolServer]]) -> List[BoundTool]:
+def _bound_tools(
+    bindings: List[AgentTool], tools: Dict[str, Tuple[ToolVersion, Tool, ToolServer]]
+) -> List[BoundTool]:
     bound = []
     for b in bindings:
-        pair = tools.get(b.tool_id)
-        if pair is None:
-            bound.append(BoundTool(b.exposed_name, b.tool_id, found=False))
-            continue
-        tool, server = pair
+        version, tool, server = tools[b.exposed_name]
         bound.append(
             BoundTool(
                 exposed_name=b.exposed_name,
-                tool_id=b.tool_id,
+                tool_id=tool.id,
                 found=True,
                 tool_tenant_id=tool.tenant_id,
-                tool_status=_value(tool.status),
+                version=version.version,
+                version_status=_value(version.status),
                 server_status=_value(server.status),
                 server_public=is_public(server.visibility),
                 key_not_shareable=key_not_shareable(tool, server),
@@ -583,6 +606,9 @@ async def review_agent_version(
         return item
 
     current_hash, bindings, tools = await _review_hash(session, repo, row)
+    # Share-lock the tool versions it pins, as the skills below: a concurrent
+    # retire waits, then counts this version as pinning them (409).
+    await ToolRepository(session).lock_versions(v.id for v, _t, _s in tools.values())
     latest = await repo.latest_test(row.id)
     if latest is None or latest.spec_hash != current_hash:
         raise AppError(
@@ -638,9 +664,16 @@ async def review_agent_version(
             errors=[p.as_dict() for p in problems],
         )
 
-    rows = [binding_row(b.exposed_name, b.tool_id) for b in bindings]
+    # The tool versions it was tested with, pinned: the test hash covers them.
+    tool_rows = [
+        {"tool_version_id": tools[b.exposed_name][0].id, "exposed_name": b.exposed_name, "pin_latest": False}
+        for b in bindings
+    ]
+    rows = [binding_row(r["exposed_name"], r["tool_version_id"]) for r in tool_rows]
     digest = spec_hash(row.spec, row.model_service_id, rows, skill_hash_rows)
     await repo.reopen(row, actor)
+    if any(b.pin_latest for b in bindings):
+        await repo.replace_bindings(row, tool_rows, actor)
     if any(b.pin_latest for b, _sv, _skill in skill_rows):
         await repo.replace_skill_bindings(row, pinned, actor)
     await repo.publish_version(row, digest, body.comment, actor)
@@ -672,9 +705,8 @@ async def _keyed_private_tools(session: AsyncSession, repo: AgentRepository, age
     for version in await repo.list_versions(agent_id):
         if _status(version) not in RUNNABLE_VERSION_STATUSES:
             continue
-        bindings = await repo.get_bindings(version.id)
-        found = await tools_repo.tools_by_id([b.tool_id for b in bindings])
-        names.update(b.exposed_name for b in bindings if key_not_shareable(*found[b.tool_id]))
+        found = await effective_versions(tools_repo, await repo.get_bindings(version.id))
+        names.update(name for name, (_v, tool, server) in found.items() if key_not_shareable(tool, server))
     return sorted(names)
 
 

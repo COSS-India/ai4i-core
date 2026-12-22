@@ -1,4 +1,4 @@
-import { Badge, Button, FormControl, FormErrorMessage, HStack, Input, Text, VStack } from "@chakra-ui/react";
+import { Badge, Button, FormControl, FormErrorMessage, HStack, Input, Switch, Text, VStack } from "@chakra-ui/react";
 import React, { useState } from "react";
 import ConfirmDialog from "../common/ConfirmDialog";
 import FieldHint from "../common/FieldHint";
@@ -9,6 +9,7 @@ import ApiErrorAlert from "../agentic/ApiErrorAlert";
 import {
   deleteToolServerKey,
   setToolServerKey,
+  updateToolServer,
   type ToolServerDetail,
 } from "../../services/agentRegistryService";
 import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
@@ -40,11 +41,10 @@ type ServerKeyControlProps = {
 };
 
 /**
- * The institution's own API key for a server that takes one. Every
- * institution that uses the server, its owner or one it is shared with,
- * stores its own key; a call never uses another institution's. A
- * platform-wide server can carry a default key, set by the adopter admin,
- * for institutions without their own.
+ * The institution's own API key for a server that takes one. A call uses the
+ * caller's own key, else a platform-wide server's default key (set by the
+ * adopter admin), else the owner's key when the owner shares it ("Other
+ * institutions use my key"); never another institution's otherwise.
  */
 export default function ServerKeyControl({ server, canManage, isPlatformAdmin, onChanged }: Readonly<ServerKeyControlProps>) {
   const [editing, setEditing] = useState<KeyTarget | null>(null);
@@ -56,8 +56,28 @@ export default function ServerKeyControl({ server, canManage, isPlatformAdmin, o
   if (!server.auth_header) {
     return <Text fontSize="sm">Not needed</Text>;
   }
-  const { own, default: hasDefault } = server.credential;
+  const { own, default: hasDefault, owner: ownerShares } = server.credential;
   const canSetDefault = canManage && isPlatformAdmin && server.tenant_id === null;
+  // An institution's own keyed server can lend its key to other institutions.
+  const canShare = canManage && server.owned && server.tenant_id !== null;
+
+  const setShared = async (share: boolean) => {
+    setSaving(true);
+    try {
+      await updateToolServer(server.id, { share_key: share });
+      showToast({
+        type: "success",
+        message: share
+          ? "Other institutions without their own key now use yours."
+          : "Other institutions now need their own key.",
+      });
+      await onChanged();
+    } catch (e) {
+      showError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const save = async () => {
     if (!editing) return;
@@ -102,6 +122,8 @@ export default function ServerKeyControl({ server, canManage, isPlatformAdmin, o
     state = <Badge colorScheme="green">Your key is set</Badge>;
   } else if (hasDefault) {
     state = <Badge colorScheme="blue">Platform default key</Badge>;
+  } else if (ownerShares) {
+    state = <Badge colorScheme="blue">Owner&apos;s key, shared</Badge>;
   } else {
     state = <Badge colorScheme="orange">No key: calls fail</Badge>;
   }
@@ -111,7 +133,9 @@ export default function ServerKeyControl({ server, canManage, isPlatformAdmin, o
       ? "Institutions without their own key can't call this server's tools until a default key is set again."
       : hasDefault
         ? "Your institution's calls will use the platform's default key."
-        : "Your institution's agents can't call this server's tools until a key is set again.";
+        : ownerShares
+          ? "Your institution's calls will use the key the server's owner shares."
+          : "Your institution's agents can't call this server's tools until a key is set again.";
 
   return (
     <VStack align="stretch" spacing={1}>
@@ -122,6 +146,18 @@ export default function ServerKeyControl({ server, canManage, isPlatformAdmin, o
           {server.auth_scheme ? `${server.auth_header}: ${server.auth_scheme}` : server.auth_header}
         </Text>
       </HStack>
+      {canShare ? (
+        <HStack spacing={2}>
+          <Switch
+            size="sm"
+            isChecked={server.share_key}
+            isDisabled={isSaving}
+            onChange={(e) => void setShared(e.target.checked)}
+            aria-label={`Other institutions use my key for ${server.name}`}
+          />
+          <Text fontSize="xs">Other institutions use my key when they have none of their own</Text>
+        </HStack>
+      ) : null}
       {canManage ? (
         <HStack spacing={2} flexWrap="wrap">
           <Button size="xs" variant="outline" onClick={() => open("own")}>

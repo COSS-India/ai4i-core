@@ -76,6 +76,7 @@ function TestRun({ test }: Readonly<{ test: AgentVersionTestItem }>) {
             <Text fontSize="sm" fontWeight="600" fontFamily="mono">
               {r.exposed_name}
             </Text>
+            <Text fontSize="xs" color="ink.500">{`v${r.version}`}</Text>
             {r.result ? null : <TestOutcomeBadge passed={r.passed} />}
             {r.error_code && !r.result ? (
               <Text fontSize="xs" fontFamily="mono" color="red.600">
@@ -211,7 +212,10 @@ export default function AgentReviewDrawer({ agentId, version, canEdit, onClose, 
                   <Text fontSize="sm" fontFamily="mono">
                     {b.exposed_name}
                   </Text>
-                  {b.tool_status ? <ToolStatusBadge status={b.tool_status} /> : null}
+                  {b.version !== null ? (
+                    <Text fontSize="xs" color="ink.500">{`v${b.version}${b.pin_latest ? " (latest published)" : ""}`}</Text>
+                  ) : null}
+                  {b.status ? <ToolStatusBadge status={b.status} /> : null}
                 </HStack>
               ))
             )}

@@ -112,15 +112,20 @@ class TestHashes:
 # ── drift ───────────────────────────────────────────────────────────────────
 
 
-def _stored(d=None, name="get_usage", status="published", output_schema=None):
-    """A stored tool row as plan_refresh sees it."""
+def _version(d=None, number=1, status="published", output_schema=None):
+    """A stored tool version; its definition is ``d``'s, else an older one."""
     return SimpleNamespace(
-        id=uuid.uuid4(),
-        name=name,
+        version=number,
         status=status,
         output_schema=output_schema,
         definition_hash=d.definition_hash if d is not None else "old",
     )
+
+
+def _stored(d=None, name="get_usage", status="published", output_schema=None, versions=None):
+    """(tool, its versions newest first), as refresh passes them to plan_refresh."""
+    tool = SimpleNamespace(id=uuid.uuid4(), name=name)
+    return tool, versions or [_version(d, status=status, output_schema=output_schema)]
 
 
 class TestDrift:
@@ -138,12 +143,19 @@ class TestDrift:
         plan = plan_refresh([_stored(d["get_usage"])], d)
         assert (plan.new_tools, plan.changed, plan.removed) == ([], [], [])
 
-    def test_changed_definition_is_planned_with_the_new_definition(self):
+    def test_a_change_to_a_published_tool_is_a_new_version(self):
         d = index_discovered([_tool(description="changed")])
-        s = _stored()
-        plan = plan_refresh([s], d)
-        ((tool, new),) = plan.changed
-        assert tool is s and new.tool.description == "changed"
+        tool, versions = _stored()
+        ((planned, open_version, base, new),) = plan_refresh([(tool, versions)], d).changed
+        assert (planned, open_version, base) == (tool, None, versions[0])
+        assert new.tool.description == "changed"
+
+    def test_a_change_updates_the_version_in_review(self):
+        d = index_discovered([_tool(description="changed")])
+        draft, published = _version(number=2, status="draft"), _version(number=1)
+        tool, versions = _stored(versions=[draft, published])
+        ((_, open_version, base, _new),) = plan_refresh([(tool, versions)], d).changed
+        assert open_version is draft and base is draft
 
     def test_an_output_schema_set_by_the_owner_is_kept(self):
         schema = {"type": "object"}
@@ -156,15 +168,23 @@ class TestDrift:
     def test_an_upstream_output_schema_wins(self):
         upstream = index_discovered([_tool().model_copy(update={"output_schema": {"type": "string"}})])
         stored = _stored(output_schema={"type": "object"})
-        ((_, new),) = plan_refresh([stored], upstream).changed
+        ((_, _, _, new),) = plan_refresh([stored], upstream).changed
         assert new.tool.output_schema == {"type": "string"}
 
-    def test_removed_upstream_is_disabled(self):
-        s = _stored(name="gone")
-        assert plan_refresh([s], index_discovered([])).removed == [s]
+    def test_removed_upstream_deprecates_the_published_versions(self):
+        published = _version(number=3)
+        deprecated = _version(number=2, status="deprecated")
+        tool, versions = _stored(name="gone", versions=[published, deprecated, _version(status="retired")])
+        assert plan_refresh([(tool, versions)], index_discovered([])).removed == [(tool, [published])]
 
-    def test_a_disabled_tool_is_not_removed_again(self):
-        assert plan_refresh([_stored(name="gone", status="disabled")], index_discovered([])).removed == []
+    def test_a_tool_with_nothing_published_is_not_removed_again(self):
+        assert plan_refresh([_stored(name="gone", status="deprecated")], index_discovered([])).removed == []
+
+    def test_a_tool_whose_versions_are_all_retired_gets_a_new_draft(self):
+        d = index_discovered([_tool()])
+        tool, versions = _stored(d["get_usage"], status="retired")  # same definition
+        ((_, open_version, base, _new),) = plan_refresh([(tool, versions)], d).changed
+        assert (open_version, base) == (None, versions[0])
 
     def test_name_collision_is_rejected(self):
         tools = [_tool(name="a.b"), _tool(name="a/b")]
@@ -197,7 +217,8 @@ def _bound(**kw):
         tool_id=uuid.uuid4(),
         found=True,
         tool_tenant_id=7,
-        tool_status="published",
+        version=1,
+        version_status="published",
         server_status="active",
     )
     base.update(kw)
@@ -235,9 +256,9 @@ class TestPublishValidation:
     def test_model_service_checks(self, service, code):
         assert code in _codes(service=service)
 
-    @pytest.mark.parametrize("status", ["draft", "review_failed", "disabled"])
+    @pytest.mark.parametrize("status", ["draft", "review_failed", "deprecated", "retired"])
     def test_unpublished_tool(self, status):
-        assert _codes(bindings=[_bound(tool_status=status)]) == ["TOOL_NOT_PUBLISHED"]
+        assert _codes(bindings=[_bound(version_status=status)]) == ["TOOL_NOT_PUBLISHED"]
 
     def test_inactive_server(self):
         assert _codes(bindings=[_bound(server_status="suspended")]) == ["TOOL_SERVER_NOT_ACTIVE"]
@@ -268,7 +289,7 @@ class TestPublishValidation:
         assert _codes(spec=spec, service=ModelServiceInfo(True, True, True)) == []
 
     def test_all_failures_reported_together(self):
-        codes = _codes(service=None, bindings=[_bound(tool_status="draft", server_status="retired")])
+        codes = _codes(service=None, bindings=[_bound(version_status="draft", server_status="retired")])
         assert codes == ["MODEL_SERVICE_NOT_FOUND", "TOOL_NOT_PUBLISHED", "TOOL_SERVER_NOT_ACTIVE"]
 
 
@@ -358,7 +379,7 @@ class TestSchemas:
 
     def test_server_detail_has_no_key_field(self):
         assert not {"api_key", "secret", "secret_enc"} & set(ToolServerDetail.model_fields)
-        assert set(CredentialState.model_fields) == {"own", "default"}
+        assert set(CredentialState.model_fields) == {"own", "default", "owner"}
 
     def test_stored_config_is_checked_against_its_source_type(self):
         assert server_config("mcp_remote", {"endpoint_url": "https://x.example"}).auth_header is None

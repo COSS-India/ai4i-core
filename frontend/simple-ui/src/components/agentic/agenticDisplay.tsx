@@ -1,4 +1,4 @@
-import { Badge, Box, Code, Text, Tooltip } from "@chakra-ui/react";
+import { Badge, Box, Code, HStack, Text, Tooltip } from "@chakra-ui/react";
 import React from "react";
 
 type BadgeDef = { label: string; colorScheme: string };
@@ -46,6 +46,26 @@ export function ToolStatusBadge({ status }: Readonly<{ status: string }>) {
         <StatusBadge status={status} />
       </span>
     </Tooltip>
+  );
+}
+
+/**
+ * A tool's newest version and its status, plus the newest published version when that is an
+ * older one (it keeps running while the newer one is reviewed).
+ */
+export function ToolVersionStatus({
+  version,
+  status,
+  publishedVersion,
+}: Readonly<{ version: number; status: string; publishedVersion: number | null }>) {
+  return (
+    <HStack spacing={1} flexWrap="wrap">
+      <Text fontSize="xs" color="ink.500" fontFamily="mono">{`v${version}`}</Text>
+      <ToolStatusBadge status={status} />
+      {publishedVersion !== null && publishedVersion !== version ? (
+        <Text fontSize="xs" color="ink.500">{`v${publishedVersion} published`}</Text>
+      ) : null}
+    </HStack>
   );
 }
 

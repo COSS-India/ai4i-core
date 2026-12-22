@@ -23,7 +23,7 @@ TEST_ARGUMENTS_MAX_BYTES = 64 * 1024
 
 SourceType = Literal["mcp_remote", "openapi"]
 ServerStatus = Literal["active", "suspended", "retired"]
-ToolStatusValue = Literal["draft", "review_failed", "published", "disabled"]
+VersionStatus = Literal["draft", "review_failed", "published", "deprecated", "retired"]
 SideEffect = Literal["read", "write"]
 ReviewDecision = Literal["approve", "reject"]
 # How the key is written in its header: as is (None), "Bearer <key>", or "Basic base64(<user:password>)".
@@ -102,6 +102,8 @@ class ToolServerCreate(_GlobalFlag):
     auth_scheme: Optional[AuthScheme] = None
     api_key: Optional[str] = Field(None, min_length=1, max_length=8192)
     visibility: VisibilityValue = "public"
+    # Other tenants' calls use this key when they have none of their own.
+    share_key: bool = Field(False, strict=True)
 
     @field_validator("name")
     @classmethod
@@ -125,6 +127,10 @@ class ToolServerCreate(_GlobalFlag):
             raise ValueError("auth_header is required with api_key")
         if self.auth_scheme is not None and not self.auth_header:
             raise ValueError("auth_header is required with auth_scheme")
+        if self.share_key and not self.auth_header:
+            raise ValueError("share_key needs an API key: set auth_header and api_key")
+        if self.share_key and self.is_global:
+            raise ValueError("share_key is for an institution's server; a platform-wide one has a default key")
         return self
 
     def config(self) -> ServerConfig:
@@ -145,11 +151,14 @@ class ToolServerUpdate(BaseModel):
     status: Optional[ServerStatus] = None
     auth_header: Optional[str] = Field(None, pattern=_HEADER_NAME)
     auth_scheme: Optional[AuthScheme] = None
+    share_key: Optional[bool] = Field(None, strict=True)
 
     @model_validator(mode="after")
     def require_a_field(self):
         if not self.model_fields_set:
-            raise ValueError("At least one of status, auth_header or auth_scheme is required")
+            raise ValueError("At least one of status, auth_header, auth_scheme or share_key is required")
+        if "share_key" in self.model_fields_set and self.share_key is None:
+            raise ValueError("share_key cannot be null")
         if "auth_scheme" in self.model_fields_set and "auth_header" not in self.model_fields_set:
             raise ValueError("auth_scheme is set together with auth_header")
         if self.auth_scheme is not None and not self.auth_header:
@@ -170,10 +179,12 @@ class ToolCredentialSet(BaseModel):
 
 
 class CredentialState(BaseModel):
-    """Which keys exist for the caller: its own, and the server's default."""
+    """Which keys exist for the caller: its own, the server's default, and the
+    owner's when the owner shares it (``share_key``) with the caller."""
 
     own: bool
     default: bool
+    owner: bool = False
 
 
 class ToolServerItem(BaseModel):
@@ -188,6 +199,7 @@ class ToolServerItem(BaseModel):
     auth_scheme: Optional[AuthScheme] = None
     visibility: VisibilityValue
     status: ServerStatus
+    share_key: bool = False
     owned: bool
     created_at: datetime
     updated_at: datetime
@@ -202,18 +214,19 @@ class ToolServerListItem(ToolServerItem):
 
 
 class ToolItem(BaseModel):
-    """A tool as listed on its server."""
-
-    model_config = ConfigDict(from_attributes=True)
+    """A tool as listed on its server: its newest version, and the newest
+    published one (description and side effect are that version's, else the
+    newest's)."""
 
     id: UUID
     name: str
     upstream_name: str
     description: str
     side_effect: SideEffect
-    status: ToolStatusValue
+    version: int
+    status: VersionStatus
+    published_version: Optional[int] = None
     has_output_schema: bool = False
-    reviewed_at: Optional[datetime] = None
     published_at: Optional[datetime] = None
 
 
@@ -235,16 +248,15 @@ class ToolServerRef(BaseModel):
     visibility: VisibilityValue
     # Only an active server's tools can be called, whatever their own status.
     status: ServerStatus
+    # Other tenants' calls use the owner's key when they have none of their own.
+    share_key: bool = False
 
 
-class ToolDetail(BaseModel):
-    """A tool with its definition and review."""
+class ToolVersionDetail(BaseModel):
+    """One version of a tool: its definition, limits and review."""
 
-    id: UUID
-    tenant_id: Optional[int] = None
-    name: str
-    owned: bool
-    tool_server: ToolServerRef
+    version: int
+    status: VersionStatus
     upstream_name: str
     description: str
     input_schema: Dict[str, Any]
@@ -254,7 +266,6 @@ class ToolDetail(BaseModel):
     definition_hash: str
     timeout_ms: int
     max_output_bytes: int
-    status: ToolStatusValue
     review_comment: Optional[str] = None
     reviewed_by: Optional[str] = None
     reviewed_at: Optional[datetime] = None
@@ -264,16 +275,35 @@ class ToolDetail(BaseModel):
     updated_at: datetime
 
 
-class ToolCatalogItem(BaseModel):
-    """GET /tools row: one tool with its server. Another tenant's tool
-    (``owned`` False) is listed only once published on a public server."""
+class ToolDetail(BaseModel):
+    """A tool with its versions, newest first. Another tenant sees only the
+    published and deprecated ones."""
 
     id: UUID
     tenant_id: Optional[int] = None
     name: str
-    status: ToolStatusValue
     owned: bool
     tool_server: ToolServerRef
+    versions: List[ToolVersionDetail]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ToolCatalogItem(BaseModel):
+    """GET /tools row: one tool with its server, its newest version (for
+    another tenant: newest published) and the newest published one; the
+    description, schema and side effect are the published version's, else the
+    newest's. Another tenant's tool is listed only once a version is published
+    on a public server."""
+
+    id: UUID
+    tenant_id: Optional[int] = None
+    name: str
+    owned: bool
+    tool_server: ToolServerRef
+    version: int
+    status: VersionStatus
+    published_version: Optional[int] = None
     description: str
     side_effect: SideEffect
     input_schema: Dict[str, Any]
@@ -281,9 +311,26 @@ class ToolCatalogItem(BaseModel):
     published_at: Optional[datetime] = None
 
 
-class ToolUpdate(BaseModel):
-    """Owner edits. A new ``output_schema`` changes the definition, so a
-    published or failed tool goes back to draft; limits don't."""
+class ToolVersionCreate(BaseModel):
+    """A new draft version, copied from ``from_version`` (its definition,
+    output schema and limits), to change what a published version can't."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    from_version: int = Field(..., ge=1)
+
+
+class ToolVersionStatusBody(BaseModel):
+    """published → deprecated (still runs for agents pinned to it), deprecated → retired."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["deprecated", "retired"]
+
+
+class ToolVersionUpdate(BaseModel):
+    """Edits to a draft or review_failed version. A new ``output_schema``
+    changes the definition, so a failed version goes back to draft."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -371,8 +418,9 @@ class ToolTestItem(BaseModel):
 
     id: UUID
     tool_id: UUID
+    version: int
     definition_hash: str
-    # False when the tool's definition changed after this test.
+    # False when the version's definition changed after this test.
     current: bool = True
     arguments: Dict[str, Any]
     passed: bool
@@ -387,8 +435,12 @@ class ToolTestItem(BaseModel):
 
 
 class ChangedTool(BaseModel):
+    """``added``: a new tool (version 1); ``changed``: a new or updated draft
+    ``version``; ``removed``: gone upstream, its published versions deprecated."""
+
     tool_id: UUID
     name: str
+    version: Optional[int] = None
     change: Literal["added", "changed", "removed"]
 
 

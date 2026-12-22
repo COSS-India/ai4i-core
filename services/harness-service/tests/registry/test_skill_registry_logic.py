@@ -415,7 +415,7 @@ class TestPublishValidationOfSkills:
         assert publish_problems([skill(f"s{i}") for i in range(50)]) == []
 
     def test_load_skill_is_reserved_when_skills_are_bound(self):
-        tool = BoundTool("load_skill", uuid.uuid4(), True, TENANT, "published", "active")
+        tool = BoundTool("load_skill", uuid.uuid4(), True, TENANT, version=1, version_status="published", server_status="active")
         (p,) = publish_problems([skill()], bindings=[tool])
         assert (p.code, p.field) == ("RESERVED_TOOL_NAME", "bindings.load_skill")
         assert publish_problems([], bindings=[tool]) == []

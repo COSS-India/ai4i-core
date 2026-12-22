@@ -1,11 +1,14 @@
 """Refresh planning: compares a server's discovered definitions with its
-stored tools.
+stored tools and their versions.
 
-- A discovered tool with no stored row becomes a new draft tool.
-- A stored tool whose discovered definition differs is updated in place; the
-  caller sends it back to draft for a new review (a disabled tool stays
-  disabled).
-- A stored tool no longer discovered is disabled.
+- A discovered tool with no stored row becomes a new tool with a draft
+  version 1.
+- A changed definition updates the tool's draft or review_failed version, or
+  else becomes a new draft version; published versions are never changed.
+- A stored tool no longer discovered has its published versions deprecated:
+  agents pinned to them keep their binding, and new agents can't pick them.
+- A tool whose versions are all retired gets a new draft version when it is
+  discovered again.
 - An output schema the owner set is kept when the upstream gives none, so
   a refresh never undoes it.
 """
@@ -34,12 +37,21 @@ class Discovered:
     tool: DiscoveredTool
 
 
+_OPEN = ("draft", "review_failed")
+
+
+def _status(v) -> str:
+    return getattr(v.status, "value", v.status)
+
+
 @dataclass
 class RefreshPlan:
     new_tools: List[Discovered] = field(default_factory=list)
-    # (stored tool, its new definition)
+    # (tool, its open version to update or None for a new version, the version
+    # the definition is compared with and copied from, the new definition)
     changed: List[tuple] = field(default_factory=list)
-    removed: List = field(default_factory=list)
+    # (tool, its published versions)
+    removed: List[tuple] = field(default_factory=list)
 
 
 def _discovered(name: str, tool: DiscoveredTool) -> Discovered:
@@ -70,19 +82,24 @@ def keep_output_schema(d: Discovered, stored_output_schema: Optional[dict]) -> D
     return _discovered(d.name, d.tool.model_copy(update={"output_schema": stored_output_schema}))
 
 
-def plan_refresh(stored: List, discovered: Dict[str, Discovered]) -> RefreshPlan:
-    """``stored``: the server's Tool rows."""
+def plan_refresh(stored: List[tuple], discovered: Dict[str, Discovered]) -> RefreshPlan:
+    """``stored``: (Tool, its versions newest first) for each of the server's tools."""
     plan = RefreshPlan()
-    by_name = {t.name: t for t in stored}
+    by_name = {tool.name: (tool, versions) for tool, versions in stored}
     for name, d in discovered.items():
-        tool = by_name.get(name)
-        if tool is None:
+        found = by_name.get(name)
+        if found is None:
             plan.new_tools.append(d)
             continue
-        effective = keep_output_schema(d, tool.output_schema)
-        if effective.definition_hash != tool.definition_hash:
-            plan.changed.append((tool, effective))
-    for tool in stored:
-        if tool.name not in discovered and getattr(tool.status, "value", tool.status) != "disabled":
-            plan.removed.append(tool)
+        tool, versions = found
+        open_version = next((v for v in versions if _status(v) in _OPEN), None)
+        base = open_version or versions[0]
+        effective = keep_output_schema(d, base.output_schema)
+        all_retired = all(_status(v) == "retired" for v in versions)
+        if effective.definition_hash != base.definition_hash or all_retired:
+            plan.changed.append((tool, open_version, base, effective))
+    for tool, versions in stored:
+        published = [v for v in versions if _status(v) == "published"]
+        if tool.name not in discovered and published:
+            plan.removed.append((tool, published))
     return plan

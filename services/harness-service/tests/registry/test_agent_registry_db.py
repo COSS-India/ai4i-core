@@ -11,7 +11,13 @@ from sqlalchemy.exc import DBAPIError
 
 from app.registry.schemas.agent import AgentTestBody, AgentVersionBody, AgentVersionCreate
 from app.registry.schemas.sharing import VisibilityUpdate
-from app.registry.schemas.tool import ReviewBody, ToolCredentialSet, ToolServerUpdate, ToolUpdate
+from app.registry.schemas.tool import (
+    ReviewBody,
+    ToolCredentialSet,
+    ToolServerUpdate,
+    ToolVersionCreate,
+    ToolVersionStatusBody,
+)
 from app.registry.services import agent_service, resolve, tool_service
 from app.registry.services.listing import list_query
 from tests.registry.support import (
@@ -29,6 +35,7 @@ from tests.registry.support import (
     publish_tool,
     published_server,
     register,
+    server_body,
     usage_tool,
 )
 
@@ -58,7 +65,7 @@ class TestBinding:
         created = await _agent(session, gateway, server.tools[0].id)
         assert created.version.status == "draft"
         (binding,) = created.version.bindings
-        assert (binding.exposed_name, binding.tool_status) == ("get_usage", "draft")
+        assert (binding.exposed_name, binding.version, binding.status, binding.pin_latest) == ("get_usage", 1, "draft", True)
         assert created.agent.visibility == "public"
 
     async def test_another_tenants_tool_is_bound_once_published_on_a_public_server(self, session, gateway):
@@ -67,7 +74,7 @@ class TestBinding:
             await _agent(session, gateway, server.tools[0].id, scope=B)
         await publish_tool(session, gateway, server.tools[0].id)
         created = await _agent(session, gateway, server.tools[0].id, scope=B)
-        assert created.version.bindings[0].tool_status == "published"
+        assert (created.version.bindings[0].version, created.version.bindings[0].status) == (1, "published")
 
     async def test_a_tool_on_a_private_server_is_not_bound_by_others(self, session, gateway):
         _, tool = await published_server(session, gateway, visibility="private")
@@ -104,13 +111,16 @@ class TestReviewTest:
         created = await _agent(session, gateway, server.tools[0].id)
         test = await _test(session, gateway, created.agent.id, arguments={"get_usage": {"month": "2026-12"}})
         assert not test.passed
-        assert (test.results[0].error_code, test.results[0].message) == ("TOOL_NOT_PUBLISHED", "The tool is draft.")
+        assert (test.results[0].error_code, test.results[0].message) == ("TOOL_NOT_PUBLISHED", "The tool version 1 is draft.")
         assert gateway.upstream.calls("tools/call") == []
 
     async def test_a_tool_without_arguments_to_use_fails(self, session, gateway):
         # A tool published before review tests existed (migrated data) has no test to take arguments from.
         _, tool = await published_server(session, gateway)
-        await session.execute(text("DELETE FROM tool_tests WHERE tool_id = :t"), {"t": tool.id})
+        await session.execute(
+            text("DELETE FROM tool_tests WHERE tool_version_id IN (SELECT id FROM tool_versions WHERE tool_id = :t)"),
+            {"t": tool.id},
+        )
         created = await _agent(session, gateway, tool.id)
         calls_before = len(gateway.upstream.calls("tools/call"))
         test = await _test(session, gateway, created.agent.id)
@@ -176,13 +186,13 @@ class TestReview:
             await _approve(session, created.agent.id)
         assert exc.value.code == "TEST_FAILED"
 
-    async def test_a_tool_change_after_the_test_needs_a_new_test(self, session, gateway):
+    async def test_a_newly_published_tool_version_needs_a_new_test(self, session, gateway):
         server, tool = await published_server(session, gateway)
-        created = await _agent(session, gateway, tool.id)
+        created = await _agent(session, gateway, tool.id)  # follows the latest published version
         await _test(session, gateway, created.agent.id)
-        # The tool's definition changes and it is reviewed again: the agent's test is stale.
-        await tool_service.update_tool(session, A, tool.id, ToolUpdate(output_schema={"type": "object"}))
-        await publish_tool(session, gateway, tool.id, schema={"type": "object"})
+        # Version 2 is published: the draft now follows it, so its test is stale.
+        await tool_service.create_version(session, A, tool.id, ToolVersionCreate(from_version=1))
+        await publish_tool(session, gateway, tool.id, schema={"type": "object"}, version=2)
         (stale,) = [t for t in await agent_service.list_agent_version_tests(session, A, created.agent.id, 1)]
         assert stale.current is False
         with pytest.raises(AppError) as exc:
@@ -276,7 +286,10 @@ class TestTriggers:
         with pytest.raises(DBAPIError, match="bindings cannot change"):
             await in_savepoint(
                 session,
-                text("INSERT INTO agent_tools (agent_version_id, exposed_name, tool_id) VALUES (:v, 'extra', :t)"),
+                text(
+                    "INSERT INTO agent_tools (agent_version_id, exposed_name, tool_version_id) "
+                    "SELECT :v, 'extra', id FROM tool_versions WHERE tool_id = :t"
+                ),
                 {"v": version.id, "t": tool.id},
             )
 
@@ -302,16 +315,60 @@ class TestResolve:
         binding = await resolve.resolve_bound_tool(session, agent.agent_version_id, "get_usage", TENANT_A)
         assert binding.credential.secret == KEY_A and binding.tool_status == "published"
 
-    async def test_a_tool_back_in_review_makes_the_agent_unavailable(self, session, gateway):
+    async def test_a_published_agent_keeps_its_tool_version_when_a_new_one_appears(self, session, gateway):
+        server, tool = await published_server(session, gateway)
+        created = await _agent(session, gateway, tool.id)
+        await publish_agent(session, gateway, created.agent.id)
+        version = await agent_service.get_agent_version(session, A, created.agent.id, 1)
+        assert [(b.version, b.pin_latest) for b in version.bindings] == [(1, False)]  # pinned at publish
+        gateway.upstream.tools = [usage_tool(description="Changed upstream")]
+        await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
+        agent = await resolve.resolve_agent(session, created.agent.id, TENANT_A, None)
+        assert [t.description for t in agent.tools] != ["Changed upstream"]
+        assert agent.unavailable_tools == []
+
+    async def test_a_tool_gone_upstream_keeps_its_pinned_agents_bound(self, session, gateway):
+        server, tool = await published_server(session, gateway)
+        created = await _agent(session, gateway, tool.id)
+        await publish_agent(session, gateway, created.agent.id)
+        gateway.upstream.tools = []
+        await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
+        assert [v.status for v in (await tool_service.get_tool(session, A, tool.id)).versions] == ["deprecated"]
+        agent = await resolve.resolve_agent(session, created.agent.id, TENANT_A, None)
+        assert agent.unavailable_tools == []
+
+    async def test_publishing_an_agent_share_locks_the_tool_versions_it_pins(self, session, gateway, monkeypatch):
+        from app.registry.repositories.tool_repository import ToolRepository
+
+        _, tool = await published_server(session, gateway)
+        created = await _agent(session, gateway, tool.id)
+        locked = []
+        real = ToolRepository.lock_versions
+
+        async def spy(self, ids):
+            ids = list(ids)
+            locked.append(ids)
+            await real(self, ids)
+
+        monkeypatch.setattr(ToolRepository, "lock_versions", spy)
+        await publish_agent(session, gateway, created.agent.id)
+        version = await agent_service.get_agent_version(session, A, created.agent.id, 1)
+        assert locked == [[version.bindings[0].tool_version_id]]
+
+    async def test_a_deprecated_tool_version_keeps_running_and_a_retired_one_is_refused_while_pinned(
+        self, session, gateway
+    ):
         _, tool = await published_server(session, gateway)
         created = await _agent(session, gateway, tool.id)
         await publish_agent(session, gateway, created.agent.id)
-        await tool_service.update_tool(session, A, tool.id, ToolUpdate(output_schema={"type": "object"}))
+        await tool_service.set_version_status(session, A, tool.id, 1, ToolVersionStatusBody(status="deprecated"))
         agent = await resolve.resolve_agent(session, created.agent.id, TENANT_A, None)
-        assert agent.tools == []
-        assert agent.unavailable_tools == ["'get_usage' is draft"]
+        assert agent.unavailable_tools == []
         binding = await resolve.resolve_bound_tool(session, agent.agent_version_id, "get_usage", TENANT_A)
-        assert binding.tool_status == "draft"
+        assert binding.tool_status == "deprecated"
+        with pytest.raises(AppError) as exc:
+            await tool_service.set_version_status(session, A, tool.id, 1, ToolVersionStatusBody(status="retired"))
+        assert exc.value.code == "TOOL_VERSION_IN_USE"
 
     async def test_another_tenant_runs_a_public_agent_with_its_own_key(self, session, gateway):
         server, tool = await published_server(session, gateway)
@@ -360,7 +417,9 @@ class TestResolve:
         assert (item.name, item.owned, item.latest_published_version) == ("usage-helper", False, 1)
         version = await agent_service.get_agent_version(session, B, created.agent.id, 1)
         assert version.spec is None
-        assert [(b.exposed_name, b.tool_id, b.tool_status) for b in version.bindings] == [("get_usage", None, None)]
+        assert [(b.exposed_name, b.tool_id, b.tool_version_id, b.status) for b in version.bindings] == [
+            ("get_usage", None, None, None)
+        ]
 
     async def test_model_capability_comes_from_model_management(self, session, gateway):
         service_id = await model_service(session, parallel=True)
@@ -420,3 +479,54 @@ class TestReviewFindings:
         with pytest.raises(AppError) as exc:
             await tool_service.update_server(session, A, server.id, ToolServerUpdate(auth_header="X-Api-Key"))
         assert exc.value.code == "TOOL_KEY_NOT_SHAREABLE"
+
+
+class TestSharedKey:
+    """A server that shares its owner's key: other tenants' calls use it when they have none of their own."""
+
+    async def test_another_tenants_agent_uses_the_shared_owner_key(self, session, gateway):
+        from app.registry.repositories.tool_repository import ToolRepository
+
+        server, tool = await published_server(session, gateway, share_key=True)
+        repo = ToolRepository(session)
+        assert (await repo.credential_for(server.id, TENANT_B)).tenant_id == TENANT_A
+        assert (await tool_service.get_server(session, B, server.id)).credential.owner is True
+        created = await _agent(session, gateway, tool.id, scope=B)
+        test = await _test(session, gateway, created.agent.id, scope=B, arguments={"get_usage": {"month": "2026-12"}})
+        assert test.passed
+        assert gateway.upstream.calls("tools/call")[-1]["headers"]["x-api-key"] == KEY_A
+
+    async def test_your_own_key_comes_first(self, session, gateway):
+        from app.registry.repositories.tool_repository import ToolRepository
+
+        server, _ = await published_server(session, gateway, share_key=True)
+        await tool_service.set_credential(session, B, server.id, ToolCredentialSet(api_key=KEY_B))
+        assert (await ToolRepository(session).credential_for(server.id, TENANT_B)).tenant_id == TENANT_B
+
+    async def test_without_sharing_another_tenant_has_no_key(self, session, gateway):
+        from app.registry.repositories.tool_repository import ToolRepository
+
+        server, _ = await published_server(session, gateway)
+        assert await ToolRepository(session).credential_for(server.id, TENANT_B) is None
+        assert (await tool_service.get_server(session, B, server.id)).credential.owner is False
+
+    async def test_a_public_agent_may_use_a_private_server_that_shares_its_key(self, session, gateway):
+        _, tool = await published_server(session, gateway, visibility="private", share_key=True)
+        created = await _agent(session, gateway, tool.id)  # public
+        assert (await publish_agent(session, gateway, created.agent.id)).status == "published"
+
+    async def test_unsharing_a_private_servers_key_is_refused_while_public_agents_need_it(self, session, gateway):
+        server, tool = await published_server(session, gateway, visibility="private", share_key=True)
+        created = await _agent(session, gateway, tool.id)
+        await publish_agent(session, gateway, created.agent.id)
+        with pytest.raises(AppError) as exc:
+            await tool_service.update_server(session, A, server.id, ToolServerUpdate(share_key=False))
+        assert exc.value.code == "TOOL_KEY_NOT_SHAREABLE"
+
+    async def test_sharing_needs_a_key_and_a_tenant_server(self, session, gateway):
+        keyless, _ = await published_server(session, gateway, api_key=None)
+        with pytest.raises(ValidationError) as exc:
+            await tool_service.update_server(session, A, keyless.id, ToolServerUpdate(share_key=True))
+        assert exc.value.code == "SHARE_KEY_NOT_ALLOWED"
+        with pytest.raises(PydanticValidationError):
+            server_body(share_key=True, api_key=None)

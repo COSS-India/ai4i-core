@@ -2,6 +2,7 @@ import {
   Alert,
   AlertDescription,
   AlertIcon,
+  Checkbox,
   FormControl,
   FormErrorMessage,
   IconButton,
@@ -12,6 +13,7 @@ import {
   RadioGroup,
   Select,
   Stack,
+  Text,
   Textarea,
   VStack,
 } from "@chakra-ui/react";
@@ -53,6 +55,8 @@ interface FormState {
   /** "" = the key is sent as entered. */
   authScheme: AuthScheme | "";
   visibility: Visibility;
+  /** Other institutions' calls use this key when they have none of their own. */
+  shareKey: boolean;
 }
 
 const INITIAL_FORM: FormState = {
@@ -64,6 +68,7 @@ const INITIAL_FORM: FormState = {
   headerName: "X-Api-Key",
   authScheme: "",
   visibility: "public",
+  shareKey: false,
 };
 
 type FieldErrors = Partial<Record<"name" | "endpointUrl" | "openapiDoc" | "headerName" | "secret", string>>;
@@ -125,7 +130,12 @@ function registerServer(form: FormState, secret: string): Promise<ToolServerDeta
     endpoint_url: form.endpointUrl,
     openapi_doc: form.sourceType === "openapi" ? parseOpenapiDoc(form.openapiDoc).value : undefined,
     ...(withKey
-      ? { auth_header: form.headerName, api_key: secret, ...(form.authScheme ? { auth_scheme: form.authScheme } : {}) }
+      ? {
+          auth_header: form.headerName,
+          api_key: secret,
+          share_key: form.shareKey,
+          ...(form.authScheme ? { auth_scheme: form.authScheme } : {}),
+        }
       : {}),
     visibility: form.visibility,
   });
@@ -316,8 +326,13 @@ function SharingSection({ form, update }: Readonly<SectionProps>) {
       <VisibilityChoice
         value={form.visibility}
         onChange={(v) => update("visibility", v)}
-        what="its tools once they are tested and approved, with their own API key"
+        what="its tools once they are tested and approved"
       />
+      {form.credentialMode === "key" ? (
+        <Checkbox isChecked={form.shareKey} onChange={(e) => update("shareKey", e.target.checked)}>
+          <Text fontSize="sm">Other institutions use my key when they have none of their own</Text>
+        </Checkbox>
+      ) : null}
     </FormSection>
   );
 }

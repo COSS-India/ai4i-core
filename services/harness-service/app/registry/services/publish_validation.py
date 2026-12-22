@@ -30,12 +30,15 @@ from app.registry.schemas.agent import PLATFORM_LIMIT_MAXIMA, AgentSpec
 
 @dataclass(frozen=True)
 class BoundTool:
+    """A tool binding as publish sees it: the version it will be pinned to."""
+
     exposed_name: str
     tool_id: UUID
     # False when the tool row doesn't exist.
     found: bool
     tool_tenant_id: Optional[int] = None
-    tool_status: Optional[str] = None
+    version: Optional[int] = None
+    version_status: Optional[str] = None
     server_status: Optional[str] = None
     server_public: bool = False
     # Takes an API key on a tenant's private server (resolve.key_not_shareable).
@@ -107,11 +110,11 @@ def _binding_problems(b: BoundTool, agent_tenant_id: int, agent_public: bool) ->
     if not b.found or (foreign and not b.server_public):
         return [Problem("TOOL_NOT_FOUND", f"Tool {b.tool_id} ('{b.exposed_name}') not found.", field)]
     problems: List[Problem] = []
-    if b.tool_status != "published":
+    if b.version_status != "published":
         problems.append(
             Problem(
                 "TOOL_NOT_PUBLISHED",
-                f"Tool bound as '{b.exposed_name}' is {b.tool_status}, not published.",
+                f"Tool bound as '{b.exposed_name}' version {b.version} is {b.version_status}, not published.",
                 field,
             )
         )
