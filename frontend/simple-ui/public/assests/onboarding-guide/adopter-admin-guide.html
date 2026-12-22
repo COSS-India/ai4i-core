@@ -676,10 +676,17 @@ main{margin-left:0;padding:24px 18px 80px}}
   // The Institution Admin guide shares this key, so writes merge rather than replace.
   var boxes=Array.prototype.slice.call(document.querySelectorAll('input[type=checkbox][data-group]'));
   var prog=document.getElementById('ck-progress'), KEY='ai-switch-guide-checklist';
-  function load(){try{var v=JSON.parse(localStorage.getItem(KEY)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch(e){/* Unreadable or corrupt saved progress (or storage blocked): start with an empty checklist. */return {}}}
+  function load(){try{var v=JSON.parse(localStorage.getItem(KEY)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch(e){
+    // Unreadable or corrupt saved progress, or storage blocked: start with an empty checklist.
+    console.warn('Adopter guide: could not read saved checklist progress.',e);
+    return {};
+  }}
   var saved=load();
   function render(){var n=boxes.filter(function(b){return b.checked}).length;if(prog)prog.textContent=n+' of '+boxes.length+' items ready'}
-  function persist(){var merged=load();boxes.forEach(function(b){merged[b.id]=b.checked});saved=merged;try{localStorage.setItem(KEY,JSON.stringify(saved))}catch(e){/* Storage full or blocked (e.g. private mode): ticks still work, they just aren't kept for next visit. */}}
+  function persist(){var merged=load();boxes.forEach(function(b){merged[b.id]=b.checked});saved=merged;try{localStorage.setItem(KEY,JSON.stringify(saved))}catch(e){
+    // Storage full or blocked (e.g. private mode): ticks still work, they just aren't kept for next visit.
+    console.warn('Adopter guide: could not save checklist progress.',e);
+  }}
   boxes.forEach(function(b){b.checked=Boolean(saved[b.id]);b.addEventListener('change',function(){persist();render()})});render();
   var lb=document.createElement('div');lb.className='lightbox';lb.tabIndex=-1;lb.setAttribute('role','dialog');lb.setAttribute('aria-modal','true');lb.setAttribute('aria-label','Enlarged screenshot. Press Escape to close.');
   var li=document.createElement('img');lb.appendChild(li);document.body.appendChild(lb);
@@ -705,16 +712,38 @@ main{margin-left:0;padding:24px 18px 80px}}
   if('IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(en){if(en.isIntersecting){links.forEach(function(a){a.classList.remove('active')});var a=map[en.target.id];if(a){a.classList.add('active');var n=a.parentNode,t=a.offsetTop;if(t<n.scrollTop+40||t>n.scrollTop+n.clientHeight-60)n.scrollTop=t-n.clientHeight/3}}})},{rootMargin:'0px 0px -75% 0px'});
     Object.keys(map).forEach(function(id){var el=document.getElementById(id);if(el)io.observe(el)})}
   // Print guide: screenshots load lazily, so fetch them all before opening the print dialog.
-  var printBtn=document.getElementById('print-guide');
+  var printBtn=document.getElementById('print-guide'),printLeft=0,printTimer=null;
+  function printNow(){
+    clearTimeout(printTimer);
+    printLeft=0;
+    printBtn.disabled=false;
+    printBtn.textContent='Print guide';
+    window.print();
+  }
+  function onShotSettled(){
+    if(printLeft>0){
+      printLeft-=1;
+      if(printLeft===0){printNow()}
+    }
+  }
   printBtn.addEventListener('click',function(){
     var imgs=Array.prototype.slice.call(document.querySelectorAll('main img'));
     imgs.forEach(function(i){i.loading='eager'});
-    var left=imgs.filter(function(i){return !i.complete}).length,done=false;
-    function go(){if(done)return;done=true;printBtn.disabled=false;printBtn.textContent='Print guide';window.print()}
-    if(!left){go();return}
-    printBtn.disabled=true;printBtn.textContent='Preparing…';
-    imgs.forEach(function(i){if(i.complete)return;function one(){if(--left<=0)go()}i.addEventListener('load',one,{once:true});i.addEventListener('error',one,{once:true})});
-    setTimeout(go,20000)});
+    var pending=imgs.filter(function(i){return !i.complete});
+    if(pending.length===0){
+      printNow();
+      return;
+    }
+    printLeft=pending.length;
+    printBtn.disabled=true;
+    printBtn.textContent='Preparing…';
+    pending.forEach(function(i){
+      i.addEventListener('load',onShotSettled,{once:true});
+      i.addEventListener('error',onShotSettled,{once:true});
+    });
+    // Don't wait forever if an image never settles.
+    printTimer=setTimeout(printNow,20000);
+  });
   window.addEventListener('beforeprint',function(){Array.prototype.forEach.call(document.querySelectorAll('img[loading="lazy"]'),function(i){i.loading='eager'})});
 })();
 </script></body></html>
