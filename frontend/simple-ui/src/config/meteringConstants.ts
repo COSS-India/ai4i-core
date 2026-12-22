@@ -80,6 +80,10 @@ export const METERING = {
       failed: "Total AI Model requests that returned an error in the selected window.",
       fallback_requests:
         "Count of requests served by a fallback Service instead of the primary Service during the selected period. This is also included in Total Requests.",
+      fallback_successful:
+        "Fallback requests that completed without error in the selected window.",
+      fallback_failed:
+        "Fallback requests that returned an error in the selected window.",
       avg_rps: "Average AI Model requests per second over the selected window.",
     },
   },

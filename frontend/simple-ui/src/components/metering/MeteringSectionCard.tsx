@@ -111,17 +111,38 @@ export const KpiCard: React.FC<KpiCardProps> = ({
       : (pctChange > 0) !== invertTrend
         ? "green.500"
         : "red.500";
+  // The last word and the info icon are kept together so the icon never wraps alone.
+  const lastSpace = label.lastIndexOf(" ");
+  const labelHead = label.slice(0, lastSpace + 1);
+  const labelTail = label.slice(lastSpace + 1);
 
   return (
     <Card variant="outline" borderColor="gray.200" bg="white" shadow="sm" borderRadius="lg" h="full">
       <CardBody py={5} px={5}>
         <VStack align="stretch" spacing={3}>
-          <HStack spacing={1.5} align="center">
-            <Text fontSize="sm" fontWeight="semibold" color="gray.600">
-              {label}
-            </Text>
-            {tooltip ? <InfoTip message={tooltip} /> : null}
-          </HStack>
+          {/*
+            Two lines reserved for every label, so values line up across a row when one wraps.
+            The info icon sits in the text, right after the last word, and wraps with it.
+          */}
+          <Text
+            fontSize="sm"
+            fontWeight="semibold"
+            color="gray.600"
+            lineHeight="1.25"
+            minH="2.5em"
+            noOfLines={2}
+            title={tooltip ? undefined : label}
+          >
+            {labelHead}
+            <Box as="span" whiteSpace="nowrap">
+              {labelTail}
+              {tooltip ? (
+                <Box as="span" display="inline-flex" ml={1.5} verticalAlign="-1px">
+                  <InfoTip message={tooltip} />
+                </Box>
+              ) : null}
+            </Box>
+          </Text>
           <Text
             as="div"
             fontSize={valueFontSize}
