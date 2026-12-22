@@ -1,5 +1,6 @@
 """Agent runtime service — FastAPI application factory."""
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -15,6 +16,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from app.clients import Clients
+from app.core import crypto
 from app.core.config import Settings, settings
 from app.core.tracing import setup_tracing, shutdown_tracing
 from app.dependencies import Runtime
@@ -22,6 +24,8 @@ from app.gateway.routes import discover as gateway_discover
 from app.gateway.routes import tool_calls as gateway_tool_calls
 from app.gateway.state import build_state
 from app.models import SCHEMA
+from app.registry.database import session_factory as registry_session_factory
+from app.registry.services import drift_check
 from app.repositories.runs import RunStore
 from app.routes import api_router, health
 from app.runtime.executor import RunExecutor
@@ -76,12 +80,15 @@ async def lifespan(app: FastAPI):
     init_kafka_producer(cfg.kafka_server, cfg.kafka_topic_otel_trace, enabled=cfg.kafka_enabled)
     if not cfg.kafka_enabled:
         logger.warning("KAFKA_ENABLED is false: tool calls are not metered")
+    crypto.configure_key(cfg.harness_credentials_encryption_key)
+    crypto.validate_key()
     app.state.gateway = build_state(cfg)
 
     await init_database(cfg.get_database_url(), pool_size=cfg.db_pool_size, max_overflow=cfg.db_max_overflow)
     await init_redis(cfg.get_redis_url(), socket_timeout=cfg.redis_timeout)
     redis = get_redis_client()
     http = httpx.AsyncClient(timeout=cfg.http_timeout_s)
+    app.state.http_client = http
     pool = checkpoint_pool(cfg)
     await pool.open()
     checkpointer = AsyncPostgresSaver(pool)
@@ -93,10 +100,19 @@ async def lifespan(app: FastAPI):
     worker = RunWorker(cfg, redis, store, RunExecutor(cfg, store, clients, redis, checkpointer))
     app.state.worker = worker
     await worker.start()
+    drift_task = asyncio.create_task(
+        drift_check.run_forever(
+            registry_session_factory(),
+            redis,
+            app.state.gateway.discoverer,
+        )
+    )
     logger.info("%s v%s started", cfg.service_name, cfg.service_version)
     try:
         yield
     finally:
+        drift_task.cancel()
+        await asyncio.gather(drift_task, return_exceptions=True)
         await worker.stop()
         await pool.close()
         await http.aclose()

@@ -35,6 +35,8 @@ MCP_BASE = MCP_URL.rsplit("/", 1)[0]
 OPENAPI_URL = os.getenv("OPENAPI_URL", "http://localhost:8100")
 OPENSEARCH = os.getenv("OPENSEARCH_URL", "http://localhost:9204")
 PSQL = os.getenv("PSQL", "docker exec ai4v-postgres psql -U ai4i_user -d ai4iplatform_core_registry_scratch")
+# Agent registry and runtime tables (harness-service database)
+HARNESS_PSQL = os.getenv("HARNESS_PSQL", "docker exec ai4v-postgres psql -U ai4i_user -d ai4iplatform_harness_scratch")
 RUNTIME_START = os.getenv("RUNTIME_START")
 RUNTIME_LOG_DIR = Path(os.getenv("RUNTIME_LOG_DIR", "/tmp"))
 REDIS_URL = os.getenv("REDIS_URL")
@@ -118,9 +120,9 @@ def local_env():
     return dict(l.split("=", 1) for l in p.read_text().splitlines() if "=" in l and not l.startswith("#"))
 
 
-def sql_json(query):
-    """Rows of `query` as dicts, read from the scratch DB with psql."""
-    out = subprocess.run(PSQL.split() + ["-At", "-c", f"select coalesce(json_agg(q), '[]') from ({query}) q"],
+def sql_json(query, psql=PSQL):
+    """Rows of `query` as dicts, read from a scratch DB with psql (platform-core's unless `psql` says otherwise)."""
+    out = subprocess.run(psql.split() + ["-At", "-c", f"select coalesce(json_agg(q), '[]') from ({query}) q"],
                          capture_output=True, text=True, check=True).stdout
     return json.loads(out)
 
@@ -653,7 +655,7 @@ def scenario_crash(slow_agent):
           f"steps={res_r['totals']['steps']} events={len(llm_steps)}")
     # The killed attempt's root span never ends, so it is never exported; the resumed
     # attempt's invoke_agent span is parented to the root span id recorded on the run.
-    root_span_id = sql_json(f"select root_span_id from agent_runtime.runs where id = '{rr}'")[0]["root_span_id"]
+    root_span_id = sql_json(f"select root_span_id from agent_runtime.runs where id = '{rr}'", HARNESS_PSQL)[0]["root_span_id"]
     spans = poll(lambda: trace_spans(res_r["trace_id"]),
                  lambda s: any(x["attributes"].get("ai4i.run.resumed") is True for x in s), timeout=60)
     resumed = [x for x in spans if x["name"].startswith("invoke_agent") and x["attributes"].get("ai4i.run.resumed") is True]

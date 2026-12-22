@@ -3,6 +3,7 @@
 from typing import Optional
 from urllib.parse import quote_plus
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -29,13 +30,13 @@ class Settings(BaseSettings):
     port: int = 8096
     workers: int = 1
 
-    # ── PostgreSQL (ai4iplatform_core; tables in schema agent_runtime) ──
+    # ── PostgreSQL (ai4iplatform_harness: registry in schema public, runtime in agent_runtime) ──
     database_url: Optional[str] = None
     postgres_user: Optional[str] = None
     postgres_password: Optional[str] = None
     postgres_host: str = "localhost"
     postgres_port: int = 5432
-    core_db_name: str = "ai4iplatform_core"
+    harness_db_name: str = "ai4iplatform_harness"
     db_pool_size: int = 10
     db_max_overflow: int = 10
     checkpoint_pool_size: int = 10
@@ -98,6 +99,14 @@ class Settings(BaseSettings):
     sse_wait_s: float = 1.0
     sse_keepalive_s: float = 15.0
 
+    # ── Agent registry ──
+    # Base64 32-byte AES-256-GCM key for stored tool credentials; required at startup.
+    harness_credentials_encryption_key: Optional[str] = None
+    registry_list_limit: int = Field(default=1000, ge=1)
+    agent_max_skills: int = Field(default=20, ge=1)
+    skill_content_max_bytes: int = Field(default=20 * 1024, ge=1)
+    tool_drift_check_interval_s: int = Field(default=21600, ge=60)
+
     # ── A2A ──
     # Public origin put in agent cards (e.g. https://dev.ai4inclusion.org). Unset: taken
     # from X-Forwarded-Proto/X-Forwarded-Host, else the request URL.
@@ -114,7 +123,7 @@ class Settings(BaseSettings):
         return (
             f"postgresql+asyncpg://{quote_plus(self.postgres_user or '')}:"
             f"{quote_plus(self.postgres_password or '')}@{self.postgres_host}:"
-            f"{self.postgres_port}/{self.core_db_name}"
+            f"{self.postgres_port}/{self.harness_db_name}"
         )
 
     def get_checkpoint_conninfo(self) -> str:

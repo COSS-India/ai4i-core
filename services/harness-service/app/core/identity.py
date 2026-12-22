@@ -21,12 +21,20 @@ def _int(value: Optional[str], name: str, required: bool = False) -> Optional[in
         raise AuthenticationRequiredError(f"{name} header is not an integer.") from exc
 
 
+ROLE_ADMIN = 1
+ROLE_TENANT_ADMIN = 5
+
 # Permission ids that grant a tenant-wide view of runs: the admin sentinel and TENANT ADMIN.
-_TENANT_WIDE_PERMISSION_IDS = frozenset({1, 5})
+_TENANT_WIDE_PERMISSION_IDS = frozenset({ROLE_ADMIN, ROLE_TENANT_ADMIN})
 
 
 def _permission_ids(raw: Optional[str]) -> set[int]:
     return {int(p) for p in re.findall(r"\d+", raw or "")}
+
+
+def permission_ids(request: Request) -> set[int]:
+    """Role ids from the gateway's X-Permission-IDS header."""
+    return _permission_ids(request.headers.get("x-permission-ids"))
 
 
 def get_identity(request: Request) -> Identity:

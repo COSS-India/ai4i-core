@@ -8,6 +8,7 @@ httpx transport.
 """
 
 import asyncio
+import base64
 import importlib.util
 import json
 import os
@@ -21,10 +22,11 @@ import pytest
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = SERVICE_ROOT.parents[1]
-_VERSIONS = REPO_ROOT / "infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_core"
+_VERSIONS = REPO_ROOT / "infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_harness"
 MIGRATIONS = (
-    _VERSIONS / "b8f2d1e3c4a5_create_agent_runtime_schema.py",
-    _VERSIONS / "54d7fcf3a374_add_runs_tenant_agent_created_index.py",
+    _VERSIONS / "66c0340749b5_create_harness_tables.py",
+    _VERSIONS / "e6d1223973d8_add_registry_visibility.py",
+    _VERSIONS / "a7838b12edf8_add_agent_version_model_capability.py",
 )
 sys.path.insert(0, str(SERVICE_ROOT))
 os.chdir(SERVICE_ROOT)
@@ -50,6 +52,7 @@ trace.set_tracer_provider(_provider)
 INTERNAL_TOKEN = "test-internal-token"
 AUTH = "http://auth.test"
 CORE = "http://core.test"
+CREDENTIALS_KEY = base64.b64encode(os.urandom(32)).decode()
 LLM = "http://llm.test/api/v1"
 
 
@@ -59,6 +62,7 @@ def base_settings(**overrides) -> Settings:
         auth_service_url=AUTH,
         platform_core_url=CORE,
         llm_base_url=LLM,
+        harness_credentials_encryption_key=CREDENTIALS_KEY,
     )
     values.update(overrides)
     return Settings(**values)
@@ -213,17 +217,18 @@ class Upstreams:
         self.agents[agent_id] = agent
         return agent
 
+    async def resolve_agent(self, agent_id: str, tenant_id: int, version: Optional[int]):
+        """Stands in for Clients.resolve_agent (the in-process registry read)."""
+        from app.clients import ResolvedAgent
+
+        self.resolve_calls += 1
+        agent = self.agents.get(agent_id)
+        if agent is None or agent["tenant_id"] != tenant_id:
+            return None
+        return ResolvedAgent.from_json(agent)
+
     def router(self) -> respx.MockRouter:
         router = respx.MockRouter(assert_all_called=False, assert_all_mocked=True)
-
-        def resolve(request: httpx.Request, agent_id: str):
-            assert request.headers["X-Internal-Service-Token"] == INTERNAL_TOKEN
-            self.resolve_calls += 1
-            agent = self.agents.get(agent_id)
-            tenant = int(request.url.params["tenant_id"])
-            if agent is None or agent["tenant_id"] != tenant:
-                return httpx.Response(404, json={"detail": {"code": "NOT_FOUND"}})
-            return httpx.Response(200, json=agent)
 
         def mint(request: httpx.Request):
             assert request.headers["X-Internal-Service-Token"] == INTERNAL_TOKEN
@@ -246,7 +251,6 @@ class Upstreams:
                 return step
             return httpx.Response(200, json=step)
 
-        router.get(url__regex=rf"^{CORE}/internal/agents/(?P<agent_id>[^/]+)/resolved").mock(side_effect=resolve)
         router.post(f"{AUTH}/internal/run-tokens").mock(side_effect=mint)
         router.post(url__regex=rf"^{AUTH}/internal/runs/(?P<run_id>[^/]+)/revoke$").mock(side_effect=revoke)
         router.post(f"{LLM}/chat/completions").mock(side_effect=chat)
@@ -455,6 +459,7 @@ async def harness(test_database):
     gateway = fake_gateway_state(cfg, up, http)
     store = RunStore(engine, redis)
     clients = Clients(http, cfg, gateway)
+    clients.resolve_agent = up.resolve_agent
     executor = RunExecutor(cfg, store, clients, redis, checkpointer)
     worker = RunWorker(cfg, redis, store, executor)
     await worker.ensure_group()

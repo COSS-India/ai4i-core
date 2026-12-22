@@ -41,7 +41,7 @@ Registry tables: `tool_credentials`, `tool_servers`, `tools`, `tool_versions`, `
 ## 4. Interfaces
 
 ### 4.1 Public API
-Paths, request and response bodies, error codes and permissions stay the same. APISIX routes for the 33 endpoints point at the harness instead of platform-core. The UI does not change.
+Paths, request and response bodies, error codes and permissions stay the same. APISIX routes for the 33 endpoints point at the harness instead of platform-core, and so does the UI's own API proxy (`frontend/simple-ui/src/pages/api/v1/[...proxy].ts`). The UI pages do not change.
 
 ### 4.2 Model capability
 - Platform-core adds `GET /internal/model-services/{service_id}/capability` → `{service_id, published, supports_tools, supports_parallel_tool_calls}`, service-token authenticated. The existing `GET /internal/services/{service_id}` is not used: it returns the unmasked service record, LLM credentials included, for inference-service.
@@ -127,7 +127,7 @@ Rollback up to step 4: previous harness version on `ai4iplatform_core`, freeze l
 |---|---|
 | 1 | Platform-core: capability endpoint (§4.2) |
 | 2 | Database: `ai4iplatform_harness` in the migration registry, `migrate.sh`, `alembic.ini`, the Postgres init script and local setup; its first revision |
-| 3 | Harness: database settings and harness key, registry module (code and tests moved, test database fixtures for the harness database), capability snapshot, in-process resolve, discovery and binding reads |
+| 3 | Harness: database settings and harness key, registry module (code and tests moved, test database fixtures for the harness database), capability snapshot, in-process resolve, discovery and binding reads; the UI API proxy's routes |
 | 4 | Ops: copy and re-encrypt script with verification, APISIX route change, runbook |
 | 5 | Contract: new `ai4iplatform_core` revision dropping the old tables; old code and settings removed |
 

@@ -6,7 +6,7 @@ import json
 import pytest
 
 from tests.gateway.conftest import (
-    INTERNAL_TOKEN,
+    AGENT_VERSION_ID,
     PUBLIC_IP,
     RUN_ID,
     RUN_TOKEN,
@@ -67,9 +67,7 @@ async def test_every_call_is_validated_binding_is_cached(env):
         assert (await env.call("echo", {"text": "hi"})).json()["status"] == "ok"
     assert len(env.internal.auth_calls) == 3
     assert len(env.internal.binding_calls) == 1
-    (req,) = env.internal.binding_calls
-    assert req.url.params["tenant_id"] == str(TENANT_ID)
-    assert req.headers["x-internal-service-token"] == INTERNAL_TOKEN
+    assert env.internal.binding_calls == [(TENANT_ID, AGENT_VERSION_ID, "echo")]
 
 
 async def test_revoked_run_is_refused_on_the_next_call(env):
