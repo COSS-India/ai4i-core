@@ -109,6 +109,14 @@ test.describe.serial("agentic framework UI", () => {
     await drawer.getByRole("button", { name: "Reject" }).click();
     await expect(drawer.getByText("Returns an object, not a list.").first()).toBeVisible();
     await expect(drawer.getByText(/^Review failed$/).first()).toBeVisible();
+
+    // The output was shown for the run; the stored record keeps only the verdict.
+    await drawer.getByRole("button", { name: "Close" }).first().click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const reopened = await openTool("get_tenant_usage");
+    await expect(reopened.getByText("OUTPUT_SCHEMA_MISMATCH").first()).toBeVisible();
+    await expect(reopened.getByText("The output isn't kept. Run the test again to see it.").first()).toBeVisible();
+    await expect(reopened.getByText("is not of type 'array'", { exact: false })).toHaveCount(0);
   });
 
   for (const [tool, schema] of [

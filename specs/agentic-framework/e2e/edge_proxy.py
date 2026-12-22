@@ -41,7 +41,9 @@ async def edge(path: str, request: Request):
     )
     if v.status_code != 200:
         return Response(v.content, status_code=v.status_code, media_type="application/json")
-    upstream = next(base for prefix, base in ROUTES if ("/" + path).startswith(prefix))
+    upstream = next((base for prefix, base in ROUTES if ("/" + path).startswith(prefix)), None)
+    if upstream is None:
+        return Response(b'{"detail": "Not Found"}', status_code=404, media_type="application/json")
     # Inbound X-* identity headers are stripped; X-Correlation-ID is the request's
     # correlation id, not identity, and passes through.
     headers = {k: val for k, val in request.headers.items()
