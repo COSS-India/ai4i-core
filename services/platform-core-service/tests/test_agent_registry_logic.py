@@ -23,7 +23,9 @@ from app.schemas.agent_registry.tool import (
     ToolCredentialCreate,
     ToolCredentialItem,
     ToolServerCreate,
+    ToolVersionItem,
 )
+from app.services.agent_registry import tool_service
 from app.services.agent_registry.drift import StoredTool, index_discovered, plan_refresh, tool_name
 from app.services.agent_registry.hashing import binding_row, definition_hash, spec_hash
 from app.services.agent_registry.publish_validation import BoundTool, ModelServiceInfo, validate_agent_publish
@@ -315,6 +317,32 @@ class TestSchemas:
     def test_server_endpoint_must_be_http_url(self, url):
         with pytest.raises(PydanticValidationError):
             ToolServerCreate(name="in.acme.crm", source_type="mcp_remote", endpoint_url=url)
+
+    @pytest.mark.parametrize(
+        "url, shown",
+        [
+            ("https://user:pass@crm.example/mcp", "https://crm.example/mcp"),
+            ("https://crm.example/mcp?api_key=k&v=2#top", "https://crm.example/mcp"),
+            ("https://u:p@crm.example:8443/mcp?token=t", "https://crm.example:8443/mcp"),
+            ("http://[::1]:9000/mcp?key=k", "http://[::1]:9000/mcp"),
+            ("https://crm.example", "https://crm.example"),
+        ],
+    )
+    def test_another_tenant_sees_the_server_url_without_userinfo_or_query(self, url, shown):
+        assert tool_service._shown_endpoint_url(url, owned=False) == shown
+        assert tool_service._shown_endpoint_url(url, owned=True) == url
+
+    def test_another_tenant_sees_an_openapi_base_url_without_its_key(self):
+        item = ToolVersionItem(
+            id=uuid.uuid4(), tool_id=uuid.uuid4(), version=1, upstream_name="getUsage", description="d",
+            input_schema={"type": "object"}, side_effect="read", definition_hash="h", timeout_ms=1000, max_output_bytes=65536,
+            status="published", created_at="2026-12-22T00:00:00Z",
+            http_binding={"method": "GET", "base_url": "https://u:p@api.example/v1?key=k", "path": "/usage"},
+        )
+        shown = tool_service._shown_version(item, owned=False)
+        assert shown.http_binding == {"method": "GET", "base_url": "https://api.example/v1", "path": "/usage"}
+        assert item.http_binding["base_url"] == "https://u:p@api.example/v1?key=k"
+        assert tool_service._shown_version(item, owned=True) is item
 
     def test_openapi_needs_doc(self):
         with pytest.raises(PydanticValidationError):

@@ -11,6 +11,7 @@ for another tenant. Each function owns its transaction and commits once.
 
 import logging
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
 import httpx
@@ -86,6 +87,20 @@ def _value(v: Any) -> Any:
     return getattr(v, "value", v)
 
 
+def _shown_endpoint_url(url: str, owned: bool) -> str:
+    """The server URL as the caller may see it: the owner sees it in full;
+    anyone else gets it without userinfo, query or fragment, which can carry
+    a key (``https://user:pass@host/mcp``, ``.../mcp?api_key=...``)."""
+    if owned:
+        return url
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    netloc = f"{host}:{parts.port}" if parts.port is not None else host
+    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+
+
 def _server_snapshot(server: ToolServer) -> Dict[str, Any]:
     return {
         "name": server.name,
@@ -100,9 +115,12 @@ async def _server_detail(repo: ToolRepository, scope: CallerScope, server: ToolS
     tools = await repo.list_tools(server.id)
     versions = await repo.versions_by_tool([t.id for t in tools])
     published = RegistryVersionStatus.PUBLISHED.value
+    owned = is_owned(scope, server.tenant_id)
+    item = ToolServerItem.model_validate(server).model_dump()
+    item["endpoint_url"] = _shown_endpoint_url(server.endpoint_url, owned)
     return ToolServerDetail(
-        **ToolServerItem.model_validate(server).model_dump(),
-        owned=is_owned(scope, server.tenant_id),
+        **item,
+        owned=owned,
         openapi_doc=server.openapi_doc,
         tools=[
             ToolItem.model_validate(t).model_copy(
@@ -473,7 +491,19 @@ async def list_tool_versions(session: AsyncSession, scope: CallerScope, tool_id:
     versions = await repo.list_versions(tool_id)
     if not _sees_all_versions(scope, tool):
         versions = [v for v in versions if _value(v.status) in RUNNABLE_VERSION_STATUSES]
-    return [ToolVersionItem.model_validate(v) for v in versions]
+    owned = is_owned(scope, tool.tenant_id)
+    return [_shown_version(ToolVersionItem.model_validate(v), owned) for v in versions]
+
+
+def _shown_version(item: ToolVersionItem, owned: bool) -> ToolVersionItem:
+    """An OpenAPI version's ``http_binding.base_url`` is the server URL; it
+    gets the same treatment as the URL itself."""
+    binding = item.http_binding
+    if owned or not binding or not binding.get("base_url"):
+        return item
+    return item.model_copy(
+        update={"http_binding": {**binding, "base_url": _shown_endpoint_url(binding["base_url"], owned)}}
+    )
 
 
 def _catalog_item(scope: CallerScope, tool: Tool, server: ToolServer, versions: List[ToolVersion]) -> ToolCatalogItem:
@@ -490,7 +520,10 @@ def _catalog_item(scope: CallerScope, tool: Tool, server: ToolServer, versions: 
         visibility=_value(tool.visibility),
         owned=owned,
         tool_server=ToolServerRef(
-            id=server.id, name=server.name, source_type=_value(server.source_type), endpoint_url=server.endpoint_url
+            id=server.id,
+            name=server.name,
+            source_type=_value(server.source_type),
+            endpoint_url=_shown_endpoint_url(server.endpoint_url, owned),
         ),
         latest_version=versions[-1].version if versions else None,
         latest_published_version=published[-1].version if published else None,
