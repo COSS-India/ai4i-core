@@ -28,7 +28,8 @@ Public routes, under `/api/v1`. Writes need ADMIN or TENANT_ADMIN; reads any cal
 | Method | Path | Who |
 |---|---|---|
 | POST/GET | `/tool-servers` | write / read |
-| GET/PATCH | `/tool-servers/{id}` | read / write (`status`, `auth_header`, `auth_scheme`, `share_key`) |
+| GET/PATCH | `/tool-servers/{id}` | read / write (`status`, `auth_header`, `auth_scheme`) |
+| PATCH | `/tool-servers/{id}/share-key` | publish (`share_key`) |
 | PUT/DELETE | `/tool-servers/{id}/credential` | write; the caller's own key, body `{api_key, default?}` |
 | PATCH | `/tool-servers/{id}/visibility` | write; permission `tools.publish` |
 | POST | `/tool-servers/{id}/refresh` | write |
@@ -99,7 +100,7 @@ In-process resolution (`app/registry/services/resolve.py`):
   "credential": { "header_name": "X-Api-Key", "scheme": null, "secret": "plaintext" } }
 ```
 
-Migrations in `infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_core/`: `a9e1c0d2b3f4` (registry), `d7a3c9e5b1f8` (skills), `f3b8a1c6d2e7` (visibility), `daa7fb3057c7` (review: tools carry their definition, per-tenant keys, `tool_tests`, `agent_version_tests`, `agent_tools`, `agent_skills`). A bearer or basic credential keeps its scheme in `config.auth_scheme`; a published or deprecated agent version that had fixed tool arguments goes to `review_failed` with a comment, since fixed arguments no longer exist. `008d815b36c9`: test records keep the arguments and verdict, not the tool output. `80e52382ec8c`: `tool_servers.share_key`. `cd32564e1034`: tool versions; each tool's definition becomes its version 1 (a disabled tool's is retired), tests and agent bindings point at it, stored agent test results name version 1, and a draft agent version's bindings follow the latest published version. Settings: `SKILL_CONTENT_MAX_BYTES` (20480), `AGENT_MAX_SKILLS` (20), `REGISTRY_LIST_LIMIT` (1000), `TOOL_DRIFT_CHECK_INTERVAL_S` (21600).
+Migrations in `infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_core/`: `a9e1c0d2b3f4` (registry), `d7a3c9e5b1f8` (skills), `f3b8a1c6d2e7` (visibility), `daa7fb3057c7` (review: tools carry their definition, per-tenant keys, `tool_tests`, `agent_version_tests`, `agent_tools`, `agent_skills`). A bearer or basic credential keeps its scheme in `config.auth_scheme`; a published or deprecated agent version that had fixed tool arguments goes to `review_failed` with a comment, since fixed arguments no longer exist. `008d815b36c9`: test records keep the arguments and verdict, not the tool output. `80e52382ec8c`: `tool_servers.share_key`. `cd32564e1034`: tool versions; each tool's definition becomes its version 1 (a disabled tool's is retired), tests and agent bindings point at it, stored agent test results name version 1, and a draft agent version's bindings follow the latest published version. `8d61e2530c8c`: `tools.removed_at`. Settings: `SKILL_CONTENT_MAX_BYTES` (20480), `AGENT_MAX_SKILLS` (20), `REGISTRY_LIST_LIMIT` (1000), `TOOL_DRIFT_CHECK_INTERVAL_S` (21600).
 
 ## 2. auth-service run tokens
 

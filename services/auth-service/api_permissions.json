@@ -202,6 +202,7 @@
     { "endpoint": "DELETE:/api/v1/tool-servers/{server_id}/credential",   "permissionRequired": 151, "description": "Remove your institution's API key for a tool server (tools.write)" },
     { "endpoint": "POST:/api/v1/tool-servers/{server_id}/refresh",        "permissionRequired": 151, "description": "Re-discover tool server tools (tools.write)" },
     { "endpoint": "PATCH:/api/v1/tool-servers/{server_id}/visibility",    "permissionRequired": 152, "description": "Share a tool server's published tools with every tenant or make it private (tools.publish)" },
+    { "endpoint": "PATCH:/api/v1/tool-servers/{server_id}/share-key",     "permissionRequired": 152, "description": "Let other tenants' calls use the owner's API key for a tool server, or stop (tools.publish)" },
     { "endpoint": "GET:/api/v1/tools",                                    "permissionRequired": 150, "description": "List tools: own, platform-wide and other tenants' published shared ones (tools.read)" },
     { "endpoint": "GET:/api/v1/tools/{tool_id}",                         "permissionRequired": 150, "description": "Get a tool with its versions (tools.read)" },
     { "endpoint": "POST:/api/v1/tools/{tool_id}/versions",               "permissionRequired": 151, "description": "Create a draft tool version from another (tools.write)" },

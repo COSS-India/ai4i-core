@@ -102,8 +102,6 @@ class ToolServerCreate(_GlobalFlag):
     auth_scheme: Optional[AuthScheme] = None
     api_key: Optional[str] = Field(None, min_length=1, max_length=8192)
     visibility: VisibilityValue = "public"
-    # Other tenants' calls use this key when they have none of their own.
-    share_key: bool = Field(False, strict=True)
 
     @field_validator("name")
     @classmethod
@@ -127,10 +125,6 @@ class ToolServerCreate(_GlobalFlag):
             raise ValueError("auth_header is required with api_key")
         if self.auth_scheme is not None and not self.auth_header:
             raise ValueError("auth_header is required with auth_scheme")
-        if self.share_key and not self.auth_header:
-            raise ValueError("share_key needs an API key: set auth_header and api_key")
-        if self.share_key and self.is_global:
-            raise ValueError("share_key is for an institution's server; a platform-wide one has a default key")
         return self
 
     def config(self) -> ServerConfig:
@@ -144,21 +138,19 @@ class ToolServerCreate(_GlobalFlag):
 
 class ToolServerUpdate(BaseModel):
     """``status``, and/or how the key is sent: ``auth_header`` (null: the
-    server needs no key) and ``auth_scheme``, set together."""
+    server needs no key, and no longer shares one) and ``auth_scheme``, set
+    together."""
 
     model_config = ConfigDict(extra="forbid")
 
     status: Optional[ServerStatus] = None
     auth_header: Optional[str] = Field(None, pattern=_HEADER_NAME)
     auth_scheme: Optional[AuthScheme] = None
-    share_key: Optional[bool] = Field(None, strict=True)
 
     @model_validator(mode="after")
     def require_a_field(self):
         if not self.model_fields_set:
-            raise ValueError("At least one of status, auth_header, auth_scheme or share_key is required")
-        if "share_key" in self.model_fields_set and self.share_key is None:
-            raise ValueError("share_key cannot be null")
+            raise ValueError("At least one of status, auth_header or auth_scheme is required")
         if "auth_scheme" in self.model_fields_set and "auth_header" not in self.model_fields_set:
             raise ValueError("auth_scheme is set together with auth_header")
         if self.auth_scheme is not None and not self.auth_header:
@@ -166,6 +158,15 @@ class ToolServerUpdate(BaseModel):
         if "status" in self.model_fields_set and self.status is None:
             raise ValueError("status cannot be null")
         return self
+
+
+class ToolServerShareKey(BaseModel):
+    """``share_key``: other tenants' calls use the owner's stored key when
+    they have none of their own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    share_key: bool = Field(..., strict=True)
 
 
 class ToolCredentialSet(BaseModel):
@@ -228,6 +229,8 @@ class ToolItem(BaseModel):
     published_version: Optional[int] = None
     has_output_schema: bool = False
     published_at: Optional[datetime] = None
+    # Set while the server no longer lists the tool: no version of it is called.
+    removed_at: Optional[datetime] = None
 
 
 class ToolServerDetail(ToolServerItem):
@@ -285,6 +288,8 @@ class ToolDetail(BaseModel):
     owned: bool
     tool_server: ToolServerRef
     versions: List[ToolVersionDetail]
+    # Set while the server no longer lists the tool: no version of it is called.
+    removed_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 
@@ -309,6 +314,8 @@ class ToolCatalogItem(BaseModel):
     input_schema: Dict[str, Any]
     has_output_schema: bool
     published_at: Optional[datetime] = None
+    # Set while the server no longer lists the tool: no version of it is called.
+    removed_at: Optional[datetime] = None
 
 
 class ToolVersionCreate(BaseModel):
@@ -436,12 +443,13 @@ class ToolTestItem(BaseModel):
 
 class ChangedTool(BaseModel):
     """``added``: a new tool (version 1); ``changed``: a new or updated draft
-    ``version``; ``removed``: gone upstream, its published versions deprecated."""
+    ``version``; ``removed``: gone upstream, so none of its versions is called;
+    ``restored``: listed again after it was removed."""
 
     tool_id: UUID
     name: str
     version: Optional[int] = None
-    change: Literal["added", "changed", "removed"]
+    change: Literal["added", "changed", "removed", "restored"]
 
 
 class RefreshData(BaseModel):

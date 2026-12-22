@@ -113,7 +113,7 @@ function buildColumns(
       truncate: false,
       cell: (t) => (
         <HStack spacing={1}>
-          <ToolVersionStatus version={t.version} status={t.status} publishedVersion={t.published_version} />
+          <ToolVersionStatus version={t.version} status={t.status} publishedVersion={t.published_version} removed={!!t.removed_at} />
           {t.tool_server.status === "active" ? null : (
             <Tooltip label={`Its server is ${t.tool_server.status}: the tool can't be called.`} hasArrow placement="top">
               <Badge colorScheme="orange" fontSize="xs" px={2} py={0.5} borderRadius="md">

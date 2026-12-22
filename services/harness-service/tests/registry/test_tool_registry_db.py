@@ -295,7 +295,7 @@ class TestVersions:
         with pytest.raises(Exception, match="only the status steps"):
             await in_savepoint(session, statement, {"t": tool.id})
 
-    async def test_refresh_adds_new_versions_and_retires_removed_tools(self, session, gateway):
+    async def test_refresh_adds_new_versions_and_marks_removed_tools(self, session, gateway):
         gateway.upstream.tools = [usage_tool(), usage_tool("old_tool"), usage_tool("draft_tool")]
         server = await register(session, gateway)
         ids = {t.name: t.id for t in server.tools}
@@ -313,12 +313,12 @@ class TestVersions:
             ("new_tool", 1, "added"), ("get_usage", 2, "changed"), ("draft_tool", 1, "changed"),
             ("old_tool", None, "removed"),
         }
-        listed = {t.name: (t.version, t.status, t.published_version) for t in data.server.tools}
+        listed = {t.name: (t.version, t.status, t.published_version, t.removed_at is not None) for t in data.server.tools}
         assert listed == {
-            "get_usage": (2, "draft", 1),  # v1 keeps running
-            "draft_tool": (1, "draft", None),  # updated in place
-            "new_tool": (1, "draft", None),
-            "old_tool": (1, "deprecated", None),  # agents pinned to it keep their binding
+            "get_usage": (2, "draft", 1, False),  # v1 keeps running
+            "draft_tool": (1, "draft", None, False),  # updated in place
+            "new_tool": (1, "draft", None, False),
+            "old_tool": (1, "published", 1, True),  # not called until listed again
         }
         assert data.server.version == before + 1
         changed = await _tool(session, A, ids["get_usage"])
@@ -343,6 +343,21 @@ class TestVersions:
         published = (await tool_service.list_tools(session, B, list_query("shared"), "published")).items
         assert tool.id in {t.id for t in published}
         assert tool.id in {t.id for t in (await tool_service.list_tools(session, A, list_query("mine"), "draft")).items}
+
+    async def test_a_tool_deprecated_while_another_tenant_lists_it_is_left_out(self, session, gateway, monkeypatch):
+        from app.registry.repositories.tool_repository import ToolRepository
+
+        _, tool = await published_server(session, gateway)
+        read_versions = ToolRepository.versions_of
+
+        async def deprecated_meanwhile(repo, tool_ids):
+            # The owner deprecates the only published version between the two reads.
+            await tool_service.set_version_status(session, A, tool.id, 1, ToolVersionStatusBody(status="deprecated"))
+            return await read_versions(repo, tool_ids)
+
+        monkeypatch.setattr(ToolRepository, "versions_of", deprecated_meanwhile)
+        items = (await tool_service.list_tools(session, B, list_query("shared"))).items
+        assert tool.id not in {t.id for t in items}
 
     async def test_a_second_change_updates_the_draft_version(self, session, gateway):
         server, tool = await published_server(session, gateway)

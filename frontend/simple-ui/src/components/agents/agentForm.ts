@@ -13,13 +13,16 @@ import type {
  */
 /** Tools an agent can be given: with a published version, on an active server. */
 export function bindableTools(catalog: ToolCatalogItem[]): ToolCatalogItem[] {
-  return catalog.filter((e) => e.published_version !== null && e.tool_server.status === "active");
+  return catalog.filter((e) => e.published_version !== null && e.tool_server.status === "active" && !e.removed_at);
 }
 
 /** Why a bound tool can't run now, or null when it can. */
 export function bindingProblem(entry: ToolCatalogItem): string | null {
   if (entry.tool_server.status !== "active") {
     return `Its server ${entry.tool_server.name} is ${entry.tool_server.status}. The version can be saved, but the review publishes it only once the server is active again.`;
+  }
+  if (entry.removed_at) {
+    return "Its server no longer lists this tool. The agent version can be saved, but it can't call the tool until the server lists it again.";
   }
   if (entry.published_version === null) {
     return `This tool has no published version yet (version ${entry.version} is ${entry.status.replace("_", " ")}). The agent version can be saved, but the review publishes it only once the tool is published.`;

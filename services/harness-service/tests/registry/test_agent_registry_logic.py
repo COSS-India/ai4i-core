@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -111,6 +112,8 @@ class TestHashes:
 
 # ── drift ───────────────────────────────────────────────────────────────────
 
+_NOW = datetime(2026, 12, 22, tzinfo=timezone.utc)
+
 
 def _version(d=None, number=1, status="published", output_schema=None):
     """A stored tool version; its definition is ``d``'s, else an older one."""
@@ -122,9 +125,9 @@ def _version(d=None, number=1, status="published", output_schema=None):
     )
 
 
-def _stored(d=None, name="get_usage", status="published", output_schema=None, versions=None):
+def _stored(d=None, name="get_usage", status="published", output_schema=None, versions=None, removed_at=None):
     """(tool, its versions newest first), as refresh passes them to plan_refresh."""
-    tool = SimpleNamespace(id=uuid.uuid4(), name=name)
+    tool = SimpleNamespace(id=uuid.uuid4(), name=name, removed_at=removed_at)
     return tool, versions or [_version(d, status=status, output_schema=output_schema)]
 
 
@@ -171,14 +174,20 @@ class TestDrift:
         ((_, _, _, new),) = plan_refresh([stored], upstream).changed
         assert new.tool.output_schema == {"type": "string"}
 
-    def test_removed_upstream_deprecates_the_published_versions(self):
-        published = _version(number=3)
-        deprecated = _version(number=2, status="deprecated")
-        tool, versions = _stored(name="gone", versions=[published, deprecated, _version(status="retired")])
-        assert plan_refresh([(tool, versions)], index_discovered([])).removed == [(tool, [published])]
+    def test_a_tool_gone_upstream_is_removed_whatever_its_versions(self):
+        published, deprecated = _stored(name="a"), _stored(name="b", status="deprecated")
+        draft = _stored(name="c", status="draft")
+        plan = plan_refresh([published, deprecated, draft], index_discovered([]))
+        assert plan.removed == [published[0], deprecated[0], draft[0]]
 
-    def test_a_tool_with_nothing_published_is_not_removed_again(self):
-        assert plan_refresh([_stored(name="gone", status="deprecated")], index_discovered([])).removed == []
+    def test_a_removed_tool_is_not_removed_again(self):
+        assert plan_refresh([_stored(name="gone", removed_at=_NOW)], index_discovered([])).removed == []
+
+    def test_a_removed_tool_listed_again_is_restored(self):
+        d = index_discovered([_tool()])
+        tool, versions = _stored(d["get_usage"], removed_at=_NOW)
+        plan = plan_refresh([(tool, versions)], d)
+        assert (plan.restored, plan.changed, plan.removed) == ([tool], [], [])
 
     def test_a_tool_whose_versions_are_all_retired_gets_a_new_draft(self):
         d = index_discovered([_tool()])
@@ -259,6 +268,9 @@ class TestPublishValidation:
     @pytest.mark.parametrize("status", ["draft", "review_failed", "deprecated", "retired"])
     def test_unpublished_tool(self, status):
         assert _codes(bindings=[_bound(version_status=status)]) == ["TOOL_NOT_PUBLISHED"]
+
+    def test_a_tool_its_server_no_longer_lists(self):
+        assert _codes(bindings=[_bound(tool_removed=True)]) == ["TOOL_NOT_PUBLISHED"]
 
     def test_inactive_server(self):
         assert _codes(bindings=[_bound(server_status="suspended")]) == ["TOOL_SERVER_NOT_ACTIVE"]

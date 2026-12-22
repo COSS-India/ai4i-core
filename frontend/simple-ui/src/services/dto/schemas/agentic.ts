@@ -50,6 +50,8 @@ export const toolItemSchema = z.object({
   published_version: z.number().int().nullable(),
   has_output_schema: z.boolean(),
   published_at: z.string().nullable(),
+  /** Set while the server no longer lists the tool: none of its versions is called. */
+  removed_at: z.string().nullish(),
 });
 
 export const toolServerItemSchema = z.object({
@@ -131,6 +133,8 @@ export const toolDetailSchema = z.object({
   owned: z.boolean(),
   tool_server: toolServerRefSchema,
   versions: z.array(toolVersionDetailSchema),
+  /** Set while the server no longer lists the tool: none of its versions is called. */
+  removed_at: z.string().nullish(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -153,6 +157,8 @@ export const toolCatalogItemSchema = z.object({
   input_schema: jsonObject,
   has_output_schema: z.boolean(),
   published_at: z.string().nullable(),
+  /** Set while the server no longer lists the tool: none of its versions is called. */
+  removed_at: z.string().nullish(),
 });
 
 /** One test call: the gateway's answer plus the output-schema check. */
@@ -191,7 +197,7 @@ export const refreshDataSchema = z.object({
       name: z.string(),
       /** added: version 1; changed: the new or updated draft version; removed: none (its versions are retired). */
       version: z.number().int().nullable(),
-      change: z.enum(["added", "changed", "removed"]),
+      change: z.enum(["added", "changed", "removed", "restored"]),
     }),
   ),
 });

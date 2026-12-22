@@ -105,6 +105,7 @@ A call for tenant T uses T's own key, else the server's default key, else the ow
 | `tenant_id` | int NULL | equals the server's `tenant_id` |
 | `tool_server_id` | UUID FK | |
 | `name` | varchar(64) | `^[a-zA-Z0-9_-]{1,64}$`. Unique (`tool_server_id`, `name`) |
+| `removed_at` | timestamptz NULL | set while the server no longer lists the tool: no version of it is called (`TOOL_NOT_PUBLISHED`) or offered to new agents |
 
 **`tool_versions`**: one definition of a tool
 
@@ -225,9 +226,10 @@ All routes are under `/api/v1`, served by harness-service. Tenant scope comes fr
 
 | Method | Path | Permission | Behaviour |
 |---|---|---|---|
-| POST | `/tool-servers` | `tools.write` | create with `endpoint_url`, `openapi_doc`, `auth_header` + `api_key` (stored as the caller's key), `visibility`, `share_key`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a tool with a `draft` version 1 |
+| POST | `/tool-servers` | `tools.write` | create with `endpoint_url`, `openapi_doc`, `auth_header` + `api_key` (stored as the caller's key), `visibility`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a tool with a `draft` version 1 |
 | POST | `/tool-servers/{id}/refresh` | `tools.write` | re-discover (§5.4) |
-| PATCH | `/tool-servers/{id}` | `tools.write` | `status`, `auth_header`, `share_key` (409 `TOOL_KEY_NOT_SHAREABLE` when turning it off on a private server the owner's public agents use) |
+| PATCH | `/tool-servers/{id}` | `tools.write` | `status`, `auth_header`; clearing `auth_header` also clears `share_key` |
+| PATCH | `/tool-servers/{id}/share-key` | `tools.publish` | `share_key`: needs the owner's key stored (422 `SHARE_KEY_NOT_ALLOWED`); turning it off, or removing the owner's key while shared, is refused (409 `TOOL_KEY_NOT_SHAREABLE`) on a private server the owner's public agents use. Removing the owner's key turns it off |
 | PUT, DELETE | `/tool-servers/{id}/credential` | `tools.write` | the caller's own key for a server it can use (own, global, or another tenant's public one); `default: true` (ADMIN, global servers) sets the default key. Write-only |
 | PATCH | `/tool-servers/{id}/visibility` | `tools.publish` | share the server's published tool versions; back to private needs `confirm: true` |
 | GET | `/tool-servers`, `/tool-servers/{id}` | `tools.read` | own tenant + platform-global; a shared server's detail lists its published tools only, with its URL without userinfo or query; `openapi_doc` for the owner and ADMIN only |
@@ -259,11 +261,11 @@ These permissions are rows in `permissions` (ids 150–155; resource `tools`/`ag
 A refresh re-discovers a server's tools, on `POST /tool-servers/{id}/refresh` and every `TOOL_DRIFT_CHECK_INTERVAL_S` (default 21600) for each active server, run by the harness pod holding the Redis lock as actor `system:tool-drift-check`:
 - a new tool is added with a `draft` version 1;
 - a changed definition updates the tool's `draft` or `review_failed` version (which becomes `draft`, its review cleared), or else becomes a new `draft` version. Published versions don't change: agents pinned to them keep running;
-- a tool the server no longer has has its `published` versions deprecated: agents pinned to them keep their binding, and new agents can't pick them;
+- a tool the server no longer has gets `removed_at`: its agents keep their binding, but runs report it unavailable and calls return `TOOL_NOT_PUBLISHED`. Its versions don't change, and the next refresh that finds it clears `removed_at` (change `restored`);
 - a tool whose versions are all retired gets a new `draft` version when it is discovered again;
 - the server's `version` goes up when anything changed.
 
-A server whose discovery fails is logged and skipped; nothing of it changes.
+A server whose discovery fails is logged and skipped; nothing of it changes. The scheduled check also skips a server that lists no tools at all (`DISCOVERY_EMPTY`), as it may be starting up; a refresh by hand applies it.
 
 ### 5.5 Agent spec (`agent_versions.spec`)
 
@@ -293,7 +295,7 @@ A server whose discovery fails is logged and skipped; nothing of it changes.
 Run by the approving review (§5.7):
 
 1. `model_service_id` exists and is published; its model has `supports_tools=true`.
-2. Every bound tool version is `published` and its server `active`. A tool bound without a version is pinned to its latest published version first.
+2. Every bound tool version is `published`, its server `active`, and the tool still listed by its server (no `removed_at`). A tool bound without a version is pinned to its latest published version first.
 3. Every bound tool belongs to the agent's tenant, is platform-global, or is on another tenant's public server. Any other is reported as `TOOL_NOT_FOUND`. A public agent binds no tool that takes an API key on a private server (`TOOL_KEY_NOT_SHAREABLE`): other tenants could not store a key for it. A server with `share_key` is exempt: other tenants use the owner's key. Making an agent public applies the same check to its runnable versions (409), and so do making a keyed server private, making a private server take a key, and turning `share_key` off on a private server, while the owner's public agents use its tools.
 4. `exposed_name` values are unique.
 5. The spec validates against the spec JSON Schema, and limits are within platform maxima.
@@ -443,7 +445,7 @@ Span tree per run (semconv-genai v0.1.0 names, held in one constants module):
 2. An agent version cannot bind another tenant's tool unless it is published on a public server (404).
 3. A run token for tenant A with a forged `agent_version_id` from tenant B is rejected by the gateway.
 4. A tool upstream (test echo server) receives no header except the registered key of the calling tenant, and no `X-Tenant-ID`, JWT or API key. Another tenant's key is never used.
-5. A changed upstream definition sends the tool back to draft; its agents are refused at run start (`AGENT_TOOL_UNAVAILABLE`) and calls return `TOOL_NOT_PUBLISHED` until it is reviewed again.
+5. A changed upstream definition becomes a new draft version; agents pinned to the published version keep running it. A tool the server no longer lists has its agents refused at run start (`AGENT_TOOL_UNAVAILABLE`) and calls return `TOOL_NOT_PUBLISHED` until a refresh finds it again.
 6. A registered URL resolving to 169.254.169.254, 10.0.0.0/8 or a cluster service is rejected at registration and at call time, including via redirect and DNS rebinding.
 7. `max_steps`, `max_tool_calls`, wall clock and repeat limits each end a run with the matching code.
 8. Run token totals reconcile with `usage_events` for the same `run_id`.

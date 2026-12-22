@@ -419,7 +419,7 @@ def scenario_sharing(service_id):
     check("keys: sharing an agent that uses a keyed tool on a private server is refused",
           r.status_code == 409 and "TOOL_KEY_NOT_SHAREABLE" in r.text, f"{r.status_code} {r.text[:300]}")
     # A lets other institutions use its key: the agent can be shared, and B's calls use A's key.
-    r = c.patch(f"{EDGE}/tool-servers/{keyed['id']}", headers=h(TA), json={"share_key": True})
+    r = c.patch(f"{EDGE}/tool-servers/{keyed['id']}/share-key", headers=h(TA), json={"share_key": True})
     check("shared key: A lets other institutions use its key", r.status_code == 200 and data(r)["share_key"] is True,
           r.text[:200])
     r = _visibility("agents", keyed_agent["id"], TA, "public")
@@ -432,13 +432,15 @@ def scenario_sharing(service_id):
     check("shared key: B, with no key of its own, calls the tool with A's key",
           out.get("status") == "ok" and len(seen) == 1 and seen[0].get("x-api-key") == "e2e-tool-secret",
           json.dumps(out)[:200])
-    r = c.patch(f"{EDGE}/tool-servers/{keyed['id']}", headers=h(TA), json={"share_key": False})
+    r = c.patch(f"{EDGE}/tool-servers/{keyed['id']}/share-key", headers=h(TA), json={"share_key": False})
     check("shared key: unsharing it is refused while A's shared agent needs it (TOOL_KEY_NOT_SHAREABLE)",
           r.status_code == 409 and "TOOL_KEY_NOT_SHAREABLE" in r.text, f"{r.status_code} {r.text[:300]}")
     _visibility("agents", keyed_agent["id"], TA, "private", confirm=True)
-    r = c.patch(f"{EDGE}/tool-servers/{keyed['id']}", headers=h(TA), json={"share_key": False})
+    r = c.patch(f"{EDGE}/tool-servers/{keyed['id']}/share-key", headers=h(TA), json={"share_key": False})
     check("shared key: unshared once the agent is private", r.status_code == 200 and data(r)["share_key"] is False,
           r.text[:200])
+    r = c.patch(f"{EDGE}/tool-servers/{keyed['id']}/share-key", headers=h(TUSER), json={"share_key": True})
+    check("shared key: sharing a key needs tools.publish", r.status_code == 403, f"{r.status_code} {r.text[:200]}")
     r = c.put(f"{EDGE}/tool-servers/{keyed['id']}/credential", headers=h(TUSER), json={"api_key": "x"})
     check("keys: storing a key needs tools.write", r.status_code == 403, f"{r.status_code} {r.text[:200]}")
 
@@ -1090,6 +1092,28 @@ def main():
     r = c.patch(vurl(usage_id, 2), headers=h(TA), json={"timeout_ms": 5000})
     check("a published version can't be edited (VERSION_NOT_EDITABLE)",
           r.status_code == 409 and "VERSION_NOT_EDITABLE" in r.text, f"{r.status_code} {r.text[:200]}")
+
+    # ── a tool the server stops listing isn't called; it runs again once listed again ──
+    c.post(f"{MCP_BASE}/_hide", params={"name": "get_tenant_usage"})
+    r = c.post(f"{EDGE}/tool-servers/{server['id']}/refresh", headers=h(TA))
+    changes = {x["name"]: x["change"] for x in data(r).get("changes", [])} if r.status_code == 200 else {}
+    usage = data(c.get(f"{EDGE}/tools/{usage_id}", headers=h(TA)))
+    check("removed upstream: the tool is marked removed and its versions are unchanged",
+          changes.get("get_tenant_usage") == "removed" and usage["removed_at"]
+          and ver(usage, 2)["status"] == "published", r.text[:300])
+    r = c.post(f"{EDGE}/runs", headers=h(TA), json={"agent_id": agent["id"], "input": {"messages": [{"role": "user", "content": "hi"}]}})
+    check("removed upstream: its agents are refused at run start (AGENT_TOOL_UNAVAILABLE)",
+          r.status_code == 409 and "no longer on its server" in r.text, f"{r.status_code} {r.text[:300]}")
+    c.post(f"{MCP_BASE}/_show", params={"name": "get_tenant_usage"})
+    r = c.post(f"{EDGE}/tool-servers/{server['id']}/refresh", headers=h(TA))
+    changes = {x["name"]: x["change"] for x in data(r).get("changes", [])} if r.status_code == 200 else {}
+    check("listed again: the tool is restored", changes.get("get_tenant_usage") == "restored"
+          and data(c.get(f"{EDGE}/tools/{usage_id}", headers=h(TA)))["removed_at"] is None, r.text[:300])
+    time.sleep(31)  # gateway binding cache TTL
+    res = run(agent["id"], CHAIN_QUESTION)
+    check("listed again: its agents run again",
+          res["status"] == "completed" and any(v in json.dumps(res.get("output")) for v in ("12840", "12,840")),
+          json.dumps(res)[:300])
 
     failed = [n for n, ok, _ in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed")

@@ -84,6 +84,8 @@ def tool_problem(
     """(error code, reason) when a run can't call the tool version now; None when it can."""
     if not tool_shared_with_owner(tool, server, owner_tenant_id):
         return ec.TOOL_NOT_SHARED, "is no longer shared by its owner"
+    if tool.removed_at is not None:
+        return ec.TOOL_NOT_PUBLISHED, "is no longer on its server"
     if _value(version.status) not in _RUNNABLE:
         return ec.TOOL_NOT_PUBLISHED, f"version {version.version} is {_value(version.status)}"
     if _value(server.status) != ToolServerStatus.ACTIVE.value:

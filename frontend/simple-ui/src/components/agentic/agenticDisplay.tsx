@@ -57,13 +57,19 @@ export function ToolVersionStatus({
   version,
   status,
   publishedVersion,
-}: Readonly<{ version: number; status: string; publishedVersion: number | null }>) {
+  removed = false,
+}: Readonly<{ version: number; status: string; publishedVersion: number | null; removed?: boolean }>) {
   return (
     <HStack spacing={1} flexWrap="wrap">
       <Text fontSize="xs" color="ink.500" fontFamily="mono">{`v${version}`}</Text>
       <ToolStatusBadge status={status} />
       {publishedVersion !== null && publishedVersion !== version ? (
         <Text fontSize="xs" color="ink.500">{`v${publishedVersion} published`}</Text>
+      ) : null}
+      {removed ? (
+        <Badge colorScheme="red" fontSize="xs" px={2} py={0.5} borderRadius="md" title="The server no longer lists this tool; it isn't called until it is listed again.">
+          Not on server
+        </Badge>
       ) : null}
     </HStack>
   );

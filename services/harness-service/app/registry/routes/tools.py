@@ -36,6 +36,7 @@ from app.registry.schemas.tool import (
     ToolCredentialSet,
     ToolServerCreate,
     ToolServerListData,
+    ToolServerShareKey,
     ToolServerUpdate,
     ToolTestBody,
     ToolTestListData,
@@ -108,6 +109,19 @@ async def update_tool_server(
     )
 
 
+@router.patch("/tool-servers/{server_id}/share-key", responses=error_responses(403, 404, 409))
+async def update_tool_server_share_key(
+    server_id: UUID, payload: ToolServerShareKey, request: Request, session: AsyncSession = Depends(get_db)
+) -> UpdateToolServerResponse:
+    """``share_key: true``: other institutions' calls use your stored key when
+    they have none of their own (needs your key stored first). ``false`` is
+    refused (409 TOOL_KEY_NOT_SHAREABLE) while the server is private and your
+    shared agents use it."""
+    item = await tool_service.set_server_share_key(session, caller_scope(request), server_id, payload)
+    message = "Other institutions can use your API key." if item.share_key else "Your API key is no longer shared."
+    return UpdateToolServerResponse(success=True, data=item, meta=MessageMeta(message=message))
+
+
 @router.put("/tool-servers/{server_id}/credential", responses=error_responses(403, 404, 409))
 async def set_tool_server_credential(
     server_id: UUID, payload: ToolCredentialSet, request: Request, session: AsyncSession = Depends(get_db)
@@ -134,14 +148,14 @@ async def delete_tool_server_credential(
 async def refresh_tool_server(
     server_id: UUID, request: Request, session: AsyncSession = Depends(get_db)
 ) -> RefreshToolServerResponse:
-    """Re-discover. New tools are added as drafts; a changed tool is updated
-    and goes back to draft for a new review; a tool the server no longer has
-    is disabled."""
+    """Re-discover. A new tool is added with a draft version 1; a changed one
+    gets a new draft version (or its draft is updated); a tool the server no
+    longer has is marked removed and isn't called until it is listed again."""
     data = await tool_service.refresh_server(session, caller_scope(request), server_id, _discoverer(request))
     return RefreshToolServerResponse(
         success=True,
         data=data,
-        meta=MessageMeta(message=f"{len(data.changes)} tool(s) added, changed or removed."),
+        meta=MessageMeta(message=f"{len(data.changes)} tool(s) added, changed, removed or restored."),
     )
 
 

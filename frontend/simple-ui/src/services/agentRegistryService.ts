@@ -115,8 +115,6 @@ export interface ToolServerCreateBody {
   /** Stored encrypted as the institution's key; never returned. */
   api_key?: string;
   visibility?: Visibility;
-  /** Other institutions' calls use this key when they have none of their own. */
-  share_key?: boolean;
 }
 
 /** Lifecycle step of an agent version after publish: published → deprecated, deprecated → retired. */
@@ -140,9 +138,15 @@ export async function createToolServer(body: ToolServerCreateBody): Promise<Tool
 
 export async function updateToolServer(
   serverId: string,
-  body: { status?: ToolServerStatus; auth_header?: string | null; share_key?: boolean },
+  body: { status?: ToolServerStatus; auth_header?: string | null },
 ): Promise<ToolServerItem> {
   const response = await apiClient.patch(ep.toolServer(serverId), body);
+  return toolServerUpdateResponseSchema.parse(response.data).data;
+}
+
+/** Lets other institutions' calls use the owner's stored key when they have none of their own, or stops. */
+export async function setToolServerShareKey(serverId: string, shareKey: boolean): Promise<ToolServerItem> {
+  const response = await apiClient.patch(ep.toolServerShareKey(serverId), { share_key: shareKey });
   return toolServerUpdateResponseSchema.parse(response.data).data;
 }
 

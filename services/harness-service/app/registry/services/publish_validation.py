@@ -43,6 +43,8 @@ class BoundTool:
     server_public: bool = False
     # Takes an API key on a tenant's private server (resolve.key_not_shareable).
     key_not_shareable: bool = False
+    # The server no longer lists the tool.
+    tool_removed: bool = False
 
 
 @dataclass(frozen=True)
@@ -110,7 +112,15 @@ def _binding_problems(b: BoundTool, agent_tenant_id: int, agent_public: bool) ->
     if not b.found or (foreign and not b.server_public):
         return [Problem("TOOL_NOT_FOUND", f"Tool {b.tool_id} ('{b.exposed_name}') not found.", field)]
     problems: List[Problem] = []
-    if b.version_status != "published":
+    if b.tool_removed:
+        problems.append(
+            Problem(
+                "TOOL_NOT_PUBLISHED",
+                f"Tool bound as '{b.exposed_name}' is no longer on its server.",
+                field,
+            )
+        )
+    elif b.version_status != "published":
         problems.append(
             Problem(
                 "TOOL_NOT_PUBLISHED",

@@ -14,6 +14,7 @@ from app.registry.schemas.sharing import VisibilityUpdate
 from app.registry.schemas.tool import (
     ReviewBody,
     ToolCredentialSet,
+    ToolServerShareKey,
     ToolServerUpdate,
     ToolVersionCreate,
     ToolVersionStatusBody,
@@ -327,15 +328,47 @@ class TestResolve:
         assert [t.description for t in agent.tools] != ["Changed upstream"]
         assert agent.unavailable_tools == []
 
-    async def test_a_tool_gone_upstream_keeps_its_pinned_agents_bound(self, session, gateway):
+    async def test_a_tool_gone_upstream_is_not_called_until_it_is_back(self, session, gateway):
         server, tool = await published_server(session, gateway)
         created = await _agent(session, gateway, tool.id)
         await publish_agent(session, gateway, created.agent.id)
+        upstream = gateway.upstream.tools
         gateway.upstream.tools = []
-        await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
-        assert [v.status for v in (await tool_service.get_tool(session, A, tool.id)).versions] == ["deprecated"]
+        refreshed = await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
+        assert [c.change for c in refreshed.changes] == ["removed"]
+        detail = await tool_service.get_tool(session, A, tool.id)
+        assert detail.removed_at is not None and [v.status for v in detail.versions] == ["published"]
+        agent = await resolve.resolve_agent(session, created.agent.id, TENANT_A, None)
+        assert agent.unavailable_tools == ["'get_usage' is no longer on its server"]
+        binding = await resolve.resolve_bound_tool(session, agent.agent_version_id, "get_usage", TENANT_A)
+        assert binding.tool_removed is True
+        # Listed again: the same published version runs, and the agent keeps its binding.
+        gateway.upstream.tools = upstream
+        refreshed = await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
+        assert [c.change for c in refreshed.changes] == ["restored"]
+        assert (await tool_service.get_tool(session, A, tool.id)).removed_at is None
         agent = await resolve.resolve_agent(session, created.agent.id, TENANT_A, None)
         assert agent.unavailable_tools == []
+
+    async def test_an_agent_bound_to_a_removed_tool_is_not_published(self, session, gateway):
+        server, tool = await published_server(session, gateway)
+        created = await _agent(session, gateway, tool.id)
+        test = await agent_service.test_agent_version(
+            session, A, created.agent.id, 1, AgentTestBody(arguments={"get_usage": {"month": "2026-12"}}), gateway.executor
+        )
+        assert test.passed
+        gateway.upstream.tools = []
+        await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
+        with pytest.raises(AppError) as exc:
+            await agent_service.review_agent_version(session, A, created.agent.id, 1, ReviewBody(decision="approve"))
+        assert "no longer on its server" in exc.value.message
+
+    async def test_another_tenant_cant_bind_a_removed_tool(self, session, gateway):
+        server, tool = await published_server(session, gateway)
+        gateway.upstream.tools = []
+        await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
+        with pytest.raises(EntityNotFoundError):
+            await _agent(session, gateway, tool.id, scope=B)
 
     async def test_publishing_an_agent_share_locks_the_tool_versions_it_pins(self, session, gateway, monkeypatch):
         from app.registry.repositories.tool_repository import ToolRepository
@@ -520,13 +553,41 @@ class TestSharedKey:
         created = await _agent(session, gateway, tool.id)
         await publish_agent(session, gateway, created.agent.id)
         with pytest.raises(AppError) as exc:
-            await tool_service.update_server(session, A, server.id, ToolServerUpdate(share_key=False))
+            await tool_service.set_server_share_key(session, A, server.id, ToolServerShareKey(share_key=False))
         assert exc.value.code == "TOOL_KEY_NOT_SHAREABLE"
 
     async def test_sharing_needs_a_key_and_a_tenant_server(self, session, gateway):
         keyless, _ = await published_server(session, gateway, api_key=None)
         with pytest.raises(ValidationError) as exc:
-            await tool_service.update_server(session, A, keyless.id, ToolServerUpdate(share_key=True))
+            await tool_service.set_server_share_key(session, A, keyless.id, ToolServerShareKey(share_key=True))
         assert exc.value.code == "SHARE_KEY_NOT_ALLOWED"
         with pytest.raises(PydanticValidationError):
-            server_body(share_key=True, api_key=None)
+            server_body(share_key=True)  # set with its own route, which needs tools.publish
+
+    async def test_sharing_needs_the_owners_key_stored(self, session, gateway):
+        server, _ = await published_server(session, gateway)
+        await tool_service.delete_credential(session, A, server.id, default=False)
+        with pytest.raises(ValidationError) as exc:
+            await tool_service.set_server_share_key(session, A, server.id, ToolServerShareKey(share_key=True))
+        assert exc.value.code == "SHARE_KEY_NOT_ALLOWED"
+
+    async def test_removing_the_owners_key_stops_sharing(self, session, gateway):
+        server, _ = await published_server(session, gateway, share_key=True)
+        await tool_service.delete_credential(session, A, server.id, default=False)
+        assert (await tool_service.get_server(session, A, server.id)).share_key is False
+
+    async def test_the_owners_key_stays_while_public_agents_need_it_shared(self, session, gateway):
+        server, tool = await published_server(session, gateway, visibility="private", share_key=True)
+        created = await _agent(session, gateway, tool.id)
+        await publish_agent(session, gateway, created.agent.id)
+        with pytest.raises(AppError) as exc:
+            await tool_service.delete_credential(session, A, server.id, default=False)
+        assert exc.value.code == "TOOL_KEY_NOT_SHAREABLE"
+        await session.rollback()
+        detail = await tool_service.get_server(session, A, server.id)
+        assert (detail.share_key, detail.credential.own) == (True, True)
+
+    async def test_a_server_that_stops_taking_a_key_stops_sharing_one(self, session, gateway):
+        server, _ = await published_server(session, gateway, share_key=True)
+        item = await tool_service.update_server(session, A, server.id, ToolServerUpdate(auth_header=None))
+        assert item.share_key is False

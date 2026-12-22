@@ -5,8 +5,9 @@ stored tools and their versions.
   version 1.
 - A changed definition updates the tool's draft or review_failed version, or
   else becomes a new draft version; published versions are never changed.
-- A stored tool no longer discovered has its published versions deprecated:
-  agents pinned to them keep their binding, and new agents can't pick them.
+- A stored tool no longer discovered is marked removed: no version of it is
+  called or offered to new agents, and agents bound to it keep their binding.
+  Its versions are unchanged, so it works again once discovered again.
 - A tool whose versions are all retired gets a new draft version when it is
   discovered again.
 - An output schema the owner set is kept when the upstream gives none, so
@@ -50,8 +51,9 @@ class RefreshPlan:
     # (tool, its open version to update or None for a new version, the version
     # the definition is compared with and copied from, the new definition)
     changed: List[tuple] = field(default_factory=list)
-    # (tool, its published versions)
-    removed: List[tuple] = field(default_factory=list)
+    # Tools no longer discovered, and removed ones discovered again.
+    removed: List = field(default_factory=list)
+    restored: List = field(default_factory=list)
 
 
 def _discovered(name: str, tool: DiscoveredTool) -> Discovered:
@@ -92,14 +94,13 @@ def plan_refresh(stored: List[tuple], discovered: Dict[str, Discovered]) -> Refr
             plan.new_tools.append(d)
             continue
         tool, versions = found
+        if tool.removed_at is not None:
+            plan.restored.append(tool)
         open_version = next((v for v in versions if _status(v) in _OPEN), None)
         base = open_version or versions[0]
         effective = keep_output_schema(d, base.output_schema)
         all_retired = all(_status(v) == "retired" for v in versions)
         if effective.definition_hash != base.definition_hash or all_retired:
             plan.changed.append((tool, open_version, base, effective))
-    for tool, versions in stored:
-        published = [v for v in versions if _status(v) == "published"]
-        if tool.name not in discovered and published:
-            plan.removed.append((tool, published))
+    plan.removed = [tool for tool, _versions in stored if tool.name not in discovered and tool.removed_at is None]
     return plan

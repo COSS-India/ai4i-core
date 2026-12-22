@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import text
 
 from ai4i_core.exceptions import AppError
-from app.registry.services import drift_check
+from app.registry.services import drift_check, tool_service
 from tests.registry.support import A, B, published_server, usage_tool
 
 
@@ -52,7 +52,7 @@ class TestRunCheck:
         down, ok, broken = servers
         changed = SimpleNamespace(changes=[SimpleNamespace(name="get_usage")])
 
-        async def refresh(session, scope, server_id, discoverer):
+        async def refresh(session, scope, server_id, discoverer, trust_empty=True):
             if server_id == down.id:
                 raise AppError("Tool gateway is unavailable.", code="TOOL_GATEWAY_UNAVAILABLE", status_code=503)
             if server_id == broken.id:
@@ -82,6 +82,8 @@ class TestRunCheck:
             assert scope.is_admin
             assert scope.can_write
             assert scope.user_id == drift_check.SYSTEM_ACTOR
+        # An empty discovery may be a server starting up: the check doesn't trust it.
+        assert all(call.kwargs == {"trust_empty": False} for call in refresh_mock.await_args_list)
 
 
 @pytest.mark.asyncio
@@ -170,6 +172,17 @@ class TestRunCheckDb:
         assert state[(changed_tool.id, 2)] == ("draft", drift_check.SYSTEM_ACTOR)
         assert state[(changed_tool.id, 1)][0] == "published"
         assert {k: v[0] for k, v in state.items() if k[0] == down_tool.id} == {(down_tool.id, 1): "published"}
+
+
+    async def test_a_server_that_lists_no_tools_keeps_them(self, session, gateway):
+        server, tool = await published_server(session, gateway, scope=A)
+        gateway.upstream.tools = []
+        result = await drift_check.run_check(_factory(session), discoverer=gateway.discoverer)
+        assert server.id in result.failed
+        assert (await tool_service.get_tool(session, A, tool.id)).removed_at is None
+        # A refresh by hand trusts it.
+        data = await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
+        assert [c.change for c in data.changes] == ["removed"]
 
 
 def test_drift_interval_has_a_floor():

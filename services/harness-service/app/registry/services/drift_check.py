@@ -1,8 +1,9 @@
 """Scheduled drift check (design §5.4): every TOOL_DRIFT_CHECK_INTERVAL_S,
 each active tool server is re-discovered through ``tool_service.refresh_server``
-under a system actor, exactly as a manual refresh: a changed tool gets a new
-draft version (or its draft is updated), and a removed one has its published
-versions retired.
+under a system actor, as a manual refresh: a changed tool gets a new draft
+version (or its draft is updated), a removed one is marked removed and one
+listed again is restored. A server that lists no tools at all is skipped
+(DISCOVERY_EMPTY) rather than having every tool removed.
 
 A tick runs on every harness pod; only the pod that wins the lock
 (SET NX PX, never released — it expires shortly before the next tick) runs
@@ -66,7 +67,7 @@ async def run_check(
     for server_id, scope in scopes:
         async with session_factory() as session:
             try:
-                data = await tool_service.refresh_server(session, scope, server_id, discoverer)
+                data = await tool_service.refresh_server(session, scope, server_id, discoverer, trust_empty=False)
             except asyncio.CancelledError:
                 raise
             except AppError as exc:

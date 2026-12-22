@@ -45,7 +45,8 @@ import { INSTITUTION } from "../../config/constants";
 const CHANGE_LABEL: Record<string, string> = {
   added: "added as a draft",
   changed: "changed upstream: a draft version to test and review; the published one keeps running",
-  removed: "no longer on the server: its published versions are deprecated",
+  removed: "no longer on the server: none of its versions is called until it is listed again",
+  restored: "on the server again: its published version runs again",
 };
 
 function RefreshResult({ result, onDismiss }: Readonly<{ result: RefreshData; onDismiss: () => void }>) {
@@ -118,7 +119,7 @@ const TOOL_COLUMNS: DataTableColumn<ToolItem>[] = [
     truncate: false,
     sortable: true,
     sortAccessor: (t) => t.status,
-    cell: (t) => <ToolVersionStatus version={t.version} status={t.status} publishedVersion={t.published_version} />,
+    cell: (t) => <ToolVersionStatus version={t.version} status={t.status} publishedVersion={t.published_version} removed={!!t.removed_at} />,
   },
   { id: "effect", header: "Side effect", grow: 1, truncate: false, cell: (t) => <SideEffectBadge sideEffect={t.side_effect} /> },
   {

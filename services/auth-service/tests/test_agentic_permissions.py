@@ -61,6 +61,7 @@ EXPECTED = {
     "DELETE:/api/v1/tool-servers/{server_id}/credential": "tools.write",
     # Sharing decides who may use an item, so it needs the publish permission.
     "PATCH:/api/v1/tool-servers/{server_id}/visibility": "tools.publish",
+    "PATCH:/api/v1/tool-servers/{server_id}/share-key": "tools.publish",
     "GET:/api/v1/tools": "tools.read",
     "GET:/api/v1/tools/{tool_id}": "tools.read",
     "POST:/api/v1/tools/{tool_id}/versions": "tools.write",
@@ -183,6 +184,7 @@ class TestMapping:
             ("POST", "/api/v1/tools/7/versions/2/tests", "tools.write"),
             ("GET", "/api/v1/tools/7", "tools.read"),
             ("PUT", "/api/v1/tool-servers/7/credential", "tools.write"),
+            ("PATCH", "/api/v1/tool-servers/7/share-key", "tools.publish"),
             ("POST", "/api/v1/agents/5b0e/versions/3/deprecate", "agents.publish"),
             ("GET", "/api/v1/runs", "agents.run"),
             ("GET", "/api/v1/runs/9f1c", "agents.run"),

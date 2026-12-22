@@ -57,6 +57,8 @@ class CallTarget(BaseModel):
 
     tool_id: str
     tool_status: str
+    # The server no longer lists the tool.
+    tool_removed: bool = False
     upstream_name: str
     input_schema: dict[str, Any]
     output_schema: Optional[dict[str, Any]] = None

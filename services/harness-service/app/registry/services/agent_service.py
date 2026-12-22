@@ -190,7 +190,9 @@ async def _resolve_bindings(session: AsyncSession, tenant_id: int, bindings: Lis
     for b in bindings:
         pair = found.get(b.tool_id)
         own = pair is not None and pair[0].tenant_id in (tenant_id, None)
-        if pair is None or not (own or (tool_shared_with_owner(*pair, tenant_id) and b.tool_id in published)):
+        shared = tool_shared_with_owner(*pair, tenant_id) if pair is not None else False
+        usable = shared and b.tool_id in published and pair[0].removed_at is None
+        if pair is None or not (own or usable):
             raise EntityNotFoundError(f"Tool {b.tool_id}")
         if b.version is not None:
             version = await repo.get_version(b.tool_id, b.version)
@@ -574,6 +576,7 @@ def _bound_tools(
                 server_status=_value(server.status),
                 server_public=is_public(server.visibility),
                 key_not_shareable=key_not_shareable(tool, server),
+                tool_removed=tool.removed_at is not None,
             )
         )
     return bound

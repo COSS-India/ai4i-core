@@ -26,6 +26,7 @@ def call_target(
         {
             "tool_id": str(tool.id),
             "tool_status": _value(version.status),
+            "tool_removed": tool.removed_at is not None,
             "upstream_name": version.upstream_name,
             "input_schema": version.input_schema,
             "output_schema": version.output_schema,

@@ -183,6 +183,8 @@ class Tool(_Audited, Base):
         index=True,
     )
     name = Column(String(64), nullable=False)
+    # Set while the server no longer lists the tool: no version of it is called.
+    removed_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class ToolVersion(_Audited, _Reviewed, Base):

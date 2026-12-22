@@ -27,7 +27,7 @@ from app.core import crypto
 from app.core.config import Settings
 from app.gateway.state import build_state
 from app.registry.schemas.agent import AgentCreate, AgentTestBody
-from app.registry.schemas.tool import ReviewBody, ToolServerCreate, ToolTestBody, ToolVersionUpdate
+from app.registry.schemas.tool import ReviewBody, ToolServerCreate, ToolServerShareKey, ToolTestBody, ToolVersionUpdate
 from app.registry.services import agent_service, tool_service
 from app.registry.services.listing import list_query
 from app.registry.services.scope import CallerScope
@@ -223,8 +223,12 @@ def server_body(name: Optional[str] = None, *, api_key: Optional[str] = KEY_A, *
     return ToolServerCreate.model_validate(values)
 
 
-async def register(session, gw: Gateway, scope=A, **kwargs):
-    return await tool_service.create_server(session, scope, server_body(**kwargs), gw.discoverer)
+async def register(session, gw: Gateway, scope=A, share_key: bool = False, **kwargs):
+    server = await tool_service.create_server(session, scope, server_body(**kwargs), gw.discoverer)
+    if share_key:
+        await tool_service.set_server_share_key(session, scope, server.id, ToolServerShareKey(share_key=True))
+        server = await tool_service.get_server(session, scope, server.id)
+    return server
 
 
 async def newest_version(session, tool_id, scope=A) -> int:

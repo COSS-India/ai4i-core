@@ -234,6 +234,7 @@ async def test_model_arguments_are_sent_as_given(env):
         ({"tool_status": "draft"}, "TOOL_NOT_PUBLISHED"),
         ({"tool_status": "review_failed"}, "TOOL_NOT_PUBLISHED"),
         ({"tool_status": "disabled"}, "TOOL_NOT_PUBLISHED"),
+        ({"tool_removed": True}, "TOOL_NOT_PUBLISHED"),
         ({"server": {"status": "suspended"}}, "TOOL_SUSPENDED"),
         ({"agent_status": "suspended"}, "AGENT_SUSPENDED"),
         ({"agent_version_status": "retired"}, "AGENT_VERSION_NOT_PUBLISHED"),

@@ -17,7 +17,7 @@ An institution (tenant) sees its own tools, agents and skills, the platform-wide
 
 A tool server that takes an API key names its header (`config.auth_header`). Each institution that uses the server stores its own key for it (`tool_credentials`, one per server and institution); a platform-wide server can also carry a default key, set by ADMIN, for institutions without their own.
 
-- A call for an institution uses that institution's key, else the server's default key, else the owner's key when the owner shares it (`share_key`, set on the server). No other institution's key is used.
+- A call for an institution uses that institution's key, else the server's default key, else the owner's key when the owner shares it (`share_key`, set with `PATCH /tool-servers/{id}/share-key`, which needs `tools.publish`). No other institution's key is used.
 - `PUT /tool-servers/{id}/credential` stores the caller's institution's key for a server it can use: its own, a platform-wide one, or another institution's public one. `DELETE` removes it, also after the server stops being shared. Keys are write-only.
 - A public agent can't bind a tool that takes a key on a private server unless the owner shares its key: other institutions could not store theirs (`TOOL_KEY_NOT_SHAREABLE` at review, and 409 when making the agent public). The same 409 refuses making such a server private, or making a private server take a key, while the owner's public agents use its tools.
 - Without a key, a call answers `TOOL_CREDENTIAL_MISSING`, and an agent that binds the tool is refused at run start (`AGENT_TOOL_UNAVAILABLE`, "needs an API key your institution has not set").

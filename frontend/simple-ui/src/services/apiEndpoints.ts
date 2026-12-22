@@ -281,6 +281,7 @@ export const apiEndpoints = {
     /** PUT / DELETE — the caller's institution's API key for the server. */
     toolServerCredential: (serverId: string) => `${API_V1}/tool-servers/${serverId}/credential`,
     toolServerVisibility: (serverId: string) => `${API_V1}/tool-servers/${serverId}/visibility`,
+    toolServerShareKey: (serverId: string) => `${API_V1}/tool-servers/${serverId}/share-key`,
     /** GET — the tool catalog: own, global and other institutions' published shared tools. */
     tools: `${API_V1}/tools`,
     tool: (toolId: string) => `${API_V1}/tools/${toolId}`,

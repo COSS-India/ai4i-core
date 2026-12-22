@@ -9,7 +9,7 @@ import ApiErrorAlert from "../agentic/ApiErrorAlert";
 import {
   deleteToolServerKey,
   setToolServerKey,
-  updateToolServer,
+  setToolServerShareKey,
   type ToolServerDetail,
 } from "../../services/agentRegistryService";
 import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
@@ -64,7 +64,7 @@ export default function ServerKeyControl({ server, canManage, isPlatformAdmin, o
   const setShared = async (share: boolean) => {
     setSaving(true);
     try {
-      await updateToolServer(server.id, { share_key: share });
+      await setToolServerShareKey(server.id, share);
       showToast({
         type: "success",
         message: share
@@ -151,7 +151,8 @@ export default function ServerKeyControl({ server, canManage, isPlatformAdmin, o
           <Switch
             size="sm"
             isChecked={server.share_key}
-            isDisabled={isSaving}
+            // Sharing needs the institution's own key stored first.
+            isDisabled={isSaving || (!own && !server.share_key)}
             onChange={(e) => void setShared(e.target.checked)}
             aria-label={`Other institutions use my key for ${server.name}`}
           />

@@ -70,6 +70,7 @@ from app.registry.schemas.tool import (
     ToolServerItem,
     ToolServerListItem,
     ToolServerRef,
+    ToolServerShareKey,
     ToolServerUpdate,
     ToolTestBody,
     ToolTestItem,
@@ -196,6 +197,7 @@ def _tool_item(tool: Tool, versions: List[ToolVersion]) -> ToolItem:
         published_version=_published_number(versions),
         has_output_schema=shown.output_schema is not None,
         published_at=shown.published_at,
+        removed_at=tool.removed_at,
     )
 
 
@@ -239,6 +241,7 @@ def _tool_detail(scope: CallerScope, tool: Tool, server: ToolServer, versions: L
         owned=owned,
         tool_server=_server_ref(scope, server),
         versions=[_version_detail(v, owned) for v in versions],
+        removed_at=tool.removed_at,
         created_at=tool.created_at,
         updated_at=tool.updated_at,
     )
@@ -503,7 +506,6 @@ async def create_server(
         # A global server is visible to every tenant already.
         visibility=Visibility.PRIVATE.value if tenant_id is None else body.visibility,
         status=ToolServerStatus.ACTIVE.value,
-        share_key=body.share_key,
         created_by=actor,
         updated_by=actor,
     )
@@ -568,7 +570,24 @@ async def update_server(
             server.config = config.model_dump(exclude_none=True)
             server.version += 1
             server.updated_by = actor
-    if body.share_key is not None and body.share_key != server.share_key:
+            if not body.auth_header:
+                server.share_key = False
+    await session.flush()
+    item = _server_item(scope, server)
+    await session.commit()
+    return item
+
+
+async def set_server_share_key(
+    session: AsyncSession, scope: CallerScope, server_id: UUID, body: ToolServerShareKey
+) -> ToolServerItem:
+    """Let other tenants' calls use the owner's stored key, or stop. Sharing
+    needs a key the owner has stored; stopping is refused while the server is
+    private and the owner's public agents use it."""
+    require_write(scope)
+    repo = ToolRepository(session)
+    server = await _writable_server(repo, scope, server_id)
+    if body.share_key != server.share_key:
         if body.share_key:
             if server.tenant_id is None:
                 raise ValidationError(
@@ -577,14 +596,25 @@ async def update_server(
                 )
             if not _config(server).auth_header:
                 raise ValidationError(message="The server takes no API key to share.", code="SHARE_KEY_NOT_ALLOWED")
+            if await repo.get_credential(server.id, server.tenant_id) is None:
+                raise ValidationError(
+                    message="Store your institution's API key for the server before sharing it.",
+                    code="SHARE_KEY_NOT_ALLOWED",
+                )
         server.share_key = body.share_key
-        server.updated_by = actor
-        if not body.share_key and not is_public(server.visibility) and _config(server).auth_header:
-            await _refuse_keyed_private_with_public_agents(repo, server, "stop sharing its API key while private")
+        server.updated_by = scope.user_id
+        await _refuse_unshared_key_in_use(repo, server, "stop sharing its API key while private")
     await session.flush()
     item = _server_item(scope, server)
     await session.commit()
     return item
+
+
+async def _refuse_unshared_key_in_use(repo: ToolRepository, server: ToolServer, change: str) -> None:
+    """After ``share_key`` was turned off: a private keyed server used by the
+    owner's public agents can't stop sharing (409 TOOL_KEY_NOT_SHAREABLE)."""
+    if not server.share_key and not is_public(server.visibility) and _config(server).auth_header:
+        await _refuse_keyed_private_with_public_agents(repo, server, change)
 
 
 def _credential_tenant(scope: CallerScope, server: ToolServer, default: bool) -> Optional[int]:
@@ -646,13 +676,19 @@ async def delete_credential(
     if default:
         server = await _visible_server(repo, scope, server_id, shared=True)
     else:
-        server = await repo.get_server(server_id)
+        # Locked like set_server_share_key, which reads the owner's key under this lock.
+        server = await repo.get_server(server_id, for_update=True)
     row = None
     if server is not None:
         row = await repo.get_credential(server.id, _credential_tenant(scope, server, default), for_update=True)
     if row is None:
         # One answer whether the server is missing, hidden or just has no key of the caller's.
         raise EntityNotFoundError(f"API key for tool server {server_id}")
+    if server.share_key and row.tenant_id == server.tenant_id:
+        # The owner's key is the one shared: with it gone there is nothing to share.
+        server.share_key = False
+        server.updated_by = scope.user_id
+        await _refuse_unshared_key_in_use(repo, server, "lose its API key while private")
     await repo.delete_credential(row)
     state = await _credential_state(repo, scope, server)
     await session.commit()
@@ -673,13 +709,21 @@ def _apply_definition(version: ToolVersion, d: Discovered, actor: Optional[str])
 
 
 async def refresh_server(
-    session: AsyncSession, scope: CallerScope, server_id: UUID, discoverer: Discoverer
+    session: AsyncSession,
+    scope: CallerScope,
+    server_id: UUID,
+    discoverer: Discoverer,
+    *,
+    trust_empty: bool = True,
 ) -> RefreshData:
     """Re-discover: new tools get a draft version 1; a changed definition
     updates the tool's version in review or becomes a new draft version
     (published versions keep running), and so does a tool whose versions are
-    all retired; a tool the server no longer has has its published versions
-    deprecated. The server's version goes up when anything changed."""
+    all retired; a tool the server no longer has is marked removed, and one
+    listed again is restored. The server's version goes up when anything
+    changed. ``trust_empty=False`` (the scheduled check): a server that lists
+    no tools at all is refused (409 DISCOVERY_EMPTY) rather than having every
+    tool removed, as it may be starting up."""
     require_write(scope)
     repo = ToolRepository(session)
     found = await repo.get_server(server_id)
@@ -702,6 +746,12 @@ async def refresh_server(
     tools = await repo.list_tools(server.id, for_update=True)
     versions = await repo.versions_of([t.id for t in tools])
     plan = plan_refresh([(t, versions[t.id]) for t in tools], discovered)
+    if not discovered and plan.removed and not trust_empty:
+        raise AppError(
+            f"Tool server '{server.name}' listed no tools; its tools are kept until a refresh by hand confirms it.",
+            code="DISCOVERY_EMPTY",
+            status_code=409,
+        )
     actor = scope.user_id
     changes: List[ChangedTool] = []
     for d in plan.new_tools:
@@ -716,13 +766,16 @@ async def refresh_server(
             await repo.add(_new_version(tool.id, number, d, actor, limits=base))
         changes.append(ChangedTool(tool_id=tool.id, name=tool.name, version=number, change="changed"))
         logger.info("Tool %s (%s) changed upstream; draft version %s", tool.name, tool.id, number)
-    for tool, published in plan.removed:
-        # Deprecated, not retired: a tool gone for a while keeps its pinned agents' binding.
-        for v in published:
-            v.status = _DEPRECATED
-            v.updated_by = actor
+    for tool in plan.removed:
+        tool.removed_at = _now()
+        tool.updated_by = actor
         changes.append(ChangedTool(tool_id=tool.id, name=tool.name, change="removed"))
-        logger.warning("Tool %s (%s) no longer on its server; its published versions are deprecated", tool.name, tool.id)
+        logger.warning("Tool %s (%s) no longer on its server; not called until it is back", tool.name, tool.id)
+    for tool in plan.restored:
+        tool.removed_at = None
+        tool.updated_by = actor
+        changes.append(ChangedTool(tool_id=tool.id, name=tool.name, change="restored"))
+        logger.info("Tool %s (%s) is on its server again", tool.name, tool.id)
 
     config = _config(server)
     if result.protocol_version != config.protocol_version:
@@ -781,6 +834,9 @@ async def list_tools(
         mine = versions[tool.id]
         if not _sees_every_version(scope, tool):
             mine = [v for v in mine if _value(v.status) == _PUBLISHED]
+        if not mine:
+            # Its only published version was deprecated since the row was read.
+            continue
         shown = _shown_version(mine)
         items.append(
             ToolCatalogItem(
@@ -797,6 +853,7 @@ async def list_tools(
                 input_schema=shown.input_schema,
                 has_output_schema=shown.output_schema is not None,
                 published_at=shown.published_at,
+                removed_at=tool.removed_at,
             )
         )
     return ToolCatalogListData(items=items, truncated=truncated)

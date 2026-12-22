@@ -147,6 +147,12 @@ function ToolBody({
   if (!version) return <Text fontSize="sm">This tool has no version you can see.</Text>;
   return (
     <VStack align="stretch" spacing={5}>
+      {tool.removed_at ? (
+        <Alert status="warning" borderRadius="md">
+          <AlertIcon />
+          {`Its server no longer lists this tool (since ${fmtDate(tool.removed_at)}): no version of it is called until a refresh finds it again.`}
+        </Alert>
+      ) : null}
       <FormControl>
         <FieldLabel hint="A published version never changes: a change is a new version.">Version</FieldLabel>
         <Select
