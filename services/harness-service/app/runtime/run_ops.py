@@ -6,6 +6,7 @@ from typing import Optional
 
 from app.core import errors
 from app.core.errors import Conflict, NotFound, ThreadIdTaken, TransientError, UpstreamUnavailable
+from app.agent.guards import unavailable_tools_message
 from app.dependencies import Runtime
 from app.repositories.runs import Identity
 from app.runtime.limits import effective_limits
@@ -25,6 +26,8 @@ async def _resolve_active_agent(rt: Runtime, identity: Identity, agent_id: uuid.
         raise NotFound("Agent", errors.AGENT_NOT_FOUND)
     if agent.status != "active":
         raise Conflict(f"Agent status is {agent.status}.", errors.AGENT_SUSPENDED)
+    if agent.unavailable_tools:
+        raise Conflict(unavailable_tools_message(agent), errors.AGENT_TOOL_UNAVAILABLE)
     return agent
 
 

@@ -197,6 +197,33 @@ async def test_guard_agent_suspended_via_refresh(harness):
     assert len(harness.up.llm_requests) == 1
 
 
+async def test_a_tool_unavailable_before_the_worker_starts_fails_the_run(harness):
+    agent = harness.up.add_agent()
+    run = await harness.start_run(agent)
+    # Between the API accepting the run and the worker starting it, a bound tool goes back to review.
+    agent["unavailable_tools"] = ["'lookup' is draft"]
+    row = await harness.run_to_end(run["run_id"])
+    assert (row.status, row.error["code"]) == ("failed", errors.AGENT_TOOL_UNAVAILABLE)
+    assert "'lookup' is draft" in row.error["message"]
+    assert harness.up.llm_requests == []
+
+
+async def test_a_tool_unavailable_mid_run_is_refused_per_call_not_by_the_refresh(harness):
+    # A run already going keeps going: the call itself is refused by the gateway.
+    harness.executor.settings = harness.settings.model_copy(update={"agent_status_refresh_s": 0})
+    agent = harness.up.add_agent()
+
+    def tool_back_in_review(body):
+        agent["unavailable_tools"] = ["'lookup' is draft"]
+        return {"status": "error", "content": "The tool is not published.", "error_code": "TOOL_NOT_PUBLISHED"}
+
+    harness.up.tool_handlers["lookup"] = tool_back_in_review
+    harness.up.llm_script = [llm_reply("", [tool_call("c1", "lookup", {"q": "x"})]), llm_reply("could not look it up")]
+    row = await harness.run_to_end((await harness.start_run(agent))["run_id"])
+    assert row.status == "completed"
+    assert "TOOL_NOT_PUBLISHED" in json.dumps(harness.up.llm_requests[-1]["body"]["messages"])
+
+
 async def test_gateway_agent_suspended_ends_run(harness):
     agent = harness.up.add_agent()
     harness.up.tool_handlers["lookup"] = lambda b: {"status": "error", "content": "suspended", "error_code": "AGENT_SUSPENDED"}

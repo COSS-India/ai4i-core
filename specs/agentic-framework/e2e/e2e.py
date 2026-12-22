@@ -157,24 +157,85 @@ def mint_run_token(run_id, agent_id, agent_version_id, tenant_id=1, ttl=60):
     return r.json()["token"]
 
 
-def publish_all(server, tok=TA):
-    tv = {}
-    for t in server["tools"]:
-        vs = data(c.get(f"{EDGE}/tools/{t['id']}/versions", headers=h(tok)))
-        v = vs[0] if isinstance(vs, list) else vs["items"][0]
-        r = c.post(f"{EDGE}/tools/{t['id']}/versions/{v['version']}/publish", headers=h(tok))
+ANY_OBJECT = {"type": "object"}
+# Output schemas of the test servers' tools that don't return an object.
+OUTPUT_SCHEMAS = {"list_tiers": {"type": "array", "items": {"type": "object", "required": ["tier"]}}}
+
+
+def example_args(schema):
+    """Arguments a review test can send: each required property with its first
+    enum value or an empty value of its type."""
+    props, out = schema.get("properties") or {}, {}
+    for name in schema.get("required") or []:
+        p = props.get(name) or {}
+        if p.get("enum"):
+            out[name] = p["enum"][0]
+        else:
+            out[name] = {"string": "e2e", "integer": 1, "number": 1, "boolean": False,
+                         "object": {}, "array": []}.get(p.get("type"), "e2e")
+    return out
+
+
+def register(name, url, tok=TA, key=None, visibility="public", **extra):
+    """Register a tool server; ``key`` is sent in X-Api-Key and stored as the tenant's."""
+    body = {"name": name, "source_type": extra.pop("source_type", "mcp_remote"), "endpoint_url": url,
+            "visibility": visibility, **extra}
+    if key:
+        body.update(auth_header="X-Api-Key", api_key=key)
+    return c.post(f"{EDGE}/tool-servers", headers=h(tok), json=body)
+
+
+def review_tool(tool_id, tok=TA, args=None, schema=None):
+    """Output schema (kept when discovered, else ``schema`` or any object), a passing test, an approving review."""
+    tool = data(c.get(f"{EDGE}/tools/{tool_id}", headers=h(tok)))
+    if schema is not None or tool["output_schema"] is None:
+        schema = schema or OUTPUT_SCHEMAS.get(tool["name"], ANY_OBJECT)
+        r = c.patch(f"{EDGE}/tools/{tool_id}", headers=h(tok), json={"output_schema": schema})
         assert r.status_code == 200, r.text
-        tv[t["name"]] = data(r)
-    return tv
+    args = example_args(tool["input_schema"]) if args is None else args
+    r = c.post(f"{EDGE}/tools/{tool_id}/tests", headers=h(tok), json={"arguments": args})
+    assert r.status_code == 201 and data(r)["passed"], r.text
+    r = c.post(f"{EDGE}/tools/{tool_id}/review", headers=h(tok), json={"decision": "approve"})
+    assert r.status_code == 200, r.text
+    return data(r)
 
 
-def make_agent(name, service_id, bindings, tok=TA, agent_spec=None):
-    r = c.post(f"{EDGE}/agents", headers=h(tok), json={"name": name, "model_service_id": service_id,
+def publish_all(server, tok=TA, args=None, schemas=None, only=None):
+    """Review and publish the server's draft tools (``only``: these names); returns them by name."""
+    out = {}
+    for t in server["tools"]:
+        if only and t["name"] not in only:
+            continue
+        out[t["name"]] = review_tool(t["id"], tok, (args or {}).get(t["name"]), (schemas or {}).get(t["name"]))
+    return out
+
+
+def bound(tools, *names, **renamed):
+    """Agent bindings to ``tools`` (by name), each exposed under its own name or the one given."""
+    pairs = [(n, n) for n in names] + [(t, n) for n, t in renamed.items()]
+    return [{"tool_id": tools[t]["id"], "exposed_name": n} for t, n in pairs]
+
+
+def test_and_approve(agent_id, version=1, tok=TA, arguments=None):
+    r = c.post(f"{EDGE}/agents/{agent_id}/versions/{version}/tests", headers=h(tok), json={"arguments": arguments or {}})
+    assert r.status_code == 201 and data(r)["passed"], r.text
+    r = c.post(f"{EDGE}/agents/{agent_id}/versions/{version}/review", headers=h(tok), json={"decision": "approve"})
+    assert r.status_code == 200, r.text
+    return data(r)
+
+
+def make_agent(name, service_id, bindings, tok=TA, agent_spec=None, visibility="private"):
+    r = c.post(f"{EDGE}/agents", headers=h(tok), json={"name": name, "model_service_id": service_id, "visibility": visibility,
                                                        "spec": agent_spec or spec(), "bindings": bindings})
     assert r.status_code in (200, 201), r.text
     agent = data(r)["agent"]
-    r = c.post(f"{EDGE}/agents/{agent['id']}/versions/1/publish", headers=h(tok))
-    assert r.status_code == 200, r.text
+    # Another institution's tool is tested with this institution's own arguments: its owner's are never reused.
+    foreign = {}
+    for b in bindings:
+        tool = data(c.get(f"{EDGE}/tools/{b['tool_id']}", headers=h(tok)))
+        if not tool["owned"]:
+            foreign[b["exposed_name"]] = example_args(tool["input_schema"])
+    test_and_approve(agent["id"], tok=tok, arguments=foreign)
     return agent
 
 
@@ -232,54 +293,51 @@ def _visibility(kind, item_id, tok, visibility, confirm=False):
                    json={"visibility": visibility, "confirm": confirm})
 
 
-def scenario_sharing(service_id, credentialed_tool_id, credentialed_agent_id):
-    """Tenant A (TA) shares a tool and an agent; tenant B (TB) finds and uses them."""
+def scenario_sharing(service_id):
+    """Tenant A (TA) shares a tool server and an agent; tenant B (TB) finds and uses them."""
     tenant_b = 514
     open_url = f"{MCP_BASE}/open/mcp"
-    r = c.post(f"{EDGE}/tool-servers", headers=h(TA), json={"name": f"in.e2e.share{SUFFIX}", "source_type": "mcp_remote",
-                                                             "endpoint_url": open_url})
+    r = register(f"in.e2e.share{SUFFIX}", open_url)
     assert r.status_code in (200, 201), r.text
     server = data(r)
     tools = {t["name"]: t for t in server["tools"]}
-    tv = publish_all(server)
     tiers = tools["list_tiers"]
 
-    # AC-1: private by default, for lists, search and a direct link
-    check("sharing: a published tool is private by default", tiers["visibility"] == "private")
-    check("sharing: B does not list A's private tool", tiers["id"] not in _shared_ids("tools", TB))
-    check("sharing: B cannot open A's private tool",
-          c.get(f"{EDGE}/tools/{tiers['id']}/versions", headers=h(TB)).status_code == 404)
+    # A new server is shared, but others see its tools only once they are reviewed and published.
+    check("sharing: a new server is shared by default", server["visibility"] == "public", server["visibility"])
+    check("sharing: B does not list A's draft tools", tiers["id"] not in _shared_ids("tools", TB))
+    check("sharing: B cannot open A's draft tool", c.get(f"{EDGE}/tools/{tiers['id']}", headers=h(TB)).status_code == 404)
 
     # The gateway checks the endpoint permissions (api_permissions.json) before the registry does.
-    check("sharing: the tool catalog needs tools.read",
-          c.get(f"{EDGE}/tools", headers=h(TVIEWER)).status_code == 403)
+    check("sharing: the tool catalog needs tools.read", c.get(f"{EDGE}/tools", headers=h(TVIEWER)).status_code == 403)
     check("sharing: changing visibility needs tools.publish",
-          _visibility("tools", tiers["id"], TVIEWER, "public").status_code == 403)
+          _visibility("tool-servers", server["id"], TVIEWER, "private").status_code == 403)
+    r = _visibility("tool-servers", server["id"], TUSER, "private")
+    check("sharing: a non-admin of A cannot change A's server", r.status_code == 403, f"{r.status_code} {r.text[:200]}")
 
-    # AC-6: only A's admins change it
-    r = _visibility("tools", tiers["id"], TUSER, "public")
-    check("sharing: a non-admin of A cannot share A's tool", r.status_code == 403, f"{r.status_code} {r.text[:200]}")
-    r = _visibility("tools", credentialed_tool_id, TA, "public")
-    check("sharing: a tool with a stored credential cannot be shared",
-          r.status_code == 409 and "CREDENTIAL_NOT_SHAREABLE" in r.text, f"{r.status_code} {r.text[:200]}")
-    r = _visibility("tools", tiers["id"], TA, "public")
-    check("sharing: A shares its tool", r.status_code == 200 and data(r)["visibility"] == "public", r.text[:200])
-    r = _visibility("tools", tiers["id"], TB, "private", confirm=True)
-    check("sharing: B cannot change A's shared tool", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
-    r = c.post(f"{EDGE}/tools/{tiers['id']}/versions/1/deprecate", headers=h(TB))
-    check("sharing: B cannot change A's shared tool's versions", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
-
-    # AC-2: B lists it with its type and endpoint, without opening a server
+    published = publish_all(server, only={"list_tiers", "find_tenant"})
     listed = data(c.get(f"{EDGE}/tools", headers=h(TB), params={"owner": "shared"}))
     row = next((t for t in listed["items"] if t["id"] == tiers["id"]), None)
-    check("sharing: B lists A's shared tool with type and endpoint",
-          row is not None and row["owned"] is False and row["tool_server"]["source_type"] == "mcp_remote"
-          and row["tool_server"]["endpoint_url"] == open_url, json.dumps(row)[:300])
-    check("sharing: B still cannot open A's tool server",
-          c.get(f"{EDGE}/tool-servers/{server['id']}", headers=h(TB)).status_code == 404)
+    check("sharing: B lists A's published tool with its server type and endpoint",
+          row is not None and row["owned"] is False and row["status"] == "published"
+          and row["tool_server"]["source_type"] == "mcp_remote" and row["tool_server"]["endpoint_url"] == open_url,
+          json.dumps(row)[:300])
+    detail = c.get(f"{EDGE}/tool-servers/{server['id']}", headers=h(TB))
+    shown = sorted(t["name"] for t in data(detail)["tools"]) if detail.status_code == 200 else []
+    check("sharing: B opens A's shared server and sees its published tools only",
+          detail.status_code == 200 and shown == ["find_tenant", "list_tiers"] and data(detail)["owned"] is False,
+          f"{detail.status_code} {shown}")
+    r = _visibility("tool-servers", server["id"], TB, "private", confirm=True)
+    check("sharing: B cannot change A's shared server", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
+    r = c.post(f"{EDGE}/tools/{tiers['id']}/review", headers=h(TB), json={"decision": "reject", "comment": "no"})
+    check("sharing: B cannot review A's tool", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
+    r = c.post(f"{EDGE}/tools/{tiers['id']}/tests", headers=h(TB), json={"arguments": {}})
+    check("sharing: B cannot test A's tool", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
+    r = c.get(f"{EDGE}/tools/{tiers['id']}/tests", headers=h(TB))
+    check("sharing: B cannot read A's test calls of the tool", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
 
-    # AC-4: B binds and calls it without registering it; A's server holds no credential
-    binding = [{"tool_version_id": tv["list_tiers"]["id"], "exposed_name": "list_tiers"}]
+    # B binds and calls it without registering it.
+    binding = bound(published, "list_tiers")
     used = make_agent(f"b-uses-{SUFFIX}", service_id, binding, tok=TB)
     unused = make_agent(f"b-later-{SUFFIX}", service_id, binding, tok=TB)
     used_v = data(c.get(f"{EDGE}/agents/{used['id']}/versions/1", headers=h(TB)))
@@ -287,31 +345,73 @@ def scenario_sharing(service_id, credentialed_tool_id, credentialed_agent_id):
     out = _call_tool(tenant_b, used["id"], used_v["id"], "list_tiers", {})
     check("sharing: B's agent calls A's shared tool", out.get("status") == "ok", json.dumps(out)[:300])
 
-    # AC-5: A is warned first; then B's calls are refused with a clear error
-    r = _visibility("tools", tiers["id"], TA, "private")
-    check("sharing: making it private warns with what still uses it",
+    # A is warned first; then B's calls and runs are refused with a clear error.
+    r = _visibility("tool-servers", server["id"], TA, "private")
+    check("sharing: making the server private warns with what still uses it",
           r.status_code == 409 and "CONFIRMATION_REQUIRED" in r.text and "1 other institution" in r.text,
           f"{r.status_code} {r.text[:300]}")
-    r = _visibility("tools", tiers["id"], TA, "private", confirm=True)
+    r = _visibility("tool-servers", server["id"], TA, "private", confirm=True)
     check("sharing: A makes it private after confirming", r.status_code == 200, r.text[:200])
     out = _call_tool(tenant_b, unused["id"], unused_v["id"], "list_tiers", {})
     check("sharing: B's call is refused with TOOL_NOT_SHARED",
           out.get("status") == "error" and out.get("error_code") == "TOOL_NOT_SHARED", json.dumps(out)[:300])
+    r = c.post(f"{EDGE}/runs", headers=h(TB), json={"agent_id": used["id"], "input": {"messages": [{"role": "user", "content": "hi"}]}})
+    check("sharing: B's agent no longer starts (AGENT_TOOL_UNAVAILABLE)",
+          r.status_code == 409 and "AGENT_TOOL_UNAVAILABLE" in r.text and "no longer shared" in r.text, f"{r.status_code} {r.text[:300]}")
     check("sharing: B no longer lists it", tiers["id"] not in _shared_ids("tools", TB))
+    _visibility("tool-servers", server["id"], TA, "public")
 
-    # AC-3 / AC-4 for agents: A shares an agent; B finds and runs it, can't change it
-    agent = make_agent(f"a-shared-{SUFFIX}", service_id,
-                       [{"tool_version_id": tv["find_tenant"]["id"], "exposed_name": "find_tenant"}])
-    r = _visibility("agents", credentialed_agent_id, TA, "public")
-    check("sharing: an agent calling a credentialed tool cannot be shared",
-          r.status_code == 409 and "CREDENTIAL_NOT_SHAREABLE" in r.text, f"{r.status_code} {r.text[:200]}")
+    # A shared server that takes a key: B must store its own; A's key is never used for B.
+    r = register(f"in.e2e.keyed{SUFFIX}", MCP_URL, key="e2e-tool-secret")
+    keyed = data(r)
+    k_tools = publish_all(keyed, only={"find_tenant"})
+    r = c.post(f"{EDGE}/agents", headers=h(TB), json={"name": f"b-keyed-{SUFFIX}", "model_service_id": service_id,
+                                                      "spec": spec(), "visibility": "private",
+                                                      "bindings": bound(k_tools, "find_tenant")})
+    b_agent = data(r)["agent"]
+    r = c.post(f"{EDGE}/agents/{b_agent['id']}/versions/1/tests", headers=h(TB), json={"arguments": {}})
+    result = data(r)["results"][0] if r.status_code == 201 else {}
+    check("keys: B's agent test fails without B's own key (A's key is never used for B)",
+          result.get("error_code") == "TOOL_CREDENTIAL_MISSING" and data(r)["passed"] is False, r.text[:300])
+    r = c.put(f"{EDGE}/tool-servers/{keyed['id']}/credential", headers=h(TB), json={"api_key": "e2e-tool-secret"})
+    check("keys: B stores its own key for A's shared server",
+          r.status_code == 200 and data(r) == {"own": True, "default": False} and "e2e-tool-secret" not in r.text, r.text[:200])
+    seen_before = len(c.get(f"{MCP_BASE}/_seen").json())
+    test_and_approve(b_agent["id"], tok=TB, arguments={"find_tenant": {"name": "x"}})
+    b_version = data(c.get(f"{EDGE}/agents/{b_agent['id']}/versions/1", headers=h(TB)))
+    out = _call_tool(tenant_b, b_agent["id"], b_version["id"], "find_tenant", {"name": "x"})
+    seen = c.get(f"{MCP_BASE}/_seen").json()[seen_before:]
+    check("keys: B's agent is tested and calls the tool with B's own key",
+          out.get("status") == "ok" and len(seen) == 2 and all(x.get("x-api-key") == "e2e-tool-secret" for x in seen),
+          json.dumps(out)[:200])
+    r = c.delete(f"{EDGE}/tool-servers/{keyed['id']}/credential", headers=h(TB))
+    check("keys: B removes its key", r.status_code == 200 and data(r)["own"] is False, r.text[:200])
+    r = c.post(f"{EDGE}/runs", headers=h(TB), json={"agent_id": b_agent["id"], "input": {"messages": [{"role": "user", "content": "hi"}]}})
+    check("keys: without a key B's agent is refused at run start", r.status_code == 409 and "API key" in r.text,
+          f"{r.status_code} {r.text[:300]}")
+    c.put(f"{EDGE}/tool-servers/{keyed['id']}/credential", headers=h(TB), json={"api_key": "e2e-tool-secret"})
+    _visibility("tool-servers", keyed["id"], TA, "private", confirm=True)
+    r = c.delete(f"{EDGE}/tool-servers/{keyed['id']}/credential", headers=h(TB))
+    check("keys: B removes its key even after A made the server private",
+          r.status_code == 200 and data(r)["own"] is False, f"{r.status_code} {r.text[:200]}")
+    # A shared agent can't use a keyed tool on a private server: other institutions couldn't set a key.
+    keyed_agent = make_agent(f"a-keyed-{SUFFIX}", service_id, bound(k_tools, "find_tenant"))
+    r = _visibility("agents", keyed_agent["id"], TA, "public")
+    check("keys: sharing an agent that uses a keyed tool on a private server is refused",
+          r.status_code == 409 and "TOOL_KEY_NOT_SHAREABLE" in r.text, f"{r.status_code} {r.text[:300]}")
+    r = c.put(f"{EDGE}/tool-servers/{keyed['id']}/credential", headers=h(TUSER), json={"api_key": "x"})
+    check("keys: storing a key needs tools.write", r.status_code == 403, f"{r.status_code} {r.text[:200]}")
+
+    # Agents: A shares an agent; B finds and runs it once published, can't change it.
+    agent = make_agent(f"a-shared-{SUFFIX}", service_id, bound(published, "find_tenant"))
     check("sharing: B does not list A's private agent", agent["id"] not in _shared_ids("agents", TB))
     r = _visibility("agents", agent["id"], TA, "public")
     check("sharing: A shares its agent", r.status_code == 200, r.text[:200])
     check("sharing: B lists A's shared agent", agent["id"] in _shared_ids("agents", TB))
     check("sharing: B's 'my agents' leaves it out", agent["id"] not in _shared_ids("agents", TB, owner="mine"))
     version = data(c.get(f"{EDGE}/agents/{agent['id']}/versions/1", headers=h(TB)))
-    check("sharing: B sees A's agent without its instructions", version["spec"] is None, json.dumps(version)[:200])
+    check("sharing: B sees A's agent without its instructions or tool ids",
+          version["spec"] is None and version["bindings"][0]["tool_id"] is None, json.dumps(version)[:200])
     r = c.patch(f"{EDGE}/agents/{agent['id']}", headers=h(TB), json={"status": "suspended"})
     check("sharing: B cannot change A's shared agent", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
     res = run(agent["id"], "Hello", tok=TB)
@@ -335,7 +435,7 @@ def scenario_sharing(service_id, credentialed_tool_id, credentialed_agent_id):
     check("admin view: the tenant filter returns that institution only",
           all(a["tenant_id"] == tenant_b for a in every["items"]))
     version = data(c.get(f"{EDGE}/agents/{unused['id']}/versions/1", headers=h(TADMIN)))
-    check("admin view: the admin opens it in full", version["spec"] is not None and version["bindings"][0]["tool_version_id"])
+    check("admin view: the admin opens it in full", version["spec"] is not None and version["bindings"][0]["tool_id"])
     r = _visibility("agents", unused["id"], TADMIN, "public")
     check("admin view: the admin cannot change it", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
     r = c.post(f"{EDGE}/runs", headers=h(TADMIN), json={"agent_id": unused["id"], "input": {"messages": [{"role": "user", "content": "hi"}]}})
@@ -346,18 +446,25 @@ def scenario_sharing(service_id, credentialed_tool_id, credentialed_agent_id):
 
 def scenario_openapi(service_id):
     doc = c.get(f"{OPENAPI_URL}/_doc").json()
-    r = c.post(f"{EDGE}/tool-credentials", headers=h(TA),
-               json={"kind": "api_key_header", "header_name": "X-Api-Key", "secret": "e2e-openapi-secret"})
-    cred = data(r)
-    r = c.post(f"{EDGE}/tool-servers", headers=h(TA), json={"name": f"in.e2e.http{SUFFIX}", "source_type": "openapi",
-                                                             "endpoint_url": OPENAPI_URL, "openapi_doc": doc,
-                                                             "credential_id": cred["id"]})
+    r = register(f"in.e2e.http{SUFFIX}", OPENAPI_URL, key="e2e-openapi-secret", visibility="private",
+                 source_type="openapi", openapi_doc=doc)
     check("register OpenAPI tool server from openapi_doc", r.status_code in (200, 201), r.text[:300])
     server = data(r)
     names = sorted(t["name"] for t in server["tools"])
     check("OpenAPI discovery: one tool per operationId, operation without one skipped",
           names == ["addTenantNote", "getTenantUsage", "listPlans"], str(names))
-    tv = publish_all(server)
+    seen_review = len(c.get(f"{OPENAPI_URL}/_seen").json())
+    tv = publish_all(
+        server,
+        args={"getTenantUsage": {"tenant_id": "t-514", "month": "2026-11"}, "listPlans": {"limit": 1},
+              "addTenantNote": {"tenant_id": "t-514", "body": {"text": "review"}}},
+        # Discovered from the document when it declares one (getTenantUsage); the others need one.
+        schemas={"listPlans": {"type": "array"}, "addTenantNote": {"type": "object", "required": ["saved"]}},
+    )
+    check("OpenAPI review tests reach the upstream with the key, and its discovered output schema is kept",
+          len(c.get(f"{OPENAPI_URL}/_seen").json()) - seen_review == 3
+          and tv["getTenantUsage"]["output_schema"]["properties"]["requests"] == {"type": "integer"},
+          json.dumps(tv["getTenantUsage"]["output_schema"])[:200])
     check("OpenAPI GET operations discovered as read, POST as write",
           [tv[n]["side_effect"] for n in ("getTenantUsage", "listPlans", "addTenantNote")] == ["read", "read", "write"],
           str({n: v["side_effect"] for n, v in tv.items()}))
@@ -372,9 +479,7 @@ def scenario_openapi(service_id):
           note["http_binding"]["body"] is True and "body" in note["input_schema"]["required"]
           and note["input_schema"]["properties"]["body"]["required"] == ["text"], json.dumps(note["input_schema"]))
 
-    bindings = [{"tool_version_id": tv[n]["id"], "exposed_name": n} for n in ("getTenantUsage", "listPlans")]
-    bindings.append({"tool_version_id": note["id"], "exposed_name": "addTenantNote", "approval_mode": "never"})
-    agent = make_agent(f"http-{SUFFIX}", service_id, bindings)
+    agent = make_agent(f"http-{SUFFIX}", service_id, bound(tv, "getTenantUsage", "listPlans", "addTenantNote"))
     before = len(c.get(f"{OPENAPI_URL}/_seen").json())
     q = ("openapi" if SCRIPTED else
          "Get the usage of tenant t-514 for month 2026-11 and list at most 2 active plans. "
@@ -456,14 +561,9 @@ def scenario_billing_tracing(service_id):
     tenant, key, key_id = int(env["E2E_TENANT_ID"]), env["E2E_API_KEY"], int(env["E2E_API_KEY_ID"])
     r = c.post(f"{AUTH}/api/v1/auth/login", json={"email": env["E2E_UI_EMAIL"], "password": env["E2E_UI_PASSWORD"]})
     tok = r.json()["access_token"]
-    cred = data(c.post(f"{EDGE}/tool-credentials", headers=h(tok),
-                       json={"kind": "api_key_header", "header_name": "X-Api-Key", "secret": "e2e-tool-secret"}))
-    r = c.post(f"{EDGE}/tool-servers", headers=h(tok), json={"name": f"in.e2e.bill{SUFFIX}", "source_type": "mcp_remote",
-                                                              "endpoint_url": MCP_URL, "credential_id": cred["id"]})
-    tv = publish_all(data(r), tok)
-    agent = make_agent(f"bill-{SUFFIX}", service_id,
-                       [{"tool_version_id": tv[n]["id"], "exposed_name": n} for n in ("find_tenant", "get_tenant_usage")],
-                       tok=tok)
+    r = register(f"in.e2e.bill{SUFFIX}", MCP_URL, tok=tok, key="e2e-tool-secret", visibility="private")
+    tv = publish_all(data(r), tok, only={"find_tenant", "get_tenant_usage"})
+    agent = make_agent(f"bill-{SUFFIX}", service_id, bound(tv, "find_tenant", "get_tenant_usage"), tok=tok)
     # The scratch DB has no tiers: a billed API-key call with no tier marks the tenant's quota
     # exhausted (payperuse_consumer), so clear the flags left by earlier runs first.
     reset = lambda: c.post(f"{AUTH}/internal/ppu/tenant/{tenant}/quota-reset",
@@ -495,9 +595,10 @@ def scenario_billing_tracing(service_id):
     check("usage_events: one tool_call row per billable tool call",
           len(tools) == len(billable) == totals["tool_calls"] and all(x["total_units"] == 1 for x in tools),
           f"{len(tools)} rows, {len(billable)} billable, totals={totals['tool_calls']}")
-    check("usage_events: tool_call rows name the exposed tool and its version",
+    check("usage_events: tool_call rows name the exposed tool and the tool",
           sorted(x["metadata"]["exposed_name"] for x in tools) == sorted(e["exposed_name"] for e in billable)
-          and all(x["metadata"]["tool_version_id"] in {tv[n]["id"] for n in tv} and x["service_id"] is None for x in tools),
+          and all(x["metadata"]["tool_id"] in {tv[n]["id"] for n in tv} and "tool_version_id" not in x["metadata"]
+                  and x["service_id"] is None for x in tools),
           json.dumps([x["metadata"] for x in tools])[:300])
     check("usage_events: every row is the API key's, in its tenant, with run/agent/version metadata",
           rows and all(x["tenant_id"] == tenant and x["api_key_id"] == key_id
@@ -664,17 +765,12 @@ def scenario_crash(slow_agent):
 
 
 def scenario_slow_agent(service_id):
-    cred = data(c.post(f"{EDGE}/tool-credentials", headers=h(TA),
-                       json={"kind": "api_key_header", "header_name": "X-Api-Key", "secret": "e2e-tool-secret"}))
-    r = c.post(f"{EDGE}/tool-servers", headers=h(TA), json={"name": f"in.e2e.slow{SUFFIX}", "source_type": "mcp_remote",
-                                                             "endpoint_url": MCP_BASE + "/slow/mcp", "credential_id": cred["id"]})
-    tv = publish_all(data(r))
+    r = register(f"in.e2e.slow{SUFFIX}", MCP_BASE + "/slow/mcp", key="e2e-tool-secret", visibility="private")
+    quick = {"tag": f"review{SUFFIX}", "seconds": 0}
+    tv = publish_all(data(r), args={"slow_read": quick, "slow_write": quick})
     slow_spec = spec()
     slow_spec["limits"]["max_wall_clock_s"] = 400
-    return make_agent(f"slow-{SUFFIX}", service_id,
-                      [{"tool_version_id": tv["slow_read"]["id"], "exposed_name": "slow_read"},
-                       {"tool_version_id": tv["slow_write"]["id"], "exposed_name": "slow_write", "approval_mode": "never"}],
-                      agent_spec=slow_spec)
+    return make_agent(f"slow-{SUFFIX}", service_id, bound(tv, "slow_read", "slow_write"), agent_spec=slow_spec)
 
 
 def main():
@@ -682,53 +778,101 @@ def main():
 
     # ── registry ──
     r = c.patch(f"{EDGE}/models/{model_id}/tool-capability", headers=h(TA),
-                json={"supports_tools": True, "supports_parallel_tool_calls": True, "tool_call_parser": "hermes"})
+                json={"supports_tools": True, "supports_parallel_tool_calls": True})
     check("tenant admin cannot set model tool capability", r.status_code == 403, r.text[:200])
     r = c.patch(f"{EDGE}/models/{model_id}/tool-capability", headers=h(TADMIN),
-                json={"supports_tools": True, "supports_parallel_tool_calls": True, "tool_call_parser": "hermes"})
+                json={"supports_tools": True, "supports_parallel_tool_calls": True})
     check("admin sets model tool capability", r.status_code == 200, r.text[:200])
 
-    r = c.post(f"{EDGE}/tool-credentials", headers=h(TA), json={"kind": "api_key_header", "header_name": "X-Api-Key", "secret": "e2e-tool-secret"})
-    check("create tool credential", r.status_code in (200, 201), r.text[:200])
-    cred = data(r)
-    check("credential response has no secret", "e2e-tool-secret" not in r.text)
-
-    r = c.post(f"{EDGE}/tool-servers", headers=h(TA), json={"name": f"in.e2e.tools{SUFFIX}", "source_type": "mcp_remote",
-                                                             "endpoint_url": MCP_URL, "credential_id": cred["id"]})
-    check("register MCP tool server (discovery via gateway)", r.status_code in (200, 201), r.text[:300])
+    r = register(f"in.e2e.tools{SUFFIX}", MCP_URL, key="e2e-tool-secret", visibility="private")
+    check("register MCP tool server with its API key (discovery via gateway)", r.status_code in (200, 201), r.text[:300])
+    check("registration response has no API key", "e2e-tool-secret" not in r.text)
     server = data(r)
     tools = {t["name"]: t for t in server["tools"]}
-    check("discovered 5 tools", len(tools) == 5, str(list(tools)))
+    check("discovered 5 tools, every one a draft",
+          len(tools) == 5 and all(t["status"] == "draft" for t in tools.values()), str({n: t["status"] for n, t in tools.items()}))
+    check("the server holds the tenant's key, sent in X-Api-Key",
+          server["auth_header"] == "X-Api-Key" and server["credential"] == {"own": True, "default": False}, json.dumps(server["credential"]))
+    check("set_tenant_status discovered as write, get_tenant_usage as read",
+          tools["set_tenant_status"]["side_effect"] == "write" and tools["get_tenant_usage"]["side_effect"] == "read")
 
-    tv = {}
-    for name, t in tools.items():
-        vs = data(c.get(f"{EDGE}/tools/{t['id']}/versions", headers=h(TA)))
-        v = vs[0] if isinstance(vs, list) else vs["items"][0]
-        r = c.post(f"{EDGE}/tools/{t['id']}/versions/{v['version']}/publish", headers=h(TA))
-        check(f"publish tool {name}", r.status_code == 200, r.text[:200])
-        tv[name] = data(r)
-    check("set_tenant_status discovered as write", tv["set_tenant_status"]["side_effect"] == "write")
-    check("get_tenant_usage discovered as read", tv["get_tenant_usage"]["side_effect"] == "read")
+    # ── tool review ──
+    usage_id = tools["get_tenant_usage"]["id"]
+    review = lambda tool_id, body, tok=TA: c.post(f"{EDGE}/tools/{tool_id}/review", headers=h(tok), json=body)
+    test_call = lambda tool_id, args, tok=TA: c.post(f"{EDGE}/tools/{tool_id}/tests", headers=h(tok), json={"arguments": args})
+    usage_args = {"tenant_id": "t-514", "month": "2026-11"}
+    r = review(usage_id, {"decision": "approve"})
+    check("review: approving a tool without an output schema is 409 OUTPUT_SCHEMA_REQUIRED",
+          r.status_code == 409 and "OUTPUT_SCHEMA_REQUIRED" in r.text, f"{r.status_code} {r.text[:200]}")
+    c.patch(f"{EDGE}/tools/{usage_id}", headers=h(TA), json={"output_schema": {"type": "object", "required": ["not_there"]}})
+    r = review(usage_id, {"decision": "approve"})
+    check("review: approving without a test is 409 TEST_REQUIRED", r.status_code == 409 and "TEST_REQUIRED" in r.text, r.text[:200])
+    r = test_call(usage_id, usage_args)
+    t = data(r) if r.status_code == 201 else {}
+    check("review: a test whose output breaks the output schema fails, with where it breaks",
+          r.status_code == 201 and t["passed"] is False and t["result"]["error_code"] == "OUTPUT_SCHEMA_MISMATCH"
+          and t["result"]["output_errors"] == ["'not_there' is a required property"] and t["arguments"] == usage_args,
+          r.text[:400])
+    r = review(usage_id, {"decision": "approve"})
+    check("review: approving after a failed test is 409 TEST_FAILED", r.status_code == 409 and "TEST_FAILED" in r.text, r.text[:200])
+    r = review(usage_id, {"decision": "reject"})
+    check("review: rejecting needs a comment (422)", r.status_code == 422, f"{r.status_code} {r.text[:200]}")
+    r = review(usage_id, {"decision": "reject", "comment": "Output lacks the field agents need."})
+    check("review: reject sets review_failed with the comment and the reviewer",
+          r.status_code == 200 and data(r)["status"] == "review_failed"
+          and data(r)["review_comment"] == "Output lacks the field agents need." and data(r)["reviewed_by"], r.text[:300])
+    r = review(usage_id, {"decision": "approve"}, tok=TUSER)
+    check("review: a USER cannot review a tool (tools.publish)", r.status_code == 403, f"{r.status_code} {r.text[:200]}")
+    r = test_call(usage_id, usage_args, tok=TUSER)
+    check("review: a USER cannot test a tool (tools.write)", r.status_code == 403, f"{r.status_code} {r.text[:200]}")
+    tests = data(c.get(f"{EDGE}/tools/{usage_id}/tests", headers=h(TA)))["items"]
+    check("review: every test is kept with its arguments and result", len(tests) == 1 and tests[0]["passed"] is False,
+          json.dumps(tests)[:300])
+    tv = {"get_tenant_usage": review_tool(usage_id, args=usage_args, schema={
+        "type": "object", "properties": {"requests": {"type": "integer"}}, "required": ["requests"]})}
+    check("review: fixed, tested and approved, the tool is published",
+          tv["get_tenant_usage"]["status"] == "published" and tv["get_tenant_usage"]["published_by"], json.dumps(tv)[:300])
+    check("review: the failed review's comment is cleared on publish", tv["get_tenant_usage"]["review_comment"] is None)
 
-    def bindings(write_never=True):
-        b = [{"tool_version_id": tv[n]["id"], "exposed_name": n} for n in ("get_tenant_usage", "find_tenant", "list_tiers")]
-        w = {"tool_version_id": tv["set_tenant_status"]["id"], "exposed_name": "set_tenant_status"}
-        if write_never:
-            w["approval_mode"] = "never"
-        return b + [w]
+    # ── agent review ──
+    r = c.post(f"{EDGE}/agents", headers=h(TA), json={"name": f"ops-draft-{SUFFIX}", "model_service_id": service_id,
+                                                      "spec": spec(), "visibility": "private",
+                                                      "bindings": bound(tools, "list_tiers")})
+    check("an agent can bind its own draft tool", r.status_code in (200, 201), r.text[:200])
+    draft_agent = data(r)["agent"]
+    r = c.post(f"{EDGE}/agents/{draft_agent['id']}/versions/1/tests", headers=h(TA), json={"arguments": {"list_tiers": {}}})
+    res_t = data(r) if r.status_code == 201 else {}
+    check("agent review: a draft tool fails the agent test without a call (TOOL_NOT_PUBLISHED)",
+          r.status_code == 201 and res_t["passed"] is False and res_t["results"][0]["error_code"] == "TOOL_NOT_PUBLISHED",
+          r.text[:300])
+    r = c.post(f"{EDGE}/agents/{draft_agent['id']}/versions/1/review", headers=h(TA), json={"decision": "approve"})
+    check("agent review: approving after a failed test is 409 TEST_FAILED", r.status_code == 409 and "TEST_FAILED" in r.text, r.text[:200])
+    r = c.post(f"{EDGE}/agents/{draft_agent['id']}/versions/1/review", headers=h(TA),
+               json={"decision": "reject", "comment": "list_tiers is not published yet."})
+    check("agent review: reject sets review_failed", r.status_code == 200 and data(r)["status"] == "review_failed", r.text[:200])
+    r = c.put(f"{EDGE}/agents/{draft_agent['id']}/versions/1", headers=h(TA),
+              json={"model_service_id": service_id, "spec": spec(), "bindings": bound(tools, "list_tiers")})
+    check("agent review: editing a failed version makes it a draft again",
+          r.status_code == 200 and data(r)["status"] == "draft" and data(r)["review_comment"] is None, r.text[:200])
 
-    r = c.post(f"{EDGE}/agents", headers=h(TA), json={"name": f"ops-nowrite-{SUFFIX}", "model_service_id": service_id,
-                                                      "spec": spec(), "bindings": bindings(write_never=False)})
-    a0 = data(r)["agent"]
-    r = c.post(f"{EDGE}/agents/{a0['id']}/versions/1/publish", headers=h(TA))
-    check("publish rejects write tool without explicit approval_mode=never", r.status_code in (409, 422), r.text[:200])
-
-    r = c.post(f"{EDGE}/agents", headers=h(TA), json={"name": f"ops-{SUFFIX}", "model_service_id": service_id,
-                                                      "spec": spec(), "bindings": bindings()})
+    tv.update(publish_all(server, only={"find_tenant", "list_tiers", "set_tenant_status", "translate_text"}))
+    check("every tool published after review", all(v["status"] == "published" for v in tv.values()), str(list(tv)))
+    r = c.post(f"{EDGE}/agents", headers=h(TA), json={"name": f"ops-{SUFFIX}", "model_service_id": service_id, "spec": spec(),
+                                                      "visibility": "private",
+                                                      "bindings": bound(tv, "get_tenant_usage", "find_tenant", "list_tiers", "set_tenant_status")})
     check("create agent", r.status_code in (200, 201), r.text[:300])
     agent = data(r)["agent"]
-    r = c.post(f"{EDGE}/agents/{agent['id']}/versions/1/publish", headers=h(TA))
-    check("publish agent v1", r.status_code == 200, r.text[:300])
+    r = c.post(f"{EDGE}/agents/{agent['id']}/versions/1/review", headers=h(TA), json={"decision": "approve"})
+    check("agent review: approving without a test is 409 TEST_REQUIRED", r.status_code == 409 and "TEST_REQUIRED" in r.text, r.text[:200])
+    r = c.post(f"{EDGE}/agents/{agent['id']}/versions/1/tests", headers=h(TA), json={"arguments": {}})
+    res_t = data(r) if r.status_code == 201 else {}
+    check("agent review: the test calls every tool with its own review arguments, and passes",
+          r.status_code == 201 and res_t["passed"] and len(res_t["results"]) == 4
+          and next(x for x in res_t["results"] if x["exposed_name"] == "get_tenant_usage")["arguments"] == usage_args,
+          r.text[:400])
+    r = c.post(f"{EDGE}/agents/{agent['id']}/versions/1/review", headers=h(TA), json={"decision": "approve"}, )
+    check("agent review: approved, version 1 is published",
+          r.status_code == 200 and data(r)["status"] == "published" and data(r)["reviewed_by"], r.text[:300])
     r = c.put(f"{EDGE}/agents/{agent['id']}/versions/1", headers=h(TA), json={"model_service_id": service_id, "spec": spec(3), "bindings": []})
     check("published agent version is immutable", r.status_code == 409, r.text[:200])
 
@@ -769,10 +913,9 @@ def main():
         check("schema-invalid arguments are rejected by the gateway and returned to the model",
               res["status"] == "completed" and ("INVALID_ARGUMENTS" in out or "is not one of" in out), out[:300])
 
-        r = c.post(f"{EDGE}/agents", headers=h(TA), json={"name": f"looper-{SUFFIX}", "model_service_id": service_id,
-                                                          "spec": spec(max_steps=5), "bindings": bindings()})
-        looper = data(r)["agent"]
-        c.post(f"{EDGE}/agents/{looper['id']}/versions/1/publish", headers=h(TA))
+        looper = make_agent(f"looper-{SUFFIX}", service_id,
+                            bound(tv, "get_tenant_usage", "find_tenant", "list_tiers", "set_tenant_status"),
+                            agent_spec=spec(max_steps=5))
         res = run(looper["id"], "loop")
         check("looping agent is stopped by a guard", res["status"] == "failed" and res["error"]["code"].startswith("LIMIT_"),
               json.dumps(res.get("error")))
@@ -814,10 +957,10 @@ def main():
     check("tenant B cannot read tenant A's run", c.get(f"{EDGE}/runs/{res['run_id']}", headers=h(TB)).status_code == 404)
     check("tenant B cannot read tenant A's thread", c.get(f"{EDGE}/threads/{res['thread_id']}/messages", headers=h(TB)).status_code == 404)
     r = c.post(f"{EDGE}/agents", headers=h(TB), json={"name": f"thief-{SUFFIX}", "model_service_id": service_id, "spec": spec(),
-                                                      "bindings": [{"tool_version_id": tv["get_tenant_usage"]["id"], "exposed_name": "steal"}]})
-    if r.status_code in (200, 201):
-        r = c.post(f"{EDGE}/agents/{data(r)['agent']['id']}/versions/1/publish", headers=h(TB))
-    check("tenant B cannot bind tenant A's tool", r.status_code in (404, 409, 422), f"{r.status_code} {r.text[:200]}")
+                                                      "bindings": [{"tool_id": tv["get_tenant_usage"]["id"], "exposed_name": "steal"}]})
+    check("tenant B cannot bind a tool on tenant A's private server", r.status_code == 404, f"{r.status_code} {r.text[:200]}")
+    check("tenant B cannot open a tool on tenant A's private server",
+          c.get(f"{EDGE}/tools/{tv['get_tenant_usage']['id']}", headers=h(TB)).status_code == 404)
 
     # ── run token scope ──
     rid = str(uuid.uuid4())
@@ -851,7 +994,7 @@ def main():
     check("reactivated agent runs again", res["status"] == "completed", json.dumps(res.get("error")))
 
     # ── sharing between tenants ──
-    scenario_sharing(service_id, tools["get_tenant_usage"]["id"], agent["id"])
+    scenario_sharing(service_id)
 
     # ── OpenAPI tools, billing + tracing ──
     scenario_openapi(service_id)
@@ -868,17 +1011,32 @@ def main():
         else:
             check("process scenarios configured (RUNTIME_START, REDIS_URL)", False, "not set")
 
-    # ── drift ──
+    # ── drift: a changed tool goes back to review, and its agents stop until it is published again ──
     c.post(f"{MCP_BASE}/_mutate")
     r = c.post(f"{EDGE}/tool-servers/{server['id']}/refresh", headers=h(TA))
-    blocked = [b["name"] for b in data(r).get("blocked", [])]
-    check("changed upstream definition blocks the tool", "get_tenant_usage" in blocked, r.text[:300])
+    changes = {x["name"]: x["change"] for x in data(r).get("changes", [])} if r.status_code == 200 else {}
+    check("refresh: a changed upstream definition sends the tool back to draft",
+          changes.get("get_tenant_usage") == "changed"
+          and data(c.get(f"{EDGE}/tools/{usage_id}", headers=h(TA)))["status"] == "draft", r.text[:300])
+    check("refresh: the server's version goes up", data(r)["server"]["version"] > server["version"], r.text[:200])
+    check("refresh: the owner's output schema is kept",
+          data(c.get(f"{EDGE}/tools/{usage_id}", headers=h(TA)))["output_schema"] == tv["get_tenant_usage"]["output_schema"])
+    r = c.post(f"{EDGE}/runs", headers=h(TA), json={"agent_id": agent["id"], "input": {"messages": [{"role": "user", "content": "hi"}]}})
+    check("an agent whose tool is back in review is refused at run start (AGENT_TOOL_UNAVAILABLE)",
+          r.status_code == 409 and "AGENT_TOOL_UNAVAILABLE" in r.text and "get_tenant_usage" in r.text, f"{r.status_code} {r.text[:300]}")
+    review_tool(usage_id, args=usage_args)
     time.sleep(31)  # gateway binding cache TTL
     q = "What is the usage of Key Rotation Test Institute for 2026-11?" if not SCRIPTED else "usage of Key Rotation Test Institute"
     res = run(agent["id"], q)
-    codes = [e["data"].get("error_code") for e in events(res["run_id"]) if e["type"] == "step.tool.completed"]
-    check("blocked tool is not executed (gateway returns TOOL_BLOCKED)",
-          "TOOL_BLOCKED" in codes and "12840" not in json.dumps(res.get("output")), str(codes))
+    check("re-reviewed and published, the tool runs again for the agent",
+          res["status"] == "completed" and "12840" in json.dumps(res.get("output")), json.dumps(res)[:300])
+
+    r = c.post(f"{EDGE}/tools/{usage_id}/disable", headers=h(TA))
+    check("disable: a published tool is disabled", r.status_code == 200 and data(r)["status"] == "disabled", r.text[:200])
+    r = c.post(f"{EDGE}/runs", headers=h(TA), json={"agent_id": agent["id"], "input": {"messages": [{"role": "user", "content": "hi"}]}})
+    check("disable: its agents are refused at run start", r.status_code == 409 and "is disabled" in r.text, f"{r.status_code} {r.text[:200]}")
+    r = c.post(f"{EDGE}/tools/{usage_id}/enable", headers=h(TA))
+    check("enable: a disabled tool returns to draft for a new review", r.status_code == 200 and data(r)["status"] == "draft", r.text[:200])
 
     failed = [n for n, ok, _ in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed")

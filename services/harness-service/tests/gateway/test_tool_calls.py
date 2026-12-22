@@ -6,7 +6,7 @@ import json
 import pytest
 
 from tests.gateway.conftest import (
-    INTERNAL_TOKEN,
+    AGENT_VERSION_ID,
     PUBLIC_IP,
     RUN_ID,
     RUN_TOKEN,
@@ -67,9 +67,7 @@ async def test_every_call_is_validated_binding_is_cached(env):
         assert (await env.call("echo", {"text": "hi"})).json()["status"] == "ok"
     assert len(env.internal.auth_calls) == 3
     assert len(env.internal.binding_calls) == 1
-    (req,) = env.internal.binding_calls
-    assert req.url.params["tenant_id"] == str(TENANT_ID)
-    assert req.headers["x-internal-service-token"] == INTERNAL_TOKEN
+    assert env.internal.binding_calls == [(TENANT_ID, AGENT_VERSION_ID, "echo")]
 
 
 async def test_revoked_run_is_refused_on_the_next_call(env):
@@ -223,33 +221,24 @@ async def test_external_schema_ref_is_not_fetched(env, ref):
     assert env.mcp.requests == []
 
 
-async def test_arg_constraints_override_model_arguments(env):
-    env.internal.bindings["say"] = make_binding(arg_constraints={"tenant_id": TENANT_ID})
+async def test_model_arguments_are_sent_as_given(env):
+    env.internal.bindings["say"] = make_binding()
     body = (await env.call("say", {"text": "hi", "tenant_id": 999})).json()
     assert body["status"] == "ok"
-    assert _mcp_requests(env, "tools/call")[0]["body"]["params"]["arguments"] == {
-        "text": "hi", "tenant_id": TENANT_ID,
-    }
-
-
-async def test_arg_constraints_are_validated_after_merge(env):
-    # The model's invalid value is replaced by the constraint before validation.
-    env.internal.bindings["say"] = make_binding(arg_constraints={"tenant_id": 1})
-    body = (await env.call("say", {"text": "hi", "tenant_id": "not-an-int"})).json()
-    assert body["status"] == "ok"
+    assert _mcp_requests(env, "tools/call")[0]["body"]["params"]["arguments"] == {"text": "hi", "tenant_id": 999}
 
 
 @pytest.mark.parametrize(
     "overrides, code",
     [
-        ({"tool_status": "blocked"}, "TOOL_BLOCKED"),
-        ({"tool_status": "retired"}, "TOOL_BLOCKED"),
-        ({"tool_version_status": "draft"}, "TOOL_BLOCKED"),
-        ({"tool_version_status": "retired"}, "TOOL_BLOCKED"),
+        ({"tool_status": "draft"}, "TOOL_NOT_PUBLISHED"),
+        ({"tool_status": "review_failed"}, "TOOL_NOT_PUBLISHED"),
+        ({"tool_status": "disabled"}, "TOOL_NOT_PUBLISHED"),
         ({"server": {"status": "suspended"}}, "TOOL_SUSPENDED"),
         ({"agent_status": "suspended"}, "AGENT_SUSPENDED"),
         ({"agent_version_status": "retired"}, "AGENT_VERSION_NOT_PUBLISHED"),
-        ({"side_effect": "write", "approval_mode": None}, "TOOL_BLOCKED"),
+        # The server takes a key and the run's tenant has none (and no default is set).
+        ({"server": {"auth_header": "X-Api-Key"}}, "TOOL_CREDENTIAL_MISSING"),
     ],
 )
 async def test_status_checks(env, overrides, code):
@@ -261,14 +250,14 @@ async def test_status_checks(env, overrides, code):
     assert env.mcp.requests == []
 
 
-async def test_read_tool_without_approval_mode_is_callable(env):
-    # The registry stores approval_mode as null unless a binding sets it.
-    env.internal.bindings["say"] = make_binding(side_effect="read", approval_mode=None)
+async def test_a_published_write_tool_is_callable(env):
+    # The review is the human decision: a published write tool needs nothing more.
+    env.internal.bindings["say"] = make_binding(side_effect="write")
     assert (await env.call("say", {"text": "hi"})).json()["status"] == "ok"
 
 
-async def test_deprecated_versions_are_callable(env):
-    env.internal.bindings["say"] = make_binding(tool_version_status="deprecated", agent_version_status="deprecated")
+async def test_a_deprecated_agent_version_is_callable(env):
+    env.internal.bindings["say"] = make_binding(agent_version_status="deprecated")
     assert (await env.call("say", {"text": "hi"})).json()["status"] == "ok"
 
 
@@ -304,17 +293,20 @@ async def test_any_other_403_from_the_registry_is_an_outage(env):
 @pytest.mark.parametrize(
     "credential, header, expected",
     [
-        ({"kind": "bearer", "header_name": None, "secret": "s3cret"}, "authorization", "Bearer s3cret"),
-        ({"kind": "api_key_header", "header_name": "X-Api-Key", "secret": "k1"}, "x-api-key", "k1"),
+        ({"header_name": "Authorization", "secret": "Bearer s3cret"}, "authorization", "Bearer s3cret"),
+        ({"header_name": "X-Api-Key", "secret": "k1"}, "x-api-key", "k1"),
+        ({"header_name": "Authorization", "scheme": "Bearer", "secret": "s3cret"}, "authorization", "Bearer s3cret"),
         (
-            {"kind": "basic", "header_name": None, "secret": "user:pw"},
+            {"header_name": "Authorization", "scheme": "Basic", "secret": "user:pw"},
             "authorization",
             "Basic " + base64.b64encode(b"user:pw").decode(),
         ),
     ],
 )
 async def test_credential_injection_mcp(env, credential, header, expected):
-    env.internal.bindings["say"] = make_binding(credential=credential)
+    env.internal.bindings["say"] = make_binding(
+        credential=credential, server={"auth_header": credential["header_name"]}
+    )
     assert (await env.call("say", {"text": "hi"})).json()["status"] == "ok"
     for request in env.mcp.requests:
         assert request["headers"][header] == expected
@@ -397,7 +389,7 @@ async def test_redirect_to_metadata_is_denied(env):
 
 async def test_same_origin_redirect_is_followed(env):
     env.internal.bindings["r"] = openapi_binding(
-        "/redirect/same", credential={"kind": "bearer", "header_name": None, "secret": "s"}
+        "/redirect/same", credential={"header_name": "Authorization", "secret": "Bearer s"}
     )
     body = (await env.call("r")).json()
     assert body["status"] == "ok"
@@ -407,7 +399,7 @@ async def test_same_origin_redirect_is_followed(env):
 
 async def test_cross_origin_redirect_drops_credential(env):
     env.internal.bindings["r"] = openapi_binding(
-        "/redirect/other", credential={"kind": "api_key_header", "header_name": "X-Api-Key", "secret": "k"}
+        "/redirect/other", credential={"header_name": "X-Api-Key", "secret": "k"}
     )
     body = (await env.call("r")).json()
     assert body["status"] == "ok"
@@ -463,10 +455,11 @@ async def test_execute_tool_span(env):
 
 
 async def test_execute_tool_span_error_type(env):
-    env.internal.bindings["say"] = make_binding(tool_status="blocked")
+    env.internal.bindings["say"] = make_binding(tool_status="draft")
     await env.call("say", {"text": "x"})
     (span,) = [s for s in SPAN_EXPORTER.get_finished_spans() if s.name.startswith("execute_tool")]
-    assert span.attributes["error.type"] == "TOOL_BLOCKED"
+    assert span.attributes["error.type"] == "TOOL_NOT_PUBLISHED"
+    assert span.attributes["ai4i.tool_id"] == "55555555-5555-5555-5555-555555555555"
 
 
 async def test_log_line_has_no_arguments_or_content(env, caplog):
@@ -478,7 +471,7 @@ async def test_log_line_has_no_arguments_or_content(env, caplog):
     context = records[0].context
     assert context["tenant_id"] == TENANT_ID
     assert context["run_id"] == RUN_ID
-    assert context["tool_version_id"] == "44444444-4444-4444-4444-444444444444"
+    assert context["tool_id"] == "55555555-5555-5555-5555-555555555555"
     assert context["status"] == "ok"
     assert "secret-arg" not in json.dumps(context)
 
@@ -498,13 +491,13 @@ async def test_registry_error_is_503_and_nothing_is_called(env, status):
 
 async def test_contract_mismatch_is_503_and_logged(env, caplog):
     binding = make_binding()
-    binding["approval_mode"] = 7
-    binding["credential"] = {"kind": "bearer", "secret": ["s3cr3t-value"]}  # invalid: the error is about the secret
+    binding["timeout_ms"] = "soon"
+    binding["credential"] = {"header_name": "Authorization", "secret": ["s3cr3t-value"]}  # invalid: the error is about the secret
     env.internal.bindings["say"] = binding
     resp = await env.call("say", {"text": "hi"})
     assert resp.status_code == 503
     assert env.mcp.requests == []
-    assert any("approval_mode" in r.getMessage() for r in caplog.records if r.levelname == "ERROR")
+    assert any("timeout_ms" in r.getMessage() for r in caplog.records if r.levelname == "ERROR")
     assert "Traceback" in caplog.text
     assert "s3cr3t-value" not in caplog.text
 
@@ -533,3 +526,43 @@ async def test_openapi_encoded_slash_value_is_sent(env):
     await env.call("get_item", {"id": "a/b"})
     (req,) = env.api.requests
     assert req["path"] == "/v1/items/a/b"  # sent as one segment, a%2Fb; the test server decodes it
+
+
+# ── Output schema ──
+
+
+async def test_output_matching_the_output_schema_is_returned(env):
+    env.internal.bindings["get_item"] = openapi_binding(
+        "/items/{item_id}",
+        params={"item_id": "path"},
+        output_schema={"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+    )
+    body = (await env.call("get_item", {"item_id": "7"})).json()
+    assert (body["status"], body["error_code"]) == ("ok", None)
+    assert json.loads(body["content"])["id"] == "7"
+
+
+async def test_output_breaking_the_output_schema_is_an_error(env):
+    env.internal.bindings["get_item"] = openapi_binding(
+        "/items/{item_id}",
+        params={"item_id": "path"},
+        output_schema={"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id", "name"]},
+    )
+    body = (await env.call("get_item", {"item_id": "7"})).json()
+    assert (body["status"], body["error_code"]) == ("error", "OUTPUT_SCHEMA_MISMATCH")
+    assert "'name' is a required property" in body["content"]
+    assert "id: '7' is not of type 'integer'" in body["content"]
+
+
+async def test_plain_text_output_is_checked_as_a_string(env):
+    # The MCP echo answers with text that isn't JSON: a string schema fits it.
+    env.internal.bindings["text"] = make_binding(output_schema={"type": "string"})
+    assert (await env.call("text", {"text": "hi"})).json()["status"] == "ok"
+    env.internal.bindings["obj"] = make_binding(output_schema={"type": "object"})
+    assert (await env.call("obj", {"text": "hi"})).json()["error_code"] == "OUTPUT_SCHEMA_MISMATCH"
+
+
+async def test_an_upstream_error_is_not_checked_against_the_output_schema(env):
+    env.internal.bindings["fail"] = openapi_binding("/fail", output_schema={"type": "object", "required": ["x"]})
+    body = (await env.call("fail")).json()
+    assert body["error_code"] == "UPSTREAM_ERROR"

@@ -18,7 +18,7 @@ from app.gateway.services.egress import (
     system_resolver,
 )
 from app.gateway.services.executor import ToolExecutor
-from app.gateway.services.registry_client import BindingResolver
+from app.gateway.services.registry_client import BindingLookup, BindingResolver, lookup_binding
 from app.gateway.services.usage import UsageEmitter
 
 # design.md §8: request body to an upstream is capped at 1 MB.
@@ -45,9 +45,11 @@ def build_state(
     upstream_transport_factory: Optional[TransportFactory] = None,
     resolver: Resolver = system_resolver,
     usage_producer: Optional[Any] = None,
+    binding_lookup: Optional[BindingLookup] = None,
 ) -> GatewayState:
     """usage_producer: a kafka-python producer; None uses the process producer
-    when KAFKA_ENABLED (ai4i_core.kafka.init_kafka_producer in the lifespan)."""
+    when KAFKA_ENABLED (ai4i_core.kafka.init_kafka_producer in the lifespan).
+    binding_lookup: reads a binding; None reads the registry in the harness database."""
     internal_client = httpx.AsyncClient(
         transport=internal_transport, timeout=settings.internal_http_timeout_s
     )
@@ -62,11 +64,7 @@ def build_state(
         return EgressSession(policy, transport_factory, timeout_s, MAX_UPSTREAM_REQUEST_BYTES)
 
     binding_resolver = BindingResolver(
-        internal_client,
-        settings.platform_core_url,
-        settings.internal_service_token,
-        settings.binding_cache_ttl_s,
-        settings.cache_max_entries,
+        binding_lookup or lookup_binding, settings.binding_cache_ttl_s, settings.cache_max_entries
     )
     return GatewayState(
         settings=settings,

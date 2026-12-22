@@ -1,19 +1,21 @@
 /**
  * UI end-to-end for sharing between institutions (discovery.md): institution A
- * shares a tool and an agent from the Tools and Agents pages; institution B finds
- * them, opens them read-only and runs the agent; A makes the tool private again
- * after the warning, and B no longer finds it.
+ * shares a tool server and an agent from the server and agent pages; institution B
+ * finds the server's published tools and the agent, opens them read-only and runs
+ * the agent; A makes the server private again after the warning, and B no longer
+ * finds its tools.
  *
  * A is the e2e tenant admin (E2E_UI_EMAIL/PASSWORD), B the demo tenant admin
  * (DEMO_UI_EMAIL/PASSWORD), both from ../.local-test.env. A's tool server is the
- * test MCP server's /open/mcp endpoint: a tool whose server holds a stored
- * credential can't be shared. The adopter admin (E2E_UI_ADMIN_EMAIL/PASSWORD) then
- * looks at B's private agents read-only. Runs on the scripted mock model (../mock_llm.py).
+ * test MCP server's /open/mcp endpoint, which takes no API key. The adopter admin
+ * (E2E_UI_ADMIN_EMAIL/PASSWORD) then looks at B's private agents read-only. Runs on
+ * the scripted mock model (../mock_llm.py).
  * Env: EDGE_URL, AUTH_URL, MCP_URL, MOCK_SERVICE_ID, as the other UI suites.
  */
 import { expect, Page, test } from "@playwright/test";
 import fs from "fs";
 import path from "path";
+import { approveAgentVersion, publishTool } from "./registryApi";
 
 const env = Object.fromEntries(
   fs
@@ -83,17 +85,18 @@ test.describe.serial("agentic framework UI: sharing between institutions", () =>
       name: SERVER,
       source_type: "mcp_remote",
       endpoint_url: OPEN_MCP_URL,
+      visibility: "private",
     });
     expect(server.status, JSON.stringify(server.data)).toBeLessThan(300);
+    fx.server = server.data;
     const tv: Record<string, string> = {};
     for (const name of ["list_tiers", "find_tenant"]) {
       const tool = server.data.tools.find((t: { name: string }) => t.name === name);
-      const r = await api(token, "POST", `/tools/${tool.id}/versions/1/publish`);
-      expect(r.status, JSON.stringify(r.data)).toBe(200);
-      tv[name] = r.data.id;
+      tv[name] = (await publishTool(api, token, tool.id)).id;
     }
     const agent = await api(token, "POST", "/agents", {
       name: AGENT,
+      visibility: "private",
       model_service_id: MOCK_SERVICE_ID,
       spec: {
         instructions: "You are a shared test agent.",
@@ -102,12 +105,11 @@ test.describe.serial("agentic framework UI: sharing between institutions", () =>
         limits: { max_steps: 6, max_tool_calls: 6, max_input_tokens: 100000, max_output_tokens: 10000,
                   max_wall_clock_s: 300, max_same_call_repeats: 1 },
       },
-      bindings: [{ tool_version_id: tv.find_tenant, exposed_name: "find_tenant" }],
+      bindings: [{ tool_id: tv.find_tenant, exposed_name: "find_tenant" }],
     });
     expect(agent.status, JSON.stringify(agent.data)).toBeLessThan(300);
     fx.agent = agent.data.agent;
-    const p = await api(token, "POST", `/agents/${fx.agent.id}/versions/1/publish`);
-    expect(p.status, JSON.stringify(p.data)).toBe(200);
+    await approveAgentVersion(api, token, fx.agent.id);
 
     a = await browser.newPage();
     b = await browser.newPage();
@@ -120,7 +122,7 @@ test.describe.serial("agentic framework UI: sharing between institutions", () =>
     await b?.close();
   });
 
-  test("B does not find A's private tool", async () => {
+  test("B does not find the tools of A's private server", async () => {
     await b.goto("/tools");
     await showOnly(b, "shared");
     await b.getByPlaceholder(/^Search by name/).fill(SERVER);
@@ -129,28 +131,31 @@ test.describe.serial("agentic framework UI: sharing between institutions", () =>
     await expect(toolRow(b, "list_tiers")).toHaveCount(0);
   });
 
-  test("A finds its tool on the Tools tab and shares it", async () => {
+  test("A shares its server from the server page", async () => {
+    await a.goto(`/tools/${fx.server.id}`);
+    await a.getByText("Private", { exact: true }).click();
+    await expect(a.getByText("Shared", { exact: true }).first()).toBeVisible();
     await a.goto("/tools");
     await a.getByPlaceholder(/^Search by name/).fill(SERVER);
     const row = toolRow(a, "list_tiers");
     await expect(row).toContainText(OPEN_MCP_URL);
     await expect(row).toContainText("Mine");
-    await row.getByText("Private", { exact: true }).click();
-    await expect(row.getByText("Shared", { exact: true })).toBeVisible();
+    await expect(row).toContainText("Shared");
   });
 
-  test("B lists A's shared tool with its type and endpoint, read-only", async () => {
+  test("B lists A's published tools with their type and endpoint, read-only", async () => {
     await b.goto("/tools");
     await showOnly(b, "shared");
     await b.getByPlaceholder(/^Search by name/).fill(SERVER);
     const row = toolRow(b, "list_tiers");
     await expect(row).toContainText("MCP");
     await expect(row).toContainText(OPEN_MCP_URL);
-    await expect(row.getByRole("checkbox")).toHaveCount(0);
+    // A's draft tools stay A's.
+    await expect(toolRow(b, "translate_text")).toHaveCount(0);
     await row.click();
     const drawer = dialog(b);
-    await expect(drawer.getByText(/^published$/i).first()).toBeVisible();
-    await expect(drawer.getByRole("button", { name: /^(Publish|Deprecate|Retire)/ })).toHaveCount(0);
+    await expect(drawer.getByText(/^Published$/).first()).toBeVisible();
+    await expect(drawer.getByRole("button", { name: /^(Run test|Approve and publish|Reject|Disable tool|Save output schema)/ })).toHaveCount(0);
     await b.keyboard.press("Escape");
   });
 
@@ -169,7 +174,7 @@ test.describe.serial("agentic framework UI: sharing between institutions", () =>
     await expect(b.getByText(AGENT).first()).toBeVisible();
     await b.getByText(AGENT).first().click();
     await expect(b.getByText("Owned by another institution")).toBeVisible();
-    for (const name of ["Suspend", "Retire", "Publish version 1", "New version from version 1", "Edit version 1"]) {
+    for (const name of ["Suspend", "Retire", "Test and review version 1", "New version from version 1", "Edit version 1"]) {
       await expect(b.getByRole("button", { name, exact: true })).toHaveCount(0);
     }
     await b.getByRole("button", { name: "View version 1" }).click();
@@ -182,15 +187,13 @@ test.describe.serial("agentic framework UI: sharing between institutions", () =>
     await expect(b.getByText("Completed", { exact: true }).last()).toBeVisible();
   });
 
-  test("A makes the tool private after the warning", async () => {
-    await a.goto("/tools");
-    await a.getByPlaceholder(/^Search by name/).fill(SERVER);
-    const row = toolRow(a, "list_tiers");
-    await row.getByText("Shared", { exact: true }).click();
+  test("A makes the server private after the warning", async () => {
+    await a.goto(`/tools/${fx.server.id}`);
+    await a.getByText("Shared", { exact: true }).first().click();
     const warning = dialog(a);
     await expect(warning.getByText(/no longer find or use it/)).toBeVisible();
     await warning.getByRole("button", { name: "Make private", exact: true }).click();
-    await expect(row.getByText("Private", { exact: true })).toBeVisible();
+    await expect(a.getByText("Private", { exact: true }).first()).toBeVisible();
   });
 
   test("the adopter admin lists B's private agents read-only, without Run or Playground", async ({ browser }) => {
@@ -205,7 +208,7 @@ test.describe.serial("agentic framework UI: sharing between institutions", () =>
     await row.click();
     await expect(admin.getByText("Owned by another institution")).toBeVisible();
     await expect(admin.getByRole("tab", { name: "Playground" })).toHaveCount(0);
-    for (const name of ["Suspend", "Retire", "Publish version 1", "Edit version 1"]) {
+    for (const name of ["Suspend", "Retire", "Test and review version 1", "Edit version 1"]) {
       await expect(admin.getByRole("button", { name, exact: true })).toHaveCount(0);
     }
     await admin.close();

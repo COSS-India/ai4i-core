@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useMemo, useState } from "react";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
 import { StatusBadge } from "../agentic/agenticDisplay";
-import VisibilityControl, { NOT_PUBLISHED_BLOCKS_SHARING } from "../agentic/VisibilityControl";
+import VisibilityControl from "../agentic/VisibilityControl";
 import ConfirmDialog from "../common/ConfirmDialog";
 import FieldLabel from "../common/FieldLabel";
 import FormDrawer from "../common/FormDrawer";
@@ -120,9 +120,6 @@ function VersionFields({ skill, version, canManage, onVisibilityChanged }: Reado
             name={skill.name}
             visibility={skill.visibility}
             canChange={canManage && skill.owned}
-            blockedReason={
-              skill.versions.some((v) => v.status === "published") ? undefined : NOT_PUBLISHED_BLOCKS_SHARING
-            }
             onChanged={onVisibilityChanged}
           />
         </ReadOnlyField>

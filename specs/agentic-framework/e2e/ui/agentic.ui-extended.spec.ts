@@ -17,6 +17,7 @@
 import { expect, Page, test } from "@playwright/test";
 import fs from "fs";
 import path from "path";
+import { approveAgentVersion, publishTool as reviewAndPublish } from "./registryApi";
 
 const env = Object.fromEntries(
   fs
@@ -67,29 +68,24 @@ const spec = (wallClock = 300) => ({
 });
 
 async function registerServer(token: string, name: string, url: string) {
-  const cred = await api(token, "POST", "/tool-credentials", { kind: "api_key_header", header_name: "X-Api-Key", secret: "e2e-tool-secret" });
-  const r = await api(token, "POST", "/tool-servers", { name, source_type: "mcp_remote", endpoint_url: url, credential_id: cred.data.id });
+  const r = await api(token, "POST", "/tool-servers", {
+    name, source_type: "mcp_remote", endpoint_url: url, visibility: "private",
+    auth_header: "X-Api-Key", api_key: "e2e-tool-secret",
+  });
   expect(r.status, JSON.stringify(r.data)).toBeLessThan(300);
   return r.data as { id: string; tools: { id: string; name: string }[] };
 }
 
-async function publishTool(token: string, server: { tools: { id: string; name: string }[] }, name: string) {
+async function publishTool(token: string, server: { tools: { id: string; name: string }[] }, name: string, args?: Record<string, unknown>) {
   const tool = server.tools.find((t) => t.name === name)!;
-  const versions = (await api(token, "GET", `/tools/${tool.id}/versions`)).data;
-  const v = (Array.isArray(versions) ? versions : versions.items)[0];
-  const r = await api(token, "POST", `/tools/${tool.id}/versions/${v.version}/publish`);
-  expect(r.status, JSON.stringify(r.data)).toBe(200);
-  return r.data as { id: string };
+  return (await reviewAndPublish(api, token, tool.id, args)) as { id: string };
 }
 
 async function createAgent(token: string, name: string, bindings: unknown[], publish = true, agentSpec = spec()) {
-  const r = await api(token, "POST", "/agents", { name, model_service_id: MOCK_SERVICE_ID, spec: agentSpec, bindings });
+  const r = await api(token, "POST", "/agents", { name, model_service_id: MOCK_SERVICE_ID, spec: agentSpec, bindings, visibility: "private" });
   expect(r.status, JSON.stringify(r.data)).toBeLessThan(300);
   const agent = r.data.agent as { id: string; name: string };
-  if (publish) {
-    const p = await api(token, "POST", `/agents/${agent.id}/versions/1/publish`);
-    expect(p.status, JSON.stringify(p.data)).toBe(200);
-  }
+  if (publish) await approveAgentVersion(api, token, agent.id);
   return agent;
 }
 
@@ -128,27 +124,22 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     const tv: Record<string, { id: string }> = {};
     for (const n of ["find_tenant", "get_tenant_usage", "list_tiers"]) tv[n] = await publishTool(token, server, n);
     const slow = await registerServer(token, `in.e2e.uislow${S}`, `${MCP_BASE}/slow/mcp`);
-    const slowRead = await publishTool(token, slow, "slow_read");
-    const bind = (names: string[]) => names.map((n) => ({ tool_version_id: tv[n].id, exposed_name: n }));
+    const slowRead = await publishTool(token, slow, "slow_read", { tag: `review${S}`, seconds: 0 });
+    const bind = (names: string[]) => names.map((n) => ({ tool_id: tv[n].id, exposed_name: n }));
     fx.server = server;
     fx.ops = await createAgent(token, `ui-ops-${S}`, bind(["find_tenant", "get_tenant_usage", "list_tiers"]));
-    fx.slow = await createAgent(token, `ui-slow-${S}`, [{ tool_version_id: slowRead.id, exposed_name: "slow_read" }]);
+    fx.slow = await createAgent(token, `ui-slow-${S}`, [{ tool_id: slowRead.id, exposed_name: "slow_read" }]);
     fx.life = await createAgent(token, `ui-life-${S}`, bind(["list_tiers"]));
     const v2 = await api(token, "POST", `/agents/${fx.life.id}/versions`, { from_version: 1 });
     expect(v2.status).toBeLessThan(300);
-    expect((await api(token, "POST", `/agents/${fx.life.id}/versions/2/publish`)).status).toBe(200);
-    // Two problems at once: an unpublished (draft) tool version and a limit above the platform maximum.
-    const draft = server.tools.find((t) => t.name === "translate_text")!;
-    const draftVersion = (await api(token, "GET", `/tools/${draft.id}/versions`)).data;
-    const bad = spec();
+    await approveAgentVersion(api, token, fx.life.id, 2);
+    // Two problems the publish checks find at once: two limits above the platform maximum.
+    const bad = spec(9999);
     bad.limits.max_steps = 500;
-    fx.bad = await createAgent(
-      token,
-      `ui-bad-${S}`,
-      [{ tool_version_id: (Array.isArray(draftVersion) ? draftVersion : draftVersion.items)[0].id, exposed_name: "translate_text" }],
-      false,
-      bad,
-    );
+    fx.bad = await createAgent(token, `ui-bad-${S}`, [], false, bad);
+    // An agent bound to a tool still in review.
+    const draft = server.tools.find((t) => t.name === "translate_text")!;
+    fx.draftTool = await createAgent(token, `ui-draft-${S}`, [{ tool_id: draft.id, exposed_name: "translate_text" }], false);
     page = await browser.newPage();
   });
 
@@ -165,8 +156,8 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     await expect(user.getByRole("button", { name: "Suspend", exact: true })).toHaveCount(0);
     await user.getByText("get_tenant_usage", { exact: true }).first().click();
     const drawer = dialog(user);
-    await expect(drawer.getByText(/^published$/i).first()).toBeVisible();
-    await expect(drawer.getByRole("button", { name: /^(Publish|Deprecate|Retire)/ })).toHaveCount(0);
+    await expect(drawer.getByText(/^Published$/).first()).toBeVisible();
+    await expect(drawer.getByRole("button", { name: /^(Run test|Approve and publish|Reject|Disable tool|Save )/ })).toHaveCount(0);
     await user.keyboard.press("Escape");
 
     await user.goto("/agents");
@@ -178,7 +169,7 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     for (const name of ["Suspend", "Retire", "Activate"]) {
       await expect(user.getByRole("button", { name, exact: true })).toHaveCount(0);
     }
-    for (const name of ["Publish version 1", "Deprecate version 1", "New version from version 1", "Edit version 1"]) {
+    for (const name of ["Test and review version 1", "Deprecate version 1", "New version from version 1", "Edit version 1"]) {
       await expect(user.getByRole("button", { name })).toHaveCount(0);
     }
     await playgroundSend(user, "Hello");
@@ -205,17 +196,40 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     await expect(page.getByText(`in.e2e.uibad${S}`)).toHaveCount(0);
   });
 
-  test("publishing an invalid agent version lists every problem with its field", async () => {
+  test("approving an invalid agent version lists every problem with its field", async () => {
     await page.goto(`/agents/${fx.bad.id}`);
-    await page.getByRole("button", { name: "Publish version 1" }).click();
-    await page.getByRole("alertdialog").or(page.getByRole("dialog")).last().getByRole("button", { name: "Publish", exact: true }).click();
-    const alert = page.getByRole("alert").filter({ hasText: "Publish failed" });
+    await page.getByRole("button", { name: "Test and review version 1" }).click();
+    const drawer = dialog(page);
+    await drawer.getByRole("button", { name: "Test version" }).click();
+    await expect(drawer.getByText(/^Passed$/).first()).toBeVisible();
+    await drawer.getByRole("button", { name: "Approve and publish" }).click();
+    const alert = drawer.getByRole("alert").filter({ hasText: "Not published" });
     await expect(alert).toBeVisible();
     await expect(alert.getByRole("listitem")).toHaveCount(2);
-    await expect(alert.getByText("bindings.translate_text")).toBeVisible();
     await expect(alert.getByText("spec.limits.max_steps")).toBeVisible();
-    await page.getByRole("button", { name: "Cancel" }).last().click();
-    await expect(page.getByText(/^draft$/i).first()).toBeVisible();
+    await expect(alert.getByText("spec.limits.max_wall_clock_s")).toBeVisible();
+    await drawer.getByRole("button", { name: "Close" }).first().click();
+    await expect(page.getByText(/^Draft$/).first()).toBeVisible();
+  });
+
+  test("a tool still in review fails the agent test; the reviewer rejects the version with a comment", async () => {
+    await page.goto(`/agents/${fx.draftTool.id}`);
+    await page.getByRole("button", { name: "Test and review version 1" }).click();
+    const drawer = dialog(page);
+    await drawer.getByPlaceholder('{"get_usage": {"month": "2026-12"}}').fill('{"translate_text": {"text": "hi"}}');
+    await drawer.getByRole("button", { name: "Test version" }).click();
+    await expect(drawer.getByText(/^Failed$/).first()).toBeVisible();
+    await expect(drawer.getByText("TOOL_NOT_PUBLISHED").first()).toBeVisible();
+    await expect(drawer.getByText("The tool is draft.").first()).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "Approve and publish" })).toBeDisabled();
+    await drawer.getByPlaceholder("Required to reject; optional when approving.").fill("translate_text is not reviewed yet.");
+    await drawer.getByRole("button", { name: "Reject" }).click();
+    await expect(page.getByText("Version 1 failed review.").first()).toBeVisible();
+    await expect(drawer.getByText("translate_text is not reviewed yet.").first()).toBeVisible();
+    await drawer.getByRole("button", { name: "Close" }).first().click();
+    await expect(page.getByText(/^Review failed$/).first()).toBeVisible();
+    // A failed version can be edited; the edit makes it a draft again.
+    await expect(page.getByRole("button", { name: "Edit version 1" })).toBeVisible();
   });
 
   test("register an OpenAPI server by pasting its document", async () => {
@@ -227,15 +241,16 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     await d.locator("select").first().selectOption("openapi");
     await d.getByPlaceholder("https://tools.example.com/mcp").fill(OPENAPI_URL);
     await d.locator("textarea").first().fill(doc);
-    await d.getByText("New credential", { exact: true }).click();
-    await d.getByPlaceholder("e.g. X-Api-Key").fill("X-Api-Key");
+    await d.getByText("API key in a header", { exact: true }).click();
     await d.locator("input[type=password]").fill("e2e-openapi-secret");
+    await d.getByText("Private", { exact: true }).click();
     await d.getByRole("button", { name: "Register server" }).click();
     await expect(page).toHaveURL(/\/tools\/[0-9a-f-]{36}/);
     for (const op of ["getTenantUsage", "listPlans", "addTenantNote"]) {
       await expect(page.getByText(op, { exact: true }).first()).toBeVisible();
     }
     await expect(page.getByText("OpenAPI").first()).toBeVisible();
+    await expect(page.getByText(/^Draft$/)).toHaveCount(3);
     await page.getByText("addTenantNote", { exact: true }).first().click();
     await expect(dialog(page).getByText(/^write$/i).first()).toBeVisible();
     await page.keyboard.press("Escape");
@@ -284,20 +299,32 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     expect((await api(token, "GET", `/agents/${fx.life.id}`)).data.status).toBe("retired");
   });
 
-  test("drift: refresh blocks the changed tool and the Playground shows TOOL_BLOCKED", async () => {
+  test("drift: refresh sends the changed tool back to review and its agent stops until it is published again", async () => {
     const mutated = await (await fetch(`${MCP_BASE}/_mutate`, { method: "POST" })).json();
     expect(mutated.mutated).toBe("get_tenant_usage");
     await page.goto(`/tools/${fx.server.id}`);
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(page.getByText(/1 tool\(s\) blocked/)).toBeVisible();
-    await expect(page.getByText("Blocked: definition changed upstream").first()).toBeVisible();
+    await expect(page.getByText("1 tool(s) changed. Test and review them.")).toBeVisible();
+    await expect(page.getByText(/changed upstream: back to draft/)).toBeVisible();
+    const row = page.getByRole("row").filter({ has: page.getByText("get_tenant_usage", { exact: true }) });
+    await expect(row.getByText(/^Draft$/)).toBeVisible();
+
+    await page.goto(`/agents/${fx.ops.id}`);
+    await playgroundSend(page, "usage of Key Rotation Test Institute");
+    await expect(page.getByText(/can't run: tool 'get_tenant_usage' is draft/).first()).toBeVisible({ timeout: 30_000 });
+
+    // Reviewed and published again, the agent runs again.
+    await page.goto(`/tools/${fx.server.id}`);
+    await page.getByText("get_tenant_usage", { exact: true }).first().click();
+    const drawer = dialog(page);
+    await drawer.getByRole("button", { name: "Run test" }).click();
+    await expect(drawer.getByText(/^Passed$/).first()).toBeVisible();
+    await drawer.getByRole("button", { name: "Approve and publish" }).click();
+    await expect(page.getByText("get_tenant_usage is published.").first()).toBeVisible();
     await page.waitForTimeout(31_000); // gateway binding cache TTL
     await page.goto(`/agents/${fx.ops.id}`);
     await playgroundSend(page, "usage of Key Rotation Test Institute");
     await expect(page.getByText("Completed", { exact: true }).last()).toBeVisible({ timeout: 60_000 });
-    const row = page.getByRole("listitem").filter({ has: page.getByText("get_tenant_usage", { exact: true }) }).last();
-    await expect(row.getByText("TOOL_BLOCKED")).toBeVisible();
-    await expect(row.getByText("error", { exact: true })).toBeVisible();
   });
 
   test("ADMIN edits a model's tool-calling settings on Model Management", async ({ browser }) => {
@@ -307,23 +334,69 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     const getModel = async () => (await api(adminToken, "GET", `/models/list/${MOCK_MODEL_ID}`)).data;
     const model = await getModel();
     expect([model.name, model.supportsTools]).toEqual([MOCK_MODEL_NAME, true]);
-    const parser = model.toolCallParser ?? "";
+    expect(model).not.toHaveProperty("toolCallParser");
+    const parallel = Boolean(model.supportsParallelToolCalls);
 
     await admin.goto("/model-management");
     await admin.getByText(MOCK_MODEL_NAME, { exact: true }).first().click();
     await expect(admin.getByText("Tool calling", { exact: true })).toBeVisible();
     await expect(admin.getByLabel("Supports tool calling")).toBeChecked();
-    const field = admin.getByPlaceholder("e.g. hermes");
-    await field.fill(`e2e-${S}`);
+    await expect(admin.getByPlaceholder("e.g. hermes")).toHaveCount(0);
+    const toggle = admin.getByText("Supports parallel tool calls", { exact: true });
+    await toggle.click();
     await admin.getByRole("button", { name: "Save tool calling" }).click();
     await expect(admin.getByText("Tool calling settings saved.")).toBeVisible();
-    const saved = await getModel();
-    expect([saved.toolCallParser, saved.supportsTools]).toEqual([`e2e-${S}`, true]);
+    await expect.poll(async () => Boolean((await getModel()).supportsParallelToolCalls)).toBe(!parallel);
 
-    await field.fill(parser);
+    await toggle.click();
     await admin.getByRole("button", { name: "Save tool calling" }).click();
     await expect(admin.getByText("Tool calling settings saved.").first()).toBeVisible();
-    await expect.poll(async () => (await getModel()).toolCallParser ?? "").toBe(parser);
+    await expect.poll(async () => Boolean((await getModel()).supportsParallelToolCalls)).toBe(parallel);
+    await admin.close();
+  });
+
+  test("upload a skill as private", async () => {
+    const name = `ui-private-${S}`;
+    await page.goto("/skills");
+    await page.getByRole("button", { name: "Upload Skill" }).first().click();
+    const d = dialog(page);
+    await d.locator("input[type=file]").setInputFiles({
+      name: `${name}.md`,
+      mimeType: "text/markdown",
+      buffer: Buffer.from(`---\nname: ${name}\ndescription: A private test skill.\n---\nAnswer briefly.\n`),
+    });
+    await expect(d.getByRole("radio", { name: "Shared with every institution" })).toBeChecked();
+    await d.getByText("Private", { exact: true }).click();
+    await d.getByRole("button", { name: "Upload Skill" }).click();
+    await expect(page.getByText(`Skill "${name}" uploaded as a draft.`)).toBeVisible();
+    const listed = (await api(token, "GET", "/skills?owner=mine")).data.items.find((s: { name: string }) => s.name === name);
+    expect(listed?.visibility).toBe("private");
+  });
+
+  test("the adopter admin sets and removes a platform-wide server's default API key", async ({ browser }) => {
+    const adminToken = await login(env.E2E_UI_ADMIN_EMAIL, env.E2E_UI_ADMIN_PASSWORD);
+    const created = await api(adminToken, "POST", "/tool-servers", {
+      name: `in.e2e.uiglobal${S}`, source_type: "mcp_remote", endpoint_url: MCP_URL, global: true,
+      auth_header: "X-Api-Key", api_key: "e2e-tool-secret",
+    });
+    expect(created.status, JSON.stringify(created.data)).toBeLessThan(300);
+    expect(created.data.credential).toEqual({ own: false, default: true });
+    const admin = await browser.newPage();
+    await signIn(admin, env.E2E_UI_ADMIN_EMAIL, env.E2E_UI_ADMIN_PASSWORD);
+    await admin.goto(`/tools/${created.data.id}`);
+    await expect(admin.getByText("Platform default key")).toBeVisible();
+    await admin.getByRole("button", { name: "Remove default", exact: true }).click();
+    await dialog(admin).getByRole("button", { name: "Remove key", exact: true }).click();
+    await expect(admin.getByText("No key: calls fail")).toBeVisible();
+    await admin.getByRole("button", { name: "Set default key", exact: true }).click();
+    await dialog(admin).locator("input[type=password]").fill("e2e-tool-secret");
+    await dialog(admin).getByRole("button", { name: "Store key", exact: true }).click();
+    await expect(admin.getByText("Platform default key")).toBeVisible();
+    expect((await api(adminToken, "GET", `/tool-servers/${created.data.id}`)).data.credential.default).toBe(true);
+    // A tenant admin has no default-key control on it.
+    await page.goto(`/tools/${created.data.id}`);
+    await expect(page.getByText("Platform default key")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Set default key" })).toHaveCount(0);
     await admin.close();
   });
 

@@ -278,18 +278,17 @@ export const apiEndpoints = {
     toolServer: (serverId: string) => `${API_V1}/tool-servers/${serverId}`,
     toolServerRefresh: (serverId: string) =>
       `${API_V1}/tool-servers/${serverId}/refresh`,
-    /** GET — the tool catalog: own, global and other institutions' public tools, paged. */
+    /** PUT / DELETE — the caller's institution's API key for the server. */
+    toolServerCredential: (serverId: string) => `${API_V1}/tool-servers/${serverId}/credential`,
+    toolServerVisibility: (serverId: string) => `${API_V1}/tool-servers/${serverId}/visibility`,
+    /** GET — the tool catalog: own, global and other institutions' published shared tools. */
     tools: `${API_V1}/tools`,
-    toolVisibility: (toolId: string) => `${API_V1}/tools/${toolId}/visibility`,
-    toolVersions: (toolId: string) => `${API_V1}/tools/${toolId}/versions`,
-    toolVersionPublish: (toolId: string, version: number) =>
-      `${API_V1}/tools/${toolId}/versions/${version}/publish`,
-    /** `step` is `deprecate` (published → deprecated) or `retire` (deprecated → retired). */
-    toolVersionStep: (toolId: string, version: number, step: "deprecate" | "retire") =>
-      `${API_V1}/tools/${toolId}/versions/${version}/${step}`,
-    /** Tool versions of the tenant plus global ones, with tool and server (binding picker). */
-    toolVersionsCatalog: `${API_V1}/tool-versions`,
-    toolCredentials: `${API_V1}/tool-credentials`,
+    tool: (toolId: string) => `${API_V1}/tools/${toolId}`,
+    /** POST runs one test call; GET lists them. */
+    toolTests: (toolId: string) => `${API_V1}/tools/${toolId}/tests`,
+    toolReview: (toolId: string) => `${API_V1}/tools/${toolId}/review`,
+    /** `step` is `disable` (published → disabled) or `enable` (disabled → draft). */
+    toolStep: (toolId: string, step: "disable" | "enable") => `${API_V1}/tools/${toolId}/${step}`,
     /** PATCH — ADMIN only. `modelId` is the mm_models `model_id` hash. */
     modelToolCapability: (modelId: string) =>
       `${API_V1}/models/${encodeURIComponent(modelId)}/tool-capability`,
@@ -308,8 +307,11 @@ export const apiEndpoints = {
     agentVersions: (agentId: string) => `${API_V1}/agents/${agentId}/versions`,
     agentVersion: (agentId: string, version: number) =>
       `${API_V1}/agents/${agentId}/versions/${version}`,
-    agentVersionPublish: (agentId: string, version: number) =>
-      `${API_V1}/agents/${agentId}/versions/${version}/publish`,
+    /** POST runs one test of every bound tool; GET lists them. */
+    agentVersionTests: (agentId: string, version: number) =>
+      `${API_V1}/agents/${agentId}/versions/${version}/tests`,
+    agentVersionReview: (agentId: string, version: number) =>
+      `${API_V1}/agents/${agentId}/versions/${version}/review`,
     agentVersionStep: (agentId: string, version: number, step: "deprecate" | "retire") =>
       `${API_V1}/agents/${agentId}/versions/${version}/${step}`,
   },

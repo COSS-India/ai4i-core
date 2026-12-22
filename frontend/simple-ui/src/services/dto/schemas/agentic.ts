@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /**
  * Agentic framework response shapes.
- * Registry (platform-core `app/schemas/agent_registry/{tool,agent}.py`) uses the
+ * Registry (harness-service `app/registry/schemas/{tool,agent,skill}.py`) uses the
  * `{ success, data, meta }` envelope. Runs (harness-service `app/schemas.py`)
  * are not enveloped.
  */
@@ -15,9 +15,12 @@ const messageMetaSchema = z.object({ message: z.string() }).passthrough().option
 
 export const toolSourceTypeSchema = z.enum(["mcp_remote", "openapi"]);
 export const toolServerStatusSchema = z.enum(["active", "suspended", "retired"]);
-export const toolCredentialKindSchema = z.enum(["api_key_header", "bearer", "basic"]);
+/** draft → (test, review) → published or review_failed; published ⇄ disabled. */
+export const toolStatusSchema = z.enum(["draft", "review_failed", "published", "disabled"]);
 export const toolSideEffectSchema = z.enum(["read", "write"]);
-/** `public`: every institution can find and use it once it has a published version. */
+/** How the API key is written in its header: as entered (null), "Bearer <key>" or "Basic base64(user:password)". */
+export const authSchemeSchema = z.enum(["Bearer", "Basic"]);
+/** `public`: every institution can find and use it once something of it is published. */
 export const visibilitySchema = z.enum(["private", "public"]);
 /**
  * Registry list filter: the caller's institution's, everything else it can see,
@@ -25,14 +28,19 @@ export const visibilitySchema = z.enum(["private", "public"]);
  */
 export type OwnerFilter = "mine" | "shared" | "all" | "every";
 
+/** Which API keys exist for the caller: its institution's own, and the server's default. */
+export const credentialStateSchema = z.object({ own: z.boolean(), default: z.boolean() });
+
 export const toolItemSchema = z.object({
   id: z.string(),
-  tenant_id: z.number().int().nullable(),
-  tool_server_id: z.string(),
   name: z.string(),
-  status: z.string(),
-  visibility: visibilitySchema,
-  latest_published_version: z.number().int().nullable(),
+  upstream_name: z.string(),
+  description: z.string(),
+  side_effect: toolSideEffectSchema,
+  status: toolStatusSchema,
+  has_output_schema: z.boolean(),
+  reviewed_at: z.string().nullable(),
+  published_at: z.string().nullable(),
 });
 
 export const toolServerItemSchema = z.object({
@@ -40,106 +48,113 @@ export const toolServerItemSchema = z.object({
   tenant_id: z.number().int().nullable(),
   name: z.string(),
   source_type: toolSourceTypeSchema,
+  /** Goes up whenever the server's settings or a tool's definition change. */
+  version: z.number().int(),
   endpoint_url: z.string(),
   protocol_version: z.string().nullable(),
-  credential_id: z.string().nullable(),
+  /** Header that carries the API key; null when the server takes none. */
+  auth_header: z.string().nullable(),
+  auth_scheme: authSchemeSchema.nullable(),
+  visibility: visibilitySchema,
   status: toolServerStatusSchema,
+  /** False for another institution's server: read-only. */
+  owned: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
 });
 
 export const toolServerListItemSchema = toolServerItemSchema.extend({
   tool_count: z.number().int(),
-  blocked_count: z.number().int(),
+  published_count: z.number().int(),
+  draft_count: z.number().int(),
 });
 
 export const toolServerDetailSchema = toolServerItemSchema.extend({
-  /** False for another institution's server the adopter admin opens: read-only. */
-  owned: z.boolean(),
   openapi_doc: jsonObject.nullable(),
+  credential: credentialStateSchema,
+  /** Another institution's server lists its published tools only. */
   tools: z.array(toolItemSchema),
 });
 
-export const toolVersionItemSchema = z.object({
+export const toolServerRefSchema = z.object({
   id: z.string(),
-  tool_id: z.string(),
-  version: z.number().int(),
+  name: z.string(),
+  source_type: toolSourceTypeSchema,
+  endpoint_url: z.string(),
+  auth_header: z.string().nullable(),
+  auth_scheme: authSchemeSchema.nullable(),
+  visibility: visibilitySchema,
+});
+
+export const toolDetailSchema = z.object({
+  id: z.string(),
+  tenant_id: z.number().int().nullable(),
+  name: z.string(),
+  owned: z.boolean(),
+  tool_server: toolServerRefSchema,
   upstream_name: z.string(),
   description: z.string(),
   input_schema: jsonObject,
+  /** Required to publish: every result is checked against it. */
   output_schema: jsonObject.nullable(),
   http_binding: jsonObject.nullable(),
   side_effect: toolSideEffectSchema,
   definition_hash: z.string(),
   timeout_ms: z.number().int(),
   max_output_bytes: z.number().int(),
-  status: z.string(),
+  status: toolStatusSchema,
+  review_comment: z.string().nullable(),
+  reviewed_by: z.string().nullable(),
+  reviewed_at: z.string().nullable(),
   published_at: z.string().nullable(),
   published_by: z.string().nullable(),
   created_at: z.string(),
+  updated_at: z.string(),
 });
 
-/** `GET /tools` row: one tool with its server. `owned` is false for another institution's public tool. */
+/** `GET /tools` row. `owned` is false for another institution's published shared tool. */
 export const toolCatalogItemSchema = z.object({
   id: z.string(),
   tenant_id: z.number().int().nullable(),
   name: z.string(),
-  status: z.string(),
-  visibility: visibilitySchema,
+  status: toolStatusSchema,
   owned: z.boolean(),
-  tool_server: z.object({
-    id: z.string(),
-    name: z.string(),
-    source_type: toolSourceTypeSchema,
-    endpoint_url: z.string(),
-  }),
-  latest_version: z.number().int().nullable(),
-  latest_published_version: z.number().int().nullable(),
-  description: z.string().nullable(),
-  side_effect: toolSideEffectSchema.nullable(),
-  /** Set for the caller's own tools only: a tool with a stored credential can't be public. */
-  credential_attached: z.boolean().nullable(),
+  tool_server: toolServerRefSchema,
+  description: z.string(),
+  side_effect: toolSideEffectSchema,
+  input_schema: jsonObject,
+  has_output_schema: z.boolean(),
+  published_at: z.string().nullable(),
 });
 
-/** `GET /tool-versions` row: a tool version with its tool and server. */
-export const bindableToolVersionSchema = z.object({
+/** One test call: the gateway's answer plus the output-schema check. */
+export const testCallResultSchema = z.object({
+  status: z.enum(["ok", "error"]),
+  content: z.string(),
+  truncated: z.boolean(),
+  error_code: z.string().nullable(),
+  latency_ms: z.number().int(),
+  /** Where the output breaks the output schema; empty when it matches. */
+  output_errors: z.array(z.string()),
+});
+
+export const toolTestItemSchema = z.object({
   id: z.string(),
   tool_id: z.string(),
-  tool_name: z.string(),
-  tool_status: z.string(),
-  tool_server_id: z.string(),
-  tool_server_name: z.string(),
-  tenant_id: z.number().int().nullable(),
-  visibility: visibilitySchema,
-  owned: z.boolean(),
-  version: z.number().int(),
-  status: z.string(),
-  upstream_name: z.string(),
-  side_effect: toolSideEffectSchema,
-  description: z.string(),
-  input_schema: jsonObject,
-});
-
-export const toolCredentialItemSchema = z.object({
-  id: z.string(),
-  tenant_id: z.number().int().nullable(),
-  kind: toolCredentialKindSchema,
-  header_name: z.string().nullable(),
-  rotated_at: z.string(),
-  created_at: z.string(),
+  definition_hash: z.string(),
+  /** False once the tool's definition changed after this test. */
+  current: z.boolean(),
+  arguments: jsonObject,
+  passed: z.boolean(),
+  result: testCallResultSchema,
+  tested_by: z.string().nullable(),
+  tested_at: z.string(),
 });
 
 export const refreshDataSchema = z.object({
   server: toolServerDetailSchema,
-  new_versions: z.array(
-    z.object({ tool_id: z.string(), name: z.string(), version: z.number().int() }),
-  ),
-  blocked: z.array(
-    z.object({
-      tool_id: z.string(),
-      name: z.string(),
-      reason: z.enum(["definition_changed", "removed_upstream"]),
-    }),
+  changes: z.array(
+    z.object({ tool_id: z.string(), name: z.string(), change: z.enum(["added", "changed", "removed"]) }),
   ),
 });
 
@@ -147,66 +162,29 @@ export const toolCapabilityDataSchema = z.object({
   model_id: z.string(),
   supports_tools: z.boolean(),
   supports_parallel_tool_calls: z.boolean(),
-  tool_call_parser: z.string().nullable(),
 });
 
-export const toolServerListResponseSchema = z.object({
-  success: z.boolean(),
-  data: z.object({ items: z.array(toolServerListItemSchema) }),
-});
-export const toolServerDetailResponseSchema = z.object({
-  success: z.boolean(),
-  data: toolServerDetailSchema,
-  meta: messageMetaSchema,
-});
-export const toolServerUpdateResponseSchema = z.object({
-  success: z.boolean(),
-  data: toolServerItemSchema,
-  meta: messageMetaSchema,
-});
-export const refreshResponseSchema = z.object({
-  success: z.boolean(),
-  data: refreshDataSchema,
-  meta: messageMetaSchema,
-});
-export const toolVersionListResponseSchema = z.object({
-  success: z.boolean(),
-  data: z.object({ items: z.array(toolVersionItemSchema) }),
-});
-export const bindableToolVersionListResponseSchema = z.object({
-  success: z.boolean(),
-  data: z.object({ items: z.array(bindableToolVersionSchema), truncated: z.boolean() }),
-});
-export const toolCatalogListResponseSchema = z.object({
-  success: z.boolean(),
-  data: z.object({ items: z.array(toolCatalogItemSchema), truncated: z.boolean() }),
-});
-export const visibilityResponseSchema = z.object({
-  success: z.boolean(),
-  data: z.object({ id: z.string(), visibility: visibilitySchema }),
-  meta: messageMetaSchema,
-});
-/** Publish, deprecate and retire all answer with the version. */
-export const toolVersionPublishResponseSchema = z.object({
-  success: z.boolean(),
-  data: toolVersionItemSchema,
-  meta: messageMetaSchema,
-});
-export const toolCredentialResponseSchema = z.object({
-  success: z.boolean(),
-  data: toolCredentialItemSchema,
-  meta: messageMetaSchema,
-});
-export const toolCapabilityResponseSchema = z.object({
-  success: z.boolean(),
-  data: toolCapabilityDataSchema,
-  meta: messageMetaSchema,
-});
+const envelope = <T extends z.ZodTypeAny>(data: T) =>
+  z.object({ success: z.boolean(), data, meta: messageMetaSchema });
+
+export const toolServerListResponseSchema = envelope(z.object({ items: z.array(toolServerListItemSchema) }));
+export const toolServerDetailResponseSchema = envelope(toolServerDetailSchema);
+export const toolServerUpdateResponseSchema = envelope(toolServerItemSchema);
+export const credentialStateResponseSchema = envelope(credentialStateSchema);
+export const refreshResponseSchema = envelope(refreshDataSchema);
+export const toolCatalogListResponseSchema = envelope(
+  z.object({ items: z.array(toolCatalogItemSchema), truncated: z.boolean() }),
+);
+export const toolDetailResponseSchema = envelope(toolDetailSchema);
+export const toolTestResponseSchema = envelope(toolTestItemSchema);
+export const toolTestListResponseSchema = envelope(z.object({ items: z.array(toolTestItemSchema) }));
+export const visibilityResponseSchema = envelope(z.object({ id: z.string(), visibility: visibilitySchema }));
+export const toolCapabilityResponseSchema = envelope(toolCapabilityDataSchema);
 
 // ── Skill registry ──────────────────────────────────────────────────────────
 
 export const skillStatusSchema = z.enum(["active", "retired"]);
-export const skillVersionStatusSchema = z.enum(["draft", "published", "deprecated", "retired"]);
+export const skillVersionStatusSchema = z.enum(["draft", "review_failed", "published", "deprecated", "retired"]);
 
 export const skillItemSchema = z.object({
   id: z.string(),
@@ -287,12 +265,12 @@ export const skillDeleteResponseSchema = z.object({
 
 export const agentStatusSchema = z.enum(["active", "suspended", "retired"]);
 
-/** `tool_version_id` and `arg_constraints` are null for another institution's shared agent. */
+/** A bound tool. Only `exposed_name` is set for another institution's shared agent. */
 export const bindingItemSchema = z.object({
-  tool_version_id: z.string().nullable(),
   exposed_name: z.string(),
-  approval_mode: z.literal("never").nullable(),
-  arg_constraints: jsonObject.nullable(),
+  tool_id: z.string().nullable(),
+  tool_name: z.string().nullable(),
+  tool_status: z.string().nullable(),
 });
 
 /** The ids are null for another institution's shared agent. */
@@ -308,9 +286,13 @@ export const skillBindingItemSchema = z.object({
 export const agentVersionSummarySchema = z.object({
   id: z.string(),
   version: z.number().int(),
+  /** draft, review_failed, published, deprecated or retired. */
   status: z.string(),
   spec_hash: z.string().nullable(),
   published_at: z.string().nullable(),
+  review_comment: z.string().nullable(),
+  reviewed_by: z.string().nullable(),
+  reviewed_at: z.string().nullable(),
 });
 
 export const agentVersionItemSchema = agentVersionSummarySchema.extend({
@@ -373,6 +355,33 @@ export const agentVersionResponseSchema = z.object({
   data: agentVersionItemSchema,
   meta: messageMetaSchema,
 });
+
+export const agentToolTestResultSchema = z.object({
+  exposed_name: z.string(),
+  tool_id: z.string(),
+  passed: z.boolean(),
+  /** Set when the tool was called. */
+  arguments: jsonObject.nullable(),
+  result: testCallResultSchema.nullable(),
+  /** Set when it wasn't: why. */
+  error_code: z.string().nullable(),
+  message: z.string().nullable(),
+});
+
+export const agentVersionTestItemSchema = z.object({
+  id: z.string(),
+  agent_version_id: z.string(),
+  spec_hash: z.string(),
+  /** False once the version or one of its tools changed after this test. */
+  current: z.boolean(),
+  passed: z.boolean(),
+  results: z.array(agentToolTestResultSchema),
+  tested_by: z.string().nullable(),
+  tested_at: z.string(),
+});
+
+export const agentVersionTestResponseSchema = envelope(agentVersionTestItemSchema);
+export const agentVersionTestListResponseSchema = envelope(z.object({ items: z.array(agentVersionTestItemSchema) }));
 
 // ── Runs (harness-service, not enveloped) ─────────────────────────────
 
@@ -462,17 +471,21 @@ export const runTerminalEventSchema = z.object({
 
 export type ToolSourceType = z.infer<typeof toolSourceTypeSchema>;
 export type ToolServerStatus = z.infer<typeof toolServerStatusSchema>;
-export type ToolCredentialKind = z.infer<typeof toolCredentialKindSchema>;
+export type ToolStatus = z.infer<typeof toolStatusSchema>;
 export type ToolSideEffect = z.infer<typeof toolSideEffectSchema>;
+export type AuthScheme = z.infer<typeof authSchemeSchema>;
 export type Visibility = z.infer<typeof visibilitySchema>;
+export type CredentialState = z.infer<typeof credentialStateSchema>;
 export type ToolItem = z.infer<typeof toolItemSchema>;
 export type ToolCatalogItem = z.infer<typeof toolCatalogItemSchema>;
 export type ToolServerItem = z.infer<typeof toolServerItemSchema>;
 export type ToolServerListItem = z.infer<typeof toolServerListItemSchema>;
-export type BindableToolVersion = z.infer<typeof bindableToolVersionSchema>;
 export type ToolServerDetail = z.infer<typeof toolServerDetailSchema>;
-export type ToolVersionItem = z.infer<typeof toolVersionItemSchema>;
-export type ToolCredentialItem = z.infer<typeof toolCredentialItemSchema>;
+export type ToolDetail = z.infer<typeof toolDetailSchema>;
+export type TestCallResult = z.infer<typeof testCallResultSchema>;
+export type ToolTestItem = z.infer<typeof toolTestItemSchema>;
+export type AgentToolTestResult = z.infer<typeof agentToolTestResultSchema>;
+export type AgentVersionTestItem = z.infer<typeof agentVersionTestItemSchema>;
 export type RefreshData = z.infer<typeof refreshDataSchema>;
 export type ToolCapabilityData = z.infer<typeof toolCapabilityDataSchema>;
 export type SkillStatus = z.infer<typeof skillStatusSchema>;

@@ -3,7 +3,7 @@ import React from "react";
 import FormSection from "../common/FormSection";
 import ReadOnlyField from "../common/ReadOnlyField";
 import { JsonBlock, ShortHash, SideEffectBadge, StatusBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
-import type { AgentVersionItem, BindableToolVersion } from "../../services/agentRegistryService";
+import type { AgentVersionItem, ToolCatalogItem } from "../../services/agentRegistryService";
 import { EMPTY_VALUE, fmtDate } from "../../utils/valueFormatters";
 import { LIMIT_FIELDS } from "./agentForm";
 
@@ -21,11 +21,11 @@ function show(value: unknown): string {
 type AgentVersionViewProps = {
   version: AgentVersionItem;
   modelName: string | undefined;
-  byVersionId: ReadonlyMap<string, BindableToolVersion>;
+  byToolId: ReadonlyMap<string, ToolCatalogItem>;
 };
 
 /** Read-only view of an agent version (published versions can't change). */
-export default function AgentVersionView({ version, modelName, byVersionId }: Readonly<AgentVersionViewProps>) {
+export default function AgentVersionView({ version, modelName, byToolId }: Readonly<AgentVersionViewProps>) {
   const spec = rec(version.spec);
   const llm = rec(spec.llm);
   const limits = rec(spec.limits);
@@ -45,6 +45,18 @@ export default function AgentVersionView({ version, modelName, byVersionId }: Re
           <ReadOnlyField label="Model" fullWidth>
             {modelName ? `${modelName} (${version.model_service_id})` : version.model_service_id}
           </ReadOnlyField>
+          {version.reviewed_at ? (
+            <ReadOnlyField label="Reviewed" fullWidth>
+              {`${fmtDate(version.reviewed_at)}${version.reviewed_by ? ` by ${version.reviewed_by}` : ""}`}
+            </ReadOnlyField>
+          ) : null}
+          {version.review_comment ? (
+            <ReadOnlyField label="Review comment" fullWidth>
+              <Text fontSize="sm" whiteSpace="pre-wrap" wordBreak="break-word">
+                {version.review_comment}
+              </Text>
+            </ReadOnlyField>
+          ) : null}
         </SimpleGrid>
         <ReadOnlyField label="Instructions">
           <Text
@@ -89,7 +101,7 @@ export default function AgentVersionView({ version, modelName, byVersionId }: Re
           </Text>
         ) : (
           version.bindings.map((b) => {
-            const entry = b.tool_version_id ? byVersionId.get(b.tool_version_id) : undefined;
+            const entry = b.tool_id ? byToolId.get(b.tool_id) : undefined;
             return (
               <Box key={b.exposed_name} borderWidth="1px" borderColor="ink.200" borderRadius="md" p={3}>
                 <HStack spacing={2} flexWrap="wrap">
@@ -97,28 +109,12 @@ export default function AgentVersionView({ version, modelName, byVersionId }: Re
                     {b.exposed_name}
                   </Text>
                   {entry ? <SideEffectBadge sideEffect={entry.side_effect} /> : null}
-                  {entry && entry.tool_status !== "active" ? <ToolStatusBadge status={entry.tool_status} /> : null}
-                  {entry && entry.status !== "published" ? <StatusBadge status={entry.status} /> : null}
+                  {b.tool_status && b.tool_status !== "published" ? <ToolStatusBadge status={b.tool_status} /> : null}
                 </HStack>
-                {b.tool_version_id ? (
+                {b.tool_id ? (
                   <Text fontSize="xs" color="ink.500" mt={1}>
-                    {entry
-                      ? `${entry.tool_server_name} · ${entry.tool_name} v${entry.version}`
-                      : `Tool version ${b.tool_version_id}`}
+                    {entry ? `${entry.tool_server.name} · ${entry.name}` : (b.tool_name ?? `Tool ${b.tool_id}`)}
                   </Text>
-                ) : null}
-                {b.approval_mode === "never" ? (
-                  <Text fontSize="xs" color="orange.700" mt={1}>
-                    Runs without human approval.
-                  </Text>
-                ) : null}
-                {b.arg_constraints ? (
-                  <Box mt={2}>
-                    <Text fontSize="xs" color="ink.500" mb={1}>
-                      Fixed arguments
-                    </Text>
-                    <JsonBlock value={b.arg_constraints} label={`Fixed arguments of ${b.exposed_name}`} maxH="160px" />
-                  </Box>
                 ) : null}
               </Box>
             );

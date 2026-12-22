@@ -59,7 +59,7 @@ def _tool_call(**attrs):
     base = {
         **RUN_ATTRS,
         "task_type": "tool_call", "input_tokens": 1, "output_tokens": 0, "status": "error",
-        "error_code": "UPSTREAM_TIMEOUT", "ai4i.tool_id": "tool-1", "ai4i.tool_version_id": "toolver-1",
+        "error_code": "UPSTREAM_TIMEOUT", "ai4i.tool_id": "tool-1",
         "gen_ai.tool.name": "get_usage", "gen_ai.tool.call.id": "call-1",
     }
     base.update(attrs)
@@ -103,7 +103,7 @@ class TestToolCallContext:
         assert (ctx.service_id, ctx.input_tokens, ctx.total_tokens) == ("", 1.0, 1.0)
         assert (ctx.tenant_id, ctx.api_key_id, ctx.tier_id) == ("12", 31, "tier-1")
         assert ctx.metadata == {
-            **RUN_METADATA, "tool_id": "tool-1", "tool_version_id": "toolver-1",
+            **RUN_METADATA, "tool_id": "tool-1",
             "exposed_name": "get_usage", "status": "error", "error_code": "UPSTREAM_TIMEOUT",
         }
 

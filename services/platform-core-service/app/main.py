@@ -145,16 +145,7 @@ async def lifespan(app: FastAPI):
             notification_tasks.append(asyncio.create_task(monitoring_evaluator.run_forever()))
         notification_tasks.append(asyncio.create_task(notification_cleanup.run_forever()))
 
-    from app.services.agent_registry import drift_check
-
-    app.state.tool_drift_task = asyncio.create_task(
-        drift_check.run_forever(get_primary_session_factory(), app.state.redis_client, app.state.http_client)
-    )
-
     yield
-
-    app.state.tool_drift_task.cancel()
-    await asyncio.gather(app.state.tool_drift_task, return_exceptions=True)
 
     for task in notification_tasks:
         task.cancel()

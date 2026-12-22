@@ -74,7 +74,6 @@ def model_to_dict(model: Model, *, service_count: Optional[int] = None) -> Dict[
         "classInstance": model.class_instance,
         "supportsTools": bool(model.supports_tools),
         "supportsParallelToolCalls": bool(model.supports_parallel_tool_calls),
-        "toolCallParser": model.tool_call_parser,
         "createdAt": _iso(model.created_at),
         "createdBy": model.created_by,
         "updatedBy": model.updated_by,

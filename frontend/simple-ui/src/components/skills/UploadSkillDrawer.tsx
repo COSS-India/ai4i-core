@@ -21,6 +21,8 @@ import FormActions from "../common/FormActions";
 import FormDrawer from "../common/FormDrawer";
 import FormSection from "../common/FormSection";
 import SkillPreview from "./SkillPreview";
+import VisibilityChoice from "../agentic/VisibilityChoice";
+import type { Visibility } from "../../services/agentRegistryService";
 import { addSkillVersion, createSkill, skillsKeys } from "../../services/skillsService";
 import {
   checkSkillFile,
@@ -72,8 +74,10 @@ export default function UploadSkillDrawer({
   const [parsed, setParsed] = useState<ParsedUpload | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [visibility, setVisibility] = useState<Visibility>("public");
 
   const reset = () => {
+    setVisibility("public");
     setFileName("");
     setParsed(null);
     setErrors([]);
@@ -126,7 +130,7 @@ export default function UploadSkillDrawer({
         const version = await addSkillVersion(existing.id, parsed.file);
         showToast({ type: "success", message: `Version ${version.version} of "${existing.name}" uploaded as a draft.` });
       } else {
-        const created = await createSkill(parsed.file);
+        const created = await createSkill(parsed.file, visibility);
         showToast({ type: "success", message: `Skill "${created.skill.name}" uploaded as a draft.` });
       }
       await queryClient.invalidateQueries({ queryKey: skillsKeys.all });
@@ -318,6 +322,12 @@ export default function UploadSkillDrawer({
             </Box>
           </FormControl>
         </FormSection>
+
+        {existing ? null : (
+          <FormSection title="Sharing">
+            <VisibilityChoice value={visibility} onChange={setVisibility} what="its published versions" />
+          </FormSection>
+        )}
 
         {errors.length > 0 ? (
           <Alert status="error" borderRadius="md" mt={4}>

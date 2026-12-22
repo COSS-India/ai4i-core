@@ -31,7 +31,6 @@ export default function ModelViewExtra({
           modelId={model.modelId}
           supportsTools={model.supportsTools ?? false}
           supportsParallelToolCalls={model.supportsParallelToolCalls ?? false}
-          toolCallParser={model.toolCallParser ?? null}
           onSaved={onToolCapabilitySaved}
         />
       ) : null}

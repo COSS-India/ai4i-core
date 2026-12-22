@@ -3,6 +3,7 @@
 from typing import Optional
 from urllib.parse import quote_plus
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -29,7 +30,7 @@ class Settings(BaseSettings):
     port: int = 8096
     workers: int = 1
 
-    # ── PostgreSQL (ai4iplatform_core; tables in schema agent_runtime) ──
+    # ── PostgreSQL (ai4iplatform_core: registry in schema public, runtime in agent_runtime) ──
     database_url: Optional[str] = None
     postgres_user: Optional[str] = None
     postgres_password: Optional[str] = None
@@ -49,7 +50,6 @@ class Settings(BaseSettings):
 
     # ── Upstream services ──
     auth_service_url: str = "http://localhost:8081"
-    platform_core_url: str = "http://localhost:8095"
     # inference-service mounts its router under API_PREFIX=/api/v1; the chat
     # route is POST {API_PREFIX}/chat/completions.
     # The API gateway's /api/v1 (APISIX forward-auth), never inference-service
@@ -97,6 +97,15 @@ class Settings(BaseSettings):
     # ── SSE ──
     sse_wait_s: float = 1.0
     sse_keepalive_s: float = 15.0
+
+    # ── Agent registry ──
+    # Base64 32-byte AES-256-GCM key for stored tool credentials; required at startup.
+    # The same key platform-core uses, so credentials stored before the move still decrypt.
+    service_credentials_encryption_key: Optional[str] = None
+    registry_list_limit: int = Field(default=1000, ge=1)
+    agent_max_skills: int = Field(default=20, ge=1)
+    skill_content_max_bytes: int = Field(default=20 * 1024, ge=1)
+    tool_drift_check_interval_s: int = Field(default=21600, ge=60)
 
     # ── A2A ──
     # Public origin put in agent cards (e.g. https://dev.ai4inclusion.org). Unset: taken

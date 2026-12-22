@@ -1,0 +1,228 @@
+"""Repository for tool_servers, tool_credentials, tools and tool_tests.
+Writes only flush; the calling service owns the transaction.
+"""
+
+from typing import Dict, List, Optional, Tuple
+from uuid import UUID
+
+from sqlalchemy import and_, false, func, or_, select, true
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.registry.models.agent import Agent, AgentTool, AgentVersion
+from app.registry.models.tool import (
+    RegistryVersionStatus,
+    Tool,
+    ToolCredential,
+    ToolServer,
+    ToolServerStatus,
+    ToolStatus,
+    ToolTest,
+    Visibility,
+)
+from app.registry.repositories.visibility import ListQuery, Owner
+
+
+def _tenant_is(column, tenant_id: Optional[int]):
+    return column.is_(None) if tenant_id is None else column == tenant_id
+
+
+def _own_or_global(column, tenant_id: Optional[int]):
+    """Own tenant's rows plus global rows; global only when no tenant."""
+    if tenant_id is None:
+        return column.is_(None)
+    return or_(column == tenant_id, column.is_(None))
+
+
+def shared_tool_clause(tenant_id: Optional[int]):
+    """Another tenant's tool the caller may see and bind: published, on an
+    active public server."""
+    clause = and_(
+        ToolServer.visibility == Visibility.PUBLIC.value,
+        ToolServer.status == ToolServerStatus.ACTIVE.value,
+        Tool.status == ToolStatus.PUBLISHED.value,
+        Tool.tenant_id.is_not(None),
+    )
+    if tenant_id is not None:
+        clause = and_(clause, Tool.tenant_id != tenant_id)
+    return clause
+
+
+def _visible_tools(tenant_id: Optional[int], query: ListQuery):
+    owner = query.owner
+    if owner is Owner.EVERY:
+        return Tool.tenant_id == query.tenant_id if query.tenant_id is not None else true()
+    groups = []
+    if owner in (Owner.MINE, Owner.ALL) and tenant_id is not None:
+        groups.append(Tool.tenant_id == tenant_id)
+    if owner in (Owner.SHARED, Owner.ALL):
+        groups.append(Tool.tenant_id.is_(None))
+        groups.append(shared_tool_clause(tenant_id))
+    return or_(*groups) if groups else false()
+
+
+class ToolRepository:
+    def __init__(self, db: AsyncSession) -> None:
+        self._db = db
+
+    async def add(self, row) -> None:
+        self._db.add(row)
+        await self._db.flush()
+
+    # ── servers ──
+
+    async def get_server(
+        self, server_id: UUID, *, for_update: bool = False, for_share: bool = False
+    ) -> Optional[ToolServer]:
+        stmt = select(ToolServer).where(ToolServer.id == server_id)
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        elif for_share:
+            stmt = stmt.with_for_update(read=True)
+        return (await self._db.execute(stmt)).scalar_one_or_none()
+
+    async def get_server_by_name(self, tenant_id: Optional[int], name: str) -> Optional[ToolServer]:
+        stmt = select(ToolServer).where(_tenant_is(ToolServer.tenant_id, tenant_id), ToolServer.name == name)
+        return (await self._db.execute(stmt)).scalar_one_or_none()
+
+    async def list_servers_with_counts(self, tenant_id: Optional[int]) -> List[Tuple[ToolServer, int, int, int]]:
+        """The tenant's and global servers with (tools, published, draft) counts."""
+        stmt = (
+            select(
+                ToolServer,
+                func.count(Tool.id),
+                func.count(Tool.id).filter(Tool.status == ToolStatus.PUBLISHED.value),
+                func.count(Tool.id).filter(
+                    Tool.status.in_((ToolStatus.DRAFT.value, ToolStatus.REVIEW_FAILED.value))
+                ),
+            )
+            .outerjoin(Tool, Tool.tool_server_id == ToolServer.id)
+            .where(_own_or_global(ToolServer.tenant_id, tenant_id))
+            .group_by(ToolServer.id)
+            .order_by(ToolServer.name, ToolServer.id)
+        )
+        return [tuple(row) for row in (await self._db.execute(stmt)).all()]
+
+    async def list_active_servers(self) -> List[ToolServer]:
+        stmt = select(ToolServer).where(ToolServer.status == ToolServerStatus.ACTIVE.value).order_by(ToolServer.id)
+        return list((await self._db.execute(stmt)).scalars().all())
+
+    async def has_published_tool(self, server_id: UUID) -> bool:
+        stmt = select(
+            select(Tool.id)
+            .where(Tool.tool_server_id == server_id, Tool.status == ToolStatus.PUBLISHED.value)
+            .exists()
+        )
+        return bool((await self._db.execute(stmt)).scalar())
+
+    async def count_external_bindings(self, server_id: UUID, owner_tenant_id: Optional[int]) -> Tuple[int, int]:
+        """(agent versions, tenants) of other tenants whose non-retired agent
+        versions bind any tool of the server."""
+        stmt = (
+            select(func.count(func.distinct(AgentVersion.id)), func.count(func.distinct(Agent.tenant_id)))
+            .select_from(AgentTool)
+            .join(Tool, Tool.id == AgentTool.tool_id)
+            .join(AgentVersion, AgentVersion.id == AgentTool.agent_version_id)
+            .join(Agent, Agent.id == AgentVersion.agent_id)
+            .where(
+                Tool.tool_server_id == server_id,
+                AgentVersion.status != RegistryVersionStatus.RETIRED.value,
+                Agent.tenant_id.is_distinct_from(owner_tenant_id),
+            )
+        )
+        versions, tenants = (await self._db.execute(stmt)).one()
+        return int(versions), int(tenants)
+
+    # ── credentials ──
+
+    async def get_credential(
+        self, server_id: UUID, tenant_id: Optional[int], *, for_update: bool = False
+    ) -> Optional[ToolCredential]:
+        """The key stored for exactly this tenant (NULL: the default key)."""
+        stmt = select(ToolCredential).where(
+            ToolCredential.tool_server_id == server_id, _tenant_is(ToolCredential.tenant_id, tenant_id)
+        )
+        if for_update:
+            stmt = stmt.with_for_update()
+        return (await self._db.execute(stmt)).scalar_one_or_none()
+
+    async def credential_for(self, server_id: UUID, tenant_id: Optional[int]) -> Optional[ToolCredential]:
+        """The key a call for ``tenant_id`` uses: the tenant's own, else the
+        server's default."""
+        stmt = (
+            select(ToolCredential)
+            .where(
+                ToolCredential.tool_server_id == server_id,
+                _own_or_global(ToolCredential.tenant_id, tenant_id),
+            )
+            .order_by(ToolCredential.tenant_id.is_(None))
+            .limit(1)
+        )
+        return (await self._db.execute(stmt)).scalar_one_or_none()
+
+    async def delete_credential(self, row: ToolCredential) -> None:
+        await self._db.delete(row)
+        await self._db.flush()
+
+    # ── tools ──
+
+    async def get_tool(self, tool_id: UUID, *, for_update: bool = False) -> Optional[Tool]:
+        """``for_update`` re-reads the row under the lock, also when the session already holds it."""
+        stmt = select(Tool).where(Tool.id == tool_id)
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        return (await self._db.execute(stmt)).scalar_one_or_none()
+
+    async def tools_by_id(self, tool_ids: List[UUID]) -> Dict[UUID, Tuple[Tool, ToolServer]]:
+        if not tool_ids:
+            return {}
+        stmt = (
+            select(Tool, ToolServer)
+            .join(ToolServer, ToolServer.id == Tool.tool_server_id)
+            .where(Tool.id.in_(tool_ids))
+        )
+        return {tool.id: (tool, server) for tool, server in (await self._db.execute(stmt)).all()}
+
+    async def list_tools(self, server_id: UUID, *, for_update: bool = False) -> List[Tool]:
+        stmt = select(Tool).where(Tool.tool_server_id == server_id).order_by(Tool.name)
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        return list((await self._db.execute(stmt)).scalars().all())
+
+    async def list_visible_tools(
+        self, tenant_id: Optional[int], query: ListQuery, status: Optional[str] = None
+    ) -> List[Tuple[Tool, ToolServer]]:
+        """The tools ``query`` lists to the caller, with their server, by name."""
+        stmt = (
+            select(Tool, ToolServer)
+            .join(ToolServer, ToolServer.id == Tool.tool_server_id)
+            .where(_visible_tools(tenant_id, query))
+            .order_by(Tool.name, Tool.id)
+            .limit(query.fetch_limit)
+        )
+        if status is not None:
+            stmt = stmt.where(Tool.status == status)
+        return [tuple(row) for row in (await self._db.execute(stmt)).all()]
+
+    # ── tests ──
+
+    async def latest_test(self, tool_id: UUID) -> Optional[ToolTest]:
+        stmt = select(ToolTest).where(ToolTest.tool_id == tool_id).order_by(ToolTest.tested_at.desc()).limit(1)
+        return (await self._db.execute(stmt)).scalar_one_or_none()
+
+    async def latest_passing_tests(self, tools: List[Tool], tenant_id: Optional[int]) -> Dict[UUID, ToolTest]:
+        """For each tool, the newest passing test of its current definition that
+        ``tenant_id`` ran: another tenant's test arguments are never reused."""
+        if not tools:
+            return {}
+        pairs = [and_(ToolTest.tool_id == t.id, ToolTest.definition_hash == t.definition_hash) for t in tools]
+        stmt = (
+            select(ToolTest)
+            .where(ToolTest.passed.is_(True), _tenant_is(ToolTest.tenant_id, tenant_id), or_(*pairs))
+            .order_by(ToolTest.tool_id, ToolTest.tested_at.desc())
+            .distinct(ToolTest.tool_id)
+        )
+        return {row.tool_id: row for row in (await self._db.execute(stmt)).scalars().all()}
+
+    async def list_tests(self, tool_id: UUID, limit: int) -> List[ToolTest]:
+        stmt = select(ToolTest).where(ToolTest.tool_id == tool_id).order_by(ToolTest.tested_at.desc()).limit(limit)
+        return list((await self._db.execute(stmt)).scalars().all())

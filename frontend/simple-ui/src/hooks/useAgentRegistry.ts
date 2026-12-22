@@ -3,24 +3,28 @@ import { useMemo } from "react";
 import {
   agentRegistryKeys,
   getAgent,
-  listBindableToolVersions,
-  type BindableToolVersion,
+  listTools,
+  type ToolCatalogItem,
 } from "../services/agentRegistryService";
 import { listLLMServices } from "../services/llmService";
 
-const EMPTY_CATALOG: BindableToolVersion[] = [];
+const EMPTY_CATALOG: ToolCatalogItem[] = [];
 
-/** Every tool version the tenant can see, for the binding picker and bound-tool names. */
+/**
+ * Every tool the institution can bind, for the binding picker and bound-tool
+ * names: its own and global ones (any status; an agent is reviewed with
+ * published ones only) and other institutions' published shared ones.
+ */
 export function useToolCatalog(enabled = true) {
   const query = useQuery({
-    queryKey: agentRegistryKeys.toolCatalog,
-    queryFn: listBindableToolVersions,
+    queryKey: agentRegistryKeys.tools("all"),
+    queryFn: () => listTools("all"),
     staleTime: 60 * 1000,
     enabled,
   });
   const entries = query.data?.items ?? EMPTY_CATALOG;
-  const byVersionId = useMemo(() => new Map(entries.map((entry) => [entry.id, entry])), [entries]);
-  return { query, entries, byVersionId, truncated: query.data?.truncated ?? false };
+  const byToolId = useMemo(() => new Map(entries.map((entry) => [entry.id, entry])), [entries]);
+  return { query, entries, byToolId, truncated: query.data?.truncated ?? false };
 }
 
 /** Published LLM services; an agent's model_service_id is one of their service ids. */

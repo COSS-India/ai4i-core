@@ -17,7 +17,7 @@ from referencing.exceptions import Unresolvable
 
 from app.agent.context import RunContext
 from app.agent.graph import build_graph
-from app.agent.guards import Guard, GuardState, check_agent
+from app.agent.guards import Guard, GuardState, check_agent, unavailable_tools_message
 from app.agent.messages import close_dangling_tool_calls, input_to_messages, last_assistant_text
 from app.clients import Clients, HTTPFailure
 from app.core import errors, semconv
@@ -177,6 +177,11 @@ class RunExecutor:
             check_agent(agent)
         except RunTerminated as exc:
             await self._fail_before_start(run_id, exc.status, exc.code, exc.message)
+            return
+        if agent.unavailable_tools:
+            await self._fail_before_start(
+                run_id, "failed", errors.AGENT_TOOL_UNAVAILABLE, unavailable_tools_message(agent)
+            )
             return
         if agent.agent_version_id != str(row.agent_version_id):
             await self._fail_before_start(

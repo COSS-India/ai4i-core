@@ -23,17 +23,17 @@ import ReadOnlyField from "../common/ReadOnlyField";
 import DataTable, { type DataTableColumn } from "../common/table";
 import { buildManageCrumbs } from "../common/PageBreadcrumb";
 import ApiErrorAlert, { NotFoundAlert } from "../agentic/ApiErrorAlert";
-import { SOURCE_TYPE_LABELS, StatusBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
-import VisibilityControl, { NOT_PUBLISHED_BLOCKS_SHARING, OwnerBadge } from "../agentic/VisibilityControl";
-import ToolVersionsDrawer from "./ToolVersionsDrawer";
+import { SideEffectBadge, SOURCE_TYPE_LABELS, StatusBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
+import VisibilityControl, { VisibilityBadge } from "../agentic/VisibilityControl";
+import ServerKeyControl from "./ServerKeyControl";
+import ToolDrawer from "./ToolDrawer";
 import {
   agentRegistryKeys,
   getToolServer,
   refreshToolServer,
-  updateToolServerStatus,
+  updateToolServer,
   type RefreshData,
   type ToolItem,
-  type ToolServerDetail as ToolServerDetailData,
   type ToolServerStatus,
 } from "../../services/agentRegistryService";
 import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
@@ -42,56 +42,32 @@ import { showToast } from "../../utils/toast";
 import { EMPTY_VALUE, fmtDate } from "../../utils/valueFormatters";
 import { INSTITUTION } from "../../config/constants";
 
-const BLOCK_REASON: Record<string, string> = {
-  definition_changed: "definition changed upstream",
-  removed_upstream: "removed upstream",
+const CHANGE_LABEL: Record<string, string> = {
+  added: "added as a draft",
+  changed: "changed upstream: back to draft for a new review",
+  removed: "no longer on the server: disabled",
 };
 
-function refreshAlertStatus(result: RefreshData): "warning" | "info" | "success" {
-  if (result.blocked.length > 0) return "warning";
-  return result.new_versions.length === 0 ? "info" : "success";
-}
-
 function RefreshResult({ result, onDismiss }: Readonly<{ result: RefreshData; onDismiss: () => void }>) {
-  const nothing = result.new_versions.length === 0 && result.blocked.length === 0;
+  const nothing = result.changes.length === 0;
   return (
-    <Alert
-      status={refreshAlertStatus(result)}
-      borderRadius="md"
-      alignItems="flex-start"
-      mb={4}
-    >
+    <Alert status={nothing ? "info" : "warning"} borderRadius="md" alignItems="flex-start" mb={4}>
       <AlertIcon mt={0.5} />
       <Box flex="1">
         <AlertTitle fontSize="sm">
-          {nothing
-            ? "No changes upstream."
-            : `${result.new_versions.length} new draft version(s), ${result.blocked.length} tool(s) blocked.`}
+          {nothing ? "No changes upstream." : `${result.changes.length} tool(s) changed. Test and review them.`}
         </AlertTitle>
-        {result.new_versions.length > 0 ? (
+        {nothing ? null : (
           <AlertDescription fontSize="sm" display="block" mt={1}>
-            New drafts to review:
             <UnorderedList>
-              {result.new_versions.map((v) => (
-                <ListItem key={`${v.tool_id}-${v.version}`}>
-                  {v.name} version {v.version}
+              {result.changes.map((c) => (
+                <ListItem key={c.tool_id}>
+                  {c.name}: {CHANGE_LABEL[c.change] ?? c.change}
                 </ListItem>
               ))}
             </UnorderedList>
           </AlertDescription>
-        ) : null}
-        {result.blocked.length > 0 ? (
-          <AlertDescription fontSize="sm" display="block" mt={1}>
-            Blocked until a new version is published and agents bind it:
-            <UnorderedList>
-              {result.blocked.map((b) => (
-                <ListItem key={b.tool_id}>
-                  {b.name} ({BLOCK_REASON[b.reason] ?? b.reason})
-                </ListItem>
-              ))}
-            </UnorderedList>
-          </AlertDescription>
-        ) : null}
+        )}
       </Box>
       <Button size="xs" variant="ghost" onClick={onDismiss}>
         Dismiss
@@ -121,69 +97,48 @@ const STATUS_ACTIONS: Partial<Record<ToolServerStatus, StatusChange>> = {
   suspended: ACTIVATE,
 };
 
-const CREDENTIAL_BLOCKS_SHARING =
-  "Can't be shared: these tools sign in with your institution's credential, which other institutions must never use.";
-
-/** Built outside the component so the cell renderers are not recreated as nested components. */
-function buildToolColumns(
-  server: ToolServerDetailData,
-  canShare: boolean,
-  onVisibilityChanged: () => Promise<void>,
-): DataTableColumn<ToolItem>[] {
-  return [
-    {
-      id: "name",
-      header: "Name",
-      grow: 3,
-      sortable: true,
-      sortAccessor: (t) => t.name,
-      cell: (t) => (
-        <Text fontSize="sm" fontWeight="medium" fontFamily="mono">
-          {t.name}
-        </Text>
-      ),
-    },
-    {
-      id: "status",
-      header: "Status",
-      grow: 2,
-      truncate: false,
-      cell: (t) => <ToolStatusBadge status={t.status} />,
-    },
-    {
-      id: "visibility",
-      header: "Visibility",
-      grow: 1,
-      truncate: false,
-      cell: (t) =>
-        t.tenant_id === null ? (
-          <OwnerBadge owned={false} global />
-        ) : (
-          <VisibilityControl
-            target="tool"
-            id={t.id}
-            name={t.name}
-            visibility={t.visibility}
-            canChange={canShare}
-            blockedReason={
-              server.credential_id
-                ? CREDENTIAL_BLOCKS_SHARING
-                : t.latest_published_version === null
-                  ? NOT_PUBLISHED_BLOCKS_SHARING
-                  : undefined
-            }
-            onChanged={onVisibilityChanged}
-          />
-        ),
-    },
-  ];
-}
+const TOOL_COLUMNS: DataTableColumn<ToolItem>[] = [
+  {
+    id: "name",
+    header: "Name",
+    grow: 3,
+    sortable: true,
+    sortAccessor: (t) => t.name,
+    cell: (t) => (
+      <Text fontSize="sm" fontWeight="medium" fontFamily="mono">
+        {t.name}
+      </Text>
+    ),
+  },
+  {
+    id: "status",
+    header: "Status",
+    grow: 2,
+    truncate: false,
+    sortable: true,
+    sortAccessor: (t) => t.status,
+    cell: (t) => <ToolStatusBadge status={t.status} />,
+  },
+  { id: "effect", header: "Side effect", grow: 1, truncate: false, cell: (t) => <SideEffectBadge sideEffect={t.side_effect} /> },
+  {
+    id: "schema",
+    header: "Output schema",
+    grow: 1,
+    cell: (t) => <Text fontSize="sm">{t.has_output_schema ? "Set" : "Missing"}</Text>,
+  },
+  {
+    id: "published",
+    header: "Published",
+    grow: 2,
+    cell: (t) => <Text fontSize="sm">{t.published_at ? fmtDate(t.published_at) : EMPTY_VALUE}</Text>,
+  },
+];
 
 type ToolServerDetailProps = { serverId: string; canManage: boolean; isPlatformAdmin: boolean };
 
 export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin }: Readonly<ToolServerDetailProps>) {
   const queryClient = useQueryClient();
-  const [selectedTool, setSelectedTool] = useState<ToolItem | null>(null);
+  const [selectedTool, setSelectedTool] = useState<string | null>(null);
   const [refreshResult, setRefreshResult] = useState<RefreshData | null>(null);
   const [refreshError, setRefreshError] = useState<AgenticApiError | null>(null);
   const [isRefreshing, setRefreshing] = useState(false);
@@ -205,9 +160,8 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
       queryClient.setQueryData(agentRegistryKeys.toolServer(serverId), result.server);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServers }),
-        queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolCatalog }),
         queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
-        queryClient.invalidateQueries({ queryKey: ["tool-versions"] }),
+        queryClient.invalidateQueries({ queryKey: ["tool"] }),
       ]);
       setRefreshResult(result);
     } catch (error) {
@@ -221,13 +175,8 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
     if (!statusChange) return;
     setUpdatingStatus(true);
     try {
-      const updated = await updateToolServerStatus(serverId, statusChange.status);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServer(serverId) }),
-        queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServers }),
-        queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolCatalog }),
-        queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
-      ]);
+      const updated = await updateToolServer(serverId, { status: statusChange.status });
+      await invalidateServer();
       showToast({ type: "success", message: `Tool server '${updated.name}' is ${updated.status}.` });
       setStatusChange(null);
     } catch (error) {
@@ -236,6 +185,14 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
       setUpdatingStatus(false);
     }
   };
+
+  async function invalidateServer() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServer(serverId) }),
+      queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServers }),
+      queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
+    ]);
+  }
 
   const crumbs = buildManageCrumbs({ label: "Tools", href: "/tools" }, server?.name ?? "Tool server");
 
@@ -266,13 +223,6 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
   // Only the owning institution changes a server (even the adopter admin can't change
   // another institution's); a platform-wide one only the adopter admin.
   const canEdit = canManage && !isRetired && (server.owned || (server.tenant_id === null && isPlatformAdmin));
-  const toolColumns = buildToolColumns(server, canEdit, async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServer(serverId) }),
-      queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
-      queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolCatalog }),
-    ]);
-  });
 
   return (
     <Box>
@@ -308,20 +258,44 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
         }
       />
       <VStack align="stretch" spacing={6}>
-        <SimpleGrid columns={{ base: 1, sm: 2, lg: 5 }} spacing={4}>
+        <SimpleGrid columns={{ base: 1, sm: 2, lg: 4 }} spacing={4}>
           <ReadOnlyField label="Status">
             <StatusBadge status={server.status} />
           </ReadOnlyField>
           <ReadOnlyField label="Type">{SOURCE_TYPE_LABELS[server.source_type] ?? server.source_type}</ReadOnlyField>
+          <ReadOnlyField label="Version">{`v${server.version}`}</ReadOnlyField>
           <ReadOnlyField label="Protocol">{server.protocol_version ?? EMPTY_VALUE}</ReadOnlyField>
-          <ReadOnlyField label="Credential">{server.credential_id ? "Set" : "None"}</ReadOnlyField>
+          <ReadOnlyField label="Visibility">
+            {server.tenant_id === null || !server.owned ? (
+              <VisibilityBadge visibility={server.tenant_id === null ? "public" : server.visibility} />
+            ) : (
+              <VisibilityControl
+                target="toolServer"
+                id={server.id}
+                name={server.name}
+                visibility={server.visibility}
+                canChange={canEdit}
+                onChanged={invalidateServer}
+              />
+            )}
+          </ReadOnlyField>
+          <ReadOnlyField label="API key">
+            <ServerKeyControl
+              server={server}
+              canManage={canManage && !isRetired}
+              isPlatformAdmin={isPlatformAdmin}
+              onChanged={invalidateServer}
+            />
+          </ReadOnlyField>
           <ReadOnlyField label="Registered">{fmtDate(server.created_at)}</ReadOnlyField>
         </SimpleGrid>
-        {server.tenant_id === null ? (
+        {server.owned ? null : (
           <Text fontSize="sm" color="ink.500">
-            {`Platform-global server, available to every ${INSTITUTION.toLowerCase()}.`}
+            {server.tenant_id === null
+              ? `Platform-global server, available to every ${INSTITUTION.toLowerCase()}.`
+              : `Shared by another ${INSTITUTION.toLowerCase()}: only its published tools are listed.`}
           </Text>
-        ) : null}
+        )}
         <Box>
           {refreshError ? (
             <Box mb={4}>
@@ -334,10 +308,10 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
           <DataTable
             layout="admin"
             items={server.tools}
-            columns={toolColumns}
+            columns={TOOL_COLUMNS}
             getRowKey={(t) => t.id}
-            onRowClick={setSelectedTool}
-            rowAriaLabel={(t) => `Open versions of ${t.name}`}
+            onRowClick={(t) => setSelectedTool(t.id)}
+            rowAriaLabel={(t) => `Open ${t.name}`}
             showRowChevron
             emptyMessage="This server exposes no tools."
             paginate={false}
@@ -345,11 +319,11 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
           />
         </Box>
       </VStack>
-      <ToolVersionsDrawer
-        tool={selectedTool ? server.tools.find((t) => t.id === selectedTool.id) ?? selectedTool : null}
-        serverId={serverId}
-        canPublish={canEdit}
+      <ToolDrawer
+        toolId={selectedTool}
+        canEdit={canEdit}
         onClose={() => setSelectedTool(null)}
+        onChanged={invalidateServer}
       />
       <ConfirmDialog
         isOpen={statusChange !== null}

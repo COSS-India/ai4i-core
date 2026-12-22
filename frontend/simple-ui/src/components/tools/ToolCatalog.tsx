@@ -18,20 +18,16 @@ import {
   SideEffectBadge,
   ToolStatusBadge,
 } from "../agentic/agenticDisplay";
-import VisibilityControl, {
-  NOT_PUBLISHED_BLOCKS_SHARING,
-  OwnerCell,
-  VisibilityBadge,
-} from "../agentic/VisibilityControl";
+import { OwnerCell, VisibilityBadge } from "../agentic/VisibilityControl";
 import { useRegistryFilters } from "../agentic/useRegistryFilters";
-import ToolVersionsDrawer from "./ToolVersionsDrawer";
+import ToolDrawer from "./ToolDrawer";
 import {
   agentRegistryKeys,
   listTools,
   type ToolCatalogItem,
 } from "../../services/agentRegistryService";
 import { parseAgenticError } from "../../utils/agenticErrors";
-import { EMPTY_VALUE } from "../../utils/valueFormatters";
+import { EMPTY_VALUE, fmtDate } from "../../utils/valueFormatters";
 
 const OWNER_LABELS = {
   all: "All tools",
@@ -39,13 +35,8 @@ const OWNER_LABELS = {
   shared: "Platform and shared",
 } as const;
 
-const CREDENTIAL_BLOCKS_SHARING =
-  "Can't be shared: this tool signs in with your institution's credential, which other institutions must never use.";
-
 /** Built outside the component so the cell renderers are not recreated as nested components. */
 function buildColumns(
-  canManage: boolean,
-  onVisibilityChanged: () => Promise<void>,
   institutionName: ((tenantId: number | null) => string) | undefined,
 ): DataTableColumn<ToolCatalogItem>[] {
   return [
@@ -61,7 +52,7 @@ function buildColumns(
           fontWeight="medium"
           fontFamily="mono"
           isTruncated
-          title={t.description ?? undefined}
+          title={t.description || undefined}
         >
           {t.name}
         </Text>
@@ -110,12 +101,7 @@ function buildColumns(
       header: "Effect",
       grow: 1,
       truncate: false,
-      cell: (t) =>
-        t.side_effect ? (
-          <SideEffectBadge sideEffect={t.side_effect} />
-        ) : (
-          <Text fontSize="sm">{EMPTY_VALUE}</Text>
-        ),
+      cell: (t) => <SideEffectBadge sideEffect={t.side_effect} />,
     },
     {
       id: "status",
@@ -129,15 +115,10 @@ function buildColumns(
       header: "Published",
       grow: 1,
       sortable: true,
-      sortAccessor: (t) => t.latest_published_version ?? 0,
+      sortAccessor: (t) => t.published_at ?? "",
       cell: (t) => (
-        <Text
-          fontSize="sm"
-          color={t.latest_published_version === null ? "ink.400" : undefined}
-        >
-          {t.latest_published_version === null
-            ? "None"
-            : `v${t.latest_published_version}`}
+        <Text fontSize="sm" color={t.published_at ? undefined : "ink.400"}>
+          {t.published_at ? fmtDate(t.published_at) : EMPTY_VALUE}
         </Text>
       ),
     },
@@ -150,29 +131,11 @@ function buildColumns(
     },
     {
       id: "visibility",
-      header: "Visibility",
+      header: "Server",
       grow: 1,
       truncate: false,
-      cell: (t) =>
-        !t.owned ? (
-          t.tenant_id !== null ? <VisibilityBadge visibility={t.visibility} /> : null
-        ) : (
-          <VisibilityControl
-            target="tool"
-            id={t.id}
-            name={t.name}
-            visibility={t.visibility}
-            canChange={canManage && t.owned}
-            blockedReason={
-              t.credential_attached
-                ? CREDENTIAL_BLOCKS_SHARING
-                : t.latest_published_version === null
-                  ? NOT_PUBLISHED_BLOCKS_SHARING
-                  : undefined
-            }
-            onChanged={onVisibilityChanged}
-          />
-        ),
+      // Sharing is set on the server; a platform-wide server is visible to everyone.
+      cell: (t) => (t.tenant_id === null ? null : <VisibilityBadge visibility={t.tool_server.visibility} />),
     },
   ];
 }
@@ -180,8 +143,9 @@ function buildColumns(
 type ToolCatalogProps = { canManage: boolean };
 
 /**
- * Every tool the institution can use, across servers: its own, platform-wide
- * ones and the ones other institutions share. Rows open the tool's versions.
+ * Every tool the institution can use, across servers: its own (any status),
+ * platform-wide ones and the published ones other institutions share. Rows
+ * open the tool: its definition, tests and review.
  */
 export default function ToolCatalog({ canManage }: Readonly<ToolCatalogProps>) {
   const queryClient = useQueryClient();
@@ -209,19 +173,8 @@ export default function ToolCatalog({ canManage }: Readonly<ToolCatalogProps>) {
   }, [tools, search]);
 
   const columns = useMemo(
-    () =>
-      buildColumns(canManage, async () => {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
-          queryClient.invalidateQueries({
-            queryKey: agentRegistryKeys.toolCatalog,
-          }),
-          queryClient.invalidateQueries({
-            queryKey: agentRegistryKeys.toolServers,
-          }),
-        ]);
-      }, filters.isAdmin ? filters.institutionName : undefined),
-    [canManage, queryClient, filters.isAdmin, filters.institutionName],
+    () => buildColumns(filters.isAdmin ? filters.institutionName : undefined),
+    [filters.isAdmin, filters.institutionName],
   );
 
   const loadError = toolsQuery.isError
@@ -237,7 +190,7 @@ export default function ToolCatalog({ canManage }: Readonly<ToolCatalogProps>) {
         columns={columns}
         getRowKey={(t) => t.id}
         onRowClick={setSelected}
-        rowAriaLabel={(t) => `Open versions of ${t.name}`}
+        rowAriaLabel={(t) => `Open ${t.name}`}
         showRowChevron
         isLoading={toolsQuery.isLoading}
         loadingMessage="Loading tools..."
@@ -281,23 +234,18 @@ export default function ToolCatalog({ canManage }: Readonly<ToolCatalogProps>) {
         }
         autoColumnSort
       />
-      <ToolVersionsDrawer
-        tool={
-          selected
-            ? {
-                id: selected.id,
-                tenant_id: selected.tenant_id,
-                tool_server_id: selected.tool_server.id,
-                name: selected.name,
-                status: selected.status,
-                visibility: selected.visibility,
-                latest_published_version: selected.latest_published_version,
-              }
-            : null
+      <ToolDrawer
+        toolId={selected?.id ?? null}
+        canEdit={
+          canManage && selected !== null && (selected.owned || (selected.tenant_id === null && filters.isAdmin))
         }
-        serverId={selected?.tool_server.id ?? ""}
-        canPublish={canManage && (selected?.owned ?? false)}
         onClose={() => setSelected(null)}
+        onChanged={async () => {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
+            queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServers }),
+          ]);
+        }}
       />
     </Box>
   );

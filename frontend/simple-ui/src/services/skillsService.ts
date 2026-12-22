@@ -13,6 +13,7 @@ import {
   type SkillVersionItem,
   type OwnerFilter,
   type CappedList,
+  type Visibility,
 } from "./dto/schemas/agentic";
 
 export type {
@@ -65,8 +66,13 @@ export async function getSkillVersion(skillId: string, version: number): Promise
 }
 
 /** Creates the skill and its version 1 as a draft. 409 if the name is taken. */
-export async function createSkill(file: File): Promise<{ skill: SkillItem; version: SkillVersionItem }> {
-  const response = await apiClient.post(ep.skills, skillFileForm(file), MULTIPART_CONFIG);
+export async function createSkill(
+  file: File,
+  visibility: Visibility,
+): Promise<{ skill: SkillItem; version: SkillVersionItem }> {
+  const form = skillFileForm(file);
+  form.append("visibility", visibility);
+  const response = await apiClient.post(ep.skills, form, MULTIPART_CONFIG);
   return skillCreateResponseSchema.parse(response.data).data;
 }
 

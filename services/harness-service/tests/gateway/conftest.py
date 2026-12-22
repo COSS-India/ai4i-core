@@ -1,10 +1,11 @@
-"""Fixtures: in-process MCP and OpenAPI upstreams, mocked auth-service/platform-core, span capture."""
+"""Fixtures: in-process MCP and OpenAPI upstreams, mocked auth-service and registry, span capture."""
 
 import asyncio
 import json
 import os
 import sys
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 import httpx
@@ -19,7 +20,7 @@ if _SERVICE_ROOT not in sys.path:
 from ai4i_core.logging import RequestMiddleware  # noqa: E402
 
 from app.core.config import Settings  # noqa: E402
-from app.gateway.routes import discover, tool_calls  # noqa: E402
+from app.gateway.routes import tool_calls  # noqa: E402
 from app.gateway.services.egress import EgressDenied  # noqa: E402
 from app.gateway.state import build_state  # noqa: E402
 # The process-wide TracerProvider is installed once, by tests/conftest.py (a
@@ -35,7 +36,6 @@ def create_app() -> FastAPI:
     app = FastAPI()
     app.add_middleware(RequestMiddleware)
     app.include_router(tool_calls.router)
-    app.include_router(discover.router)
     return app
 
 
@@ -215,10 +215,8 @@ def make_binding(**overrides: Any) -> dict[str, Any]:
         "agent_id": AGENT_ID,
         "agent_status": "active",
         "agent_version_status": "published",
-        "tool_version_id": "44444444-4444-4444-4444-444444444444",
         "tool_id": "55555555-5555-5555-5555-555555555555",
-        "tool_status": "active",
-        "tool_version_status": "published",
+        "tool_status": "published",
         "upstream_name": "echo",
         "input_schema": {
             "type": "object",
@@ -230,8 +228,6 @@ def make_binding(**overrides: Any) -> dict[str, Any]:
         "side_effect": "read",
         "timeout_ms": 5000,
         "max_output_bytes": 32768,
-        "approval_mode": "never",
-        "arg_constraints": {},
         "server": {
             "id": "66666666-6666-6666-6666-666666666666",
             "status": "active",
@@ -263,7 +259,7 @@ def openapi_binding(path: str, method: str = "GET", params: Optional[dict] = Non
 @dataclass
 class InternalState:
     bindings: dict[str, Any] = field(default_factory=dict)
-    # Bound, but the owner no longer shares the tool (platform-core 403 TOOL_NOT_SHARED).
+    # Bound, but the owner no longer shares the tool (registry 403 TOOL_NOT_SHARED).
     not_shared: set[str] = field(default_factory=set)
     binding_status: int = 200
     auth_status: int = 200
@@ -277,7 +273,8 @@ class InternalState:
         }
     )
     auth_calls: list[httpx.Request] = field(default_factory=list)
-    binding_calls: list[httpx.Request] = field(default_factory=list)
+    # (tenant_id, agent_version_id, exposed_name) of every registry lookup
+    binding_calls: list[tuple[int, str, str]] = field(default_factory=list)
 
 
 def make_internal_handler(state: InternalState) -> Callable[[httpx.Request], httpx.Response]:
@@ -287,20 +284,30 @@ def make_internal_handler(state: InternalState) -> Callable[[httpx.Request], htt
             if state.auth_status != 200:
                 return httpx.Response(state.auth_status, json={"detail": {"code": "TOKEN_REVOKED"}})
             return httpx.Response(200, headers=state.auth_headers)
-        prefix = f"/internal/agent-versions/{AGENT_VERSION_ID}/tools/"
-        if request.url.path.startswith(prefix):
-            state.binding_calls.append(request)
-            if state.binding_status != 200:
-                return httpx.Response(state.binding_status)
-            name = request.url.path[len(prefix):]
-            if name in state.not_shared:
-                return httpx.Response(403, json={"detail": {"code": "TOOL_NOT_SHARED", "message": "No longer shared."}})
-            if request.url.params.get("tenant_id") != str(TENANT_ID) or name not in state.bindings:
-                return httpx.Response(404, json={"detail": "Not found"})
-            return httpx.Response(200, json=state.bindings[name])
         return httpx.Response(500)
 
     return handler
+
+
+def make_binding_lookup(state: InternalState):
+    """Stands in for the registry read: the same outcomes resolve_bound_tool gives."""
+    from ai4i_core.exceptions import AppError, EntityNotFoundError
+    from sqlalchemy.exc import OperationalError
+
+    async def lookup(tenant_id: int, agent_version_id, exposed_name: str):
+        state.binding_calls.append((tenant_id, str(agent_version_id), exposed_name))
+        if state.binding_status == 403:
+            raise AppError("Forbidden.", code="FORBIDDEN", status_code=403)
+        if state.binding_status != 200:
+            raise OperationalError("SELECT", {}, Exception("database unavailable"))
+        if exposed_name in state.not_shared:
+            raise AppError("No longer shared.", code="TOOL_NOT_SHARED", status_code=403)
+        if tenant_id != TENANT_ID or str(agent_version_id) != AGENT_VERSION_ID or exposed_name not in state.bindings:
+            raise EntityNotFoundError(f"Binding {exposed_name}")
+        binding = state.bindings[exposed_name]
+        return SimpleNamespace(model_dump=lambda mode="python": binding)
+
+    return lookup
 
 
 class FakeKafkaProducer:
@@ -346,7 +353,6 @@ class Env:
 def gateway_settings(**overrides: Any) -> Settings:
     values = {
         "auth_service_url": "http://auth.internal",
-        "platform_core_url": "http://core.internal",
         "internal_service_token": INTERNAL_TOKEN,
         "egress_allow_hosts": "",
         "egress_proxy_url": None,
@@ -387,6 +393,7 @@ async def env(settings_overrides):
         upstream_transport_factory=lambda: RoutingTransport(apps, upstream_log),
         resolver=fake_resolver,
         usage_producer=kafka,
+        binding_lookup=make_binding_lookup(internal),
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as client:
         yield Env(client, internal, mcp_state, api_state, upstream_log, kafka, app.state.gateway)

@@ -13,7 +13,7 @@ import {
   VStack,
 } from "@chakra-ui/react";
 import { CopyIcon, EditIcon, ViewIcon } from "@chakra-ui/icons";
-import { FiArchive, FiSlash, FiUploadCloud } from "react-icons/fi";
+import { FiArchive, FiCheckSquare, FiSlash } from "react-icons/fi";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/router";
 import React, { useMemo, useState } from "react";
@@ -25,15 +25,15 @@ import DataTable, { createActionsColumn, type DataTableColumn } from "../common/
 import { buildManageCrumbs } from "../common/PageBreadcrumb";
 import ApiErrorAlert, { NotFoundAlert } from "../agentic/ApiErrorAlert";
 import { ShortHash, StatusBadge } from "../agentic/agenticDisplay";
-import VisibilityControl, { NOT_PUBLISHED_BLOCKS_SHARING, VisibilityBadge } from "../agentic/VisibilityControl";
+import VisibilityControl, { VisibilityBadge } from "../agentic/VisibilityControl";
 import AgentPlayground from "./AgentPlayground";
+import AgentReviewDrawer from "./AgentReviewDrawer";
 import AgentRunHistory from "./AgentRunHistory";
 import AgentVersionDrawer, { type AgentVersionDrawerTarget } from "./AgentVersionDrawer";
 import {
   agentRegistryKeys,
   createAgentVersion,
   getAgentVersion,
-  publishAgentVersion,
   stepAgentVersion,
   updateAgentStatus,
   type AgentStatus,
@@ -41,7 +41,7 @@ import {
   type VersionStep,
 } from "../../services/agentRegistryService";
 import { latestPublishedVersion, useAgentDetail } from "../../hooks/useAgentRegistry";
-import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
+import { parseAgenticError } from "../../utils/agenticErrors";
 import { showError } from "../../utils/errorHandler";
 import { showToast } from "../../utils/toast";
 import { fmtDate } from "../../utils/valueFormatters";
@@ -143,9 +143,7 @@ export default function AgentDetail({
   const [drawer, setDrawer] = useState<AgentVersionDrawerTarget | null>(null);
   const [loadingVersion, setLoadingVersion] = useState<number | null>(null);
   const [copyingFrom, setCopyingFrom] = useState<number | null>(null);
-  const [publishTarget, setPublishTarget] = useState<AgentVersionSummary | null>(null);
-  const [isPublishing, setPublishing] = useState(false);
-  const [publishError, setPublishError] = useState<AgenticApiError | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<number | null>(null);
   const [statusChange, setStatusChange] = useState<StatusChange | null>(null);
   const [isUpdatingStatus, setUpdatingStatus] = useState(false);
   const [versionStep, setVersionStep] = useState<{ version: AgentVersionSummary; def: VersionStepDef } | null>(null);
@@ -178,7 +176,8 @@ export default function AgentDetail({
         queryFn: () => getAgentVersion(agentId, summary.version),
         staleTime: 0,
       });
-      const editable = canManage && version.status === "draft" && agent?.status !== "retired";
+      const editable =
+        canManage && (version.status === "draft" || version.status === "review_failed") && agent?.status !== "retired";
       setDrawer({ mode: editable ? "edit" : "view", agentId, version });
     } catch (error) {
       showError(error);
@@ -199,23 +198,6 @@ export default function AgentDetail({
       showError(error);
     } finally {
       setCopyingFrom(null);
-    }
-  };
-
-  const confirmPublish = async () => {
-    if (!publishTarget) return;
-    setPublishing(true);
-    setPublishError(null);
-    try {
-      const published = await publishAgentVersion(agentId, publishTarget.version);
-      queryClient.setQueryData(agentRegistryKeys.agentVersion(agentId, published.version), published);
-      await invalidateAgent();
-      showToast({ type: "success", message: `Version ${published.version} published.` });
-      setPublishTarget(null);
-    } catch (error) {
-      setPublishError(parseAgenticError(error, "Could not publish this version."));
-    } finally {
-      setPublishing(false);
     }
   };
 
@@ -261,7 +243,8 @@ export default function AgentDetail({
       createActionsColumn<AgentVersionSummary>({
         actionCount: 3,
         getActions: (v) => {
-          const editable = canManage && v.status === "draft" && !isRetired;
+          const inReview = v.status === "draft" || v.status === "review_failed";
+          const editable = canManage && inReview && !isRetired;
           return [
             {
               id: editable ? "edit" : "view",
@@ -280,14 +263,11 @@ export default function AgentDetail({
               disabled: copyingFrom !== null,
             },
             {
-              id: "publish",
-              label: `Publish version ${v.version}`,
-              icon: <FiUploadCloud />,
-              onClick: () => {
-                setPublishError(null);
-                setPublishTarget(v);
-              },
-              visible: canManage && !isRetired && v.status === "draft",
+              id: "review",
+              label: `Test and review version ${v.version}`,
+              icon: <FiCheckSquare />,
+              onClick: () => setReviewTarget(v.version),
+              visible: canManage && !isRetired && inReview,
             },
             {
               id: "deprecate",
@@ -371,7 +351,6 @@ export default function AgentDetail({
                 name={agent.name}
                 visibility={agent.visibility}
                 canChange={canManage && agent.status !== "retired"}
-                blockedReason={latest === null ? NOT_PUBLISHED_BLOCKS_SHARING : undefined}
                 onChanged={invalidateAgent}
               />
             ) : (
@@ -421,27 +400,16 @@ export default function AgentDetail({
 
       <AgentVersionDrawer target={drawer} onClose={() => setDrawer(null)} />
 
-      <ConfirmDialog
-        isOpen={publishTarget !== null}
-        onClose={() => {
-          if (!isPublishing) setPublishTarget(null);
+      <AgentReviewDrawer
+        agentId={agentId}
+        version={reviewTarget}
+        canEdit={canManage && !isRetired}
+        onClose={() => setReviewTarget(null)}
+        onChanged={async (updated) => {
+          queryClient.setQueryData(agentRegistryKeys.agentVersion(agentId, updated.version), updated);
+          await invalidateAgent();
+          if (updated.status === "published") setReviewTarget(null);
         }}
-        onConfirm={() => void confirmPublish()}
-        title={`Publish version ${publishTarget?.version ?? ""}?`}
-        body={
-          <VStack align="stretch" spacing={3}>
-            <Text fontSize="sm">
-              The platform checks the model, the bound tools and the limits, then freezes this version. Published
-              versions can&apos;t be edited.
-            </Text>
-            {publishError ? <ApiErrorAlert error={publishError} title="Publish failed" /> : null}
-          </VStack>
-        }
-        confirmLabel="Publish"
-        confirmColorScheme="blue"
-        isConfirmLoading={isPublishing}
-        confirmLoadingText="Publishing..."
-        isCentered
       />
 
       <ConfirmDialog

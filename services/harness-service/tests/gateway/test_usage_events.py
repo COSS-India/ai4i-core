@@ -56,7 +56,6 @@ async def test_ok_call_emits_one_event(billed_auth):
         "gen_ai.agent.id": AGENT_ID,
         "ai4i.agent_version_id": AGENT_VERSION_ID,
         "ai4i.tool_id": binding["tool_id"],
-        "ai4i.tool_version_id": binding["tool_version_id"],
         "gen_ai.tool.name": "say",
         "gen_ai.tool.call.id": "call-9",
     }
@@ -88,7 +87,8 @@ async def test_upstream_failures_are_billed(env, binding, args, error_code):
     [
         (None, {"text": "x"}, "TOOL_NOT_BOUND"),
         (make_binding(), {"text": 5}, "INVALID_ARGUMENTS"),
-        (make_binding(tool_status="blocked"), {"text": "x"}, "TOOL_BLOCKED"),
+        (make_binding(tool_status="draft"), {"text": "x"}, "TOOL_NOT_PUBLISHED"),
+        (make_binding(server={"auth_header": "X-Api-Key"}), {"text": "x"}, "TOOL_CREDENTIAL_MISSING"),
         (make_binding(server={"status": "suspended"}), {"text": "x"}, "TOOL_SUSPENDED"),
         (make_binding(server={"endpoint_url": "https://10.0.0.8/mcp"}), {"text": "x"}, "EGRESS_DENIED"),
     ],
@@ -207,3 +207,12 @@ async def test_producer_unavailable_at_startup_is_retried_and_drops_are_logged(c
     await emitter.flush()
     assert attempts == [100.0, 140.0]
     assert [v["n"] for _, v in producer.sent] == [3, 4]
+
+
+async def test_an_output_that_breaks_the_output_schema_is_billed(billed_auth):
+    # The upstream was called and answered; only the answer was wrong.
+    env = billed_auth
+    env.internal.bindings["say"] = make_binding(output_schema={"type": "object"})
+    assert (await env.call("say", {"text": "hi"})).json()["error_code"] == "OUTPUT_SCHEMA_MISMATCH"
+    (record,) = await env.usage_records()
+    assert record["attributes"]["error_code"] == "OUTPUT_SCHEMA_MISMATCH"

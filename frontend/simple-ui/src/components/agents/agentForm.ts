@@ -3,12 +3,16 @@ import type {
   AgentSpec,
   AgentVersionBody,
   AgentVersionItem,
-  BindableToolVersion,
+  ToolCatalogItem,
+  Visibility,
 } from "../../services/agentRegistryService";
 
-/** Versions the binding picker offers: publish accepts only a published version of an active tool. */
-export function bindableToolVersions(catalog: BindableToolVersion[]): BindableToolVersion[] {
-  return catalog.filter((e) => e.status === "published" && e.tool_status === "active");
+/**
+ * Tools the binding picker offers: published ones. The review publishes an
+ * agent only when every bound tool is published.
+ */
+export function bindableTools(catalog: ToolCatalogItem[]): ToolCatalogItem[] {
+  return catalog.filter((e) => e.status === "published");
 }
 
 export const AGENT_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -37,12 +41,8 @@ export const LIMIT_FIELDS: { key: LimitKey; label: string; min: number; hintKey:
 export interface BindingDraft {
   /** Client-side row key. */
   key: string;
-  toolVersionId: string;
+  toolId: string;
   exposedName: string;
-  /** Sets approval_mode "never": the agent may call a write tool without human approval. */
-  allowWithoutApproval: boolean;
-  /** Set through the API only; carried over unchanged. */
-  argConstraints: Record<string, unknown> | null;
 }
 
 /** A skill picked for the agent. It follows the skill's latest published version; publish pins it. */
@@ -56,6 +56,8 @@ export interface SkillDraft {
 
 export interface AgentFormState {
   name: string;
+  /** Chosen when the agent is created; the agent page changes it later. */
+  visibility: Visibility;
   modelServiceId: string;
   instructions: string;
   temperature: string;
@@ -84,6 +86,7 @@ export function newSkillKey(): string {
 export function emptyAgentForm(): AgentFormState {
   return {
     name: "",
+    visibility: "public",
     modelServiceId: "",
     instructions: "",
     temperature: "0.2",
@@ -119,6 +122,7 @@ export function formFromVersion(version: AgentVersionItem): AgentFormState {
   const jsonSchema = output.json_schema;
   return {
     name: "",
+    visibility: "public",
     modelServiceId: version.model_service_id,
     instructions: typeof spec.instructions === "string" ? spec.instructions : "",
     temperature: str(llm.temperature),
@@ -135,10 +139,8 @@ export function formFromVersion(version: AgentVersionItem): AgentFormState {
     // Only the owner's versions are edited, and they always carry the ids.
     bindings: version.bindings.map((b) => ({
       key: newBindingKey(),
-      toolVersionId: b.tool_version_id ?? "",
+      toolId: b.tool_id ?? "",
       exposedName: b.exposed_name,
-      allowWithoutApproval: b.approval_mode === "never",
-      argConstraints: b.arg_constraints,
     })),
     skills: version.skills.map((s) => ({
       key: newSkillKey(),
@@ -188,7 +190,7 @@ export function validateAgentForm(
   }
   const names = form.bindings.map((b) => b.exposedName);
   form.bindings.forEach((b) => {
-    if (!b.toolVersionId) errors[`binding.${b.key}.tool`] = "Select a tool version.";
+    if (!b.toolId) errors[`binding.${b.key}.tool`] = "Select a tool.";
     if (!EXPOSED_NAME_RE.test(b.exposedName)) {
       errors[`binding.${b.key}.name`] = "Letters, digits, - and _ only; up to 64 characters.";
     } else if (names.filter((n) => n === b.exposedName).length > 1) {
@@ -199,16 +201,6 @@ export function validateAgentForm(
     if (!s.skillId) errors[`skill.${s.key}`] = "Select a skill.";
   });
   return errors;
-}
-
-/** Bindings whose write tool lacks the explicit "no human approval" opt-in (publish rejects them). */
-export function unapprovedWriteBindings(
-  form: AgentFormState,
-  catalog: ReadonlyMap<string, BindableToolVersion>,
-): BindingDraft[] {
-  return form.bindings.filter(
-    (b) => catalog.get(b.toolVersionId)?.side_effect === "write" && !b.allowWithoutApproval,
-  );
 }
 
 export function bodyFromForm(form: AgentFormState): AgentVersionBody {
@@ -228,12 +220,7 @@ export function bodyFromForm(form: AgentFormState): AgentVersionBody {
       limits,
       output: form.output,
     },
-    bindings: form.bindings.map((b) => ({
-      tool_version_id: b.toolVersionId,
-      exposed_name: b.exposedName,
-      ...(b.allowWithoutApproval ? { approval_mode: "never" as const } : {}),
-      ...(b.argConstraints ? { arg_constraints: b.argConstraints } : {}),
-    })),
+    bindings: form.bindings.map((b) => ({ tool_id: b.toolId, exposed_name: b.exposedName })),
     skills: form.skills.map((s) => ({
       skill_id: s.skillId,
       ...(s.version === undefined ? {} : { version: s.version }),
