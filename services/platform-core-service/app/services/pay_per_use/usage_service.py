@@ -190,6 +190,22 @@ def _monthly_quota(quota_row, billing_month: str) -> Optional[MonthlyQuota]:
     )
 
 
+def _quota_figures(allocated: Optional[Decimal], used: Decimal):
+    """(remaining, percentageUsed, percentageRemaining); all None without an allocation."""
+    if allocated is None:
+        return None, None, None
+    if allocated == 0:
+        # Same "blocked for this cycle" rule as _monthly_quota.
+        pct_used = 100.0 if used > 0 else 0.0
+    else:
+        pct_used = float(round(used / allocated * 100, 2))
+    return (
+        float(round(allocated - used, 2)),
+        pct_used,
+        float(round(100 - pct_used, 2)),
+    )
+
+
 def _latest_tier(period_rows):
     """The tier of the most recent usage among ``period_rows`` (a tenant's).
     Ties on last activity go to a real tier over a deleted one (NULL), then
@@ -528,15 +544,19 @@ class UsageService:
             )
 
         # Keyed by catalogue id, but modelTaskType stays the name string.
-        items = [
-            QuotaUsageItem(
+        items = []
+        for key, b in by_task_type.items():
+            allocated = allocated_by_task_type.get(key)
+            remaining, pct_used, pct_remaining = _quota_figures(allocated, b["units"])
+            items.append(QuotaUsageItem(
                 modelTaskType=b["name"],
                 unit=b["unit"],
                 consumption=b["units"],
-                allocated=round(allocated_by_task_type[key], 2) if key in allocated_by_task_type else None,
-            )
-            for key, b in by_task_type.items()
-        ]
+                allocated=round(allocated, 2) if allocated is not None else None,
+                remaining=remaining,
+                percentageUsed=pct_used,
+                percentageRemaining=pct_remaining,
+            ))
         items.sort(key=lambda i: i.consumption, reverse=True)
         return SummaryQuota(
             basis="billing_month" if billing_month else "all_time",

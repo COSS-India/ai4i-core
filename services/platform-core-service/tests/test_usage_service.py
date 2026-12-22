@@ -371,6 +371,49 @@ class TestSummaryQuota:
         item = (await UsageService(repo).get_summary("2026-06")).quota.byTaskType[0]
         assert (item.consumption, item.allocated) == (150.0, 100.0)
 
+    @pytest.mark.asyncio
+    async def test_remaining_and_percentages(self):
+        repo = _make_repo(
+            get_tenants_with_usage_tier=[_tier_row()],
+            get_tenant_tier_usage_breakdown=[_usage_row(total_units=50.0, quota_snap=200.0)],
+        )
+        item = (await UsageService(repo).get_summary("2026-06")).quota.byTaskType[0]
+        assert (item.remaining, item.percentageUsed, item.percentageRemaining) == (150.0, 25.0, 75.0)
+
+    @pytest.mark.asyncio
+    async def test_remaining_and_percentages_null_without_allocation(self):
+        repo = _make_repo(
+            get_tenants_with_usage_tier=[_tier_row()],
+            get_tenant_tier_usage_breakdown=[_usage_row(quota_snap=None)],
+        )
+        item = (await UsageService(repo).get_summary("2026-06")).quota.byTaskType[0]
+        assert (item.remaining, item.percentageUsed, item.percentageRemaining) == (None, None, None)
+
+    @pytest.mark.asyncio
+    async def test_remaining_and_percentages_over_quota(self):
+        repo = _make_repo(
+            get_tenants_with_usage_tier=[_tier_row(tier_id="2")],
+            get_tenant_tier_usage_breakdown=[
+                _usage_row(tier_id="1", total_units=100.0, quota_snap=500.0),
+                _usage_row(tier_id="2", total_units=50.0, quota_snap=100.0),
+            ],
+        )
+        item = (await UsageService(repo).get_summary("2026-06")).quota.byTaskType[0]
+        assert (item.remaining, item.percentageUsed, item.percentageRemaining) == (-50.0, 150.0, -50.0)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "used, expected",
+        [(0.0, (0.0, 0.0, 100.0)), (5.0, (-5.0, 100.0, 0.0))],
+    )
+    async def test_remaining_and_percentages_zero_quota(self, used, expected):
+        repo = _make_repo(
+            get_tenants_with_usage_tier=[_tier_row()],
+            get_tenant_tier_usage_breakdown=[_usage_row(total_units=used, quota_snap=0.0)],
+        )
+        item = (await UsageService(repo).get_summary("2026-06")).quota.byTaskType[0]
+        assert (item.remaining, item.percentageUsed, item.percentageRemaining) == expected
+
 
 # ── get_tenant_list ───────────────────────────────────────────────────────────
 
