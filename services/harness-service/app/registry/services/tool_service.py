@@ -157,6 +157,7 @@ def _server_ref(scope: CallerScope, server: ToolServer) -> ToolServerRef:
         auth_header=config.auth_header,
         auth_scheme=config.auth_scheme,
         visibility=_value(server.visibility),
+        status=_value(server.status),
     )
 
 

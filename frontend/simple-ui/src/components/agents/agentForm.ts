@@ -11,8 +11,20 @@ import type {
  * Tools the binding picker offers: published ones. The review publishes an
  * agent only when every bound tool is published.
  */
+/** Tools an agent can be given: published, on an active server. */
 export function bindableTools(catalog: ToolCatalogItem[]): ToolCatalogItem[] {
-  return catalog.filter((e) => e.status === "published");
+  return catalog.filter((e) => e.status === "published" && e.tool_server.status === "active");
+}
+
+/** Why a bound tool can't run now, or null when it can. */
+export function bindingProblem(entry: ToolCatalogItem): string | null {
+  if (entry.tool_server.status !== "active") {
+    return `Its server ${entry.tool_server.name} is ${entry.tool_server.status}. The version can be saved, but the review publishes it only once the server is active again.`;
+  }
+  if (entry.status !== "published") {
+    return `This tool is ${entry.status.replace("_", " ")}. The version can be saved, but the review publishes it only once the tool is published.`;
+  }
+  return null;
 }
 
 export const AGENT_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;

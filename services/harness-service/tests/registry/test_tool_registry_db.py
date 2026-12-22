@@ -394,6 +394,14 @@ class TestServers:
         item = await tool_service.update_server(session, A, server.id, ToolServerUpdate(status="suspended"))
         assert (item.status, item.version) == ("suspended", 2)
 
+    async def test_a_tool_shows_its_servers_status(self, session, gateway):
+        # A suspended server's tools keep their own status; the server's is shown with them.
+        server, tool = await published_server(session, gateway)
+        await tool_service.update_server(session, A, server.id, ToolServerUpdate(status="suspended"))
+        (item,) = [t for t in (await tool_service.list_tools(session, A, list_query("all"))).items if t.id == tool.id]
+        assert (item.status, item.tool_server.status) == ("published", "suspended")
+        assert (await tool_service.get_tool(session, A, tool.id)).tool_server.status == "suspended"
+
 
 _OPENAPI_DOC = {
     "openapi": "3.0.3",

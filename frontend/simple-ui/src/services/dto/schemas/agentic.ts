@@ -84,6 +84,8 @@ export const toolServerRefSchema = z.object({
   auth_header: z.string().nullable(),
   auth_scheme: authSchemeSchema.nullable(),
   visibility: visibilitySchema,
+  /** Only an active server's tools can be called, whatever their own status. */
+  status: toolServerStatusSchema,
 });
 
 export const toolDetailSchema = z.object({

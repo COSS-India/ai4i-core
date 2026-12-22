@@ -2,9 +2,12 @@ import {
   Alert,
   AlertDescription,
   AlertIcon,
+  Badge,
   Box,
   Button,
+  HStack,
   Text,
+  Tooltip,
 } from "@chakra-ui/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useMemo, useState } from "react";
@@ -108,7 +111,18 @@ function buildColumns(
       header: "Status",
       grow: 1,
       truncate: false,
-      cell: (t) => <ToolStatusBadge status={t.status} />,
+      cell: (t) => (
+        <HStack spacing={1}>
+          <ToolStatusBadge status={t.status} />
+          {t.tool_server.status === "active" ? null : (
+            <Tooltip label={`Its server is ${t.tool_server.status}: the tool can't be called.`} hasArrow placement="top">
+              <Badge colorScheme="orange" fontSize="xs" px={2} py={0.5} borderRadius="md">
+                Server {t.tool_server.status}
+              </Badge>
+            </Tooltip>
+          )}
+        </HStack>
+      ),
     },
     {
       id: "published",

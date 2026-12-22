@@ -196,6 +196,29 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     await expect(page.getByText(`in.e2e.uibad${S}`)).toHaveCount(0);
   });
 
+  test("a suspended server's published tools aren't offered to agents and show the server's status", async () => {
+    const name = `in.e2e.uisusp${S}`;
+    const suspended = await registerServer(token, name, MCP_URL);
+    await publishTool(token, suspended, "list_tiers");
+    const r = await api(token, "PATCH", `/tool-servers/${suspended.id}`, { status: "suspended" });
+    expect(r.status, JSON.stringify(r.data)).toBeLessThan(300);
+
+    await page.goto("/tools");
+    await page.getByPlaceholder(/^Search by name/).fill(name);
+    const row = page.getByRole("row").filter({ hasText: name }).filter({ hasText: "list_tiers" });
+    await expect(row.getByText("Published")).toBeVisible();
+    await expect(row.getByText("Server suspended")).toBeVisible();
+
+    await page.goto("/agents");
+    await page.getByRole("button", { name: "Create agent" }).first().click();
+    const d = dialog(page);
+    await d.getByRole("button", { name: "Add tool" }).click();
+    const picker = d.locator("select").filter({ hasText: "Select a published tool" }).first();
+    await expect(picker.locator(`optgroup[label="in.e2e.uix${S}"]`)).toHaveCount(1);
+    await expect(picker.locator(`optgroup[label="${name}"]`)).toHaveCount(0);
+    await d.getByRole("button", { name: "Close" }).first().click();
+  });
+
   test("approving an invalid agent version lists every problem with its field", async () => {
     await page.goto(`/agents/${fx.bad.id}`);
     await page.getByRole("button", { name: "Test and review version 1" }).click();

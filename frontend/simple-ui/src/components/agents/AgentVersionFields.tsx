@@ -33,6 +33,7 @@ import { listSkills, skillsKeys } from "../../services/skillsService";
 import {
   LIMIT_FIELDS,
   bindableTools,
+  bindingProblem,
   PLATFORM_LIMIT_MAXIMA,
   newBindingKey,
   newSkillKey,
@@ -73,7 +74,7 @@ function BindingsEditor({
   catalogTruncated,
   errors,
 }: Readonly<BindingsEditorProps>) {
-  // Only published tools are offered; a tool already bound stays listed, whatever its status.
+  // Only published tools on an active server are offered; a tool already bound stays listed, whatever its state.
   const bindable = bindableTools(catalog);
   const servers = Array.from(new Map(bindable.map((e) => [e.tool_server.id, e.tool_server.name])).entries());
 
@@ -172,10 +173,9 @@ function BindingsEditor({
                 </Text>
               </HStack>
             ) : null}
-            {entry && entry.status !== "published" ? (
+            {entry && bindingProblem(entry) ? (
               <Text fontSize="xs" color="orange.700" mt={2}>
-                This tool is {entry.status.replace("_", " ")}. The version can be saved, but the review
-                publishes it only once the tool is published.
+                {bindingProblem(entry)}
               </Text>
             ) : null}
           </Box>

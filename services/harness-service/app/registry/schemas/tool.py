@@ -233,6 +233,8 @@ class ToolServerRef(BaseModel):
     auth_header: Optional[str] = None
     auth_scheme: Optional[AuthScheme] = None
     visibility: VisibilityValue
+    # Only an active server's tools can be called, whatever their own status.
+    status: ServerStatus
 
 
 class ToolDetail(BaseModel):
