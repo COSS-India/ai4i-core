@@ -44,7 +44,7 @@ ALTER TABLE skills ADD CONSTRAINT ck_skills_visibility_tenant CHECK (tenant_id I
 - `lock_timeout` makes the migration fail fast instead of queueing registry reads behind its brief exclusive locks.
 - Downgrade drops the indexes, constraints, columns and type; every item becomes private.
 
-## 4. Access rules (platform-core `scope.py`)
+## 4. Access rules (harness-service `app/registry/services/scope.py`)
 
 | Check | Rule |
 |---|---|
@@ -73,7 +73,7 @@ ALTER TABLE skills ADD CONSTRAINT ck_skills_visibility_tenant CHECK (tenant_id I
 | `PATCH /api/v1/tools/{id}/visibility`, `PATCH /api/v1/skills/{id}/visibility` | `tools.publish` (152) |
 | `PATCH /api/v1/agents/{id}/visibility` | `agents.publish` (155) |
 
-Each of the four endpoints needs its own APISIX route (forward-auth to `/api/v1/auth/validate`, upstream platform-core), like the other registry routes.
+Each of the four endpoints needs its own APISIX route (forward-auth to `/api/v1/auth/validate`, upstream harness-service), like the other registry routes.
 
 `GET /api/v1/tool-servers` and the credential endpoints are owner-only. `GET /api/v1/tool-servers/{id}` is the owner's, and ADMIN reads it too; its `owned` is false for another institution's server.
 
@@ -84,8 +84,8 @@ Each of the four endpoints needs its own APISIX route (forward-auth to `/api/v1/
 | `owner` | `mine` (own institution), `shared` (platform-wide and other institutions' public items), `all` (default), `every` (ADMIN only, 403 otherwise: every institution's items, private ones included) |
 | `tenant_id` | With `owner=every`: one institution's items (422 with any other `owner`). `GET /tool-versions` refuses `owner=every` (422): another institution's private versions can't be bound |
 
-- Lists are ordered by name and return at most `REGISTRY_LIST_LIMIT` rows (platform-core setting, default 1,000); `GET /tool-versions` keeps its order by server name, tool name, newest version first.
-- A list that stops at that limit answers `truncated: true` (otherwise `false`), platform-core logs a warning, and the UI says only the first rows are listed.
+- Lists are ordered by name and return at most `REGISTRY_LIST_LIMIT` rows (harness-service setting, default 1,000); `GET /tool-versions` keeps its order by server name, tool name, newest version first.
+- A list that stops at that limit answers `truncated: true` (otherwise `false`), harness-service logs a warning, and the UI says only the first rows are listed.
 - One query per list: the visibility rule is its WHERE clause. The partial index `ix_<table>_public_name` serves the other institutions' public rows.
 - Every item carries `visibility` and `owned` (true for the caller's institution). Tool items carry `credential_attached` for the caller's own tools only.
 
@@ -126,7 +126,7 @@ Each of the four endpoints needs its own APISIX route (forward-auth to `/api/v1/
 
 - Their agent versions that bind the item stay published; publishing a new version with that binding fails (`TOOL_VERSION_NOT_FOUND` / 404).
 - A public skill can't be retired (409 `SKILL_SHARED`): the owner makes it private first, which warns about other institutions' agents. A private skill's retirement is then blocked (409 `SKILL_IN_USE`) only by the owner's own published or deprecated agent versions; a platform admin's `force` overrides both.
-- `/internal/agent-versions/{id}/tools/{name}` answers 403 `TOOL_NOT_SHARED` when the binding exists and the tool is no longer visible to the agent's owner or would lend a credential; the binding's existence shows the caller already knew the tool. The gateway does not cache that answer.
+- The binding lookup (`resolve_bound_tool`) raises `TOOL_NOT_SHARED` when the binding exists and the tool is no longer visible to the agent's owner or would lend a credential; the binding's existence shows the caller already knew the tool. The gateway does not cache that answer.
 
 ## 7. UI
 

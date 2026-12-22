@@ -109,7 +109,7 @@ One release, one maintenance window. The new harness version starts only after t
 | 3. Copy | Copy the 15 tables and the checkpoint tables from `ai4iplatform_core` to `ai4iplatform_harness`; re-encrypt `tool_credentials.secret_enc` with the harness key; fill the capability snapshot on published and deprecated agent versions | Row counts equal per table; id sets equal; every credential decrypts with the harness key; every runnable version has its snapshot |
 | 4. Deploy and smoke | New harness version on `ai4iplatform_harness` with the in-process registry; calls go to the harness directly, the freeze stays on | List and open a tool, agent and skill; publish a version; run an agent with a tool call; continue an existing thread |
 | 5. Open | APISIX routes for the 33 endpoints → harness (locally, `specs/agentic-framework/e2e/edge_proxy.py`); freeze lifted | The same smoke through APISIX |
-| 6. Contract (next release) | A new `ai4iplatform_core` revision drops the registry tables and schema `agent_runtime`; the platform-core code and settings are deleted | Fresh install and upgrade both pass |
+| 6. Contract (next release) | A new `ai4iplatform_core` revision (`10b2c584ae92`) drops the registry tables and schema `agent_runtime`, only when they are empty or marked as moved by the copy; the platform-core code and settings are deleted | Fresh install and upgrade both pass |
 
 Rollback up to step 4: previous harness version on `ai4iplatform_core`, freeze lifted; platform-core's data is unchanged. After step 5, writes made through the harness are not carried back to platform-core.
 

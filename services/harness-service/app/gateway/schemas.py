@@ -68,7 +68,7 @@ class Binding(BaseModel):
     credential: Optional[Credential] = None
 
 
-# ── POST /internal/v1/discover ──
+# ── Tool discovery (registry registration and refresh) ──
 
 
 class DiscoverRequest(BaseModel):

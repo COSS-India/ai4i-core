@@ -39,8 +39,8 @@ Harness: `model-tool-test/run.py`. It must pass on each model before that model 
 ```
 client ──► APISIX ──forward-auth──► auth-service /api/v1/auth/validate
              │
-             ├─ /api/v1/agents/*, /api/v1/tools/*  ──► platform-core-service (registry)
-             ├─ /api/v1/runs/*, /api/v1/threads/*  ──► harness-service (new)
+             ├─ /api/v1/agents/*, /api/v1/tools/*  ──► harness-service (registry)
+             ├─ /api/v1/runs/*, /api/v1/threads/*  ──► harness-service (runtime)
              │                                            │  run token
              │                                            ├──► inference-service /chat/completions (via APISIX)
              │                                            └──► tool gateway (in-process, app/gateway/) ──► egress proxy ──► tool upstreams
@@ -50,13 +50,13 @@ client ──► APISIX ──forward-auth──► auth-service /api/v1/auth/va
 | Service | Owns | New or existing |
 |---|---|---|
 | auth-service | run-token minting and validation; agent and tool permissions | existing |
-| platform-core-service | registry tables, publish flow, tool-capability flags on `mm_models` | existing |
+| platform-core-service | tool-capability flags on `mm_models`, read by the registry at publish | existing |
 | harness-service | runs, threads, steps, LangGraph execution, Postgres checkpointer; in-process tool gateway (binding check, schema validation, upstream call, output cap, `tool_call` usage record) | new |
 | inference-service | `/chat/completions`; reads run headers into spans and usage events | existing |
 
 The tool gateway runs inside the harness-service process, so there is no separate gateway pod to network-isolate. Calls to tenant-registered URLs leave from the pod that holds the Postgres credentials and the internal service token. Containing that egress therefore rests on the in-process egress check plus a mandatory egress proxy in deployed environments (§8).
 
-## 5. Registry (platform-core-service)
+## 5. Registry (harness-service)
 
 ### 5.1 Conventions
 
@@ -89,7 +89,7 @@ The tool gateway runs inside the harness-service process, so there is no separat
 | `tenant_id` | int | |
 | `kind` | enum `api_key_header`, `bearer`, `basic` | |
 | `header_name` | varchar(100) NULL | for `api_key_header` |
-| `secret_enc` | text | AES-GCM (`app/core/service_credentials_crypto.py`, `TOOL_CREDENTIAL_CONTEXT`) with a key held only by platform-core-service; decrypted plaintext is sent to the gateway only as part of a binding lookup response, never returned by any public API |
+| `secret_enc` | text | AES-GCM (`app/core/crypto.py`, `TOOL_CREDENTIAL_CONTEXT`) with `HARNESS_CREDENTIALS_ENCRYPTION_KEY`, held only by harness-service; decrypted in process for the tool gateway, never returned by any public API |
 | `rotated_at` | timestamptz | |
 
 **`tools`**
@@ -208,7 +208,7 @@ All routes are under `/api/v1`. Tenant scope comes from `X-Tenant-ID`. A tenant-
 | POST | `/tools/{id}/versions/{v}/publish` | `tools.publish` | `draft → published`. The response shows the full description and schema that are being frozen |
 | POST | `/tools/{id}/versions/{v}/deprecate`, `/retire` | `tools.publish` | `published → deprecated → retired`, one step per call |
 | GET | `/tool-versions` | `tools.read` | tool versions the tenant can bind, with tool and server; `?status=` filter |
-| POST | `/tool-credentials` | `tools.write` | write-only secret. platform-core-service encrypts and writes the row itself |
+| POST | `/tool-credentials` | `tools.write` | write-only secret. harness-service encrypts and writes the row itself |
 | POST | `/agents` | `agents.write` | create agent + version 1 `draft` |
 | PUT | `/agents/{id}/versions/{v}` | `agents.write` | edit a `draft` only |
 | POST | `/agents/{id}/versions` | `agents.write` | new `draft` copied from a given version |
@@ -231,7 +231,7 @@ Drift is checked on `refresh` and every 6 h by a scheduled job per active server
 - calls to every published version of that tool fail with `TOOL_BLOCKED`;
 - the new definition is stored as a `draft`.
 
-The scheduled job is a platform-core lifespan loop (`TOOL_DRIFT_CHECK_INTERVAL_S`, default 21600); the pod holding the Redis lock runs `refresh` for each active server as actor `system:tool-drift-check`. A server whose discovery fails is logged and skipped, and none of its tools is blocked.
+The scheduled job is a harness-service lifespan loop (`TOOL_DRIFT_CHECK_INTERVAL_S`, default 21600); the pod holding the Redis lock runs `refresh` for each active server as actor `system:tool-drift-check`. A server whose discovery fails is logged and skipped, and none of its tools is blocked.
 
 A tool is unblocked only by publishing a version. Existing agent versions stay pinned to the old version and remain blocked until a new agent version binds the new tool version. A definition removed upstream also blocks the tool.
 

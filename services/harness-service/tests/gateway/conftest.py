@@ -20,7 +20,7 @@ if _SERVICE_ROOT not in sys.path:
 from ai4i_core.logging import RequestMiddleware  # noqa: E402
 
 from app.core.config import Settings  # noqa: E402
-from app.gateway.routes import discover, tool_calls  # noqa: E402
+from app.gateway.routes import tool_calls  # noqa: E402
 from app.gateway.services.egress import EgressDenied  # noqa: E402
 from app.gateway.state import build_state  # noqa: E402
 # The process-wide TracerProvider is installed once, by tests/conftest.py (a
@@ -36,7 +36,6 @@ def create_app() -> FastAPI:
     app = FastAPI()
     app.add_middleware(RequestMiddleware)
     app.include_router(tool_calls.router)
-    app.include_router(discover.router)
     return app
 
 

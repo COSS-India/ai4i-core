@@ -11,7 +11,7 @@ The fixed interfaces between the four pieces. `design.md` is the behaviour spec.
 | platform-core-service | 8095 | `services/platform-core-service` |
 | harness-service (new) | 8096 | `services/harness-service` |
 
-Tool gateway (`/internal/v1/tool-calls`, `/internal/v1/discover`) is not a separate service — it runs in-process inside harness-service (`services/harness-service/app/gateway/`), on the same port (8096).
+Tool gateway (`/internal/v1/tool-calls`, and tool discovery) is not a separate service — it runs in-process inside harness-service (`services/harness-service/app/gateway/`), on the same port (8096). The agent registry runs in harness-service too (`services/harness-service/app/registry/`).
 
 Shared secret for service-to-service internal calls: header `X-Internal-Service-Token`, compared with `secrets.compare_digest`. platform-core already reads it as `settings.internal_service_shared_secret`. New services read `INTERNAL_SERVICE_TOKEN`. auth-service adds the same setting (`INTERNAL_SERVICE_SHARED_SECRET`) for its new internal endpoints only.
 
@@ -19,11 +19,11 @@ Shared secret for service-to-service internal calls: header `X-Internal-Service-
 
 `X-User-ID` (UUID), `X-Tenant-ID` / `X-Tenant-Id` (int), `X-Tenant-Name`, `X-Permission-IDS` (`[1,5]`), `X-Auth-Type` (`api_key`, `access`, … , `run`), `X-Application-ID` (int), `X-API-Key-ID` (int), `X-Tier-ID`. Run tokens add `X-Agent-ID`, `X-Agent-Name`, `X-Agent-Version-ID`, `X-Run-ID`.
 
-platform-core role checks use `app/core/permissions.py` (`ROLE_ADMIN=1`, `ROLE_MODERATOR=2`, `ROLE_TENANT_ADMIN=5`, parsed from `X-Permission-IDS`).
+Role checks parse `X-Permission-IDS`: the registry uses harness-service `app/core/identity.py` (`ROLE_ADMIN=1`, `ROLE_TENANT_ADMIN=5`); platform-core uses `app/core/permissions.py` (`ROLE_ADMIN=1`, `ROLE_MODERATOR=2`, `ROLE_TENANT_ADMIN=5`).
 
-## 1. platform-core registry
+## 1. Agent registry (harness-service)
 
-Public routes, under `/api/v1` (v1_router):
+Public routes, under `/api/v1`:
 
 | Method | Path | Who |
 |---|---|---|
@@ -44,14 +44,15 @@ Public routes, under `/api/v1` (v1_router):
 | POST | `/agents/{id}/versions` | write; body `{from_version}` → new draft copy |
 | POST | `/agents/{id}/versions/{version}/publish` | write |
 | POST | `/agents/{id}/versions/{version}/deprecate`, `/retire` | write; as for tool versions. A retired version can't be resolved for a run |
-| PATCH | `/models/{model_id}/tool-capability` | ADMIN only; body `{supports_tools, supports_parallel_tool_calls, tool_call_parser}`; sets the one `mm_models` row of `model_id` (each model version has its own `model_id`) and drops its cached `GET /models` entries |
+| PATCH | `/models/{model_id}/tool-capability` | platform-core (model management). ADMIN only; body `{supports_tools, supports_parallel_tool_calls, tool_call_parser}`; sets the one `mm_models` row of `model_id` (each model version has its own `model_id`) and drops its cached `GET /models` entries |
 
 - `GET /tool-servers` items add `tool_count` and `blocked_count`. `GET /agents` items add `latest_published_version` (int|null; the version a run without `version` uses) and its `model_service_id`.
 - `GET /models` and `GET /models/{model_id}` carry `supportsTools`, `supportsParallelToolCalls`, `toolCallParser`.
 - A failed agent publish is 422 with `detail.code` = the first problem's code and `detail.details.errors` = `[{code, message, field?}]`, one per problem; `field` is `model_service_id`, `spec.<path>`, `bindings.<exposed_name>` or `bindings`.
 - Tenant from `X-Tenant-ID`. Platform-global rows (`tenant_id NULL`) can be created only by ADMIN, by passing `"global": true`. Readers see their own tenant's rows plus global rows. A row from another tenant returns 404.
-- Tool-server create and refresh call the gateway's `POST /internal/v1/discover` (§3.2) to get definitions. platform-core never calls a tool upstream itself.
-- `tool_credentials.secret_enc` uses the existing `app/core/service_credentials_crypto.py` AES-GCM helper (add a context parameter if needed, keeping `llm_auth_token` behaviour byte-identical).
+- Tool-server create and refresh run discovery through the in-process tool gateway (§3.2). The registry never calls a tool upstream itself.
+- `tool_credentials.secret_enc`: AES-256-GCM, context `tool_credential`, key `HARNESS_CREDENTIALS_ENCRYPTION_KEY` (`app/core/crypto.py`).
+- Publishing an agent version reads the model's capability from platform-core `GET /internal/model-services/{service_id}/capability` (`X-Internal-Service-Token`; `{service_id, published, supports_tools, supports_parallel_tool_calls}`, 404 for an unknown service) and stores `supports_tools` and `supports_parallel_tool_calls` on the version. Model management unreachable: 503 `UPSTREAM_ERROR`.
 
 Agent create body:
 ```json
@@ -64,9 +65,9 @@ Agent create and draft PUT also take `"skills": [{"skill_id": "uuid", "version":
 
 Skill upload (`POST /skills`, `PUT /skills/{id}`): `multipart/form-data` with one `.md` file in part `file` (and optional `global`), or `application/json` `{"name", "description", "content", "global"?}`. A file starts with YAML front matter holding `name` (`^[a-z0-9-]{1,64}$`) and `description` (≤ 1024 chars), then the instructions. HTML comments are removed from the body and description (not from fenced code blocks), the description is folded to one line, and the instructions must fit `SKILL_CONTENT_MAX_BYTES` (default 20480) after that. Another content type is 415; a file far over the limit is 413. A bad upload is 422 listing every problem as `{code, message, field}` (`SKILL_NAME_REQUIRED`, `SKILL_NAME_INVALID`, `SKILL_DESCRIPTION_REQUIRED`, `SKILL_DESCRIPTION_TOO_LONG`, `SKILL_FRONT_MATTER_MISSING`, `SKILL_FRONT_MATTER_INVALID`, `SKILL_CONTENT_REQUIRED`, `SKILL_CONTENT_TOO_LARGE`, `SKILL_CONTENT_INVALID`, `SKILL_FILE_INVALID`, `SKILL_REQUEST_INVALID`).
 
-Internal routes (prefix `/internal`, gated by `X-Internal-Service-Token`):
+In-process resolution (`app/registry/services/resolve.py`):
 
-**`GET /internal/agents/{agent_id}/resolved?tenant_id={int}&version={int?}`**, for harness-service. Omitting `version` means the highest published version. Returns 404 when the agent isn't found, is another tenant's and not public, or no published version exists. Skills its owner can no longer use (retired, or another tenant's no longer public) are left out. No secrets.
+**`resolve_agent(session, agent_id, tenant_id, version)`**, for the run executor. Omitting `version` means the highest published version. Raises `EntityNotFoundError` when the agent isn't found, is another tenant's and not public, or no published version exists. `supports_parallel_tool_calls` is the version's capability snapshot. Skills its owner can no longer use (retired, or another tenant's no longer public) are left out. No secrets.
 ```json
 { "agent_id": "uuid", "tenant_id": 1, "name": "usage-helper", "status": "active",
   "agent_version_id": "uuid", "version": 3, "spec": { }, "spec_hash": "…",
@@ -76,7 +77,7 @@ Internal routes (prefix `/internal`, gated by `X-Internal-Service-Token`):
 ```
 `skills` is the one place skill content leaves the registry. It lists the bound versions by name; a retired skill or version is left out. It is `[]` for an agent without skills.
 
-**`GET /internal/agent-versions/{agent_version_id}/tools/{exposed_name}?tenant_id={int}`**, for the tool gateway. Returns 404 if it isn't bound, or the agent is another tenant's and not public. Returns 403 `TOOL_NOT_SHARED` when it is bound but the tool is no longer visible to the agent's owner (another tenant's tool that isn't public), or its stored credential would be used for a tenant other than the tool's owner.
+**`resolve_bound_tool(session, agent_version_id, exposed_name, tenant_id)`**, for the tool gateway. Raises `EntityNotFoundError` if it isn't bound, or the agent is another tenant's and not public. Raises `AppError` `TOOL_NOT_SHARED` when it is bound but the tool is no longer visible to the agent's owner (another tenant's tool that isn't public), or its stored credential would be used for a tenant other than the tool's owner.
 ```json
 { "agent_id": "uuid", "agent_status": "active", "agent_version_status": "published",
   "tool_version_id": "uuid", "tool_id": "uuid", "tool_status": "active", "tool_version_status": "published",
@@ -88,9 +89,7 @@ Internal routes (prefix `/internal`, gated by `X-Internal-Service-Token`):
 ```
 `credential`, when one is set, is `{ "kind": "api_key_header"|"bearer"|"basic", "header_name": "X-Api-Key"|null, "secret": "plaintext" }`.
 
-Migration: one file in `infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_core/`, revision `a9e1c0d2b3f4`, `down_revision = 'c7ddfad3eb71'`. It creates the registry tables and adds the `mm_models` columns.
-
-Skills migration: `d7a3c9e5b1f8`, `down_revision = '54d7fcf3a374'`. It creates `skills`, `skill_versions` and `agent_skill_bindings` and attaches the existing `registry_published_immutable()` and `registry_bindings_immutable()` triggers to them. Settings: `SKILL_CONTENT_MAX_BYTES` (20480) and `AGENT_MAX_SKILLS` (20). The upload needs `python-multipart`.
+Database `ai4iplatform_harness`, migrations in `infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_harness/` (`./scripts/migrate.sh ai4iplatform_harness upgrade head`): `66c0340749b5` creates the registry tables (schema `public`), the runtime tables (schema `agent_runtime`), their enum types and the `registry_published_immutable()` / `registry_bindings_immutable()` triggers; `e6d1223973d8` adds visibility; `a7838b12edf8` adds the capability snapshot to `agent_versions`. The `mm_models` tool-capability columns are platform-core's. Settings: `SKILL_CONTENT_MAX_BYTES` (20480), `AGENT_MAX_SKILLS` (20), `REGISTRY_LIST_LIMIT` (1000), `TOOL_DRIFT_CHECK_INTERVAL_S` (21600). The skill upload needs `python-multipart`.
 
 ## 2. auth-service run tokens
 
@@ -125,7 +124,7 @@ inference-service adds `orch_agent={agent_name}`, `orch_agent_id={agent_id}` and
 
 ## 3. Tool gateway (in-process in harness-service)
 
-The gateway lives in `services/harness-service/app/gateway/`. The run executor calls `run_tool_call` directly, with no HTTP hop and no gateway URL setting. The HTTP routes `/internal/v1/tool-calls` and `/internal/v1/discover` remain on harness-service's port; platform-core reaches discover through its own `TOOL_GATEWAY_URL`, which now points at harness-service (`http://localhost:8096`). The gateway's settings are harness-service settings: `TOOL_CALL_RETRY_ATTEMPTS`, `TOOL_CALL_RETRY_BACKOFF_S`, `INTERNAL_HTTP_TIMEOUT_S`, `BINDING_CACHE_TTL_S`, `CACHE_MAX_ENTRIES`, `EGRESS_*`, `UPSTREAM_MAX_RESPONSE_BYTES`, `DISCOVERY_TIMEOUT_MS`.
+The gateway lives in `services/harness-service/app/gateway/`. The run executor calls `run_tool_call` directly, with no HTTP hop and no gateway URL setting. The HTTP route `/internal/v1/tool-calls` remains on harness-service's port. Discovery is called in process by the registry. The gateway's settings are harness-service settings: `TOOL_CALL_RETRY_ATTEMPTS`, `TOOL_CALL_RETRY_BACKOFF_S`, `INTERNAL_HTTP_TIMEOUT_S`, `BINDING_CACHE_TTL_S`, `CACHE_MAX_ENTRIES`, `EGRESS_*`, `UPSTREAM_MAX_RESPONSE_BYTES`, `DISCOVERY_TIMEOUT_MS`.
 
 ### 3.1 `POST /internal/v1/tool-calls`
 Header `Authorization: Bearer <run token>`. The gateway calls auth-service `GET {AUTH_SERVICE_URL}/api/v1/auth/validate` with `Authorization`, `X-Original-Method: POST` and `X-Original-URI: /internal/v1/tool-calls`, and reads `X-Tenant-ID`, `X-Agent-Version-ID`, `X-Run-ID`, `X-Agent-ID` from the response headers. Validation is not cached: every call is checked, so a revoked run or agent, or an exhausted budget or quota, stops the next tool call. A 429 from validate (budget or quota) passes through, and harness-service ends the run with `BUDGET_EXHAUSTED` or `QUOTA_EXCEEDED`.
@@ -136,9 +135,9 @@ Response 200 (always, once auth passes):
 ```json
 { "status": "ok"|"error", "content": "string", "truncated": false, "error_code": null|"…", "latency_ms": 12 }
 ```
-Auth failure → 401/403 passthrough. Registry lookup failure (platform-core unreachable, non-200 other than 404, or a response that doesn't match this contract) → 503 `{error_code: "REGISTRY_UNAVAILABLE", message}`; an unavailable auth-service → 503 `{detail: "Auth service unavailable"}`. Nothing is called upstream in either case. Harness-service retries both up to `TOOL_CALL_RETRY_ATTEMPTS` times (default 3) with exponential backoff starting at `TOOL_CALL_RETRY_BACKOFF_S` (default 0.5 s), then fails the run with `TOOL_GATEWAY_UNAVAILABLE`. A 401, 403 or 429 is not retried and ends the run.
+Auth failure → 401/403 passthrough. Registry lookup failure (harness database unreachable, a resolve error other than not-found or `TOOL_NOT_SHARED`, or a binding that doesn't match this contract) → 503 `{error_code: "REGISTRY_UNAVAILABLE", message}`; an unavailable auth-service → 503 `{detail: "Auth service unavailable"}`. Nothing is called upstream in either case. Harness-service retries both up to `TOOL_CALL_RETRY_ATTEMPTS` times (default 3) with exponential backoff starting at `TOOL_CALL_RETRY_BACKOFF_S` (default 0.5 s), then fails the run with `TOOL_GATEWAY_UNAVAILABLE`. A 401, 403 or 429 is not retried and ends the run.
 
-### 3.2 `POST /internal/v1/discover` (gated by `X-Internal-Service-Token`)
+### 3.2 Discovery (in process: `app/registry/services/discovery.py` → the gateway's discoverer)
 Request: `{ "source_type": "mcp_remote"|"openapi", "endpoint_url": "…", "openapi_doc": {…}|null, "credential": {kind, header_name, secret}|null }`
 Response:
 ```json
@@ -166,13 +165,13 @@ Public (behind forward-auth; reads the identity headers):
 - Run identity: the run token carries `run_created_at`; a user's logout, demotion or deactivation at or after it refuses every later re-mint (401 → run `failed` with `USER_SESSION_REVOKED`) and every call with an already minted token. Runs started with an API key are not affected by the key creator's logout; they follow the key (rotation is followed by key id, revocation ends the run), and are billed to the key's current tier.
 
 Run flow:
-- Resolve the agent via platform-core `/internal/agents/{id}/resolved`.
+- Resolve the agent in process (`resolve_agent`, §1).
 - Mint a run token via auth-service `/internal/run-tokens`.
 - LLM calls go to `POST {LLM_BASE_URL}/chat/completions` with the run token as Bearer and `model = model_service_id`. For an agent with skills the system message ends with an `<available_skills>` block (`- {name}: {description}` per skill, then one line telling the model to call `load_skill(name)` before answering) and `tools` gains one `load_skill` function with an enum of the skill names. A `load_skill` call is answered in-process with the skill's content as the `tool` message (`Skill not found` for an unknown name), counts as a read tool call toward the limits, and never reaches the gateway. See `design.md` §6.3.
 - Tool calls run through the in-process gateway (`run_tool_call`, §3.1); there is no gateway URL to configure.
 - On cancel, call auth-service `/internal/runs/{run_id}/revoke`.
 
-DB: tables live in schema `agent_runtime` in the `ai4iplatform_core` database. Migration revision `b8f2d1e3c4a5`, `down_revision = 'a9e1c0d2b3f4'`, in the same versions folder. The LangGraph checkpointer tables are created by `AsyncPostgresSaver.setup()` in the same schema (connection `search_path=agent_runtime`).
+DB: tables live in schema `agent_runtime` in the `ai4iplatform_harness` database (§1 migrations). The LangGraph checkpointer tables are created by `AsyncPostgresSaver.setup()` in the same schema (connection `search_path=agent_runtime`).
 
 ## Rules for all work
 - Do not run `git commit`, `git push` or branch operations.

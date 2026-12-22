@@ -245,7 +245,7 @@ class RefreshData(BaseModel):
     blocked: List[BlockedTool]
 
 
-# ── tool-gateway POST /internal/v1/discover ─────────────────────────────────
+# ── tool-gateway discovery ───────────────────────────────────────────────────
 
 
 class DiscoveredTool(BaseModel):

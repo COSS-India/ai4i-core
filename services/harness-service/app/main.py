@@ -20,7 +20,6 @@ from app.core import crypto
 from app.core.config import Settings, settings
 from app.core.tracing import setup_tracing, shutdown_tracing
 from app.dependencies import Runtime
-from app.gateway.routes import discover as gateway_discover
 from app.gateway.routes import tool_calls as gateway_tool_calls
 from app.gateway.state import build_state
 from app.models import SCHEMA
@@ -137,7 +136,6 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     app.include_router(health.router)
     app.include_router(api_router)
     app.include_router(gateway_tool_calls.router)
-    app.include_router(gateway_discover.router)
     return app
 
 
