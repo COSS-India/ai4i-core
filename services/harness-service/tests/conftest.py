@@ -85,16 +85,17 @@ def base_settings(**overrides) -> Settings:
 # ── throwaway database ───────────────────────────────────────────────────────
 
 
-def _apply_migration(sync_conn) -> None:
+def run_revisions(sync_conn, revisions=MIGRATIONS, downgrade: bool = False) -> None:
+    """Apply ``revisions`` in order (or run their downgrades). One transaction
+    per revision, owned by alembic, as `alembic upgrade` runs them (a revision
+    may commit part of its work in an autocommit block)."""
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
     from sqlalchemy import text
 
-    # One transaction per revision, owned by alembic, as `alembic upgrade` runs
-    # them (a revision may commit part of its work in an autocommit block).
     ctx = MigrationContext.configure(sync_conn)
-    for path in MIGRATIONS:
+    for path in revisions:
         with ctx.begin_transaction():
             if isinstance(path, str):
                 for statement in filter(str.strip, path.split(";")):
@@ -104,10 +105,10 @@ def _apply_migration(sync_conn) -> None:
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             with Operations.context(ctx):
-                module.upgrade()
+                module.downgrade() if downgrade else module.upgrade()
 
 
-async def _create_test_db(cfg: Settings, name: str) -> Optional[str]:
+async def _create_test_db(cfg: Settings, name: str, revisions=MIGRATIONS) -> Optional[str]:
     import asyncpg
     from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -125,7 +126,7 @@ async def _create_test_db(cfg: Settings, name: str) -> Optional[str]:
     url = cfg.get_database_url().rsplit("/", 1)[0] + f"/{name}"
     engine = create_async_engine(url)
     async with engine.connect() as conn:
-        await conn.run_sync(_apply_migration)
+        await conn.run_sync(run_revisions, revisions)
     await engine.dispose()
     return None
 

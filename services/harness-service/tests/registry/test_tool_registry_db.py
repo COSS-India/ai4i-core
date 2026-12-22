@@ -437,3 +437,14 @@ class TestReviewFindings:
         server, _ = await published_server(session, gateway, visibility="private")
         with pytest.raises(EntityNotFoundError):
             await tool_service.delete_credential(session, B, server.id, default=True)
+
+    async def test_removing_your_key_gives_one_answer_for_missing_and_hidden_servers(self, session, gateway):
+        import uuid
+
+        server, _ = await published_server(session, gateway, visibility="private")
+        messages = set()
+        for server_id in (server.id, uuid.uuid4()):
+            with pytest.raises(EntityNotFoundError) as exc:
+                await tool_service.delete_credential(session, B, server_id, default=False)
+            messages.add(str(exc.value).replace(str(server_id), "<id>"))
+        assert len(messages) == 1

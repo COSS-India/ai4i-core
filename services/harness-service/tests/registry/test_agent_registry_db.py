@@ -11,7 +11,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.registry.schemas.agent import AgentTestBody, AgentVersionBody, AgentVersionCreate
 from app.registry.schemas.sharing import VisibilityUpdate
-from app.registry.schemas.tool import ReviewBody, ToolCredentialSet, ToolUpdate
+from app.registry.schemas.tool import ReviewBody, ToolCredentialSet, ToolServerUpdate, ToolUpdate
 from app.registry.services import agent_service, resolve, tool_service
 from app.registry.services.listing import list_query
 from tests.registry.support import (
@@ -396,3 +396,22 @@ class TestReviewFindings:
         _, tool = await published_server(session, gateway, visibility="private", api_key=None)
         created = await _agent(session, gateway, tool.id)
         assert (await publish_agent(session, gateway, created.agent.id)).status == "published"
+
+    async def test_a_keyed_server_used_by_a_shared_agent_cant_be_made_private(self, session, gateway):
+        server, tool = await published_server(session, gateway)  # public, takes a key
+        created = await _agent(session, gateway, tool.id)  # public
+        await publish_agent(session, gateway, created.agent.id)
+        private = VisibilityUpdate(visibility="private", confirm=True)
+        with pytest.raises(AppError) as exc:
+            await tool_service.set_server_visibility(session, A, server.id, private)
+        assert (exc.value.code, exc.value.status_code) == ("TOOL_KEY_NOT_SHAREABLE", 409)
+        await agent_service.set_agent_visibility(session, A, created.agent.id, private)
+        assert (await tool_service.set_server_visibility(session, A, server.id, private)).visibility == "private"
+
+    async def test_a_private_server_used_by_a_shared_agent_cant_start_taking_a_key(self, session, gateway):
+        server, tool = await published_server(session, gateway, visibility="private", api_key=None)
+        created = await _agent(session, gateway, tool.id)
+        await publish_agent(session, gateway, created.agent.id)
+        with pytest.raises(AppError) as exc:
+            await tool_service.update_server(session, A, server.id, ToolServerUpdate(auth_header="X-Api-Key"))
+        assert exc.value.code == "TOOL_KEY_NOT_SHAREABLE"

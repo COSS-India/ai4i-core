@@ -2,7 +2,7 @@
 Writes only flush; the calling service owns the transaction.
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 from uuid import UUID
 
 from sqlalchemy import and_, false, func, or_, select, true
@@ -19,7 +19,7 @@ from app.registry.models.tool import (
     ToolTest,
     Visibility,
 )
-from app.registry.repositories.visibility import ListQuery, Owner
+from app.registry.repositories.visibility import RUNNABLE_VERSION_STATUSES, ListQuery, Owner
 
 
 def _tenant_is(column, tenant_id: Optional[int]):
@@ -132,6 +132,26 @@ class ToolRepository:
         versions, tenants = (await self._db.execute(stmt)).one()
         return int(versions), int(tenants)
 
+    async def owner_public_agents(self, server_id: UUID, owner_tenant_id: int) -> List[str]:
+        """Names of the owner's public agents whose runnable versions bind a
+        tool of the server: other tenants run them with their own keys."""
+        stmt = (
+            select(Agent.name)
+            .distinct()
+            .select_from(AgentTool)
+            .join(Tool, Tool.id == AgentTool.tool_id)
+            .join(AgentVersion, AgentVersion.id == AgentTool.agent_version_id)
+            .join(Agent, Agent.id == AgentVersion.agent_id)
+            .where(
+                Tool.tool_server_id == server_id,
+                AgentVersion.status.in_(RUNNABLE_VERSION_STATUSES),
+                Agent.tenant_id == owner_tenant_id,
+                Agent.visibility == "public",
+            )
+            .order_by(Agent.name)
+        )
+        return list((await self._db.execute(stmt)).scalars())
+
     # ── credentials ──
 
     async def get_credential(
@@ -158,6 +178,17 @@ class ToolRepository:
             .limit(1)
         )
         return (await self._db.execute(stmt)).scalar_one_or_none()
+
+    async def servers_with_key(self, server_ids: Iterable[UUID], tenant_id: Optional[int]) -> Set[UUID]:
+        """Of ``server_ids``, those with a key a call for ``tenant_id`` can use
+        (``credential_for`` is not None), in one query."""
+        ids = set(server_ids)
+        if not ids:
+            return set()
+        stmt = select(ToolCredential.tool_server_id).where(
+            ToolCredential.tool_server_id.in_(ids), _own_or_global(ToolCredential.tenant_id, tenant_id)
+        )
+        return set((await self._db.execute(stmt)).scalars())
 
     async def delete_credential(self, row: ToolCredential) -> None:
         await self._db.delete(row)

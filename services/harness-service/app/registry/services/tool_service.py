@@ -443,6 +443,22 @@ async def create_server(
     return detail
 
 
+async def _refuse_keyed_private_with_public_agents(repo: ToolRepository, server: ToolServer, change: str) -> None:
+    """A server that takes a key and is private can't serve the owner's public
+    agents: other tenants couldn't store a key for it (resolve.key_not_shareable).
+    409 TOOL_KEY_NOT_SHAREABLE, as sharing such an agent is."""
+    if server.tenant_id is None:
+        return
+    agents = await repo.owner_public_agents(server.id, server.tenant_id)
+    if agents:
+        raise AppError(
+            f"Tool server '{server.name}' can't {change}: your shared agents {', '.join(agents)} use its tools, "
+            "and other institutions could no longer set their API key. Make those agents private first.",
+            code="TOOL_KEY_NOT_SHAREABLE",
+            status_code=409,
+        )
+
+
 async def update_server(
     session: AsyncSession, scope: CallerScope, server_id: UUID, body: ToolServerUpdate
 ) -> ToolServerItem:
@@ -457,6 +473,8 @@ async def update_server(
         config = _config(server)
         scheme = body.auth_scheme if body.auth_header else None
         if (body.auth_header, scheme) != (config.auth_header, config.auth_scheme):
+            if body.auth_header and not config.auth_header and not is_public(server.visibility):
+                await _refuse_keyed_private_with_public_agents(repo, server, "take an API key while private")
             config.auth_header = body.auth_header
             config.auth_scheme = scheme
             server.config = config.model_dump(exclude_none=True)
@@ -528,10 +546,11 @@ async def delete_credential(
         server = await _visible_server(repo, scope, server_id, shared=True)
     else:
         server = await repo.get_server(server_id)
-        if server is None:
-            raise EntityNotFoundError(f"Tool server {server_id}")
-    row = await repo.get_credential(server.id, _credential_tenant(scope, server, default), for_update=True)
+    row = None
+    if server is not None:
+        row = await repo.get_credential(server.id, _credential_tenant(scope, server, default), for_update=True)
     if row is None:
+        # One answer whether the server is missing, hidden or just has no key of the caller's.
         raise EntityNotFoundError(f"API key for tool server {server_id}")
     await repo.delete_credential(row)
     state = await _credential_state(repo, scope, server)
@@ -621,6 +640,8 @@ async def set_server_visibility(
     if body.visibility == before:
         return sharing.result(server.id, before)
     if sharing.is_making_private(body):
+        if _config(server).auth_header:
+            await _refuse_keyed_private_with_public_agents(repo, server, "be made private")
         sharing.require_confirmation(body, label, await repo.count_external_bindings(server.id, server.tenant_id))
     server.visibility = body.visibility
     server.updated_by = scope.user_id

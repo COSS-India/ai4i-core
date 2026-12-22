@@ -125,11 +125,14 @@ def upgrade() -> None:
                 FROM tool_credentials c WHERE c.id = s.credential_id)))
         """
     )
+    # A server is shared only when every one of its tools was: nothing becomes
+    # visible that wasn't.
     op.execute(
         """
         UPDATE tool_servers s SET visibility = 'public'
         WHERE s.tenant_id IS NOT NULL
           AND EXISTS (SELECT 1 FROM tools t WHERE t.tool_server_id = s.id AND t.visibility = 'public')
+          AND NOT EXISTS (SELECT 1 FROM tools t WHERE t.tool_server_id = s.id AND t.visibility = 'private')
         """
     )
     op.alter_column("tool_servers", "config", nullable=False)
@@ -463,7 +466,10 @@ def downgrade() -> None:
         SELECT gen_random_uuid(), t.id, 1, t.upstream_name, t.description, t.input_schema,
             t.output_schema, t.http_binding, t.side_effect, t.definition_hash, t.timeout_ms,
             t.max_output_bytes,
-            CASE WHEN t.published_at IS NOT NULL THEN 'published' ELSE 'draft' END::registry_version_status,
+            -- runnable again exactly when it was: a published tool, or a disabled
+            -- one (retired below) that had been published
+            CASE WHEN t.status = 'published' OR (t.status = 'disabled' AND t.published_at IS NOT NULL)
+                 THEN 'published' ELSE 'draft' END::registry_version_status,
             t.published_at, t.published_by, t.created_at, t.created_by, t.updated_at, t.updated_by
         FROM tools t
         """
@@ -493,7 +499,10 @@ def downgrade() -> None:
     op.add_column("agent_tool_bindings", sa.Column("arg_constraints", jsonb, nullable=True))
     op.execute("ALTER TABLE agent_tool_bindings DISABLE TRIGGER trg_agent_tool_bindings_immutable")
     op.execute(
-        "UPDATE agent_tool_bindings b SET tool_version_id = v.id FROM tool_versions v WHERE v.tool_id = b.tool_id"
+        # The earlier gateway calls a write tool only when approval_mode = 'never'.
+        "UPDATE agent_tool_bindings b SET tool_version_id = v.id, "
+        "approval_mode = CASE WHEN v.side_effect = 'write' THEN 'never'::approval_mode END "
+        "FROM tool_versions v WHERE v.tool_id = b.tool_id"
     )
     op.execute("ALTER TABLE agent_tool_bindings ENABLE TRIGGER trg_agent_tool_bindings_immutable")
     op.alter_column("agent_tool_bindings", "tool_version_id", nullable=False)
@@ -516,7 +525,7 @@ def downgrade() -> None:
     op.execute(
         """
         UPDATE tools t SET
-            old_status = CASE t.status WHEN 'disabled' THEN 'blocked' ELSE 'active' END::tool_status_old,
+            old_status = CASE t.status WHEN 'disabled' THEN 'retired' ELSE 'active' END::tool_status_old,
             visibility = CASE WHEN t.tenant_id IS NULL THEN 'private' ELSE s.visibility END
         FROM tool_servers s WHERE s.id = t.tool_server_id
         """
