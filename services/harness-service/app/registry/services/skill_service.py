@@ -281,9 +281,10 @@ async def delete_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID
     agent version is bound to it; ADMIN can retire it anyway with ``force``.
     A retired skill is left out of what agents resolve.
 
-    A public skill must be made private first (409 SKILL_SHARED): that step
-    warns about other tenants' agents. After that only the owner's own agent
-    versions count, since the owner can retire those and no others."""
+    A public skill that other tenants' published agent versions use must be
+    made private first (409 SKILL_SHARED): that step warns them. Otherwise only
+    the owner's own agent versions count, since the owner can retire those and
+    no others."""
     require_write(scope)
     if force and not scope.is_admin:
         raise InsufficientPermissionsError()
@@ -291,14 +292,17 @@ async def delete_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID
     skill = await _writable_skill(repo, scope, skill_id, for_update=True)
     before = _value(skill.status)
     if before != SkillStatus.RETIRED.value:
-        if is_public(skill.visibility) and not force:
-            raise AppError(
-                f"Skill '{skill.name}' is shared with other institutions. Make it private before retiring it.",
-                code="SKILL_SHARED",
-                status_code=409,
-            )
         # A global skill is the platform's: every tenant's agents count.
         in_use = await repo.count_live_agent_bindings(skill_id, skill.tenant_id)
+        if skill.tenant_id is not None and is_public(skill.visibility) and not force:
+            others = await repo.count_live_agent_bindings(skill_id) - in_use
+            if others:
+                raise AppError(
+                    f"Skill '{skill.name}' is used by {others} published agent version(s) of other institutions. "
+                    "Make it private first, which warns them, then retire it.",
+                    code="SKILL_SHARED",
+                    status_code=409,
+                )
         if in_use and not force:
             raise AppError(
                 f"Skill {skill_id} is bound to {in_use} published agent version(s). "

@@ -103,14 +103,18 @@ def upgrade() -> None:
     op.add_column("tool_servers", sa.Column("version", sa.Integer(), server_default=sa.text("1"), nullable=False))
     op.add_column("tool_servers", sa.Column("config", postgresql.JSONB(astext_type=sa.Text()), nullable=True))
     op.add_column("tool_servers", sa.Column("visibility", visibility, server_default="private", nullable=False))
+    # Only the top-level keys drop out when null: the OpenAPI document is kept
+    # as stored, nested nulls included, so its definitions hash as before.
     # The stored secret is unchanged; a bearer or basic credential keeps its
     # scheme in the config, and the gateway writes "Bearer <key>" or
     # "Basic base64(<user:password>)" as before.
     op.execute(
         """
-        UPDATE tool_servers s SET config = jsonb_strip_nulls(jsonb_build_object(
+        UPDATE tool_servers s SET config = CASE WHEN jsonb_typeof(s.openapi_doc) = 'object'
+                                                THEN jsonb_build_object('openapi_doc', s.openapi_doc)
+                                                ELSE '{}'::jsonb END
+          || jsonb_strip_nulls(jsonb_build_object(
             'endpoint_url', s.endpoint_url,
-            'openapi_doc', s.openapi_doc,
             'protocol_version', s.protocol_version,
             'auth_header', (
                 SELECT CASE c.kind WHEN 'api_key_header' THEN coalesce(c.header_name, 'X-Api-Key')

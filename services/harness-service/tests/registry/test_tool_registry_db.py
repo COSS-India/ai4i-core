@@ -391,6 +391,15 @@ class TestServers:
         assert (item.status, item.version) == ("suspended", 2)
 
 
+_OPENAPI_DOC = {
+    "openapi": "3.0.3",
+    "info": {"title": "crm", "version": "1"},
+    "servers": [{"url": "https://crm.example/v1"}],
+    "paths": {"/accounts": {"get": {"operationId": "list_accounts", "summary": "List accounts.",
+                                    "responses": {"200": {"description": "ok"}}}}},
+}
+
+
 class TestReviewFindings:
     async def test_a_bearer_scheme_is_written_into_the_header(self, session, gateway):
         await register(session, gateway, auth_header="Authorization", auth_scheme="Bearer")
@@ -416,3 +425,15 @@ class TestReviewFindings:
         state = await tool_service.delete_credential(session, B, server.id, default=False)
         assert state.own is False
         assert await ToolRepository(session).get_credential(server.id, B.tenant_id) is None
+
+    async def test_only_owner_and_admin_see_a_global_servers_openapi_doc(self, session, gateway):
+        server = await register(
+            session, gateway, ADMIN, api_key=None, source_type="openapi", openapi_doc=_OPENAPI_DOC, **{"global": True}
+        )
+        assert (await tool_service.get_server(session, ADMIN, server.id)).openapi_doc is not None
+        assert (await tool_service.get_server(session, A, server.id)).openapi_doc is None
+
+    async def test_removing_a_default_key_of_a_server_you_cant_see_is_404(self, session, gateway):
+        server, _ = await published_server(session, gateway, visibility="private")
+        with pytest.raises(EntityNotFoundError):
+            await tool_service.delete_credential(session, B, server.id, default=True)
