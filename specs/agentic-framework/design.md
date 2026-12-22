@@ -80,7 +80,7 @@ The tool gateway runs inside the harness-service process, so there is no separat
 | `name` | varchar(128) | reverse-DNS, e.g. `in.acme.crm`. Unique (`tenant_id`, `name`, NULLs equal) |
 | `source_type` | enum `mcp_remote`, `openapi` | |
 | `version` | int | starts at 1; +1 when the server's settings or one of its tools' definitions change |
-| `config` | jsonb | one shape per `source_type`, checked in the service: `endpoint_url` (https; resolved IPs must be public, §8), `openapi_doc` (`openapi` only), `protocol_version` (from the MCP handshake), `auth_header` (header that carries the API key; absent = no key), `auth_scheme` (`Bearer`: sent as `Bearer <key>`; `Basic`: the key is `user:password`, sent base64-encoded; absent: as stored). No secrets |
+| `config` | jsonb | one shape per `source_type`, checked in the service: `endpoint_url` (https; resolved IPs must be public, §8), `openapi_doc` (`openapi` only; shown to the owner and ADMIN only), `protocol_version` (from the MCP handshake), `auth_header` (header that carries the API key; absent = no key), `auth_scheme` (`Bearer`: sent as `Bearer <key>`; `Basic`: the key is `user:password`, sent base64-encoded; absent: as stored). No secrets |
 | `visibility` | enum `private`, `public` | sharing is per server: other tenants see and bind its published tools |
 | `status` | enum `active`, `suspended`, `retired` | `suspended` blocks every call immediately |
 
@@ -220,7 +220,7 @@ All routes are under `/api/v1`, served by harness-service. Tenant scope comes fr
 | PATCH | `/tool-servers/{id}` | `tools.write` | `status`, `auth_header` |
 | PUT, DELETE | `/tool-servers/{id}/credential` | `tools.write` | the caller's own key for a server it can use (own, global, or another tenant's public one); `default: true` (ADMIN, global servers) sets the default key. Write-only |
 | PATCH | `/tool-servers/{id}/visibility` | `tools.publish` | share the server's published tools; back to private needs `confirm: true` |
-| GET | `/tool-servers`, `/tool-servers/{id}` | `tools.read` | own tenant + platform-global; a shared server's detail lists its published tools only, with its URL without userinfo or query |
+| GET | `/tool-servers`, `/tool-servers/{id}` | `tools.read` | own tenant + platform-global; a shared server's detail lists its published tools only, with its URL without userinfo or query; `openapi_doc` for the owner and ADMIN only |
 | GET | `/tools?owner=&status=` | `tools.read` | own and global tools (any status), other tenants' published tools on public active servers |
 | GET | `/tools/{id}` | `tools.read` | definition and review |
 | PATCH | `/tools/{id}` | `tools.write` | `output_schema` (a change sends a published or failed tool back to `draft`), `timeout_ms`, `max_output_bytes` |

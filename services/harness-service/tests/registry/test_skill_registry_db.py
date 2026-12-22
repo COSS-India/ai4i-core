@@ -572,6 +572,26 @@ class TestAgentSkills:
         resolved = await internal_service.resolve_agent(db, created.agent.id, TENANT_A, None)
         assert resolved.skills == []
 
+    async def test_a_public_skill_nobody_else_uses_is_deleted_directly(self, db):
+        created = await skill_service.create_skill(db, A, skill_input(), False)  # public by default
+        await skill_service.publish_skill_version(db, A, created.skill.id, 1)
+        assert (await skill_service.delete_skill(db, A, created.skill.id, False)).status == "retired"
+
+    async def test_a_public_skill_other_institutions_use_must_be_made_private_first(self, db):
+        from app.registry.schemas.sharing import VisibilityUpdate
+
+        created = await skill_service.create_skill(db, A, skill_input(), False)
+        await skill_service.publish_skill_version(db, A, created.skill.id, 1)
+        agent, _ = await agent_with(db, [(created.skill.id, 1)], scope=B)
+        await _publish(db, agent.agent.id, 1, B)
+        with pytest.raises(AppError) as exc:
+            await skill_service.delete_skill(db, A, created.skill.id, False)
+        assert (exc.value.code, exc.value.status_code) == ("SKILL_SHARED", 409)
+        await skill_service.set_skill_visibility(
+            db, A, created.skill.id, VisibilityUpdate(visibility="private", confirm=True)
+        )
+        assert (await skill_service.delete_skill(db, A, created.skill.id, False)).status == "retired"
+
     async def test_deprecated_agent_versions_still_block_delete_but_retired_ones_do_not(self, db):
         skill = await published_skill(db)
         created, _ = await agent_with(db, [(skill.id, 1)])

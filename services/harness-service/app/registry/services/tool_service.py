@@ -228,7 +228,8 @@ async def _server_detail(repo: ToolRepository, scope: CallerScope, server: ToolS
         tools = [t for t in tools if _value(t.status) == ToolStatus.PUBLISHED.value]
     return ToolServerDetail(
         **_server_item(scope, server).model_dump(),
-        openapi_doc=_config(server).openapi_doc if owned or server.tenant_id is None else None,
+        # The document may carry the upstream's own URLs and keys: owner and ADMIN only.
+        openapi_doc=_config(server).openapi_doc if owned or scope.is_admin else None,
         credential=await _credential_state(repo, scope, server),
         tools=[_tool_item(t) for t in tools],
     )
@@ -523,9 +524,12 @@ async def delete_credential(
     always take back a key it stored."""
     require_write(scope)
     repo = ToolRepository(session)
-    server = await repo.get_server(server_id)
-    if server is None:
-        raise EntityNotFoundError(f"Tool server {server_id}")
+    if default:
+        server = await _visible_server(repo, scope, server_id, shared=True)
+    else:
+        server = await repo.get_server(server_id)
+        if server is None:
+            raise EntityNotFoundError(f"Tool server {server_id}")
     row = await repo.get_credential(server.id, _credential_tenant(scope, server, default), for_update=True)
     if row is None:
         raise EntityNotFoundError(f"API key for tool server {server_id}")

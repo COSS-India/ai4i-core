@@ -101,7 +101,7 @@ The registry routes are served by harness-service; each needs its APISIX route (
 | Agent | New runs: 404 `AGENT_NOT_FOUND`. A running run fails with `AGENT_NOT_FOUND` at its next agent refresh. |
 
 - Their agent versions that bind the item stay published; a new version with that binding fails review (`TOOL_NOT_FOUND`).
-- A public skill can't be retired (409 `SKILL_SHARED`): the owner makes it private first, which warns about other institutions' agents. A private skill's retirement is then blocked (409 `SKILL_IN_USE`) only by the owner's own published or deprecated agent versions; a platform admin's `force` overrides both.
+- A public skill that other institutions' published or deprecated agent versions use can't be retired (409 `SKILL_SHARED`): the owner makes it private first, which warns them. Otherwise retirement is blocked (409 `SKILL_IN_USE`) only by the owner's own published or deprecated agent versions; a platform admin's `force` overrides both.
 
 ## 6. UI
 
