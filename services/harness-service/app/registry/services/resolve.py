@@ -88,11 +88,12 @@ async def resolve_agent(
 
     bindings = await repo.get_bindings(row.id)
     found = await tools_repo.tools_by_id([b.tool_id for b in bindings])
+    keyed = await tools_repo.servers_with_key({server.id for _tool, server in found.values()}, tenant_id)
     tools: List[ResolvedTool] = []
     unavailable: List[str] = []
     for b in bindings:
         tool, server = found[b.tool_id]
-        has_key = await tools_repo.credential_for(server.id, tenant_id) is not None
+        has_key = server.id in keyed
         problem = tool_problem(tool, server, agent.tenant_id, has_key)
         if problem is not None:
             unavailable.append(f"'{b.exposed_name}' {problem[1]}")

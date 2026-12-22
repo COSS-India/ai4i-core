@@ -282,7 +282,7 @@ Run by the approving review (§5.7):
 
 1. `model_service_id` exists and is published; its model has `supports_tools=true`.
 2. Every bound tool is `published` and its server `active`.
-3. Every bound tool belongs to the agent's tenant, is platform-global, or is on another tenant's public server. Any other is reported as `TOOL_NOT_FOUND`. A public agent binds no tool that takes an API key on a private server (`TOOL_KEY_NOT_SHAREABLE`): other tenants could not store a key for it. Making an agent public applies the same check to its runnable versions (409).
+3. Every bound tool belongs to the agent's tenant, is platform-global, or is on another tenant's public server. Any other is reported as `TOOL_NOT_FOUND`. A public agent binds no tool that takes an API key on a private server (`TOOL_KEY_NOT_SHAREABLE`): other tenants could not store a key for it. Making an agent public applies the same check to its runnable versions (409), and so do making a keyed server private and making a private server take a key while the owner's public agents use its tools.
 4. `exposed_name` values are unique.
 5. The spec validates against the spec JSON Schema, and limits are within platform maxima.
 6. Every bound skill version is `published` and its skill `active`, and the skill belongs to the agent's tenant, is global, or is another tenant's public skill. Skill names are unique in the version (`DUPLICATE_SKILL_NAME`), there are at most `AGENT_MAX_SKILLS` (default 20, `TOO_MANY_SKILLS`), and no tool is exposed as `load_skill` (`RESERVED_TOOL_NAME`). A skill bound without a version is pinned to its latest published version first.

@@ -19,7 +19,7 @@ A tool server that takes an API key names its header (`config.auth_header`). Eac
 
 - A call for an institution uses that institution's key, else the server's default key. Another institution's key is never used: the owner's key serves the owner only.
 - `PUT /tool-servers/{id}/credential` stores the caller's institution's key for a server it can use: its own, a platform-wide one, or another institution's public one. `DELETE` removes it, also after the server stops being shared. Keys are write-only.
-- A public agent can't bind a tool that takes a key on a private server: other institutions could not store theirs (`TOOL_KEY_NOT_SHAREABLE` at review, and 409 when making the agent public).
+- A public agent can't bind a tool that takes a key on a private server: other institutions could not store theirs (`TOOL_KEY_NOT_SHAREABLE` at review, and 409 when making the agent public). The same 409 refuses making such a server private, or making a private server take a key, while the owner's public agents use its tools.
 - Without a key, a call answers `TOOL_CREDENTIAL_MISSING`, and an agent that binds the tool is refused at run start (`AGENT_TOOL_UNAVAILABLE`, "needs an API key your institution has not set").
 - A shared server's detail and catalog rows show its URL without userinfo, query or fragment, which may hold a key; the owner sees it in full.
 
