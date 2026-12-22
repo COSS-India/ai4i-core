@@ -52,13 +52,13 @@ async def db(session):
     return session
 
 
-async def open_server(db, monkeypatch, scope=A, names=("get_usage",)):
+async def open_server(db, monkeypatch, scope=A, names=("get_usage",), endpoint_url="https://open.example"):
     """A server without a stored credential, every tool's v1 published."""
     _gateway(monkeypatch, [_def(name) for name in names])
     server = await tool_service.create_server(
         db, scope,
         ToolServerCreate(name=f"in.open.t{uuid.uuid4().hex[:8]}", source_type="mcp_remote",
-                         endpoint_url="https://open.example"),
+                         endpoint_url=endpoint_url),
         http_client=None,
     )
     versions = [await tool_service.publish_tool_version(db, scope, t.id, 1) for t in server.tools]
@@ -501,6 +501,21 @@ class TestAdopterAdminView:
             list_query("all", TENANT_A)
         with pytest.raises(ValidationError):
             await tool_service.list_bindable_versions(db, ADMIN_X, None, list_query("every"))
+
+    async def test_a_key_in_the_server_url_is_shown_only_to_the_owner(self, db, monkeypatch):
+        url = "https://svc:secret@open.example/mcp?api_key=k"
+        server, (tool,), _ = await open_server(db, monkeypatch, endpoint_url=url)
+        await tool_service.set_tool_visibility(db, A, tool.id, PUBLIC)
+
+        def server_url(items):
+            return {i.id: i for i in items}[tool.id].tool_server.endpoint_url
+
+        assert server_url(await _listed(lambda p: tool_service.list_tools(db, B, p), owner="shared")) == (
+            "https://open.example/mcp"
+        )
+        assert server_url(await _listed(lambda p: tool_service.list_tools(db, A, p), owner="mine")) == url
+        assert (await tool_service.get_server(db, ADMIN_X, server.id)).endpoint_url == "https://open.example/mcp"
+        assert (await tool_service.get_server(db, A, server.id)).endpoint_url == url
 
     async def test_admin_opens_private_items_in_full_but_cannot_change_or_run_them(self, db, monkeypatch):
         _, (tool,), (tv,) = await open_server(db, monkeypatch, A)
