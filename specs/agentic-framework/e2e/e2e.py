@@ -141,6 +141,13 @@ def poll(fn, done, timeout=90, every=2.0):
     return value
 
 
+# A real model is told both steps, so it looks the id up instead of guessing one.
+CHAIN_QUESTION = (
+    "usage of Key Rotation Test Institute" if SCRIPTED
+    else "Find the tenant id of Key Rotation Test Institute with find_tenant, then get its usage for 2026-11."
+)
+
+
 def mcp_calls():
     return c.get(f"{MCP_BASE}/_calls").json()
 
@@ -878,14 +885,17 @@ def main():
 
     # ── runs ──
     seen_before = len(c.get(f"{MCP_BASE}/_seen").json())
-    q = "What is the usage of Key Rotation Test Institute for 2026-11?" if not SCRIPTED else "usage of Key Rotation Test Institute"
-    res = run(agent["id"], q)
+    calls_before = len(mcp_calls())
+    res = run(agent["id"], CHAIN_QUESTION)
     check("two-step chain run completes", res["status"] == "completed", json.dumps(res)[:400])
     out = json.dumps(res.get("output"))
     check("answer uses tool result (12840)", "12840" in out or "12,840" in out, out[:300])
-    # The scripted model always chains both tools; a real one may answer after one call.
-    check("totals: tool calls (2 when scripted), tokens counted",
-          res["totals"]["tool_calls"] >= (2 if SCRIPTED else 1) and res["totals"]["input_tokens"] > 0, str(res["totals"]))
+    check("totals: 2 tool calls, tokens counted", res["totals"]["tool_calls"] >= 2 and res["totals"]["input_tokens"] > 0, str(res["totals"]))
+    # The tools answer the same whatever the arguments, so the answer alone doesn't prove the chain:
+    # tenant_id 514 is only known from find_tenant's result.
+    chained = [x["arguments"] for x in mcp_calls()[calls_before:] if x["name"] == "get_tenant_usage"]
+    check("chain: get_tenant_usage was called with the tenant_id find_tenant returned",
+          any(str(a.get("tenant_id")) == "514" for a in chained), str(chained)[:200])
 
     ev = events(res["run_id"])
     types = [e["type"] for e in ev]
@@ -1028,8 +1038,7 @@ def main():
           r.status_code == 409 and "AGENT_TOOL_UNAVAILABLE" in r.text and "get_tenant_usage" in r.text, f"{r.status_code} {r.text[:300]}")
     review_tool(usage_id, args=usage_args)
     time.sleep(31)  # gateway binding cache TTL
-    q = "What is the usage of Key Rotation Test Institute for 2026-11?" if not SCRIPTED else "usage of Key Rotation Test Institute"
-    res = run(agent["id"], q)
+    res = run(agent["id"], CHAIN_QUESTION)
     check("re-reviewed and published, the tool runs again for the agent",
           res["status"] == "completed" and any(v in json.dumps(res.get("output")) for v in ("12840", "12,840")),
           json.dumps(res)[:300])
