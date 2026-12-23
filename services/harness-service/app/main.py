@@ -34,19 +34,31 @@ from app.runtime.worker import RunWorker
 logger = logging.getLogger(__name__)
 
 
+def _has_port(entry: str) -> bool:
+    host, _, port = entry.rpartition(":")
+    return bool(host) and port.isdigit()
+
+
 def check_egress_settings(cfg: Settings) -> None:
     """Refuse to start a non-local environment whose tool egress has no second barrier.
 
     Without EGRESS_PROXY_URL the in-process check is the only guard, and it allows
     cluster addresses that sit in public IP space unless EGRESS_DENY_CIDRS lists them.
-    EGRESS_ALLOW_HOSTS (hosts that skip the IP check) is for local testing only.
+    EGRESS_ALLOW_HOSTS (hosts that skip the IP check) must name a port outside a local
+    environment, so an entry opens one in-cluster service and not every port on a host.
     """
+    allow_hosts = sorted(cfg.egress_allow_host_set)
+    if allow_hosts:
+        if not cfg.is_local_environment:
+            portless = [h for h in allow_hosts if not _has_port(h)]
+            if portless:
+                raise RuntimeError(
+                    f"EGRESS_ALLOW_HOSTS entries need a port when ENVIRONMENT={cfg.environment!r}: "
+                    + ", ".join(portless)
+                )
+        logger.warning("EGRESS_ALLOW_HOSTS bypasses the tool egress IP check for: %s", ", ".join(allow_hosts))
     if cfg.is_local_environment:
-        if cfg.egress_allow_hosts:
-            logger.warning("EGRESS_ALLOW_HOSTS is set; the tool egress IP check is bypassed for those hosts")
         return
-    if cfg.egress_allow_hosts:
-        raise RuntimeError(f"EGRESS_ALLOW_HOSTS must be empty when ENVIRONMENT={cfg.environment!r}")
     if cfg.egress_proxy_url:
         return
     if cfg.requires_egress_proxy:

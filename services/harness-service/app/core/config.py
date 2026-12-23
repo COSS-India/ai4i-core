@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     binding_cache_ttl_s: int = 30
     cache_max_entries: int = 10000
     # Comma list of `host` or `host:port` that skip the egress IP check and may
-    # use http. Local tests only; empty in every deployed environment.
+    # use http. Outside a local environment each entry needs a port.
     egress_allow_hosts: str = ""
     # Extra comma list of CIDRs to deny (cluster pod/service ranges).
     egress_deny_cidrs: str = ""
