@@ -57,7 +57,7 @@ const nestedAuthenticationToken = (endpoint: unknown): unknown => {
 };
 
 /**
- * Whether the service has an auth token configured (any task type).
+ * Whether a vLLM auth token is configured (AI4IDS-3146).
  *
  * `inferenceEndPoint.authenticationToken` is the only source of truth. Its
  * presence is checked, not equality with "***" — not every route masks it.
