@@ -18,7 +18,7 @@ the method. Its description is the docstring up to the first ``:param``; each
 type hints and defaults; an argument without a hint is a string, as in Open
 WebUI. Everything is read from the AST, so this step runs no code.
 
-The script runs in Monty (runner.py), which has a subset of the standard
+The script runs in Monty (app/python_runner/sandbox.py), which has a subset of the standard
 library and no installed packages: imports are checked against
 ``MONTY_MODULES`` here so the author gets a clear message. A method that calls
 the network uses ``await http_request(...)``, so it must be ``async def``.
@@ -30,7 +30,8 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
 
 # Tool names end up as exposed tool names (^[a-zA-Z0-9_-]{1,64}$).
-_METHOD_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+METHOD_NAME_PATTERN = r"^[A-Za-z][A-Za-z0-9_]{0,63}$"
+_METHOD_NAME = re.compile(METHOD_NAME_PATTERN)
 _JSON_TYPES = {
     "str": "string",
     "int": "integer",

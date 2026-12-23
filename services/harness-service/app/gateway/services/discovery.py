@@ -6,13 +6,13 @@ from typing import Any, Optional
 
 import httpx
 
+from app.core.limits import TOOL_TIMEOUT_MS_MAX
 from app.gateway.schemas import DiscoveredTool, DiscoverRequest, DiscoverResponse
 from app.gateway.services.credentials import credential_headers
-from app.gateway.services.egress import EgressDenied, EgressPolicy
-from app.gateway.services.executor import EgressSessionFactory
+from app.gateway.services.egress import EgressDenied, EgressPolicy, EgressSessionFactory
 from app.gateway.services.mcp_client import McpError, McpSession
+from app.gateway.services.python_tools.client import PythonRunnerClient, PythonRunnerUnavailable
 from app.gateway.services.python_tools.parser import ScriptError, parse_tools
-from app.gateway.services.python_tools.runner import PythonRunner
 
 logger = logging.getLogger(__name__)
 
@@ -44,16 +44,17 @@ class Discoverer:
         egress_factory: EgressSessionFactory,
         max_response_bytes: int,
         timeout_ms: int,
-        python_runner: Optional[PythonRunner] = None,
+        python_runner: Optional[PythonRunnerClient] = None,
     ):
         self._policy = policy
         self._egress_factory = egress_factory
         self._max_response_bytes = max_response_bytes
         self._timeout_s = timeout_ms / 1000
-        self._python = python_runner or PythonRunner(max_output_bytes=max_response_bytes)
+        # None (PYTHON_RUNNER_URL unset): custom_python servers can't be registered.
+        self._python = python_runner
 
     async def discover(self, request: DiscoverRequest) -> DiscoverResponse:
-        """Raises EgressDenied, DiscoveryFailed or PythonToolInvalid."""
+        """Raises EgressDenied, DiscoveryFailed, PythonToolInvalid or PythonRunnerUnavailable."""
         if request.source_type == "custom_python":
             return await self._discover_python(request)
         if request.endpoint_url is None:
@@ -71,9 +72,11 @@ class Discoverer:
 
     async def _discover_python(self, request: DiscoverRequest) -> DiscoverResponse:
         """The tools are read from the script's AST; then the script is loaded
-        once in the Monty sandbox (runner.py), so what Monty can't run or a
-        failing ``Tools()`` is reported now, not at the first call. Nothing of
-        the script runs in this service."""
+        once in the Python tool runner (python_tools/client.py), so what Monty
+        can't run or a failing ``Tools()`` is reported now, not at the first
+        call. Nothing of the script runs in this service."""
+        if self._python is None:
+            raise PythonRunnerUnavailable("Custom Python tools are not enabled here.")
         code = request.python_code
         if not code or not code.strip():
             raise PythonToolInvalid("python_code is required for source_type 'custom_python'")
@@ -81,7 +84,8 @@ class Discoverer:
             specs = parse_tools(code)
         except ScriptError as exc:
             raise PythonToolInvalid(str(exc)) from exc
-        check = await self._python.check(code, self._timeout_s)
+        # The runner accepts at most a tool's longest timeout.
+        check = await self._python.check(code, min(self._timeout_s, TOOL_TIMEOUT_MS_MAX / 1000))
         if not check.ok:
             raise PythonToolInvalid(f"The script failed to load: {check.output}")
         return DiscoverResponse(

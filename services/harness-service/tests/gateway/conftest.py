@@ -23,6 +23,8 @@ from app.core.config import Settings  # noqa: E402
 from app.gateway.routes import tool_calls  # noqa: E402
 from app.gateway.services.egress import EgressDenied  # noqa: E402
 from app.gateway.state import build_state  # noqa: E402
+from app.python_runner.app import create_app as create_runner_app  # noqa: E402
+from app.python_runner.config import RunnerSettings  # noqa: E402
 # The process-wide TracerProvider is installed once, by tests/conftest.py (a
 # parent conftest, loaded first) — reuse its exporter rather than racing it to
 # install a second one (opentelemetry.trace.set_tracer_provider is a no-op
@@ -45,6 +47,8 @@ AGENT_ID = "22222222-2222-2222-2222-222222222222"
 AGENT_VERSION_ID = "33333333-3333-3333-3333-333333333333"
 TENANT_ID = 7
 INTERNAL_TOKEN = "internal-secret"
+RUNNER_URL = "http://python-runner.test"
+RUNNER_TOKEN = "runner-token-" + "r" * 32
 
 PUBLIC_IP = "93.184.216.34"
 HOSTS = {
@@ -359,9 +363,17 @@ def gateway_settings(**overrides: Any) -> Settings:
         "egress_proxy_url": None,
         # Settings fields these gateway tests never touch, but which have no default.
         "llm_base_url": "http://llm.invalid",
+        "python_runner_url": RUNNER_URL,
+        "python_runner_token": RUNNER_TOKEN,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
+
+
+def runner_settings(**overrides: Any) -> RunnerSettings:
+    values = {"environment": "test", "python_runner_token": RUNNER_TOKEN, "egress_allow_hosts": ""}
+    values.update(overrides)
+    return RunnerSettings(**values)
 
 
 @pytest.fixture(autouse=True)
@@ -375,7 +387,12 @@ def settings_overrides() -> dict:
 
 
 @pytest.fixture
-async def env(settings_overrides):
+def runner_overrides() -> dict:
+    return {}
+
+
+@pytest.fixture
+async def env(settings_overrides, runner_overrides):
     internal = InternalState()
     mcp_state = McpServerState()
     api_state = ApiServerState()
@@ -387,6 +404,13 @@ async def env(settings_overrides):
         "other.tools.test": make_api_app(api_state),
         "loopback.tools.test": make_api_app(api_state),
     }
+    # The Python tool runner: a separate service in production, its app in-process here,
+    # with the same upstreams and resolver as harness's egress.
+    runner = create_runner_app(
+        runner_settings(**runner_overrides),
+        transport_factory=lambda: RoutingTransport(apps, upstream_log),
+        resolver=fake_resolver,
+    )
     app = create_app()
     app.state.gateway = build_state(
         gateway_settings(**settings_overrides),
@@ -395,7 +419,9 @@ async def env(settings_overrides):
         resolver=fake_resolver,
         usage_producer=kafka,
         binding_lookup=make_binding_lookup(internal),
+        python_runner_transport=httpx.ASGITransport(app=runner),
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as client:
         yield Env(client, internal, mcp_state, api_state, upstream_log, kafka, app.state.gateway)
     await app.state.gateway.aclose()
+    await runner.state.sandbox.aclose()

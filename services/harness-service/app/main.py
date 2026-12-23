@@ -19,6 +19,7 @@ from app.clients import Clients
 from app.core import crypto
 from app.core.body_limit import BodySizeLimitMiddleware
 from app.core.config import Settings, settings
+from app.core.egress_config import check_egress_settings
 from app.core.tracing import setup_tracing, shutdown_tracing
 from app.dependencies import Runtime
 from app.gateway.routes import tool_calls as gateway_tool_calls
@@ -32,45 +33,6 @@ from app.runtime.executor import RunExecutor
 from app.runtime.worker import RunWorker
 
 logger = logging.getLogger(__name__)
-
-
-def _has_port(entry: str) -> bool:
-    host, _, port = entry.rpartition(":")
-    return bool(host) and port.isdigit()
-
-
-def check_egress_settings(cfg: Settings) -> None:
-    """Refuse to start a non-local environment whose tool egress has no second barrier.
-
-    Without EGRESS_PROXY_URL the in-process check is the only guard, and it allows
-    cluster addresses that sit in public IP space unless EGRESS_DENY_CIDRS lists them.
-    EGRESS_ALLOW_HOSTS (hosts that skip the IP check) must name a port outside a local
-    environment, so an entry opens one in-cluster service and not every port on a host.
-    """
-    allow_hosts = sorted(cfg.egress_allow_host_set)
-    if allow_hosts:
-        if not cfg.is_local_environment:
-            portless = [h for h in allow_hosts if not _has_port(h)]
-            if portless:
-                raise RuntimeError(
-                    f"EGRESS_ALLOW_HOSTS entries need a port when ENVIRONMENT={cfg.environment!r}: "
-                    + ", ".join(portless)
-                )
-        logger.warning("EGRESS_ALLOW_HOSTS bypasses the tool egress IP check for: %s", ", ".join(allow_hosts))
-    if cfg.is_local_environment:
-        return
-    if cfg.egress_proxy_url:
-        return
-    if cfg.requires_egress_proxy:
-        raise RuntimeError(f"EGRESS_PROXY_URL is required when ENVIRONMENT={cfg.environment!r}")
-    if not cfg.egress_deny_cidr_list:
-        raise RuntimeError(
-            f"EGRESS_DENY_CIDRS is required when EGRESS_PROXY_REQUIRED=false and ENVIRONMENT={cfg.environment!r}"
-        )
-    logger.warning(
-        "EGRESS_PROXY_REQUIRED is false and EGRESS_PROXY_URL is unset: tool traffic is guarded only by "
-        "the in-process egress check and EGRESS_DENY_CIDRS"
-    )
 
 
 def checkpoint_pool(cfg: Settings) -> AsyncConnectionPool:

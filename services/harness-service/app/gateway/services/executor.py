@@ -4,7 +4,7 @@ tool or agent review makes."""
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Optional
 
 import httpx
 from jsonschema import Draft202012Validator
@@ -17,19 +17,17 @@ from app.core import errors as ec
 from app.gateway.schemas import Binding, CallTarget, ToolCallRequest, ToolCallResponse
 from app.gateway.services.auth_client import RunIdentity
 from app.gateway.services.credentials import credential_headers
-from app.gateway.services.egress import EgressDenied, EgressSession, RequestTooLarge
+from app.gateway.services.egress import EgressDenied, EgressSessionFactory, RequestTooLarge
 from app.gateway.services.mcp_client import McpError, McpSession
 from app.gateway.services.openapi_adapter import OpenApiBindingError, call_operation
 from app.gateway.services.output import truncate_utf8
 from app.gateway.services.output_check import output_errors
-from app.gateway.services.python_tools.runner import PythonRunner
+from app.gateway.services.python_tools.client import PythonRunnerClient, PythonRunnerUnavailable
 from app.gateway.services.registry_client import BindingNotShared, BindingResolver
 
 logger = logging.getLogger(__name__)
 
 _CALLABLE_VERSION_STATUSES = {"published", "deprecated"}
-
-EgressSessionFactory = Callable[[float], EgressSession]
 
 
 @dataclass
@@ -87,14 +85,13 @@ class ToolExecutor:
         resolver: BindingResolver,
         egress_factory: EgressSessionFactory,
         max_response_bytes: int,
-        python_runner: Optional[PythonRunner] = None,
+        python_runner: Optional[PythonRunnerClient] = None,
     ):
         self._resolver = resolver
         self._egress_factory = egress_factory
         self._max_response_bytes = max_response_bytes
-        self._python = python_runner or PythonRunner(
-            egress_factory=egress_factory, max_output_bytes=max_response_bytes
-        )
+        # None (PYTHON_RUNNER_URL unset): custom_python tools are not called.
+        self._python = python_runner
 
     async def execute(self, identity: RunIdentity, request: ToolCallRequest) -> ExecutionResult:
         # RegistryUnavailable propagates: the route answers 503 so the runtime can tell
@@ -141,14 +138,20 @@ class ToolExecutor:
             return CallOutcome(_error(ec.UPSTREAM_ERROR, "The tool call failed."))
 
     async def _call_python(self, target: CallTarget, arguments: dict) -> CallOutcome:
-        """A custom_python tool: the method runs in the Monty sandbox (python_tools/runner.py)."""
+        """A custom_python tool: the method runs in the Python tool runner
+        (python_tools/client.py), never in this process."""
         if not target.server.python_code:
             return CallOutcome(_error(ec.TOOL_MISCONFIGURED, "The tool server has no Python code."))
+        if self._python is None:
+            return CallOutcome(_error(ec.TOOL_MISCONFIGURED, "Custom Python tools are not enabled here."))
         # The key, if any, goes only to requests to the server's endpoint_url host.
         key = (target.server.endpoint_url, credential_headers(target.credential)) if target.credential else None
-        run = await self._python.call(
-            target.server.python_code, target.upstream_name, arguments, target.timeout_ms / 1000, credential=key
-        )
+        try:
+            run = await self._python.call(
+                target.server.python_code, target.upstream_name, arguments, target.timeout_ms / 1000, credential=key
+            )
+        except PythonRunnerUnavailable as exc:
+            return CallOutcome(_error(ec.UPSTREAM_ERROR, str(exc)))
         if run.timed_out:
             return CallOutcome(
                 _error(ec.UPSTREAM_TIMEOUT, f"The tool did not respond within {target.timeout_ms} ms.")

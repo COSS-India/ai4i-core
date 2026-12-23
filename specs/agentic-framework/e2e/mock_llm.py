@@ -7,6 +7,7 @@ The last user message picks the script:
   "badargs"         -> set_tenant_status with schema-invalid arguments
   "suspend"         -> set_tenant_status
   "openapi"         -> getTenantUsage + listPlans in one turn, then addTenantNote, then answer
+  "python tools"    -> active_plans(limit=2), then answer with its result
   "slow read <tag> [seconds]"  -> slow_read(tag), then answer with its result
   "slow write <tag> [seconds]" -> slow_write(tag), then answer with its result
   "slow chain <tag> [seconds]" -> slow_read(tag), then slow_read(tag-2), then answer
@@ -60,6 +61,10 @@ async def chat(request: Request):
         if len(tool_msgs) == 2:
             return reply(tool_calls=[call("addTenantNote", {"tenant_id": "t-514", "body": {"text": "e2e note"}})])
         return reply("OpenAPI: " + " | ".join(m["content"] for m in tool_msgs))
+    if "python tools" in user:
+        if tool_msgs:
+            return reply("Python: " + tool_msgs[-1]["content"])
+        return reply(tool_calls=[call("active_plans", {"limit": 2})])
     if "loop" in user:
         return reply(tool_calls=[call("list_tiers", {})])
     if "badargs" in user:
