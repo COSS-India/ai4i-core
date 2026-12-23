@@ -29,7 +29,7 @@ from fastapi import FastAPI, HTTPException, Response
 
 from app.core.constants import UNASSIGNED_TIER_ID
 from app.core.exceptions import EntityNotFoundError
-from app.core.permission_checker import PermissionChecker
+from app.core.permission_checker import PermissionChecker, parse_required_permission
 from app.models.api_key import APIKey
 from app.models.tenant import Tenant, TenantStatus
 from app.models.user import User
@@ -381,7 +381,7 @@ class TestUnassignContract:
         gateway (get_required_permission → None), so the DELETE must be
         listed, with the exact permission the assign PATCH uses."""
         mapping = {
-            m["endpoint"]: int(m["permissionRequired"])
+            m["endpoint"]: parse_required_permission(m["permissionRequired"])
             for m in json.loads(_PERMISSIONS_JSON.read_text())["apiMappings"]
         }
         checker = PermissionChecker()

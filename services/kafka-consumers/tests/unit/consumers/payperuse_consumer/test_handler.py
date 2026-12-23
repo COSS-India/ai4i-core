@@ -944,7 +944,7 @@ class TestRecordRequest:
         for path in (
             "/api/v1/chat", "/api/v1/chat/completions",
             "/api/v1/audio/transcriptions", "/api/v1/audio-lang-detection/inference",
-            "/api/v1/audio/speech",
+            "/api/v1/audio/speech", "/api/v1/responses",
         ):
             assert len(self._run(monkeypatch, self._span(url=path))["events"]) == 1, path
 

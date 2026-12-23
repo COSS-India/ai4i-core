@@ -253,6 +253,12 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
 
         duration = time.time() - start_time
 
+        # A path serving several task types (/responses) has none of its own:
+        # the route puts the resolved service's task type ("asr"/"tts") on
+        # request.state once it knows it.
+        if service_type == "unknown":
+            service_type = getattr(request.state, "task_type", "") or service_type
+
         # service_id is populated during request handling by model-management.
         tenant_label = _tenant_label(request)
         tenant_id_label = _tenant_id_label(request)

@@ -858,12 +858,12 @@ class TestNewEndpointPermissions:
         import json
         import pathlib
 
-        from app.core.permission_checker import PermissionChecker
+        from app.core.permission_checker import PermissionChecker, parse_required_permission
 
         payload = json.loads((pathlib.Path(__file__).parent.parent / "api_permissions.json").read_text())
         checker = PermissionChecker()
         checker._api_permission_map = {
-            m["endpoint"]: int(m["permissionRequired"]) for m in payload["apiMappings"]
+            m["endpoint"]: parse_required_permission(m["permissionRequired"]) for m in payload["apiMappings"]
         }
         assert checker.get_required_permission(method, path) == 33
 

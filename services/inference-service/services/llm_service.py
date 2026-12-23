@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import logging
+import math
 import os
 import shutil
 import tempfile
@@ -244,6 +245,224 @@ def speech_characters(payload: Any) -> int:
     return len(text) if isinstance(text, str) else 0
 
 
+# /responses (OpenAI Responses API) serves several task types on one path:
+# the task is the resolved service's mm_services.task_type, not the route.
+# Only asr and tts services are served for now.
+_TASK_TYPE_ASR = "ASR"
+_RESPONSES_PATH = "/responses"
+# Placeholder task type until the service is resolved; never put on a span.
+_TASK_TYPE_RESPONSES = "RESPONSES"
+_RESPONSES_TASK_TYPES = {"asr": _TASK_TYPE_ASR, "tts": _TASK_TYPE_TTS}
+# auth-service permission ids (api_permissions.json) the dedicated endpoints
+# of each task require: asr.inference and tts.inference.
+_RESPONSES_PERMISSION_IDS = {_TASK_TYPE_ASR: 61, _TASK_TYPE_TTS: 62}
+
+
+def responses_characters(payload: Any) -> int:
+    """Billed size of a tts /responses request: the characters of its
+    ``input`` — a string, or messages whose content is a string or
+    ``input_text`` parts."""
+    text = payload.get("input") if isinstance(payload, dict) else None
+    if isinstance(text, str):
+        return len(text)
+    return sum(_message_characters(message) for message in text) if isinstance(text, list) else 0
+
+
+def _message_characters(message: Any) -> int:
+    """Characters of one /responses input message: its string content, or
+    the text of its ``input_text`` parts."""
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return len(content)
+    return sum(_input_text_characters(part) for part in content) if isinstance(content, list) else 0
+
+
+def _input_text_characters(part: Any) -> int:
+    if isinstance(part, dict) and part.get("type") == "input_text" and isinstance(part.get("text"), str):
+        return len(part["text"])
+    return 0
+
+
+def _reply_audio_seconds(body: Any) -> Any:
+    metadata = body.get("metadata") if isinstance(body, dict) else None
+    return metadata.get("audio_seconds") if isinstance(metadata, dict) else None
+
+
+def responses_audio_minutes(body: Any) -> Optional[float]:
+    """Billed size of an asr /responses reply: ``metadata.audio_seconds`` in
+    minutes. The request carries only an audio URL, which the model fetches
+    itself, so the model's own count is the only one there is. None when it
+    is missing, not a number, zero, negative or not finite: such a reply can't be
+    billed and is refused (see _refuse_unbillable_reply), never billed 0."""
+    try:
+        seconds = float(_reply_audio_seconds(body))
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(seconds) or seconds <= 0:
+        return None
+    return seconds / 60.0
+
+
+def _is_completed_reply(body: Any) -> bool:
+    return isinstance(body, dict) and body.get("status", "completed") == "completed"
+
+
+def _refuse_unbillable_reply(
+    responses: bool, task_type: str, status_code: int, body: Any, service_id: str,
+) -> Tuple[int, Any]:
+    """A completed asr /responses reply without a usable
+    ``metadata.audio_seconds`` becomes a 502, logged as an error to alert on,
+    instead of being served unbilled. Anything else is returned as is."""
+    if not (responses and task_type == _TASK_TYPE_ASR and status_code < 400 and _is_completed_reply(body)):
+        return status_code, body
+    if responses_audio_minutes(body) is not None:
+        return status_code, body
+    logger.error(
+        "ASR /responses reply from service %s has no usable metadata.audio_seconds (%r): refused with 502",
+        service_id, _reply_audio_seconds(body),
+    )
+    return 502, {"error": {
+        "message": "The speech-to-text model's reply has no usable metadata.audio_seconds, so it cannot be billed.",
+        "type": "server_error",
+        "code": "UNBILLABLE_REPLY",
+    }}
+
+
+def _set_audio_unit_type(infer_attrs: Dict[str, Any], task_type: str) -> None:
+    """Same ai-inference span shape as the Triton TTS / ASR paths."""
+    infer_attrs.pop("input_type", None)
+    infer_attrs.pop("output_type", None)
+    infer_attrs["unit_type"] = "audio_minutes" if task_type == _TASK_TYPE_ASR else "characters"
+
+
+def _publish_input_units(units: Any, model_attrs: Dict[str, Any], infer_attrs: Dict[str, Any]) -> None:
+    infer_attrs["input_tokens"] = units
+    set_llm_usage_input_tokens(units)
+    set_llm_usage_model_name(model_attrs["model_name"])
+
+
+def _record_responses_usage(
+    task_type: str, status_code: int, payload: Any, body: Any,
+    model_attrs: Dict[str, Any], infer_attrs: Dict[str, Any],
+) -> None:
+    """Bills a /responses call in its task's unit, only when it completed."""
+    if status_code >= 400 or not _is_completed_reply(body):
+        return
+    units = responses_audio_minutes(body) if task_type == _TASK_TYPE_ASR else responses_characters(payload)
+    if units is not None:  # an unusable asr count was already refused as a 502
+        _publish_input_units(units, model_attrs, infer_attrs)
+
+
+def _record_speech_usage(payload: Any, model_attrs: Dict[str, Any], infer_attrs: Dict[str, Any]) -> None:
+    """Billed only when audio came back; the PPU consumer bills input_tokens
+    for a tts service. Published through the same context vars as chat
+    tokens, so the route's _bridge_llm_usage_to_request bills it unchanged."""
+    _publish_input_units(speech_characters(payload), model_attrs, infer_attrs)
+
+
+def _record_chat_usage(body: Dict[str, Any], model_attrs: Dict[str, Any], infer_attrs: Dict[str, Any]) -> None:
+    input_tokens, output_tokens = get_llm_usage(body)
+    infer_attrs["input_tokens"] = input_tokens
+    infer_attrs["output_tokens"] = output_tokens
+    # Part of input_tokens served from vLLM's prefix cache;
+    # the PPU consumer prices it at the cached input price.
+    infer_attrs["cached_input_tokens"] = get_llm_cached_tokens(body)
+    infer_attrs["output_type"] = "text"
+    # vLLM echoes the real upstream model name in the response —
+    # capture it for the model span (the client's `model` field
+    # carried the service ID, not the upstream model name).
+    model_attrs["model_name"] = body.get("model", "unknown")
+    infer_attrs["model_name"] = model_attrs["model_name"]
+    # Publish to context vars so ObservabilityMiddleware can
+    # emit Prometheus token metrics without re-reading (and
+    # therefore buffering) the response body.
+    set_llm_usage_input_tokens(input_tokens)
+    set_llm_usage_output_tokens(output_tokens)
+    set_llm_usage_cached_input_tokens(infer_attrs["cached_input_tokens"])
+    set_llm_usage_model_name(model_attrs["model_name"])
+
+
+def _mark_upstream_failure(infer_attrs: Dict[str, Any], status_code: int, body: Any, *, keep_body: bool) -> Any:
+    """Marks the span failed and returns the body to send on. Speech and
+    /responses keep the upstream body (the route returns it as an OpenAI
+    error, see openai_error_body); chat gets ``{"detail": ...}``."""
+    infer_attrs["status"] = "failure"
+    infer_attrs["status_code"] = status_code
+    if isinstance(body, dict) and not keep_body:
+        return {"detail": upstream_error_message(body)}
+    return body
+
+
+def _record_usage(
+    responses: bool, speech: bool, task_type: str, status_code: int, payload: Any, body: Any,
+    model_attrs: Dict[str, Any], infer_attrs: Dict[str, Any],
+) -> None:
+    """Puts the call's billed units on the ai-inference span, in the route's unit."""
+    if responses:
+        _record_responses_usage(task_type, status_code, payload, body, model_attrs, infer_attrs)
+    elif isinstance(body, SpeechAudio):
+        _record_speech_usage(payload, model_attrs, infer_attrs)
+    elif isinstance(body, dict) and not speech:
+        _record_chat_usage(body, model_attrs, infer_attrs)
+
+
+_PERMISSION_DENIED = "You do not have permission to access this endpoint."
+
+
+def _permission_denied(message: str = _PERMISSION_DENIED) -> Tuple[int, Dict[str, Any]]:
+    return 403, {"error": {"message": message, "type": "permission_error"}}
+
+
+def _missing_gateway_header_error(headers: Any) -> Optional[Tuple[int, Dict[str, Any]]]:
+    """403 when the request came through forward-auth (X-Auth-Type or
+    X-Tenant-ID set) without X-Permission-IDS.
+
+    X-Permission-IDS is never empty (``[]`` at least), so it always arrives
+    when the gateway forwards auth headers. X-Quota-Exhausted-Services can't
+    be required: auth-service sends it empty when nothing is exhausted, and
+    APISIX drops a header whose value is empty, so its absence means "nothing
+    exhausted" (JWT calls never get it at all)."""
+    if not (headers.get("X-Auth-Type") or headers.get("X-Tenant-ID")):
+        return None
+    if headers.get("X-Permission-IDS") is not None:
+        return None
+    logger.error("/responses request without the gateway's X-Permission-IDS header: refused with 403")
+    return _permission_denied("Request refused: the gateway did not forward X-Permission-IDS.")
+
+
+def _task_permission_error(headers: Any, task_type: str) -> Optional[Tuple[int, Dict[str, Any]]]:
+    """403 without the task's permission (asr.inference / tts.inference)."""
+    raw_ids = headers.get("X-Permission-IDS")
+    required = _RESPONSES_PERMISSION_IDS.get(task_type)
+    if raw_ids is None or required is None or required in _header_ids(raw_ids):
+        return None
+    return _permission_denied()
+
+
+def _task_quota_error(headers: Any, task_type: str) -> Optional[Tuple[int, Dict[str, Any]]]:
+    """429 when the task type's quota is exhausted for the tenant."""
+    exhausted = {
+        s.strip().lower() for s in (headers.get("X-Quota-Exhausted-Services") or "").split(",") if s.strip()
+    }
+    if task_type.lower() not in exhausted:
+        return None
+    return 429, {"error": {
+        "message": f"Quota exhausted for service '{task_type.lower()}' in the current billing period.",
+        "type": "insufficient_quota",
+        "code": "QUOTA_EXCEEDED",
+    }}
+
+
+def _header_ids(value: str) -> List[int]:
+    """X-Permission-IDS, ``[61,62]``, as ints; anything unreadable is skipped."""
+    ids = []
+    for part in value.strip().strip("[]").split(","):
+        part = part.strip()
+        if part.isdigit():
+            ids.append(int(part))
+    return ids
+
+
 class SpeechAudio:
     """A successful /audio/speech reply: the upstream audio bytes and the
     headers to send on with them. Stands in for the JSON body ``forward``
@@ -272,12 +491,16 @@ class LLMProxyError(Exception):
     unknown there and defaults to "" (→ "unknown" in _seed_model_attrs).
     """
 
-    def __init__(self, status_code: int, body: Any, *, service_id: str = "", model_name: str = ""):
+    def __init__(
+        self, status_code: int, body: Any, *, service_id: str = "", model_name: str = "", task_type: str = "",
+    ):
         super().__init__(f"llm proxy error {status_code}")
         self.status_code = status_code
         self.body = body
         self.service_id = service_id
         self.model_name = model_name
+        # /responses: the resolved service's task type, when known by then.
+        self.task_type = task_type
 
 
 class UpstreamStreamError(Exception):
@@ -299,6 +522,7 @@ _AUDIO_TIMEOUT_SETTINGS = {
     "/audio/transcriptions": "TIMEOUT_AUDIO_TRANSCRIPTIONS_API",
     "/audio/translations": "TIMEOUT_AUDIO_TRANSLATIONS_API",
     "/audio/speech": "TIMEOUT_AUDIO_SPEECH_API",
+    _RESPONSES_PATH: "TIMEOUT_RESPONSES_API",
 }
 
 
@@ -355,6 +579,19 @@ class OpenAIProxyService:
                 f"No endpoint configured in MMS for service '{service_id}'"
             )
         return f"{base.rstrip('/')}{path}", service_info
+
+    async def forward_responses(
+        self, upstream_url: str, payload: Any, service_info: Dict[str, Any]
+    ) -> Tuple[int, Any]:
+        """``forward`` with the /responses timeout, which covers long audio."""
+        headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
+        async with httpx.AsyncClient(timeout=self._audio_timeout(_RESPONSES_PATH)) as client:
+            response = await client.post(upstream_url, json=payload, headers=headers)
+        try:
+            body = response.json()
+        except Exception:
+            body = {"raw": response.text}
+        return response.status_code, body
 
     @staticmethod
     def _build_headers(
@@ -465,6 +702,41 @@ class OpenAIProxyService:
                 service_id=service_id, model_name=model_name,
             )
 
+    async def _resolve_service(self, service_id: str, path: str) -> Tuple[str, Dict[str, Any]]:
+        """The upstream URL and service_info of ``service_id`` from MMS (result
+        is TTL-cached), as an LLMProxyError 404 or 503 when it can't be had."""
+        try:
+            return await self.resolve_upstream_url(service_id=service_id, path=path)
+        except LookupError:
+            logger.error("LLM service not found: %s", service_id)
+            raise LLMProxyError(404, {"detail": f"Service '{service_id}' not found"}, service_id=service_id)
+        except (ConnectionError, ValueError):
+            logger.error("LLM proxy unavailable for service: %s", service_id)
+            raise LLMProxyError(503, {"detail": "LLM service unavailable"}, service_id=service_id)
+
+    def _check_task_service(
+        self,
+        path: str,
+        task_type: str,
+        service_id: str,
+        service_info: Dict[str, Any],
+        model_name: str,
+        request: Optional[Any],
+    ) -> str:
+        """Checks the service can serve the route's task. Returns the task a
+        /responses service resolved to, else ""."""
+        if path != _RESPONSES_PATH:
+            if task_type == _TASK_TYPE_TTS:
+                self._check_speech_service(service_id, service_info, model_name)
+            return ""
+        # The requested service sets the task; a fallback must match it.
+        expected = None if task_type == _TASK_TYPE_RESPONSES else task_type
+        resolved_task = self._check_responses_service(service_id, service_info, model_name, expected)
+        if request is not None and expected is None:
+            # Read by the route's request span and ObservabilityMiddleware.
+            request.state.task_type = resolved_task.lower()
+        return resolved_task
+
     async def _prepare_request(
         self,
         path: str,
@@ -493,20 +765,8 @@ class OpenAIProxyService:
         # `model`, which we treat as the service ID for MMS resolution and PPU
         # billing. The real upstream model is injected from adapter_config in
         # step 4 below, overwriting this before the request reaches vLLM.
-        if isinstance(payload, dict):
-            service_id = payload.get("model", "") or ""
-        else:
-            service_id = ""
-
-        # Resolve service from MMS (result is TTL-cached).
-        try:
-            url, service_info = await self.resolve_upstream_url(service_id=service_id, path=path)
-        except LookupError:
-            logger.error("LLM service not found: %s", service_id)
-            raise LLMProxyError(404, {"detail": f"Service '{service_id}' not found"}, service_id=service_id)
-        except (ConnectionError, ValueError):
-            logger.error("LLM proxy unavailable for service: %s", service_id)
-            raise LLMProxyError(503, {"detail": "LLM service unavailable"}, service_id=service_id)
+        service_id = (payload.get("model") or "") if isinstance(payload, dict) else ""
+        url, service_info = await self._resolve_service(service_id, path)
 
         # The real upstream model name from MMS adapter_config, replacing the
         # client's `model` value (which was the service ID) with the model
@@ -515,11 +775,16 @@ class OpenAIProxyService:
         # name on its LLMProxyError instead of losing it to "unknown".
         model_name = (service_info.get("adapter_config") or {}).get("model_name", "") if isinstance(payload, dict) else ""
 
-        if task_type == _TASK_TYPE_TTS:
-            self._check_speech_service(service_id, service_info, model_name)
+        resolved_task = self._check_task_service(
+            path, task_type, service_id, service_info, model_name, request,
+        )
 
         # Runs before creating billing spans so a 403 produces no ai-inference span.
-        self._enforce_tier_gate(service_id, service_info, request, model_name=model_name)
+        try:
+            self._enforce_tier_gate(service_id, service_info, request, model_name=model_name)
+        except LLMProxyError as exc:
+            exc.task_type = resolved_task
+            raise
 
         if model_name and isinstance(payload, dict):
             payload = {**payload, "model": model_name}
@@ -774,6 +1039,107 @@ class OpenAIProxyService:
                 service_id=service_id, model_name=model_name,
             )
 
+    @staticmethod
+    def _check_responses_service(
+        service_id: str, service_info: Dict[str, Any], model_name: str, expected: Optional[str],
+    ) -> str:
+        """/responses reaches only an OpenAI-compatible asr or tts service
+        (registered with its /v1 base, as for /audio/*). Returns its task
+        type ("ASR"/"TTS"), which classifies the spans and billing. A
+        fallback must have the ``expected`` task type of the requested
+        service, or it would be billed in another unit."""
+        service_task = str(service_info.get("task_type") or "").lower()
+        resolved = _RESPONSES_TASK_TYPES.get(service_task, "")
+        base = service_info.get("base_endpoint") or service_info.get("endpoint") or ""
+        reason = None
+        if not resolved:
+            reason = (
+                f"Service '{service_id}' is not a speech-to-text or text-to-speech service; "
+                "/responses serves only asr and tts services"
+            )
+        elif expected and resolved != expected:
+            reason = f"Service '{service_id}' is not a {expected.lower()} service"
+        elif not urlparse(base).path.rstrip("/").endswith("/v1"):
+            reason = (
+                f"Service '{service_id}' is not an OpenAI-compatible service: its endpoint "
+                "must end in /v1 (e.g. http://host:port/v1)"
+            )
+        if reason:
+            raise LLMProxyError(
+                400,
+                {"error": {"message": reason, "type": "invalid_request_error", "param": "model"}},
+                service_id=service_id, model_name=model_name, task_type=resolved,
+            )
+        return resolved
+
+    @staticmethod
+    def _enforce_responses_access(
+        service_id: str, model_name: str, task_type: str, request: Optional[Any],
+    ) -> None:
+        """The checks auth-service makes by path for /asr and /tts routes,
+        made here once /responses knows the task type. Both read headers the
+        gateway sets from /auth/validate.
+
+        Fails closed: a request that came through forward-auth (X-Auth-Type
+        or X-Tenant-ID set) without X-Permission-IDS is refused with 403, not
+        let through unchecked. A missing X-Quota-Exhausted-Services means
+        nothing is exhausted (APISIX drops it when empty). A request with no
+        gateway headers at all (an internal call) skips both checks, as it
+        skips the tier gate.
+
+        403 without the task's permission (asr.inference / tts.inference);
+        429 when the task type's quota is exhausted for the tenant."""
+        if request is None:
+            return
+        error = (
+            _missing_gateway_header_error(request.headers)
+            or _task_permission_error(request.headers, task_type)
+            or _task_quota_error(request.headers, task_type)
+        )
+        if error is not None:
+            status_code, body = error
+            raise LLMProxyError(
+                status_code, body, service_id=service_id, model_name=model_name, task_type=task_type,
+            )
+
+    async def proxy_responses(self, payload: Any, request: Optional[Any] = None) -> Tuple[int, Any]:
+        """/responses (OpenAI Responses API) for asr and tts services.
+
+        The request is forwarded unchanged (bar ``model``, swapped for the
+        upstream model name) and the reply returned as is. The task type is
+        the resolved service's, so spans, billing and quota are those of
+        /audio/transcriptions or /audio/speech: asr billed in minutes from
+        the reply's ``metadata.audio_seconds``, tts in input characters.
+        """
+        try:
+            url, service_id, model_name, payload, service_info = await self._prepare_request(
+                path=_RESPONSES_PATH, payload=payload, request=request, task_type=_TASK_TYPE_RESPONSES,
+            )
+            task_type = _RESPONSES_TASK_TYPES[str(service_info.get("task_type")).lower()]
+            self._enforce_responses_access(service_id, model_name, task_type, request)
+        except LLMProxyError as exc:
+            # Never forwarded, so never billed; still traced, under the task
+            # type when the service got that far.
+            with traced_span("model") as model_attrs:
+                self._seed_model_attrs(
+                    model_attrs, exc.service_id, exc.model_name,
+                    task_type=exc.task_type, failure_status_code=exc.status_code,
+                )
+            return exc.status_code, exc.body
+
+        status_code, body = await self._forward_traced(
+            _RESPONSES_PATH, url, service_id, model_name, payload, service_info, task_type=task_type,
+        )
+        return await self._run_fallback_chain_llm(
+            _RESPONSES_PATH, payload, service_id, service_info, request, status_code, body, task_type=task_type,
+        )
+
+    def _sender(self, responses: bool, speech: bool):
+        """The upstream call for the route: JSON /responses, speech audio or chat."""
+        if responses:
+            return self.forward_responses
+        return self.forward_audio if speech else self.forward
+
     async def _forward_traced(
         self,
         path: str,
@@ -793,8 +1159,10 @@ class OpenAIProxyService:
 
         With task_type TTS (/audio/speech) the audio is passed back
         untouched and billed per input character instead of from a ``usage``
-        block."""
-        speech = task_type == _TASK_TYPE_TTS
+        block. On /responses (asr or tts) the JSON reply is passed back
+        untouched and billed in the task's own unit (its ``usage`` is zero)."""
+        responses = path == _RESPONSES_PATH
+        speech = task_type == _TASK_TYPE_TTS and not responses
         with traced_span("model") as model_attrs:
             self._seed_model_attrs(
                 model_attrs, service_id, model_name, is_fallback=is_fallback, task_type=task_type,
@@ -807,16 +1175,12 @@ class OpenAIProxyService:
                 infer_attrs["tenantId"] = model_attrs.get("tenantId", "")
                 infer_attrs["model_name"] = model_attrs["model_name"]
                 infer_attrs["is_fallback"] = is_fallback
-                if speech:
-                    # Same span shape as the Triton TTS path.
-                    infer_attrs.pop("input_type", None)
-                    infer_attrs.pop("output_type", None)
-                    infer_attrs["unit_type"] = "characters"
+                if speech or responses:
+                    _set_audio_unit_type(infer_attrs, task_type)
 
                 logger.info("LLM proxy -> %s (service_id=%s)", url, service_id)
                 try:
-                    send = self.forward_audio if speech else self.forward
-                    status_code, body = await send(url, payload, service_info)
+                    status_code, body = await self._sender(responses, speech)(url, payload, service_info)
                 except httpx.RequestError as exc:
                     logger.warning(_UPSTREAM_FAILED_LOG, path, exc)
                     # traced_span only marks the span "failure" when an
@@ -829,47 +1193,15 @@ class OpenAIProxyService:
                     self._failure_reason = _transport_reason(exc)
                     return 502, {"detail": "Upstream LLM request failed"}
 
+                status_code, body = _refuse_unbillable_reply(responses, task_type, status_code, body, service_id)
                 self._failure_reason = "upstream_5xx" if status_code >= 500 else None
                 if status_code >= 400:
                     # Same reasoning as above: a real upstream 4xx/5xx doesn't
                     # raise, so the span must be marked failed explicitly or
                     # it silently reports success to the metering/logs pipeline.
-                    infer_attrs["status"] = "failure"
-                    infer_attrs["status_code"] = status_code
-                    # Speech keeps the upstream body; the route returns it
-                    # as an OpenAI error (see openai_error_body).
-                    if isinstance(body, dict) and not speech:
-                        body = {"detail": upstream_error_message(body)}
+                    body = _mark_upstream_failure(infer_attrs, status_code, body, keep_body=speech or responses)
 
-                if isinstance(body, SpeechAudio):
-                    # Billed only when audio came back; the PPU consumer bills
-                    # input_tokens for a tts service. Published through the
-                    # same context vars as chat tokens, so the route's
-                    # _bridge_llm_usage_to_request bills it unchanged.
-                    characters = speech_characters(payload)
-                    infer_attrs["input_tokens"] = characters
-                    set_llm_usage_input_tokens(characters)
-                    set_llm_usage_model_name(model_attrs["model_name"])
-                elif isinstance(body, dict) and not speech:
-                    input_tokens, output_tokens = get_llm_usage(body)
-                    infer_attrs["input_tokens"] = input_tokens
-                    infer_attrs["output_tokens"] = output_tokens
-                    # Part of input_tokens served from vLLM's prefix cache;
-                    # the PPU consumer prices it at the cached input price.
-                    infer_attrs["cached_input_tokens"] = get_llm_cached_tokens(body)
-                    infer_attrs["output_type"] = "text"
-                    # vLLM echoes the real upstream model name in the response —
-                    # capture it for the model span (the client's `model` field
-                    # carried the service ID, not the upstream model name).
-                    model_attrs["model_name"] = body.get("model", "unknown")
-                    infer_attrs["model_name"] = model_attrs["model_name"]
-                    # Publish to context vars so ObservabilityMiddleware can
-                    # emit Prometheus token metrics without re-reading (and
-                    # therefore buffering) the response body.
-                    set_llm_usage_input_tokens(input_tokens)
-                    set_llm_usage_output_tokens(output_tokens)
-                    set_llm_usage_cached_input_tokens(infer_attrs["cached_input_tokens"])
-                    set_llm_usage_model_name(model_attrs["model_name"])
+                _record_usage(responses, speech, task_type, status_code, payload, body, model_attrs, infer_attrs)
 
         return status_code, body
 
