@@ -4,7 +4,7 @@
 # (linux/amd64), and add every package `pip freeze` lists that is missing here.
 
 # ── Shared platform library (consolidated) ──
-ai4i-core==1.0.59
+ai4i-core==1.0.60
 
 # ── Core framework ──
 fastapi==0.165.0
@@ -25,9 +25,6 @@ kafka-python==2.3.3
 
 # ── HTTP client (endpoint validation probing + alert-sync reloads) ──
 httpx==0.29.0
-
-# ── Multipart form parsing (skill .md upload: request.form()) ──
-python-multipart==0.0.27
 
 # ── Metrics (policy evaluation) ──
 prometheus-client==0.26.0

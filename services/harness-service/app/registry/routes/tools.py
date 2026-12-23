@@ -13,11 +13,11 @@ reject needs a comment. A changed definition is a new version. Agents call
 published and deprecated versions only.
 """
 
-from typing import Optional
+from typing import Annotated, Optional
 from uuid import UUID
 
 from ai4i_core.bootstrap.database import get_db
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Path, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.registry.repositories.visibility import ListQuery
@@ -52,6 +52,9 @@ from app.registry.services import tool_service
 from app.registry.services.listing import list_params
 from app.registry.services.scope import caller_scope
 
+# tool_versions.version is an int4: a larger value would reach the database and fail there.
+_Version = Annotated[int, Path(gt=0, le=2_147_483_647)]
+
 router = APIRouter(tags=["Tool Registry"])
 
 
@@ -69,8 +72,8 @@ def _executor(request: Request):
 @router.get("/tool-servers", responses=error_responses(403))
 async def list_tool_servers(request: Request, session: AsyncSession = Depends(get_db)) -> ListToolServerResponse:
     """Tool servers of the caller's tenant plus platform-global ones."""
-    items = await tool_service.list_servers(session, caller_scope(request))
-    return ListToolServerResponse(success=True, data=ToolServerListData(items=items))
+    items, truncated = await tool_service.list_servers(session, caller_scope(request))
+    return ListToolServerResponse(success=True, data=ToolServerListData(items=items, truncated=truncated))
 
 
 @router.post("/tool-servers", status_code=status.HTTP_201_CREATED, responses=error_responses(403, 409, 503))
@@ -213,7 +216,7 @@ async def create_tool_version(
 
 @router.patch("/tools/{tool_id}/versions/{version}", responses=error_responses(403, 404, 409))
 async def update_tool_version(
-    tool_id: UUID, version: int, payload: ToolVersionUpdate, request: Request, session: AsyncSession = Depends(get_db)
+    tool_id: UUID, version: _Version, payload: ToolVersionUpdate, request: Request, session: AsyncSession = Depends(get_db)
 ) -> UpdateToolResponse:
     """Set a draft or failed version's output schema (required to publish) or
     call limits (409 VERSION_NOT_EDITABLE otherwise)."""
@@ -227,7 +230,7 @@ async def update_tool_version(
     "/tools/{tool_id}/versions/{version}/tests", status_code=status.HTTP_201_CREATED, responses=error_responses(403, 404, 409)
 )
 async def test_tool_version(
-    tool_id: UUID, version: int, payload: ToolTestBody, request: Request, session: AsyncSession = Depends(get_db)
+    tool_id: UUID, version: _Version, payload: ToolTestBody, request: Request, session: AsyncSession = Depends(get_db)
 ) -> ToolTestResponse:
     """Call the version once with ``arguments``; the arguments and the verdict
     are stored, the output is in the answer only. It passes when the call
@@ -240,7 +243,7 @@ async def test_tool_version(
 
 @router.get("/tools/{tool_id}/versions/{version}/tests", responses=error_responses(403, 404))
 async def list_tool_version_tests(
-    tool_id: UUID, version: int, request: Request, session: AsyncSession = Depends(get_db)
+    tool_id: UUID, version: _Version, request: Request, session: AsyncSession = Depends(get_db)
 ) -> ListToolTestResponse:
     """The version's newest test calls, newest first."""
     items = await tool_service.list_version_tests(session, caller_scope(request), tool_id, version)
@@ -249,7 +252,7 @@ async def list_tool_version_tests(
 
 @router.post("/tools/{tool_id}/versions/{version}/review", responses=error_responses(403, 404, 409))
 async def review_tool_version(
-    tool_id: UUID, version: int, payload: ReviewBody, request: Request, session: AsyncSession = Depends(get_db)
+    tool_id: UUID, version: _Version, payload: ReviewBody, request: Request, session: AsyncSession = Depends(get_db)
 ) -> UpdateToolResponse:
     """``approve`` publishes a draft or failed version: it needs an output
     schema and a passing newest test of its current definition (409
@@ -261,7 +264,7 @@ async def review_tool_version(
 
 @router.post("/tools/{tool_id}/versions/{version}/status", responses=error_responses(403, 404, 409))
 async def set_tool_version_status(
-    tool_id: UUID, version: int, payload: ToolVersionStatusBody, request: Request, session: AsyncSession = Depends(get_db)
+    tool_id: UUID, version: _Version, payload: ToolVersionStatusBody, request: Request, session: AsyncSession = Depends(get_db)
 ) -> UpdateToolResponse:
     """published → deprecated, deprecated → retired (409 TOOL_VERSION_IN_USE
     while a published agent version is pinned to it)."""

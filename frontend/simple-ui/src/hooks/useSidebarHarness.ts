@@ -4,7 +4,7 @@ import { useCallback, useSyncExternalStore } from "react";
  * Harness mode: on, the sidebar shows only the Harness section (Agents, Tools,
  * Skills); off (the default), it shows every other section and hides Harness.
  */
-export const SIDEBAR_HARNESS_STORAGE_KEY = "ai4i.sidebarHarnessMode";
+const SIDEBAR_HARNESS_STORAGE_KEY = "ai4i.sidebarHarnessMode";
 
 const listeners = new Set<() => void>();
 /** Used when localStorage is unavailable, so the switch still works for this page. */

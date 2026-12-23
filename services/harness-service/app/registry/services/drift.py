@@ -20,11 +20,15 @@ from typing import Dict, List, Optional
 
 from ai4i_core.exceptions import AppError
 
+from app.registry.models.tool import RegistryVersionStatus, enum_value
+from app.registry.repositories.visibility import OPEN_VERSION_STATUSES
 from app.registry.schemas.tool import DiscoveredTool
 from app.registry.services.hashing import definition_hash
 
 _INVALID_NAME_CHARS = re.compile(r"[^a-zA-Z0-9_-]")
 
+
+MAX_TOOLS_PER_SERVER = 500
 
 def tool_name(upstream_name: str) -> str:
     """tools.name (``^[a-zA-Z0-9_-]{1,64}$``) derived from the upstream name."""
@@ -36,13 +40,6 @@ class Discovered:
     name: str
     definition_hash: str
     tool: DiscoveredTool
-
-
-_OPEN = ("draft", "review_failed")
-
-
-def _status(v) -> str:
-    return getattr(v.status, "value", v.status)
 
 
 @dataclass
@@ -63,6 +60,12 @@ def _discovered(name: str, tool: DiscoveredTool) -> Discovered:
 def index_discovered(tools: List[DiscoveredTool]) -> Dict[str, Discovered]:
     """Key discovered tools by their derived tools.name; two upstream names
     that map to the same name are rejected rather than merged."""
+    if len(tools) > MAX_TOOLS_PER_SERVER:
+        raise AppError(
+            f"The server lists {len(tools)} tools; at most {MAX_TOOLS_PER_SERVER} are supported.",
+            code="TOO_MANY_TOOLS",
+            status_code=422,
+        )
     indexed: Dict[str, Discovered] = {}
     for tool in tools:
         name = tool_name(tool.upstream_name)
@@ -96,10 +99,10 @@ def plan_refresh(stored: List[tuple], discovered: Dict[str, Discovered]) -> Refr
         tool, versions = found
         if tool.removed_at is not None:
             plan.restored.append(tool)
-        open_version = next((v for v in versions if _status(v) in _OPEN), None)
+        open_version = next((v for v in versions if enum_value(v.status) in OPEN_VERSION_STATUSES), None)
         base = open_version or versions[0]
         effective = keep_output_schema(d, base.output_schema)
-        all_retired = all(_status(v) == "retired" for v in versions)
+        all_retired = all(enum_value(v.status) == RegistryVersionStatus.RETIRED.value for v in versions)
         if effective.definition_hash != base.definition_hash or all_retired:
             plan.changed.append((tool, open_version, base, effective))
     plan.removed = [tool for tool, _versions in stored if tool.name not in discovered and tool.removed_at is None]

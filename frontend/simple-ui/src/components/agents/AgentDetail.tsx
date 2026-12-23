@@ -16,7 +16,7 @@ import { CopyIcon, EditIcon, ViewIcon } from "@chakra-ui/icons";
 import { FiArchive, FiCheckSquare, FiSlash } from "react-icons/fi";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/router";
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import ConfirmDialog from "../common/ConfirmDialog";
 import LoadingSpinner from "../common/LoadingSpinner";
 import ManagementPageHeader from "../common/ManagementPageHeader";
@@ -24,7 +24,7 @@ import ReadOnlyField from "../common/ReadOnlyField";
 import DataTable, { createActionsColumn, type DataTableColumn } from "../common/table";
 import { buildManageCrumbs } from "../common/PageBreadcrumb";
 import ApiErrorAlert, { NotFoundAlert } from "../agentic/ApiErrorAlert";
-import { ShortHash, StatusBadge } from "../agentic/agenticDisplay";
+import { isInReview, ShortHash, StatusBadge } from "../agentic/agenticDisplay";
 import VisibilityControl, { VisibilityBadge } from "../agentic/VisibilityControl";
 import AgentPlayground from "./AgentPlayground";
 import AgentReviewDrawer from "./AgentReviewDrawer";
@@ -142,6 +142,8 @@ export default function AgentDetail({
 
   const [drawer, setDrawer] = useState<AgentVersionDrawerTarget | null>(null);
   const [loadingVersion, setLoadingVersion] = useState<number | null>(null);
+  // The version the drawer is waiting on; a late fetch for an earlier click is dropped.
+  const requestedVersion = useRef<number | null>(null);
   const [copyingFrom, setCopyingFrom] = useState<number | null>(null);
   const [reviewTarget, setReviewTarget] = useState<number | null>(null);
   const [statusChange, setStatusChange] = useState<StatusChange | null>(null);
@@ -169,6 +171,7 @@ export default function AgentDetail({
   };
 
   const openVersion = async (summary: AgentVersionSummary) => {
+    requestedVersion.current = summary.version;
     setLoadingVersion(summary.version);
     try {
       const version = await queryClient.fetchQuery({
@@ -176,13 +179,13 @@ export default function AgentDetail({
         queryFn: () => getAgentVersion(agentId, summary.version),
         staleTime: 0,
       });
-      const editable =
-        canManage && (version.status === "draft" || version.status === "review_failed") && agent?.status !== "retired";
+      if (requestedVersion.current !== summary.version) return;
+      const editable = canManage && isInReview(version.status) && agent?.status !== "retired";
       setDrawer({ mode: editable ? "edit" : "view", agentId, version });
     } catch (error) {
-      showError(error);
+      if (requestedVersion.current === summary.version) showError(error);
     } finally {
-      setLoadingVersion(null);
+      setLoadingVersion((current) => (current === summary.version ? null : current));
     }
   };
 
@@ -243,7 +246,7 @@ export default function AgentDetail({
       createActionsColumn<AgentVersionSummary>({
         actionCount: 3,
         getActions: (v) => {
-          const inReview = v.status === "draft" || v.status === "review_failed";
+          const inReview = isInReview(v.status);
           const editable = canManage && inReview && !isRetired;
           return [
             {
@@ -252,6 +255,7 @@ export default function AgentDetail({
               icon: editable ? <EditIcon /> : <ViewIcon />,
               onClick: () => void openVersion(v),
               isLoading: loadingVersion === v.version,
+              disabled: loadingVersion !== null,
             },
             {
               id: "copy",
@@ -378,7 +382,9 @@ export default function AgentDetail({
                 items={versions}
                 columns={columns}
                 getRowKey={(v) => v.id}
-                onRowClick={(v) => void openVersion(v)}
+                onRowClick={(v) => {
+                  if (loadingVersion === null) void openVersion(v);
+                }}
                 rowAriaLabel={(v) => `Open version ${v.version}`}
                 emptyMessage="No versions."
                 paginate={false}
@@ -398,9 +404,16 @@ export default function AgentDetail({
         </Tabs>
       </VStack>
 
-      <AgentVersionDrawer target={drawer} onClose={() => setDrawer(null)} />
+      <AgentVersionDrawer
+        target={drawer}
+        onClose={() => {
+          requestedVersion.current = null;
+          setDrawer(null);
+        }}
+      />
 
       <AgentReviewDrawer
+        key={reviewTarget ?? "none"}
         agentId={agentId}
         version={reviewTarget}
         canEdit={canManage && !isRetired}
@@ -414,9 +427,7 @@ export default function AgentDetail({
 
       <ConfirmDialog
         isOpen={versionStep !== null}
-        onClose={() => {
-          if (!isStepping) setVersionStep(null);
-        }}
+        onClose={() => setVersionStep(null)}
         onConfirm={() => void confirmVersionStep()}
         title={`${versionStep?.def.label ?? ""} version ${versionStep?.version.version ?? ""}?`}
         body={versionStep?.def.body ?? ""}

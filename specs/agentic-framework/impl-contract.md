@@ -100,7 +100,7 @@ In-process resolution (`app/registry/services/resolve.py`):
   "credential": { "header_name": "X-Api-Key", "scheme": null, "secret": "plaintext" } }
 ```
 
-Migrations in `infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_core/`: `a9e1c0d2b3f4` (registry), `d7a3c9e5b1f8` (skills), `f3b8a1c6d2e7` (visibility), `daa7fb3057c7` (review: tools carry their definition, per-tenant keys, `tool_tests`, `agent_version_tests`, `agent_tools`, `agent_skills`). A bearer or basic credential keeps its scheme in `config.auth_scheme`; a published or deprecated agent version that had fixed tool arguments goes to `review_failed` with a comment, since fixed arguments no longer exist. `008d815b36c9`: test records keep the arguments and verdict, not the tool output. `80e52382ec8c`: `tool_servers.share_key`. `cd32564e1034`: tool versions; each tool's definition becomes its version 1 (a disabled tool's is retired), tests and agent bindings point at it, stored agent test results name version 1, and a draft agent version's bindings follow the latest published version. `8d61e2530c8c`: `tools.removed_at`. Settings: `SKILL_CONTENT_MAX_BYTES` (20480), `AGENT_MAX_SKILLS` (20), `REGISTRY_LIST_LIMIT` (1000), `TOOL_DRIFT_CHECK_INTERVAL_S` (21600).
+Migrations in `infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_core/`: `a9e1c0d2b3f4` (registry), `d7a3c9e5b1f8` (skills), `f3b8a1c6d2e7` (visibility), `daa7fb3057c7` (review: tools carry their definition, per-tenant keys, `tool_tests`, `agent_version_tests`, `agent_tools`, `agent_skills`). A bearer or basic credential keeps its scheme in `config.auth_scheme`; a published or deprecated agent version that had fixed tool arguments goes to `review_failed` with a comment, since fixed arguments no longer exist. `008d815b36c9`: test records keep the arguments and verdict, not the tool output. `80e52382ec8c`: `tool_servers.share_key`. `cd32564e1034`: tool versions; each tool's definition becomes its version 1 (a disabled tool's is retired), tests and agent bindings point at it, stored agent test results name version 1, and a draft agent version's bindings follow the latest published version. `8d61e2530c8c`: `tools.removed_at`. Settings: `SKILL_CONTENT_MAX_BYTES` (20480), `AGENT_MAX_SKILLS` (20), `AGENT_MAX_TOOLS` (32), `REGISTRY_LIST_LIMIT` (1000), `TOOL_DRIFT_CHECK_INTERVAL_S` (21600).
 
 ## 2. auth-service run tokens
 
@@ -124,7 +124,7 @@ inference-service adds `orch_agent={agent_name}`, `orch_agent_id={agent_id}` and
 
 `GET /api/v1/auth/validate` with `type == "run"`:
 - Reject with 401 `TOKEN_REVOKED` if either revoke key exists.
-- Allow only when `(X-Original-Method, X-Original-URI path)` matches the allowlist setting `RUN_TOKEN_ALLOWED_ROUTES`. Default: `POST /api/v1/chat/completions`, `POST /api/v1/inference/chat/completions`, `POST /internal/v1/tool-calls`. Anything else → 403 `INSUFFICIENT_PERMISSIONS`.
+- Allow only when `(X-Original-Method, X-Original-URI path)` matches the allowlist setting `RUN_TOKEN_ALLOWED_ROUTES`. Default: `POST /api/v1/chat/completions`, `POST /internal/v1/tool-calls`. Anything else → 403 `INSUFFICIENT_PERMISSIONS`.
 - When `api_key_id` is present, apply the same budget/quota checks the API-key path applies for that key/tenant, reusing existing helpers. With no `api_key_id`, apply what the JWT path applies.
 - Response headers:
   - `X-User-ID` (if present), the tenant headers via `_set_tenant_headers`;
@@ -164,7 +164,7 @@ Response:
 Errors: 422 `{error_code: "DISCOVERY_FAILED"|"EGRESS_DENIED", message}`.
 
 ### 3.3 Egress
-Egress is blocked for loopback, RFC 1918, link-local/metadata, CGNAT, ULA and multicast. It checks the resolved IP that is actually connected to, and every redirect (max 3). `EGRESS_ALLOW_HOSTS` (comma list of `host` or `host:port`) bypasses the IP check; it exists for local tests only and defaults to empty. `EGRESS_PROXY_URL` is mandatory in deployed environments: startup fails when `ENVIRONMENT` is not `development`, `local` or `test` and it is unset, unless `EGRESS_PROXY_REQUIRED=false`. That interim opt-out, for environments with no proxy yet, requires `EGRESS_DENY_CIDRS` to list the cluster and VPC ranges (startup fails otherwise) and logs a warning. Only https is allowed unless the host is in `EGRESS_ALLOW_HOSTS`.
+Egress is blocked for loopback, RFC 1918, link-local/metadata, CGNAT, ULA and multicast. It checks the resolved IP that is actually connected to, and every redirect (max 3). `EGRESS_ALLOW_HOSTS` (comma list of `host` or `host:port`) bypasses the IP check; it exists for local tests only, defaults to empty, and startup fails when it is set and `ENVIRONMENT` is not local. `ENVIRONMENT` is required. `EGRESS_PROXY_URL` is mandatory in deployed environments: startup fails when `ENVIRONMENT` is not `development`, `local` or `test` and it is unset, unless `EGRESS_PROXY_REQUIRED=false`. That interim opt-out, for environments with no proxy yet, requires `EGRESS_DENY_CIDRS` to list the cluster and VPC ranges (startup fails otherwise) and logs a warning. Only https is allowed unless the host is in `EGRESS_ALLOW_HOSTS`.
 
 ## 4. harness-service
 

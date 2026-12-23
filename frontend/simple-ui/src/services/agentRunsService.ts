@@ -10,7 +10,7 @@ import {
 } from "./dto/schemas/agentic";
 import { readSseStream, type SseMessage } from "../utils/sseParser";
 
-export type { RunCreated, RunList, RunResponse, RunSummary, RunTotals } from "./dto/schemas/agentic";
+export type { RunResponse, RunSummary, RunTotals } from "./dto/schemas/agentic";
 
 const ep = apiEndpoints.harness;
 

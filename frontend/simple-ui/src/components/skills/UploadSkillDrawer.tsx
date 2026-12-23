@@ -69,6 +69,8 @@ export default function UploadSkillDrawer({
 }: Readonly<UploadSkillDrawerProps>) {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // The file picked last; a read of an earlier pick that finishes late is dropped.
+  const currentFile = useRef<File | null>(null);
   const requirements = useDisclosure();
   const [fileName, setFileName] = useState("");
   const [parsed, setParsed] = useState<ParsedUpload | null>(null);
@@ -81,6 +83,7 @@ export default function UploadSkillDrawer({
     setFileName("");
     setParsed(null);
     setErrors([]);
+    currentFile.current = null;
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -91,6 +94,7 @@ export default function UploadSkillDrawer({
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    currentFile.current = file ?? null;
     setParsed(null);
     setErrors([]);
     setFileName(file?.name ?? "");
@@ -106,9 +110,10 @@ export default function UploadSkillDrawer({
     try {
       content = await file.text();
     } catch {
-      setErrors(["The file could not be read."]);
+      if (currentFile.current === file) setErrors(["The file could not be read."]);
       return;
     }
+    if (currentFile.current !== file) return;
 
     const result = parseSkillMarkdown(content);
     if (!result.ok) {

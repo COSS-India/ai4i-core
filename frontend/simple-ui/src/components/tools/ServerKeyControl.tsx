@@ -117,6 +117,11 @@ export default function ServerKeyControl({ server, canManage, isPlatformAdmin, o
     setEditing(target);
   };
 
+  const close = () => {
+    setEditing(null);
+    setValue("");
+  };
+
   let state: React.ReactNode;
   if (own) {
     state = <Badge colorScheme="green">Your key is set</Badge>;
@@ -184,13 +189,13 @@ export default function ServerKeyControl({ server, canManage, isPlatformAdmin, o
       <StandardModal
         isOpen={editing !== null}
         onClose={() => {
-          if (!isSaving) setEditing(null);
+          if (!isSaving) close();
         }}
         title={editing === "default" ? `Default API key for ${server.name}` : `API key for ${server.name}`}
         footer={
           <FormActions
             submitLabel="Store key"
-            onCancel={() => setEditing(null)}
+            onCancel={close}
             onSubmit={() => void save()}
             isLoading={isSaving}
             isDisabled={!value.trim()}
@@ -224,9 +229,7 @@ export default function ServerKeyControl({ server, canManage, isPlatformAdmin, o
       </StandardModal>
       <ConfirmDialog
         isOpen={removing !== null}
-        onClose={() => {
-          if (!isSaving) setRemoving(null);
-        }}
+        onClose={() => setRemoving(null)}
         onConfirm={() => void remove()}
         title={removing === "default" ? "Remove the default API key?" : "Remove your API key?"}
         body={removeBody}

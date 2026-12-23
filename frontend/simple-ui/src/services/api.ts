@@ -136,7 +136,6 @@ const SERVICE_BASE_PATHS = [
   apiEndpoints.agentRegistry.skills,
   apiEndpoints.agentRegistry.agents,
   apiEndpoints.harness.runs,
-  apiEndpoints.harness.threadsBase,
 ];
 
 const extractErrorMessage = (data: any, fallback: string): string => {

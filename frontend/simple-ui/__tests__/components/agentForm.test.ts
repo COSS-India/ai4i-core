@@ -1,21 +1,20 @@
 /// <reference types="jest" />
 
-import { bindableToolVersions, bodyFromForm, emptyAgentForm } from "../../src/components/agents/agentForm";
-import type { BindableToolVersion } from "../../src/services/agentRegistryService";
+import { bindableTools, bodyFromForm, emptyAgentForm } from "../../src/components/agents/agentForm";
+import type { ToolCatalogItem } from "../../src/services/agentRegistryService";
 
-const version = (id: string, status: string, toolStatus: string) =>
-  ({ id, status, tool_status: toolStatus }) as BindableToolVersion;
+const entry = (id: string, published: number | null, serverStatus: string, removedAt: string | null = null) =>
+  ({ id, published_version: published, removed_at: removedAt, tool_server: { status: serverStatus } }) as unknown as ToolCatalogItem;
 
-describe("bindableToolVersions", () => {
-  it("offers only published versions of active tools", () => {
+describe("bindableTools", () => {
+  it("offers tools with a published version, on an active server, still listed by it", () => {
     const catalog = [
-      version("ok", "published", "active"),
-      version("blocked-tool", "published", "blocked"),
-      version("retired-tool", "published", "retired"),
-      version("draft", "draft", "active"),
-      version("deprecated", "deprecated", "active"),
+      entry("ok", 1, "active"),
+      entry("unpublished", null, "active"),
+      entry("suspended-server", 1, "suspended"),
+      entry("removed", 1, "active", "2026-12-01T00:00:00Z"),
     ];
-    expect(bindableToolVersions(catalog).map((v) => v.id)).toEqual(["ok"]);
+    expect(bindableTools(catalog).map((e) => e.id)).toEqual(["ok"]);
   });
 });
 

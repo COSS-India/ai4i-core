@@ -39,7 +39,6 @@ import {
   type ToolServerListItem,
   type ToolServerStatus,
   type ToolSourceType,
-  type ToolStatus,
   type ToolTestItem,
   type Visibility,
 } from "./dto/schemas/agentic";
@@ -50,16 +49,13 @@ export type {
   AgentItem,
   AgentListItem,
   AgentStatus,
-  AgentToolTestResult,
   AgentVersionItem,
   AgentVersionSummary,
   AgentVersionTestItem,
-  BindingItem,
   CappedList,
   CredentialState,
   OwnerFilter,
   RefreshData,
-  SkillBindingItem,
   TestCallResult,
   ToolCapabilityData,
   ToolCatalogItem,
@@ -70,9 +66,7 @@ export type {
   ToolServerItem,
   ToolServerListItem,
   ToolServerStatus,
-  ToolSideEffect,
   ToolSourceType,
-  ToolStatus,
   ToolTestItem,
   Visibility,
 } from "./dto/schemas/agentic";
@@ -84,8 +78,7 @@ export const agentRegistryKeys = {
   toolServer: (id: string) => ["tool-servers", id] as const,
   /** Every tool catalog list, whatever its filters. */
   toolLists: ["tools"] as const,
-  tools: (owner: OwnerFilter, tenantId?: number, status?: ToolStatus) =>
-    ["tools", owner, tenantId ?? null, status ?? null] as const,
+  tools: (owner: OwnerFilter, tenantId?: number) => ["tools", owner, tenantId ?? null] as const,
   tool: (id: string) => ["tool", id] as const,
   toolVersionTests: (id: string, version: number) => ["tool", id, "versions", version, "tests"] as const,
   agents: ["agents"] as const,
@@ -138,7 +131,7 @@ export async function createToolServer(body: ToolServerCreateBody): Promise<Tool
 
 export async function updateToolServer(
   serverId: string,
-  body: { status?: ToolServerStatus; auth_header?: string | null },
+  body: { status?: ToolServerStatus },
 ): Promise<ToolServerItem> {
   const response = await apiClient.patch(ep.toolServer(serverId), body);
   return toolServerUpdateResponseSchema.parse(response.data).data;
@@ -177,12 +170,8 @@ export async function refreshToolServer(serverId: string): Promise<RefreshData> 
  * other institutions' published tools on public servers. `owner` "every"
  * (adopter admin) lists every institution's, or `tenantId`'s.
  */
-export async function listTools(
-  owner: OwnerFilter,
-  tenantId?: number,
-  status?: ToolStatus,
-): Promise<CappedList<ToolCatalogItem>> {
-  const response = await apiClient.get(ep.tools, { params: { owner, tenant_id: tenantId, status } });
+export async function listTools(owner: OwnerFilter, tenantId?: number): Promise<CappedList<ToolCatalogItem>> {
+  const response = await apiClient.get(ep.tools, { params: { owner, tenant_id: tenantId } });
   return toolCatalogListResponseSchema.parse(response.data).data;
 }
 

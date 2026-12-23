@@ -272,60 +272,59 @@ export const apiEndpoints = {
       `${API_V1}/pay-per-use/tier/${tierId}/status`,
   },
 
-  /** Agentic framework: tool + agent registry (platform-core). */
+  /** Agentic framework: tool, skill and agent registry (harness-service). */
   agentRegistry: {
     toolServers: `${API_V1}/tool-servers`,
-    toolServer: (serverId: string) => `${API_V1}/tool-servers/${serverId}`,
+    toolServer: (serverId: string) => `${API_V1}/tool-servers/${encodeURIComponent(serverId)}`,
     toolServerRefresh: (serverId: string) =>
-      `${API_V1}/tool-servers/${serverId}/refresh`,
+      `${API_V1}/tool-servers/${encodeURIComponent(serverId)}/refresh`,
     /** PUT / DELETE — the caller's institution's API key for the server. */
-    toolServerCredential: (serverId: string) => `${API_V1}/tool-servers/${serverId}/credential`,
-    toolServerVisibility: (serverId: string) => `${API_V1}/tool-servers/${serverId}/visibility`,
-    toolServerShareKey: (serverId: string) => `${API_V1}/tool-servers/${serverId}/share-key`,
+    toolServerCredential: (serverId: string) => `${API_V1}/tool-servers/${encodeURIComponent(serverId)}/credential`,
+    toolServerVisibility: (serverId: string) => `${API_V1}/tool-servers/${encodeURIComponent(serverId)}/visibility`,
+    toolServerShareKey: (serverId: string) => `${API_V1}/tool-servers/${encodeURIComponent(serverId)}/share-key`,
     /** GET — the tool catalog: own, global and other institutions' published shared tools. */
     tools: `${API_V1}/tools`,
-    tool: (toolId: string) => `${API_V1}/tools/${toolId}`,
+    tool: (toolId: string) => `${API_V1}/tools/${encodeURIComponent(toolId)}`,
     /** POST — a new draft version from another. Per version: PATCH edits a draft, tests (POST runs one,
      *  GET lists them), review, status (deprecate or retire). */
-    toolVersions: (toolId: string) => `${API_V1}/tools/${toolId}/versions`,
-    toolVersion: (toolId: string, version: number) => `${API_V1}/tools/${toolId}/versions/${version}`,
-    toolVersionTests: (toolId: string, version: number) => `${API_V1}/tools/${toolId}/versions/${version}/tests`,
-    toolVersionReview: (toolId: string, version: number) => `${API_V1}/tools/${toolId}/versions/${version}/review`,
-    toolVersionStatus: (toolId: string, version: number) => `${API_V1}/tools/${toolId}/versions/${version}/status`,
+    toolVersions: (toolId: string) => `${API_V1}/tools/${encodeURIComponent(toolId)}/versions`,
+    toolVersion: (toolId: string, version: number) => `${API_V1}/tools/${encodeURIComponent(toolId)}/versions/${version}`,
+    toolVersionTests: (toolId: string, version: number) => `${API_V1}/tools/${encodeURIComponent(toolId)}/versions/${version}/tests`,
+    toolVersionReview: (toolId: string, version: number) => `${API_V1}/tools/${encodeURIComponent(toolId)}/versions/${version}/review`,
+    toolVersionStatus: (toolId: string, version: number) => `${API_V1}/tools/${encodeURIComponent(toolId)}/versions/${version}/status`,
     /** PATCH — ADMIN only. `modelId` is the mm_models `model_id` hash. */
     modelToolCapability: (modelId: string) =>
       `${API_V1}/models/${encodeURIComponent(modelId)}/tool-capability`,
     toolCapabilityMarker: "/tool-capability",
     skills: `${API_V1}/skills`,
-    skill: (skillId: string) => `${API_V1}/skills/${skillId}`,
-    skillVisibility: (skillId: string) => `${API_V1}/skills/${skillId}/visibility`,
+    skill: (skillId: string) => `${API_V1}/skills/${encodeURIComponent(skillId)}`,
+    skillVisibility: (skillId: string) => `${API_V1}/skills/${encodeURIComponent(skillId)}/visibility`,
     /** GET — one version with its content. */
-    skillVersion: (skillId: string, version: number) => `${API_V1}/skills/${skillId}/versions/${version}`,
+    skillVersion: (skillId: string, version: number) => `${API_V1}/skills/${encodeURIComponent(skillId)}/versions/${version}`,
     /** `step` is `publish` (draft → published) or `deprecate` (published → deprecated). */
     skillVersionStep: (skillId: string, version: number, step: "publish" | "deprecate") =>
-      `${API_V1}/skills/${skillId}/versions/${version}/${step}`,
+      `${API_V1}/skills/${encodeURIComponent(skillId)}/versions/${version}/${step}`,
     agents: `${API_V1}/agents`,
-    agent: (agentId: string) => `${API_V1}/agents/${agentId}`,
-    agentVisibility: (agentId: string) => `${API_V1}/agents/${agentId}/visibility`,
-    agentVersions: (agentId: string) => `${API_V1}/agents/${agentId}/versions`,
+    agent: (agentId: string) => `${API_V1}/agents/${encodeURIComponent(agentId)}`,
+    agentVisibility: (agentId: string) => `${API_V1}/agents/${encodeURIComponent(agentId)}/visibility`,
+    agentVersions: (agentId: string) => `${API_V1}/agents/${encodeURIComponent(agentId)}/versions`,
     agentVersion: (agentId: string, version: number) =>
-      `${API_V1}/agents/${agentId}/versions/${version}`,
+      `${API_V1}/agents/${encodeURIComponent(agentId)}/versions/${version}`,
     /** POST runs one test of every bound tool; GET lists them. */
     agentVersionTests: (agentId: string, version: number) =>
-      `${API_V1}/agents/${agentId}/versions/${version}/tests`,
+      `${API_V1}/agents/${encodeURIComponent(agentId)}/versions/${version}/tests`,
     agentVersionReview: (agentId: string, version: number) =>
-      `${API_V1}/agents/${agentId}/versions/${version}/review`,
+      `${API_V1}/agents/${encodeURIComponent(agentId)}/versions/${version}/review`,
     agentVersionStep: (agentId: string, version: number, step: "deprecate" | "retire") =>
-      `${API_V1}/agents/${agentId}/versions/${version}/${step}`,
+      `${API_V1}/agents/${encodeURIComponent(agentId)}/versions/${version}/${step}`,
   },
 
   /** Agentic framework: runs and threads (harness-service). */
   harness: {
     runs: `${API_V1}/runs`,
-    run: (runId: string) => `${API_V1}/runs/${runId}`,
-    runEvents: (runId: string) => `${API_V1}/runs/${runId}/events`,
-    runCancel: (runId: string) => `${API_V1}/runs/${runId}/cancel`,
-    threadsBase: `${API_V1}/threads`,
+    run: (runId: string) => `${API_V1}/runs/${encodeURIComponent(runId)}`,
+    runEvents: (runId: string) => `${API_V1}/runs/${encodeURIComponent(runId)}/events`,
+    runCancel: (runId: string) => `${API_V1}/runs/${encodeURIComponent(runId)}/cancel`,
   },
 
   usage: {

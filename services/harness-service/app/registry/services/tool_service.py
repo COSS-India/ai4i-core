@@ -35,7 +35,8 @@ from ai4i_core.exceptions import AppError, DuplicateEntityError, EntityNotFoundE
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.gateway.core import error_codes as ec
+from app.core import errors as ec
+from app.core.config import settings
 from app.gateway.schemas import CallTarget
 from app.registry.services.call_targets import call_target, server_config_of
 from app.gateway.services.discovery import Discoverer
@@ -49,16 +50,16 @@ from app.registry.models.tool import (
     ToolTest,
     ToolVersion,
     Visibility,
+    enum_value,
 )
-from app.registry.repositories.tool_repository import OPEN_VERSION_STATUSES, ToolRepository
-from app.registry.repositories.visibility import ListQuery
+from app.registry.repositories.tool_repository import ToolRepository
+from app.registry.repositories.visibility import OPEN_VERSION_STATUSES, RUNNABLE_VERSION_STATUSES, ListQuery
 from app.registry.schemas.sharing import VisibilityData, VisibilityUpdate
 from app.registry.schemas.tool import (
     ChangedTool,
     CredentialState,
     RefreshData,
     ReviewBody,
-    ServerConfig,
     TestCallResult,
     ToolCatalogItem,
     ToolCatalogListData,
@@ -82,7 +83,7 @@ from app.registry.schemas.tool import (
 from app.registry.services import discovery, sharing
 from app.registry.services.credentials import credential_payload, encrypt
 from app.registry.services.drift import Discovered, index_discovered, plan_refresh
-from app.registry.services.hashing import definition_hash
+from app.registry.services.hashing import DEFINITION_FIELDS, definition_hash
 from app.registry.services.scope import (
     CallerScope,
     ensure_visible,
@@ -100,12 +101,7 @@ logger = logging.getLogger(__name__)
 _PUBLISHED = RegistryVersionStatus.PUBLISHED.value
 _DEPRECATED = RegistryVersionStatus.DEPRECATED.value
 _RETIRED = RegistryVersionStatus.RETIRED.value
-_RUNNABLE = (_PUBLISHED, _DEPRECATED)
 TEST_LIST_LIMIT = 50
-
-
-def _value(v: Any) -> Any:
-    return getattr(v, "value", v)
 
 
 def _now() -> datetime:
@@ -134,25 +130,21 @@ def _shown_http_binding(binding: Optional[Dict[str, Any]], owned: bool) -> Optio
     return {**binding, "base_url": shown_url(binding["base_url"], owned)}
 
 
-def _config(server: ToolServer) -> ServerConfig:
-    return server_config_of(server)
-
-
 def _server_item(scope: CallerScope, server: ToolServer) -> ToolServerItem:
     owned = is_owned(scope, server.tenant_id)
-    config = _config(server)
+    config = server_config_of(server)
     return ToolServerItem(
         id=server.id,
         tenant_id=server.tenant_id,
         name=server.name,
-        source_type=_value(server.source_type),
+        source_type=enum_value(server.source_type),
         version=server.version,
         endpoint_url=shown_url(config.endpoint_url, owned),
         protocol_version=config.protocol_version,
         auth_header=config.auth_header,
         auth_scheme=config.auth_scheme,
-        visibility=_value(server.visibility),
-        status=_value(server.status),
+        visibility=enum_value(server.visibility),
+        status=enum_value(server.status),
         share_key=server.share_key,
         owned=owned,
         created_at=server.created_at,
@@ -161,27 +153,27 @@ def _server_item(scope: CallerScope, server: ToolServer) -> ToolServerItem:
 
 
 def _server_ref(scope: CallerScope, server: ToolServer) -> ToolServerRef:
-    config = _config(server)
+    config = server_config_of(server)
     return ToolServerRef(
         id=server.id,
         name=server.name,
-        source_type=_value(server.source_type),
+        source_type=enum_value(server.source_type),
         endpoint_url=shown_url(config.endpoint_url, is_owned(scope, server.tenant_id)),
         auth_header=config.auth_header,
         auth_scheme=config.auth_scheme,
-        visibility=_value(server.visibility),
-        status=_value(server.status),
+        visibility=enum_value(server.visibility),
+        status=enum_value(server.status),
         share_key=server.share_key,
     )
 
 
 def _shown_version(versions: List[ToolVersion]) -> ToolVersion:
     """The version a list row describes: the newest published, else the newest."""
-    return next((v for v in versions if _value(v.status) == _PUBLISHED), versions[0])
+    return next((v for v in versions if enum_value(v.status) == _PUBLISHED), versions[0])
 
 
 def _published_number(versions: List[ToolVersion]) -> Optional[int]:
-    return next((v.version for v in versions if _value(v.status) == _PUBLISHED), None)
+    return next((v.version for v in versions if enum_value(v.status) == _PUBLISHED), None)
 
 
 def _tool_item(tool: Tool, versions: List[ToolVersion]) -> ToolItem:
@@ -191,9 +183,9 @@ def _tool_item(tool: Tool, versions: List[ToolVersion]) -> ToolItem:
         name=tool.name,
         upstream_name=shown.upstream_name,
         description=shown.description,
-        side_effect=_value(shown.side_effect),
+        side_effect=enum_value(shown.side_effect),
         version=versions[0].version,
-        status=_value(versions[0].status),
+        status=enum_value(versions[0].status),
         published_version=_published_number(versions),
         has_output_schema=shown.output_schema is not None,
         published_at=shown.published_at,
@@ -204,13 +196,13 @@ def _tool_item(tool: Tool, versions: List[ToolVersion]) -> ToolItem:
 def _version_detail(v: ToolVersion, owned: bool) -> ToolVersionDetail:
     return ToolVersionDetail(
         version=v.version,
-        status=_value(v.status),
+        status=enum_value(v.status),
         upstream_name=v.upstream_name,
         description=v.description,
         input_schema=v.input_schema,
         output_schema=v.output_schema,
         http_binding=_shown_http_binding(v.http_binding, owned),
-        side_effect=_value(v.side_effect),
+        side_effect=enum_value(v.side_effect),
         definition_hash=v.definition_hash,
         timeout_ms=v.timeout_ms,
         max_output_bytes=v.max_output_bytes,
@@ -233,7 +225,7 @@ def _sees_every_version(scope: CallerScope, tool: Tool) -> bool:
 def _tool_detail(scope: CallerScope, tool: Tool, server: ToolServer, versions: List[ToolVersion]) -> ToolDetail:
     owned = is_owned(scope, tool.tenant_id)
     if not _sees_every_version(scope, tool):
-        versions = [v for v in versions if _value(v.status) in _RUNNABLE]
+        versions = [v for v in versions if enum_value(v.status) in RUNNABLE_VERSION_STATUSES]
     return ToolDetail(
         id=tool.id,
         tenant_id=tool.tenant_id,
@@ -284,13 +276,13 @@ async def _server_detail(repo: ToolRepository, scope: CallerScope, server: ToolS
     every = _sees_every_tool(scope, server)
     items = []
     for tool in tools:
-        shown = versions[tool.id] if every else [v for v in versions[tool.id] if _value(v.status) == _PUBLISHED]
+        shown = versions[tool.id] if every else [v for v in versions[tool.id] if enum_value(v.status) == _PUBLISHED]
         if shown:
             items.append(_tool_item(tool, shown))
     return ToolServerDetail(
         **_server_item(scope, server).model_dump(),
         # The document may carry the upstream's own URLs and keys: owner and ADMIN only.
-        openapi_doc=_config(server).openapi_doc if owned or scope.is_admin else None,
+        openapi_doc=server_config_of(server).openapi_doc if owned or scope.is_admin else None,
         credential=await _credential_state(repo, scope, server),
         tools=items,
     )
@@ -306,7 +298,7 @@ def _sees_every_tool(scope: CallerScope, server: ToolServer) -> bool:
 
 
 def _shared_server(server: ToolServer) -> bool:
-    return is_public(server.visibility) and _value(server.status) == ToolServerStatus.ACTIVE.value
+    return is_public(server.visibility) and enum_value(server.status) == ToolServerStatus.ACTIVE.value
 
 
 async def _visible_server(
@@ -408,10 +400,12 @@ def test_error_code(result: TestCallResult) -> Optional[str]:
 # ── servers ──
 
 
-async def list_servers(session: AsyncSession, scope: CallerScope) -> List[ToolServerListItem]:
+async def list_servers(session: AsyncSession, scope: CallerScope) -> Tuple[List[ToolServerListItem], bool]:
+    """The servers, and whether the list stopped at REGISTRY_LIST_LIMIT."""
     require_read(scope)
-    rows = await ToolRepository(session).list_servers_with_counts(scope.tenant_id)
-    return [
+    query = ListQuery(limit=settings.registry_list_limit)
+    rows, truncated = query.cut(await ToolRepository(session).list_servers_with_counts(scope.tenant_id, query.fetch_limit))
+    items = [
         ToolServerListItem(
             **_server_item(scope, server).model_dump(),
             tool_count=tools,
@@ -420,6 +414,7 @@ async def list_servers(session: AsyncSession, scope: CallerScope) -> List[ToolSe
         )
         for server, tools, published, draft in rows
     ]
+    return items, truncated
 
 
 async def get_server(session: AsyncSession, scope: CallerScope, server_id: UUID) -> ToolServerDetail:
@@ -486,6 +481,7 @@ async def create_server(
         if body.api_key
         else None
     )
+    await session.commit()  # end the read transaction: discovery calls the upstream
     result = await discovery.discover(
         discoverer,
         source_type=body.source_type,
@@ -556,11 +552,11 @@ async def update_server(
     repo = ToolRepository(session)
     server = await _writable_server(repo, scope, server_id)
     actor = scope.user_id
-    if body.status is not None and body.status != _value(server.status):
+    if body.status is not None and body.status != enum_value(server.status):
         server.status = body.status
         server.updated_by = actor
     if "auth_header" in body.model_fields_set:
-        config = _config(server)
+        config = server_config_of(server)
         scheme = body.auth_scheme if body.auth_header else None
         if (body.auth_header, scheme) != (config.auth_header, config.auth_scheme):
             if body.auth_header and not config.auth_header and not is_public(server.visibility):
@@ -594,7 +590,7 @@ async def set_server_share_key(
                     message="A platform-wide server has a default key instead of sharing the owner's.",
                     code="SHARE_KEY_NOT_ALLOWED",
                 )
-            if not _config(server).auth_header:
+            if not server_config_of(server).auth_header:
                 raise ValidationError(message="The server takes no API key to share.", code="SHARE_KEY_NOT_ALLOWED")
             if await repo.get_credential(server.id, server.tenant_id) is None:
                 raise ValidationError(
@@ -613,7 +609,7 @@ async def set_server_share_key(
 async def _refuse_unshared_key_in_use(repo: ToolRepository, server: ToolServer, change: str) -> None:
     """After ``share_key`` was turned off: a private keyed server used by the
     owner's public agents can't stop sharing (409 TOOL_KEY_NOT_SHAREABLE)."""
-    if not server.share_key and not is_public(server.visibility) and _config(server).auth_header:
+    if not server.share_key and not is_public(server.visibility) and server_config_of(server).auth_header:
         await _refuse_keyed_private_with_public_agents(repo, server, change)
 
 
@@ -641,7 +637,7 @@ async def set_credential(
     require_write(scope)
     repo = ToolRepository(session)
     server = await _visible_server(repo, scope, server_id, shared=True)
-    if not _config(server).auth_header:
+    if not server_config_of(server).auth_header:
         raise AppError(
             f"Tool server '{server.name}' takes no API key.", code="CREDENTIAL_NOT_USED", status_code=409
         )
@@ -730,15 +726,16 @@ async def refresh_server(
     if found is None:
         raise EntityNotFoundError(f"Tool server {server_id}")
     ensure_writable(scope, found.tenant_id, f"Tool server {server_id}")
-    config = _config(found)
-    # Discovery runs before any row lock: it calls the upstream.
-    cred = await repo.credential_for(found.id, found.tenant_id)
+    config = server_config_of(found)
+    credential = credential_payload(await repo.credential_for(found.id, found.tenant_id), config)
+    # Discovery calls the upstream: no transaction (and no row lock) is held across it.
+    await session.commit()
     result = await discovery.discover(
         discoverer,
-        source_type=_value(found.source_type),
+        source_type=enum_value(found.source_type),
         endpoint_url=config.endpoint_url,
         openapi_doc=config.openapi_doc,
-        credential=credential_payload(cred, config),
+        credential=credential,
     )
     discovered = index_discovered(result.tools)
 
@@ -777,7 +774,7 @@ async def refresh_server(
         changes.append(ChangedTool(tool_id=tool.id, name=tool.name, change="restored"))
         logger.info("Tool %s (%s) is on its server again", tool.name, tool.id)
 
-    config = _config(server)
+    config = server_config_of(server)
     if result.protocol_version != config.protocol_version:
         config.protocol_version = result.protocol_version
         server.config = config.model_dump(exclude_none=True)
@@ -803,7 +800,7 @@ async def set_server_visibility(
     if body.visibility == before:
         return sharing.result(server.id, before)
     if sharing.is_making_private(body):
-        if _config(server).auth_header:
+        if server_config_of(server).auth_header:
             await _refuse_keyed_private_with_public_agents(repo, server, "be made private")
         sharing.require_confirmation(body, label, await repo.count_external_bindings(server.id, server.tenant_id))
     server.visibility = body.visibility
@@ -833,7 +830,7 @@ async def list_tools(
     for tool, server in rows:
         mine = versions[tool.id]
         if not _sees_every_version(scope, tool):
-            mine = [v for v in mine if _value(v.status) == _PUBLISHED]
+            mine = [v for v in mine if enum_value(v.status) == _PUBLISHED]
         if not mine:
             # Its only published version was deprecated since the row was read.
             continue
@@ -846,10 +843,10 @@ async def list_tools(
                 owned=is_owned(scope, tool.tenant_id),
                 tool_server=_server_ref(scope, server),
                 version=mine[0].version,
-                status=_value(mine[0].status),
+                status=enum_value(mine[0].status),
                 published_version=_published_number(mine),
                 description=shown.description,
-                side_effect=_value(shown.side_effect),
+                side_effect=enum_value(shown.side_effect),
                 input_schema=shown.input_schema,
                 has_output_schema=shown.output_schema is not None,
                 published_at=shown.published_at,
@@ -876,7 +873,7 @@ async def _detail_after_write(
 
 
 def _require_open(tool: Tool, version: ToolVersion, action: str) -> None:
-    status = _value(version.status)
+    status = enum_value(version.status)
     if status not in OPEN_VERSION_STATUSES:
         raise AppError(
             f"Version {version.version} of tool '{tool.name}' is {status}; only a draft or failed version "
@@ -895,7 +892,7 @@ async def create_version(
     repo = ToolRepository(session)
     tool, server = await _owned_tool(repo, scope, tool_id)
     versions = await repo.list_versions(tool.id, for_update=True)
-    in_review = next((v for v in versions if _value(v.status) in OPEN_VERSION_STATUSES), None)
+    in_review = next((v for v in versions if enum_value(v.status) in OPEN_VERSION_STATUSES), None)
     if in_review is not None:
         raise AppError(
             f"Version {in_review.version} of tool '{tool.name}' is still in review; finish it first.",
@@ -940,16 +937,7 @@ async def update_version(
     actor = scope.user_id
     if "output_schema" in body.model_fields_set and body.output_schema != row.output_schema:
         row.output_schema = body.output_schema
-        new_hash = definition_hash(
-            {
-                "upstream_name": row.upstream_name,
-                "description": row.description,
-                "input_schema": row.input_schema,
-                "output_schema": row.output_schema,
-                "http_binding": row.http_binding,
-                "side_effect": _value(row.side_effect),
-            }
-        )
+        new_hash = definition_hash({field: enum_value(getattr(row, field)) for field in DEFINITION_FIELDS})
         if new_hash != row.definition_hash:
             row.definition_hash = new_hash
             _reopen(row)
@@ -981,11 +969,11 @@ async def test_version(
     row = await repo.get_version(tool.id, version)
     if row is None:
         raise EntityNotFoundError(f"Version {version} of tool {tool_id}")
-    if _value(row.status) == _RETIRED:
+    if enum_value(row.status) == _RETIRED:
         raise AppError(f"Version {version} of tool '{tool.name}' is retired.", code="VERSION_RETIRED", status_code=409)
-    if _value(server.status) != ToolServerStatus.ACTIVE.value:
+    if enum_value(server.status) != ToolServerStatus.ACTIVE.value:
         raise AppError(
-            f"Tool server '{server.name}' is {_value(server.status)}.", code="TOOL_SERVER_NOT_ACTIVE", status_code=409
+            f"Tool server '{server.name}' is {enum_value(server.status)}.", code="TOOL_SERVER_NOT_ACTIVE", status_code=409
         )
     target = call_target(tool, row, server, await repo.credential_for(server.id, scope.tenant_id))
     version_id, tested_hash = row.id, row.definition_hash
@@ -1078,7 +1066,7 @@ async def set_version_status(
     require_write(scope)
     repo = ToolRepository(session)
     tool, server, row = await _owned_version(repo, scope, tool_id, version)
-    status = _value(row.status)
+    status = enum_value(row.status)
     required = _PUBLISHED if body.status == _DEPRECATED else _DEPRECATED
     if status != required:
         raise AppError(

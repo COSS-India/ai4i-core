@@ -21,9 +21,9 @@ class Settings(BaseSettings):
     # ── Service identity ──
     service_name: str = "harness-service"
     service_version: str = "0.1.0"
-    environment: str = "development"
+    # Required: a missing ENVIRONMENT must not count as local and skip the egress checks.
+    environment: str
     log_level: str = "INFO"
-    debug: bool = False
 
     # ── Server ──
     host: str = "0.0.0.0"
@@ -56,16 +56,16 @@ class Settings(BaseSettings):
     # directly: the run token must pass /auth/validate on every LLM call for
     # revocation, budget/quota and billing headers. Required, no default.
     llm_base_url: str
-    internal_service_token: str
+    internal_service_token: str = Field(min_length=1)
     http_timeout_s: float = 120.0
 
     # ── Tool gateway (in-process, app/gateway/) ──
-    # A RegistryUnavailable (platform-core unreachable) or an unavailable
+    # A RegistryUnavailable (registry database unreachable) or an unavailable
     # auth-service means the call never reached the tool, so both are retried.
     tool_call_retry_attempts: int = 3
     tool_call_retry_backoff_s: float = 0.5
-    # Its own httpx client's timeout for calls to auth-service/platform-core
-    # (binding lookups, run-token validation) — tighter than http_timeout_s above.
+    # Its own httpx client's timeout for run-token validation by auth-service —
+    # tighter than http_timeout_s above.
     internal_http_timeout_s: float = 5.0
     binding_cache_ttl_s: int = 30
     cache_max_entries: int = 10000
@@ -100,10 +100,10 @@ class Settings(BaseSettings):
 
     # ── Agent registry ──
     # Base64 32-byte AES-256-GCM key for stored tool credentials; required at startup.
-    # The same key platform-core uses, so credentials stored before the move still decrypt.
     service_credentials_encryption_key: Optional[str] = None
     registry_list_limit: int = Field(default=1000, ge=1)
     agent_max_skills: int = Field(default=20, ge=1)
+    agent_max_tools: int = Field(default=32, ge=1)
     skill_content_max_bytes: int = Field(default=20 * 1024, ge=1)
     tool_drift_check_interval_s: int = Field(default=21600, ge=60)
 

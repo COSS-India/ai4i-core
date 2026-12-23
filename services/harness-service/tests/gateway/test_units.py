@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 
 from app.gateway.services.egress import EgressDenied, EgressPolicy, EgressSession
-from app.gateway.services.mcp_client import McpSession
+from app.gateway.services.mcp_client import McpError, McpSession
 from app.gateway.services.openapi_adapter import OpenApiBindingError, build_request
 from app.gateway.services.output import truncate_utf8
 
@@ -180,3 +180,44 @@ async def test_real_socket_pinned_connect_and_open_sse(live_mcp_server):
     assert (text, is_error) == ("live:ok", False)
     assert seen_hosts
     assert all(h == f"tool.example.test:{port}" for h in seen_hosts)
+
+
+class _ChunkedResponse:
+    def __init__(self, chunks: list[bytes]):
+        self._chunks = chunks
+
+    async def aiter_bytes(self):
+        for chunk in self._chunks:
+            yield chunk
+
+
+async def test_sse_event_split_across_chunks_is_read():
+    message = {"jsonrpc": "2.0", "id": 1, "result": {"text": "naïve"}}
+    data = b"data: " + json.dumps(message, ensure_ascii=False).encode() + b"\r\n\r\n"
+    chunks = [data[i:i + 3] for i in range(0, len(data), 3)]
+    session = McpSession(None, "http://tool.example.test/mcp", {}, 1 << 20)
+    assert await session._read_sse(_ChunkedResponse(chunks), 1) == message
+
+
+async def test_sse_stream_without_newlines_stops_at_the_cap():
+    session = McpSession(None, "http://tool.example.test/mcp", {}, 1024)
+    with pytest.raises(McpError, match="size limit"):
+        await session._read_sse(_ChunkedResponse([b"x" * 512] * 3), 1)
+
+
+def test_openapi_refs_that_fan_out_are_refused():
+    from app.gateway.services.discovery import DiscoveryFailed, parse_openapi
+
+    # Each schema refers to the next one twice: inlined, the size doubles per level.
+    schemas = {f"S{i}": {"type": "object", "properties": {"a": {"$ref": f"#/components/schemas/S{i + 1}"},
+                                                          "b": {"$ref": f"#/components/schemas/S{i + 1}"}}}
+               for i in range(40)}
+    schemas["S40"] = {"type": "string"}
+    doc = {
+        "openapi": "3.1.0",
+        "components": {"schemas": schemas},
+        "paths": {"/x": {"post": {"operationId": "x", "requestBody": {
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/S0"}}}}}}},
+    }
+    with pytest.raises(DiscoveryFailed, match="too large"):
+        parse_openapi(doc, "http://tool.example.test")

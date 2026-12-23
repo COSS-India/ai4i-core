@@ -14,6 +14,7 @@ from opentelemetry import trace
 from opentelemetry.trace import NonRecordingSpan, SpanContext, Status, StatusCode, TraceFlags
 from referencing import Registry
 from referencing.exceptions import Unresolvable
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent.context import RunContext
 from app.agent.graph import build_graph
@@ -159,6 +160,9 @@ class RunExecutor:
             return
         try:
             await self._process(run_id, owner, on_beat)
+        except (SQLAlchemyError, OSError) as exc:
+            # Escaped before the run recorded an outcome: ack'ing would strand it in queued.
+            raise TransientError(f"run store unavailable: {type(exc).__name__}") from exc
         finally:
             await self._release(run_id, owner)
 

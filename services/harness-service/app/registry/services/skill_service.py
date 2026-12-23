@@ -10,7 +10,7 @@ version; a published version is never edited. Each function owns its
 transaction and commits once.
 """
 
-from typing import Any, Optional
+from typing import Optional
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai4i_core.exceptions import AppError, DuplicateEntityError, EntityNotFoundError, InsufficientPermissionsError
 from app.registry.models.skill import Skill, SkillStatus, SkillVersion
-from app.registry.models.tool import RegistryVersionStatus, Visibility
+from app.registry.models.tool import RegistryVersionStatus, Visibility, enum_value
 from app.registry.repositories.skill_repository import SkillRepository
 from app.registry.repositories.version_status import step_version_status
 from app.registry.repositories.visibility import RUNNABLE_VERSION_STATUSES, ListQuery
@@ -47,10 +47,6 @@ from app.registry.services.scope import (
 from app.registry.services.skill_parser import ParsedSkill
 
 
-def _value(v: Any) -> Any:
-    return getattr(v, "value", v)
-
-
 def version_summary(row: SkillVersion, size_bytes: int) -> SkillVersionSummary:
     """Never reads ``row.content``: the list query leaves it unloaded."""
     return SkillVersionSummary(
@@ -60,7 +56,7 @@ def version_summary(row: SkillVersion, size_bytes: int) -> SkillVersionSummary:
         description=row.description,
         content_hash=row.content_hash,
         size_bytes=size_bytes,
-        status=_value(row.status),
+        status=enum_value(row.status),
         published_at=row.published_at,
         published_by=row.published_by,
         created_at=row.created_at,
@@ -162,7 +158,7 @@ async def get_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID) -
     skill = await _visible_skill(repo, scope, skill_id, shared=True)
     rows = await repo.list_version_rows(skill_id)
     if not _sees_all_versions(scope, skill):
-        rows = [(row, size) for row, size in rows if _value(row.status) in RUNNABLE_VERSION_STATUSES]
+        rows = [(row, size) for row, size in rows if enum_value(row.status) in RUNNABLE_VERSION_STATUSES]
     return SkillDetail(
         **SkillItem.model_validate(skill).model_dump(),
         owned=is_owned(scope, skill.tenant_id),
@@ -178,7 +174,7 @@ async def get_skill_version(
     repo = SkillRepository(session)
     skill = await _visible_skill(repo, scope, skill_id, shared=True)
     row = await repo.get_version(skill_id, version)
-    if row is None or not (_sees_all_versions(scope, skill) or _value(row.status) in RUNNABLE_VERSION_STATUSES):
+    if row is None or not (_sees_all_versions(scope, skill) or enum_value(row.status) in RUNNABLE_VERSION_STATUSES):
         raise EntityNotFoundError(f"Skill {skill_id} version {version}")
     return version_item(row)
 
@@ -247,7 +243,8 @@ async def publish_skill_version(
     """draft → published; the version is frozen from here on."""
     require_write(scope)
     repo = SkillRepository(session)
-    skill = await _writable_skill(repo, scope, skill_id)
+    # Locked: a concurrent delete (FOR UPDATE) can't retire the skill between the check and the publish.
+    skill = await _writable_skill(repo, scope, skill_id, for_update=True)
     _not_retired(skill)
     row = await repo.get_version(skill_id, version, for_update=True)
     if row is None:
@@ -290,7 +287,7 @@ async def delete_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID
         raise InsufficientPermissionsError()
     repo = SkillRepository(session)
     skill = await _writable_skill(repo, scope, skill_id, for_update=True)
-    before = _value(skill.status)
+    before = enum_value(skill.status)
     if before != SkillStatus.RETIRED.value:
         # A global skill is the platform's: every tenant's agents count.
         in_use = await repo.count_live_agent_bindings(skill_id, skill.tenant_id)

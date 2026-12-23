@@ -24,7 +24,7 @@ import LoadingSpinner from "../common/LoadingSpinner";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
 import ReviewPanel from "../agentic/ReviewPanel";
 import TestResultView, { TestOutcomeBadge } from "../agentic/TestResultView";
-import { StatusBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
+import { isInReview, StatusBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
 import {
   agentRegistryKeys,
   getAgentVersion,
@@ -41,7 +41,7 @@ import { showToast } from "../../utils/toast";
 import { fmtDate } from "../../utils/valueFormatters";
 
 /** Why the reviewer can't approve yet; null when the newest test of the version as it is now passed. */
-export function agentApproveBlockedReason(tests: AgentVersionTestItem[]): string | null {
+function agentApproveBlockedReason(tests: AgentVersionTestItem[]): string | null {
   const latest = tests[0];
   if (!latest || !latest.current) return "Test the version as it is now (its tools included) before approving it.";
   if (!latest.passed) return "The newest test failed. Reject the version with a comment, or fix it and test again.";
@@ -123,7 +123,7 @@ export default function AgentReviewDrawer({ agentId, version, canEdit, onClose, 
   const item = versionQuery.data;
   const tests = testsQuery.data ?? [];
   const parsedArgs = parseJsonObject(argsText);
-  const inReview = item ? item.status === "draft" || item.status === "review_failed" : false;
+  const inReview = item ? isInReview(item.status) : false;
 
   const runTest = async () => {
     if (version === null || !parsedArgs.value) return;
@@ -246,7 +246,7 @@ export default function AgentReviewDrawer({ agentId, version, canEdit, onClose, 
                 <Button
                   size="sm"
                   colorScheme="blue"
-                  isDisabled={!parsedArgs.value}
+                  isDisabled={!parsedArgs.value || isReviewing}
                   isLoading={isTesting}
                   loadingText="Testing..."
                   onClick={() => void runTest()}
@@ -259,7 +259,7 @@ export default function AgentReviewDrawer({ agentId, version, canEdit, onClose, 
           ) : null}
           {canEdit && inReview ? (
             <FormSection title="Review">
-              <ReviewPanel approveBlockedReason={agentApproveBlockedReason(tests)} isSaving={isReviewing} onReview={review} />
+              <ReviewPanel approveBlockedReason={agentApproveBlockedReason(tests)} isSaving={isReviewing || isTesting} onReview={review} />
             </FormSection>
           ) : null}
         </VStack>

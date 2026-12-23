@@ -556,7 +556,6 @@ export type AgentDetail = z.infer<typeof agentDetailSchema>;
 export type RunCreated = z.infer<typeof runCreatedSchema>;
 export type RunTotals = z.infer<typeof runTotalsSchema>;
 export type RunResponse = z.infer<typeof runResponseSchema>;
-export type RunError = z.infer<typeof runErrorSchema>;
 export type RunSummary = z.infer<typeof runSummarySchema>;
 export type RunList = z.infer<typeof runListSchema>;
 /** A registry list; `truncated` when the server stopped at its row limit (REGISTRY_LIST_LIMIT). */

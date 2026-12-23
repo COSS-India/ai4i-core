@@ -20,7 +20,6 @@ export type {
   SkillDetail,
   SkillItem,
   SkillListItem,
-  SkillStatus,
   SkillVersionItem,
   SkillVersionSummary,
 } from "./dto/schemas/agentic";
@@ -94,8 +93,8 @@ export async function deprecateSkillVersion(skillId: string, version: number): P
   return skillVersionResponseSchema.parse(response.data).data;
 }
 
-/** Retires the skill. 409 while a published or deprecated agent version uses it, unless an admin forces it. */
-export async function deleteSkill(skillId: string, force = false): Promise<SkillItem> {
-  const response = await apiClient.delete(ep.skill(skillId), { params: force ? { force: true } : undefined });
+/** Retires the skill. 409 while a published or deprecated agent version uses it. */
+export async function deleteSkill(skillId: string): Promise<SkillItem> {
+  const response = await apiClient.delete(ep.skill(skillId));
   return skillDeleteResponseSchema.parse(response.data).data;
 }

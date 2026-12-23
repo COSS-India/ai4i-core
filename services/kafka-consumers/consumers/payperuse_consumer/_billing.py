@@ -633,7 +633,7 @@ async def record_usage_event(db: AsyncSession, event: UsageEvent) -> bool:
 
 AI_INFERENCE_SPAN = "ai-inference"
 REQUEST_SPAN = "request"
-# One per billable agent tool call, written by tool-gateway-service.
+# One per billable agent tool call, written by harness-service's tool gateway.
 TOOL_CALL_SPAN = "tool-call"
 TOOL_CALL_TYPE = "tool_call"
 

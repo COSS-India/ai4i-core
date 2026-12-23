@@ -10,6 +10,7 @@ counts the server's changes.
 
 import enum
 import uuid
+from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -44,6 +45,11 @@ class ToolServerStatus(str, enum.Enum):
     ACTIVE = "active"
     SUSPENDED = "suspended"
     RETIRED = "retired"
+
+
+def enum_value(v: Any) -> Any:
+    """A column value as stored: the enum's value, or ``v`` itself when it is already plain."""
+    return getattr(v, "value", v)
 
 
 class RegistryVersionStatus(str, enum.Enum):
@@ -126,7 +132,7 @@ class ToolServer(_Audited, Base):
     # +1 whenever the server's settings or any of its tools' definitions change.
     version = Column(Integer, nullable=False, server_default=text("1"))
     # Connection settings, one shape per source_type (schemas/tool.py ServerConfig):
-    # endpoint_url, openapi_doc, protocol_version, auth_header. No secrets.
+    # endpoint_url, openapi_doc, protocol_version, auth_header, auth_scheme. No secrets.
     config = Column(JSONB, nullable=False)
     visibility = visibility_column()
     status = Column(

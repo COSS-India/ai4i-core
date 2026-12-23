@@ -1,9 +1,10 @@
-import { Alert, AlertDescription, AlertIcon, Box, Button, Code, HStack, Text } from "@chakra-ui/react";
+import { Box, Button, Code, HStack, Text } from "@chakra-ui/react";
 import { RepeatIcon } from "@chakra-ui/icons";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import React, { useMemo, useState } from "react";
 import DataTable, { type DataTableColumn } from "../common/table";
 import { ShortHash, StatusBadge, formatCount } from "../agentic/agenticDisplay";
+import LoadErrorAlert from "../agentic/LoadErrorAlert";
 import { listRuns, RUN_STATUSES, type RunStatus, type RunSummary } from "../../services/agentRunsService";
 import { parseAgenticError } from "../../utils/agenticErrors";
 import { EMPTY_VALUE, fmtDate } from "../../utils/valueFormatters";
@@ -11,7 +12,7 @@ import { EMPTY_VALUE, fmtDate } from "../../utils/valueFormatters";
 const PAGE_SIZE = 20;
 const ALL = "all";
 
-export const agentRunsKey = (agentId: string) => ["agent-runs", agentId] as const;
+const agentRunsKey = (agentId: string) => ["agent-runs", agentId] as const;
 
 function duration(run: RunSummary): string {
   if (!run.ended_at) return EMPTY_VALUE;
@@ -111,13 +112,7 @@ export default function AgentRunHistory({ agentId }: Readonly<{ agentId: string 
         emptyMessage={status === ALL ? "No runs yet." : "No runs with this status."}
         emptyContent={
           loadError ? (
-            <Alert status="error" borderRadius="md">
-              <AlertIcon />
-              <AlertDescription flex="1">{loadError.message}</AlertDescription>
-              <Button size="sm" onClick={() => void query.refetch()}>
-                Retry
-              </Button>
-            </Alert>
+            <LoadErrorAlert error={loadError} onRetry={() => void query.refetch()} />
           ) : undefined
         }
         filterDefs={[

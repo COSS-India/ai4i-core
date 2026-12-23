@@ -13,8 +13,8 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
-from app.gateway.core import error_codes as ec
-from app.gateway.core import genai_semconv as semconv
+from app.core import errors as ec
+from app.core import semconv
 from app.gateway.schemas import ToolCallRequest, ToolCallResponse
 from app.gateway.services.auth_client import RunIdentity
 
@@ -61,11 +61,11 @@ def build_tool_call_record(
         "input_tokens": 1,
         "output_tokens": 0,
         "status": response.status,
-        semconv.AI4I_RUN_ID: identity.run_id,
-        semconv.GEN_AI_AGENT_ID: identity.agent_id,
-        semconv.AI4I_AGENT_VERSION_ID: identity.agent_version_id,
-        semconv.GEN_AI_TOOL_NAME: request.exposed_name,
-        semconv.GEN_AI_TOOL_CALL_ID: request.tool_call_id,
+        semconv.ATTR_RUN_ID: identity.run_id,
+        semconv.ATTR_AGENT_ID: identity.agent_id,
+        semconv.ATTR_AGENT_VERSION_ID: identity.agent_version_id,
+        semconv.ATTR_TOOL_NAME: request.exposed_name,
+        semconv.ATTR_TOOL_CALL_ID: request.tool_call_id,
     }
     optional = {
         "api_key_id": identity.api_key_id,
@@ -73,7 +73,7 @@ def build_tool_call_record(
         "tier_id": identity.tier_id,
         "userId": identity.user_id,
         "error_code": response.error_code,
-        semconv.AI4I_TOOL_ID: tool_id,
+        semconv.ATTR_TOOL_ID: tool_id,
     }
     attributes.update({k: v for k, v in optional.items() if v is not None})
     return {
@@ -175,7 +175,7 @@ def _log_failure(record: dict[str, Any], exc: BaseException) -> None:
                 "event": "ppu.tool_call.publish_failed",
                 "error": type(exc).__name__,
                 "tenant_id": attrs.get("tenantId"),
-                "run_id": attrs.get(semconv.AI4I_RUN_ID),
+                "run_id": attrs.get(semconv.ATTR_RUN_ID),
                 "correlation_id": attrs.get("correlation_id"),
             }
         },

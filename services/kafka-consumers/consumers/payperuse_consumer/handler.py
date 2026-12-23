@@ -89,7 +89,7 @@ def _get_otel_attributes(attrs: dict):
 RUN_AUTH_TYPE = "run"
 
 # Span attribute -> usage_events.metadata key. Run attributes are set by
-# inference-service (trace/run_identity.py) and tool-gateway-service only for
+# inference-service (trace/run_identity.py) and harness-service's tool gateway only for
 # run-token requests; the tool attributes only by the gateway's tool-call record.
 _RUN_METADATA = (
     ("ai4i.run_id", "run_id"),

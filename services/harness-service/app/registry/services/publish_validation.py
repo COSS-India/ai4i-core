@@ -4,18 +4,18 @@
 2. Every bound tool is published and its server active.
 3. Every bound tool belongs to the agent's tenant, is platform-global, or is
    another tenant's tool on a public server. A public agent binds no tool that
-   takes an API key on a private server: other tenants can't set a key for it.
-4. exposed_name values are unique.
-5. The spec validates against AgentSpec, limits are within platform maxima,
+   takes an API key on a private server that doesn't share its key: other
+   tenants can't set a key for it.
+4. The spec validates against AgentSpec, limits are within platform maxima,
    and llm.parallel_tool_calls needs supports_parallel_tool_calls.
-6. Every bound skill version is published and its skill active, and belongs
-   to the agent's tenant, is global or is another tenant's public skill; skill names are unique, there are at
+5. Every bound skill version is published and its skill active, and belongs
+   to the agent's tenant, is global or is another tenant's public skill; there are at
    most ``max_skills`` of them, and no tool is exposed as ``load_skill``
    (the name the harness gives the skill loader).
 
-A bound tool that is missing or belongs to another tenant and isn't shared
-is reported the same way (TOOL_NOT_FOUND), so publish never reveals another
-tenant's private rows.
+Another tenant's tool on a private server is reported as TOOL_NOT_FOUND, so
+publish never reveals another tenant's private rows. Unique exposed names and
+skill names are enforced when the draft is saved (and by the bindings' keys).
 """
 
 from dataclasses import dataclass
@@ -34,12 +34,10 @@ class BoundTool:
 
     exposed_name: str
     tool_id: UUID
-    # False when the tool row doesn't exist.
-    found: bool
-    tool_tenant_id: Optional[int] = None
-    version: Optional[int] = None
-    version_status: Optional[str] = None
-    server_status: Optional[str] = None
+    tool_tenant_id: Optional[int]
+    version: int
+    version_status: str
+    server_status: str
     server_public: bool = False
     # Takes an API key on a tenant's private server (resolve.key_not_shareable).
     key_not_shareable: bool = False
@@ -109,7 +107,7 @@ def _service_problems(model_service_id: str, service: Optional[ModelServiceInfo]
 def _binding_problems(b: BoundTool, agent_tenant_id: int, agent_public: bool) -> List[Problem]:
     field = _binding_field(b.exposed_name)
     foreign = b.tool_tenant_id is not None and b.tool_tenant_id != agent_tenant_id
-    if not b.found or (foreign and not b.server_public):
+    if foreign and not b.server_public:
         return [Problem("TOOL_NOT_FOUND", f"Tool {b.tool_id} ('{b.exposed_name}') not found.", field)]
     problems: List[Problem] = []
     if b.tool_removed:
@@ -133,7 +131,7 @@ def _binding_problems(b: BoundTool, agent_tenant_id: int, agent_public: bool) ->
             Problem(
                 "TOOL_KEY_NOT_SHAREABLE",
                 f"'{b.exposed_name}' needs an API key and its server is private, so other institutions running "
-                "this shared agent can't set theirs. Share the server, or keep the agent private.",
+                "this shared agent can't set theirs. Share the server or its key, or keep the agent private.",
                 field,
             )
         )
@@ -171,12 +169,6 @@ def _skill_set_problems(
 ) -> List[Problem]:
     """Problems of the skills taken together: names, count, and the loader's reserved name."""
     problems: List[Problem] = []
-    skill_names = [sk.name for sk in skills]
-    skill_dupes = sorted({n for n in skill_names if skill_names.count(n) > 1})
-    if skill_dupes:
-        problems.append(
-            Problem("DUPLICATE_SKILL_NAME", f"Skill name duplicated: {', '.join(skill_dupes)}.", "skills")
-        )
     if max_skills is not None and len(skills) > max_skills:
         problems.append(
             Problem("TOO_MANY_SKILLS", f"{len(skills)} skills bound; at most {max_skills} are allowed.", "skills")
@@ -245,19 +237,11 @@ def validate_agent_publish(
     for b in bindings:
         problems.extend(_binding_problems(b, agent_tenant_id, agent_public))
 
-    # 4. exposed_name uniqueness
-    names = [b.exposed_name for b in bindings]
-    dupes = sorted({n for n in names if names.count(n) > 1})
-    if dupes:
-        problems.append(
-            Problem("DUPLICATE_EXPOSED_NAME", f"exposed_name duplicated: {', '.join(dupes)}.", "bindings")
-        )
-
-    # 6. skills
+    # 5. skills
     for sk in skills:
         problems.extend(_skill_problems(sk, agent_tenant_id))
-    problems.extend(_skill_set_problems(skills, max_skills, names))
+    problems.extend(_skill_set_problems(skills, max_skills, [b.exposed_name for b in bindings]))
 
-    # 5. spec: one problem per schema error
+    # 4. spec: one problem per schema error
     problems.extend(_spec_problems(spec, model_service_id, service))
     return problems

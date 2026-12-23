@@ -1,4 +1,4 @@
-"""HTTP clients for platform-core, auth-service and inference-service, plus the
+"""Clients for the registry (in-process), auth-service and the LLM, plus the
 in-process tool gateway (app/gateway/).
 
 Every outgoing HTTP call carries the current W3C trace context (``traceparent``).
@@ -234,7 +234,7 @@ class Clients:
 
     # ── tool gateway (in-process, app/gateway/) ─────────────────────────────
     async def call_tool(self, token: str, body: dict, context: Context) -> ToolResult:
-        """RegistryUnavailable (platform-core unreachable) or an unavailable
+        """RegistryUnavailable (registry database unreachable) or an unavailable
         auth-service means the call never reached the tool, so both are
         retried with backoff; once retries are exhausted the run fails. Any
         other failure is returned to the model as a tool error."""

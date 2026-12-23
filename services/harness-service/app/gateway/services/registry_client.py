@@ -9,7 +9,7 @@ from cachetools import TTLCache
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.gateway.core import error_codes as ec
+from app.core import errors as ec
 from app.gateway.schemas import Binding
 from app.registry.database import session_factory
 

@@ -1,6 +1,7 @@
 """Agent registry schemas: the agent spec (agent_versions.spec), agent and
 version bodies, and the internal resolution payloads."""
 
+from collections import Counter
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
@@ -9,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.registry.schemas.common import MessageMeta, SuccessResponse, SuccessResponseWithMeta
 from app.registry.schemas.sharing import CappedList, VisibilityValue
-from app.registry.schemas.tool import TEST_ARGUMENTS_MAX_BYTES, TestCallResult, _json_size
+from app.registry.schemas.tool import TEST_ARGUMENTS_MAX_BYTES, TestCallResult, _json_size, check_json_schema
 
 INSTRUCTIONS_MAX_BYTES = 32 * 1024
 _NAME_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"
@@ -22,7 +23,9 @@ PLATFORM_LIMIT_MAXIMA = {
     "max_steps": 50,
     "max_tool_calls": 100,
     "max_input_tokens": 1_000_000,
+    "max_output_tokens": 1_000_000,
     "max_wall_clock_s": 600,
+    "max_same_call_repeats": 100,
 }
 
 
@@ -50,6 +53,13 @@ class AgentLimits(_Strict):
 
 class AgentOutputConfig(_Strict):
     json_schema: Optional[Dict[str, Any]] = None
+
+    @field_validator("json_schema")
+    @classmethod
+    def valid_schema(cls, v: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if v is not None:
+            check_json_schema(v, "output.json_schema")
+        return v
 
 
 class AgentSpec(_Strict):
@@ -85,6 +95,10 @@ class SkillBindingIn(_Strict):
     version: Optional[int] = Field(None, gt=0, le=2_147_483_647)
 
 
+def _duplicates(values) -> List[str]:
+    return sorted(value for value, n in Counter(values).items() if n > 1)
+
+
 class AgentVersionBody(_Strict):
     """PUT /agents/{id}/versions/{v}: replaces a draft's content."""
 
@@ -96,8 +110,7 @@ class AgentVersionBody(_Strict):
     @field_validator("skills")
     @classmethod
     def unique_skill_ids(cls, v: List[SkillBindingIn]) -> List[SkillBindingIn]:
-        ids = [str(b.skill_id) for b in v]
-        dupes = sorted({i for i in ids if ids.count(i) > 1})
+        dupes = _duplicates(str(b.skill_id) for b in v)
         if dupes:
             raise ValueError(f"a skill can be bound once; duplicated: {', '.join(dupes)}")
         return v
@@ -105,8 +118,7 @@ class AgentVersionBody(_Strict):
     @field_validator("bindings")
     @classmethod
     def unique_exposed_names(cls, v: List[BindingIn]) -> List[BindingIn]:
-        names = [b.exposed_name for b in v]
-        dupes = sorted({n for n in names if names.count(n) > 1})
+        dupes = _duplicates(b.exposed_name for b in v)
         if dupes:
             raise ValueError(f"exposed_name must be unique; duplicated: {', '.join(dupes)}")
         return v
@@ -332,7 +344,6 @@ class ResolvedAgent(BaseModel):
     agent_version_id: UUID
     version: int
     spec: Dict[str, Any]
-    spec_hash: str
     model_service_id: str
     supports_parallel_tool_calls: bool
     tools: List[ResolvedTool]

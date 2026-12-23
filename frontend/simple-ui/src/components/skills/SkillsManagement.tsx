@@ -6,15 +6,13 @@ import CreateButton from "../common/CreateButton";
 import ManagementPageHeader from "../common/ManagementPageHeader";
 import SkillViewDrawer from "./SkillViewDrawer";
 import UploadSkillDrawer from "./UploadSkillDrawer";
-import ApiErrorAlert from "../agentic/ApiErrorAlert";
+import LoadErrorAlert from "../agentic/LoadErrorAlert";
 import { ListCutNotice } from "../agentic/agenticDisplay";
 import { OwnerCell, VisibilityBadge } from "../agentic/VisibilityControl";
 import { useRegistryFilters } from "../agentic/useRegistryFilters";
 import { listSkills, skillsKeys, type SkillListItem } from "../../services/skillsService";
 import { parseAgenticError } from "../../utils/agenticErrors";
 import { fmtDate } from "../../utils/valueFormatters";
-import { useAuth } from "../../hooks/useAuth";
-import { isPlatformAdminUser } from "../../utils/rbac";
 
 /** Built outside the component so the cell renderers are not recreated as nested components. */
 function buildColumns(
@@ -105,7 +103,6 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
   const filters = useRegistryFilters(OWNER_LABELS);
   const { owner, tenantId } = filters;
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const { user } = useAuth();
 
   const skillsQuery = useQuery({
     queryKey: skillsKeys.list(owner, tenantId),
@@ -117,7 +114,7 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
   const canManageSelected =
     canManage &&
     selected !== null &&
-    (selected.owned || (selected.tenant_id === null && isPlatformAdminUser(user?.roles)));
+    (selected.owned || (selected.tenant_id === null && filters.isAdmin));
   const institutionName = filters.isAdmin ? filters.institutionName : undefined;
   const columns = useMemo(() => buildColumns(institutionName), [institutionName]);
   const loadError = skillsQuery.isError ? parseAgenticError(skillsQuery.error, "Could not load skills.") : null;
@@ -142,7 +139,6 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
           ) : undefined
         }
       />
-      {loadError ? <ApiErrorAlert error={loadError} title="Could not load skills" /> : null}
       <DataTable
         layout="admin"
         fillHeight
@@ -156,6 +152,9 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
         loadingMessage="Loading skills..."
         emptyMessage={
           canManage ? "No skills yet. Upload a .md file to add one." : "No skills yet."
+        }
+        emptyContent={
+          loadError ? <LoadErrorAlert error={loadError} onRetry={() => void skillsQuery.refetch()} /> : undefined
         }
         noResultsMessage="No skills match your search."
         unfilteredCount={skills.length}

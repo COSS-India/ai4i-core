@@ -22,6 +22,8 @@ from app.registry.models.tool import RegistryVersionStatus, Visibility
 logger = logging.getLogger(__name__)
 
 RUNNABLE_VERSION_STATUSES = (RegistryVersionStatus.PUBLISHED.value, RegistryVersionStatus.DEPRECATED.value)
+# In review: editable, and at most one per tool or agent.
+OPEN_VERSION_STATUSES = (RegistryVersionStatus.DRAFT.value, RegistryVersionStatus.REVIEW_FAILED.value)
 
 
 class Owner(str, enum.Enum):

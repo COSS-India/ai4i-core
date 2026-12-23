@@ -38,8 +38,15 @@ def check_egress_settings(cfg: Settings) -> None:
 
     Without EGRESS_PROXY_URL the in-process check is the only guard, and it allows
     cluster addresses that sit in public IP space unless EGRESS_DENY_CIDRS lists them.
+    EGRESS_ALLOW_HOSTS (hosts that skip the IP check) is for local testing only.
     """
-    if cfg.egress_proxy_url or cfg.is_local_environment:
+    if cfg.is_local_environment:
+        if cfg.egress_allow_hosts:
+            logger.warning("EGRESS_ALLOW_HOSTS is set; the tool egress IP check is bypassed for those hosts")
+        return
+    if cfg.egress_allow_hosts:
+        raise RuntimeError(f"EGRESS_ALLOW_HOSTS must be empty when ENVIRONMENT={cfg.environment!r}")
+    if cfg.egress_proxy_url:
         return
     if cfg.requires_egress_proxy:
         raise RuntimeError(f"EGRESS_PROXY_URL is required when ENVIRONMENT={cfg.environment!r}")
@@ -72,10 +79,6 @@ async def lifespan(app: FastAPI):
     cfg: Settings = app.state.settings
     check_egress_settings(cfg)
     setup_tracing(cfg)
-    if not cfg.internal_service_token:
-        logger.warning("INTERNAL_SERVICE_TOKEN is not set: tool discover is disabled and binding lookups will be rejected")
-    if cfg.egress_allow_hosts:
-        logger.warning("EGRESS_ALLOW_HOSTS is set; the tool egress IP check is bypassed for those hosts")
     init_kafka_producer(cfg.kafka_server, cfg.kafka_topic_otel_trace, enabled=cfg.kafka_enabled)
     if not cfg.kafka_enabled:
         logger.warning("KAFKA_ENABLED is false: tool calls are not metered")

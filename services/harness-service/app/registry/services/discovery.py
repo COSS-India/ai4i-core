@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 from ai4i_core.exceptions import AppError
 from pydantic import ValidationError as PydanticValidationError
 
-from app.gateway.core import error_codes as ec
+from app.core import errors as ec
 from app.gateway.schemas import DiscoverRequest
 from app.gateway.services.discovery import Discoverer, DiscoveryFailed
 from app.gateway.services.egress import EgressDenied

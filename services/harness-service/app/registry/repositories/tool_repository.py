@@ -19,7 +19,7 @@ from app.registry.models.tool import (
     ToolVersion,
     Visibility,
 )
-from app.registry.repositories.visibility import RUNNABLE_VERSION_STATUSES, ListQuery, Owner
+from app.registry.repositories.visibility import OPEN_VERSION_STATUSES, RUNNABLE_VERSION_STATUSES, ListQuery, Owner
 
 
 def _tenant_is(column, tenant_id: Optional[int]):
@@ -41,9 +41,6 @@ def _own_or_global(column, tenant_id: Optional[int]):
 
 
 PUBLISHED = RegistryVersionStatus.PUBLISHED.value
-OPEN_VERSION_STATUSES = (RegistryVersionStatus.DRAFT.value, RegistryVersionStatus.REVIEW_FAILED.value)
-
-
 def has_version_in(statuses):
     """The Tool row has a version in one of ``statuses``."""
     return (
@@ -107,7 +104,9 @@ class ToolRepository:
         stmt = select(ToolServer).where(_tenant_is(ToolServer.tenant_id, tenant_id), ToolServer.name == name)
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
-    async def list_servers_with_counts(self, tenant_id: Optional[int]) -> List[Tuple[ToolServer, int, int, int]]:
+    async def list_servers_with_counts(
+        self, tenant_id: Optional[int], fetch_limit: int
+    ) -> List[Tuple[ToolServer, int, int, int]]:
         """The tenant's and global servers with counts of tools, tools with a
         published version and tools with a version in review."""
         flags = (
@@ -131,6 +130,7 @@ class ToolRepository:
             .where(_own_or_global(ToolServer.tenant_id, tenant_id))
             .group_by(ToolServer.id)
             .order_by(ToolServer.name, ToolServer.id)
+            .limit(fetch_limit)
         )
         return [tuple(row) for row in (await self._db.execute(stmt)).all()]
 
@@ -165,7 +165,7 @@ class ToolRepository:
 
     async def owner_public_agents(self, server_id: UUID, owner_tenant_id: int) -> List[str]:
         """Names of the owner's public agents whose runnable versions bind a
-        tool of the server: other tenants run them with their own keys."""
+        tool of the server: other tenants run them with their own keys unless the server shares its key."""
         stmt = (
             select(Agent.name)
             .distinct()

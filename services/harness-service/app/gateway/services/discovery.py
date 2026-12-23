@@ -18,6 +18,9 @@ _HTTP_METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "tr
 _READ_METHODS = {"GET", "HEAD"}
 _PARAM_LOCATIONS = {"path", "query", "header"}
 _MAX_REF_DEPTH = 64
+# Caps the inlined size of a whole document: refs that fan out (A refs B twice, B refs C twice, ...)
+# grow exponentially while staying far under the depth limit.
+_MAX_DEREF_NODES = 200_000
 
 
 class DiscoveryFailed(Exception):
@@ -117,10 +120,16 @@ def _pointer(doc: dict[str, Any], ref: str) -> Any:
     return node
 
 
-def _deref(node: Any, doc: dict[str, Any], stack: tuple[str, ...] = ()) -> Any:
-    """Inline local ``#/`` refs. A recursive ref becomes ``{}`` (accept anything)."""
+def _deref(node: Any, doc: dict[str, Any], budget: list[int], stack: tuple[str, ...] = ()) -> Any:
+    """Inline local ``#/`` refs. A recursive ref becomes ``{}`` (accept anything).
+
+    ``budget`` is a one-item counter of nodes left for the whole document; running out raises.
+    """
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise DiscoveryFailed("openapi_doc expands to too large a schema")
     if isinstance(node, list):
-        return [_deref(item, doc, stack) for item in node]
+        return [_deref(item, doc, budget, stack) for item in node]
     if not isinstance(node, dict):
         return node
     ref = node.get("$ref")
@@ -129,10 +138,10 @@ def _deref(node: Any, doc: dict[str, Any], stack: tuple[str, ...] = ()) -> Any:
             raise DiscoveryFailed(f"External $ref '{ref}' is not supported")
         if ref in stack or len(stack) >= _MAX_REF_DEPTH:
             return {}
-        resolved = _deref(_pointer(doc, ref), doc, stack + (ref,))
-        siblings = {k: _deref(v, doc, stack) for k, v in node.items() if k != "$ref"}
+        resolved = _deref(_pointer(doc, ref), doc, budget, stack + (ref,))
+        siblings = {k: _deref(v, doc, budget, stack) for k, v in node.items() if k != "$ref"}
         return {**resolved, **siblings} if isinstance(resolved, dict) else resolved
-    return {k: _deref(v, doc, stack) for k, v in node.items()}
+    return {k: _deref(v, doc, budget, stack) for k, v in node.items()}
 
 
 def _json_schema(content: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
@@ -157,8 +166,9 @@ def parse_openapi(doc: dict[str, Any], base_url: str) -> list[DiscoveredTool]:
     if not isinstance(doc.get("paths"), dict):
         raise DiscoveryFailed("openapi_doc has no paths")
     tools: list[DiscoveredTool] = []
+    budget = [_MAX_DEREF_NODES]
     for path, raw_item in doc["paths"].items():
-        item = _deref(raw_item, doc)
+        item = _deref(raw_item, doc, budget)
         if not isinstance(item, dict):
             continue
         shared = item.get("parameters") or []

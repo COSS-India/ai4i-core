@@ -77,6 +77,7 @@ LLM = "http://llm.test/api/v1"
 
 def base_settings(**overrides) -> Settings:
     values = dict(
+        environment="test",
         internal_service_token=INTERNAL_TOKEN,
         auth_service_url=AUTH,
         llm_base_url=LLM,

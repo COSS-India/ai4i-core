@@ -13,7 +13,7 @@ from jsonschema.exceptions import best_match
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
-from app.gateway.core import error_codes as ec
+from app.core import errors as ec
 from app.gateway.schemas import Binding, CallTarget, ToolCallRequest, ToolCallResponse
 from app.gateway.services.auth_client import RunIdentity
 from app.gateway.services.credentials import credential_headers

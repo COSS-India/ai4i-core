@@ -105,7 +105,7 @@ class McpSession:
             "POST", self._url, headers=self._headers(), content=body,
             credential_headers=self._credential_headers,
         ) as response:
-            await response.aread()
+            await read_capped(response, self._max_response_bytes)
             if not response.is_success:
                 raise McpError(f"{method} rejected with HTTP {response.status_code}")
 
@@ -141,22 +141,34 @@ class McpSession:
         return result, headers
 
     async def _read_sse(self, response: httpx.Response, request_id: int) -> Optional[dict[str, Any]]:
-        """Read events until the response to ``request_id`` arrives."""
+        """Read events until the response to ``request_id`` arrives.
+
+        Bytes are counted as they arrive, so a stream that never sends a newline can't buffer past the cap.
+        """
         total = 0
+        pending = b""
         data_lines: list[str] = []
-        async for line in response.aiter_lines():
-            total += len(line) + 1
+        async for chunk in response.aiter_bytes():
+            total += len(chunk)
             if total > self._max_response_bytes:
                 raise McpError("MCP response exceeds the size limit")
-            if line:
-                value = _sse_data(line)
-                if value is not None:
-                    data_lines.append(value)
-                continue
-            found = _find_in_event(data_lines, request_id)
-            data_lines = []
-            if found is not None:
-                return found
+            pending += chunk
+            *lines, pending = pending.split(b"\n")
+            for raw in lines:
+                line = raw.decode("utf-8", errors="replace").rstrip("\r")
+                if line:
+                    value = _sse_data(line)
+                    if value is not None:
+                        data_lines.append(value)
+                    continue
+                found = _find_in_event(data_lines, request_id)
+                data_lines = []
+                if found is not None:
+                    return found
+        if pending:
+            value = _sse_data(pending.decode("utf-8", errors="replace").rstrip("\r"))
+            if value is not None:
+                data_lines.append(value)
         return _find_in_event(data_lines, request_id)
 
 

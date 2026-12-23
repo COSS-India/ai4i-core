@@ -4,8 +4,9 @@ A skill is a Markdown file of instructions an agent can load: YAML front
 matter with ``name`` and ``description``, then the instructions. Upload it as
 multipart (one ``file`` part) or as JSON ``{name, description, content}``.
 
-Tenant scope comes from X-Tenant-ID: callers see their own tenant's skills
-plus platform-global ones, and a skill of another tenant is 404. Reads need
+Tenant scope comes from X-Tenant-ID: callers see their own tenant's skills,
+platform-global ones and other tenants' public ones; another tenant's private
+skill is 404. Reads need
 X-Tenant-ID or ADMIN; writes need ADMIN or TENANT ADMIN, and global skills
 (``global: true``) are ADMIN only. Only a draft version can be published, and
 a published version never changes: uploading again adds a new draft version.
@@ -85,6 +86,16 @@ _UPLOAD_BODY = {
 }
 
 
+async def _read_body(request: Request, limit: int) -> bytes:
+    """The request body, refused (413) past ``limit`` bytes whether or not Content-Length is sent."""
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > limit:
+            raise AppError(f"The request is larger than {limit} bytes.", code="PAYLOAD_TOO_LARGE", status_code=413)
+    return bytes(body)
+
+
 async def _read_skill_request(request: Request) -> Tuple[ParsedSkill, bool, str]:
     """The skill in the request body, its ``global`` flag and its visibility.
     Multipart takes one .md file; JSON takes name, description and content."""
@@ -125,8 +136,9 @@ async def _read_skill_request(request: Request) -> Tuple[ParsedSkill, bool, str]
         return parse_skill_markdown(raw, max_content_bytes=max_bytes), is_global, visibility
 
     if content_type == "application/json":
+        raw_body = await _read_body(request, upload_limit + _UPLOAD_ENVELOPE_BYTES)
         try:
-            body = SkillJSONBody.model_validate(await request.json())
+            body = SkillJSONBody.model_validate_json(raw_body)
         except ValueError:
             raise ValidationError(
                 message="The body must be a JSON object with name, description and content.",

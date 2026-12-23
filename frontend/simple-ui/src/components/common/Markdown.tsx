@@ -31,6 +31,15 @@ const COMPONENTS: Components = {
       {children}
     </Link>
   ),
+  // An image would load its URL as soon as it renders (a tracking pixel); show it as a link instead.
+  img: ({ src, alt }) => {
+    const href = typeof src === "string" ? src : undefined;
+    return (
+      <Link href={href} color="blue.600" isExternal rel="noopener noreferrer">
+        {alt || href}
+      </Link>
+    );
+  },
   pre: ({ children }) => (
     <Box
       as="pre"

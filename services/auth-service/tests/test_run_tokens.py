@@ -198,6 +198,11 @@ class TestMint:
         resp, _ = _mint(client, agent_name=name)
         assert resp.status_code == 422
 
+    def test_a_token_needs_a_user_or_an_api_key(self, client):
+        # Neither: the token would skip the logout check and never be billed.
+        resp, _ = _mint(client, user_id=None, api_key_id=None)
+        assert resp.status_code == 422
+
     def test_ttl_capped_at_900(self, client):
         resp, _ = _mint(client, ttl_seconds=3600)
         claims = jwt.decode(resp.json()["token"], options={"verify_signature": False})

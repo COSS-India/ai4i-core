@@ -9,7 +9,6 @@ const STATUS_BADGES: Record<string, BadgeDef> = {
   retired: { label: "Retired", colorScheme: "gray" },
   draft: { label: "Draft", colorScheme: "blue" },
   review_failed: { label: "Review failed", colorScheme: "red" },
-  disabled: { label: "Disabled", colorScheme: "gray" },
   published: { label: "Published", colorScheme: "green" },
   deprecated: { label: "Deprecated", colorScheme: "orange" },
   queued: { label: "Queued", colorScheme: "gray" },
@@ -33,8 +32,12 @@ export function StatusBadge({ status }: Readonly<{ status: string }>) {
 const TOOL_STATUS_TIPS: Record<string, string> = {
   draft: "Not callable yet: test it and approve it to publish it.",
   review_failed: "Not callable: the review failed. Fix it, test it again and approve it.",
-  disabled: "Not callable: disabled by its owner. Enabling it makes it a draft to review again.",
 };
+
+/** A version still being reviewed: it can be edited, tested and approved. */
+export function isInReview(status: string): boolean {
+  return status === "draft" || status === "review_failed";
+}
 
 /** A tool's review status; agents call published tools only. */
 export function ToolStatusBadge({ status }: Readonly<{ status: string }>) {

@@ -1,10 +1,6 @@
 import {
-  Alert,
-  AlertDescription,
-  AlertIcon,
   Badge,
   Box,
-  Button,
   HStack,
   Text,
   Tooltip,
@@ -23,6 +19,7 @@ import {
 } from "../agentic/agenticDisplay";
 import { OwnerCell, VisibilityBadge } from "../agentic/VisibilityControl";
 import { useRegistryFilters } from "../agentic/useRegistryFilters";
+import LoadErrorAlert from "../agentic/LoadErrorAlert";
 import ToolDrawer from "./ToolDrawer";
 import {
   agentRegistryKeys,
@@ -215,13 +212,7 @@ export default function ToolCatalog({ canManage }: Readonly<ToolCatalogProps>) {
         }
         emptyContent={
           loadError ? (
-            <Alert status="error" borderRadius="md">
-              <AlertIcon />
-              <AlertDescription flex="1">{loadError.message}</AlertDescription>
-              <Button size="sm" onClick={() => void toolsQuery.refetch()}>
-                Retry
-              </Button>
-            </Alert>
+            <LoadErrorAlert error={loadError} onRetry={() => void toolsQuery.refetch()} />
           ) : undefined
         }
         noResultsMessage="No tools match your search."

@@ -12,10 +12,10 @@
  *   ...
  */
 
-export const SKILL_FILE_EXTENSION = ".md";
+const SKILL_FILE_EXTENSION = ".md";
 export const SKILL_MAX_BYTES = 32 * 1024;
-export const SKILL_NAME_PATTERN = /^[a-z0-9-]{1,64}$/;
-/** Largest instructions text the platform accepts (platform-core SKILL_CONTENT_MAX_BYTES). */
+const SKILL_NAME_PATTERN = /^[a-z0-9-]{1,64}$/;
+/** Largest instructions text the platform accepts (harness-service `skill_content_max_bytes`). */
 export const SKILL_CONTENT_MAX_BYTES = 20 * 1024;
 export const SKILL_DESCRIPTION_MAX_CHARS = 1024;
 
@@ -26,7 +26,7 @@ export interface ParsedSkill {
   body: string;
 }
 
-export type SkillParseResult =
+type SkillParseResult =
   | { ok: true; skill: ParsedSkill }
   | { ok: false; errors: string[] };
 

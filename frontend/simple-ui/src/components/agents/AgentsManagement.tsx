@@ -1,4 +1,4 @@
-import { Alert, AlertDescription, AlertIcon, Box, Button, Text } from "@chakra-ui/react";
+import { Box, Text } from "@chakra-ui/react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/router";
 import React, { useMemo, useState } from "react";
@@ -8,6 +8,7 @@ import ManagementPageHeader from "../common/ManagementPageHeader";
 import { ListCutNotice, StatusBadge } from "../agentic/agenticDisplay";
 import { OwnerCell, VisibilityBadge } from "../agentic/VisibilityControl";
 import { useRegistryFilters } from "../agentic/useRegistryFilters";
+import LoadErrorAlert from "../agentic/LoadErrorAlert";
 import AgentVersionDrawer, { type AgentVersionDrawerTarget } from "./AgentVersionDrawer";
 import {
   agentRegistryKeys,
@@ -150,13 +151,7 @@ export default function AgentsManagement({ canManage }: Readonly<AgentsManagemen
         }
         emptyContent={
           loadError ? (
-            <Alert status="error" borderRadius="md">
-              <AlertIcon />
-              <AlertDescription flex="1">{loadError.message}</AlertDescription>
-              <Button size="sm" onClick={() => void agentsQuery.refetch()}>
-                Retry
-              </Button>
-            </Alert>
+            <LoadErrorAlert error={loadError} onRetry={() => void agentsQuery.refetch()} />
           ) : undefined
         }
         noResultsMessage="No agents match your search."

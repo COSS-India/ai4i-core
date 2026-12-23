@@ -352,6 +352,7 @@ class Env:
 
 def gateway_settings(**overrides: Any) -> Settings:
     values = {
+        "environment": "test",
         "auth_service_url": "http://auth.internal",
         "internal_service_token": INTERNAL_TOKEN,
         "egress_allow_hosts": "",

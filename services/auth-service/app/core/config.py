@@ -176,7 +176,6 @@ class AuthSettings(BaseSettings):
     # Comma-separated "METHOD /path" routes a run token may call via /auth/validate.
     run_token_allowed_routes: str = (
         "POST /api/v1/chat/completions,"
-        "POST /api/v1/inference/chat/completions,"
         "POST /internal/v1/tool-calls"
     )
     run_rate_limit: int = 120

@@ -7,10 +7,6 @@ import type {
   Visibility,
 } from "../../services/agentRegistryService";
 
-/**
- * Tools the binding picker offers: published ones. The review publishes an
- * agent only when every bound tool is published.
- */
 /** Tools an agent can be given: with a published version, on an active server. */
 export function bindableTools(catalog: ToolCatalogItem[]): ToolCatalogItem[] {
   return catalog.filter((e) => e.published_version !== null && e.tool_server.status === "active" && !e.removed_at);
@@ -36,12 +32,14 @@ export const INSTRUCTIONS_MAX_BYTES = 32 * 1024;
 
 export type LimitKey = keyof AgentLimits;
 
-/** Platform maxima (platform-core PLATFORM_LIMIT_MAXIMA); publish rejects values above them. */
+/** Platform maxima (harness-service PLATFORM_LIMIT_MAXIMA); publish rejects values above them. */
 export const PLATFORM_LIMIT_MAXIMA: Partial<Record<LimitKey, number>> = {
   max_steps: 50,
   max_tool_calls: 100,
   max_input_tokens: 1_000_000,
+  max_output_tokens: 1_000_000,
   max_wall_clock_s: 600,
+  max_same_call_repeats: 100,
 };
 
 export const LIMIT_FIELDS: { key: LimitKey; label: string; min: number; hintKey: string }[] = [

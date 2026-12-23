@@ -6,8 +6,8 @@ Both lookups take the run's ``tenant_id``.
 - A public agent is a service its owner offers: it runs with the owner's
   tools for whichever tenant runs it. A bound tool must still be usable
   by the owner: its own, global, or on another tenant's public server.
-- The API key is always the run's tenant's own, or the server's default.
-  Another tenant's key is never used.
+- The API key is the run's tenant's own, else the server's default, else the
+  owner's when the server shares it (``share_key``). No other tenant's key is used.
 - An agent runs only when every bound tool is published, on an active
   server, still shared, and has a key when its server takes one.
   ``unavailable_tools`` names the ones that aren't; the run start refuses
@@ -21,21 +21,16 @@ from uuid import UUID
 from ai4i_core.exceptions import AppError, EntityNotFoundError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.gateway.core import error_codes as ec
+from app.core import errors as ec
 from app.gateway.schemas import Binding
 from app.registry.models.agent import AgentTool
-from app.registry.models.tool import RegistryVersionStatus, Tool, ToolServer, ToolServerStatus, ToolVersion
+from app.registry.models.tool import Tool, ToolServer, ToolServerStatus, ToolVersion, enum_value
 from app.registry.repositories.agent_repository import AgentRepository
 from app.registry.repositories.tool_repository import ToolRepository
+from app.registry.repositories.visibility import RUNNABLE_VERSION_STATUSES
 from app.registry.schemas.agent import ResolvedAgent, ResolvedSkill, ResolvedTool
 from app.registry.services.scope import is_public
 from app.registry.services.call_targets import call_target
-
-_RUNNABLE = (RegistryVersionStatus.PUBLISHED.value, RegistryVersionStatus.DEPRECATED.value)
-
-
-def _value(v):
-    return getattr(v, "value", v)
 
 
 def _runs_for(agent, tenant_id: int) -> bool:
@@ -86,10 +81,10 @@ def tool_problem(
         return ec.TOOL_NOT_SHARED, "is no longer shared by its owner"
     if tool.removed_at is not None:
         return ec.TOOL_NOT_PUBLISHED, "is no longer on its server"
-    if _value(version.status) not in _RUNNABLE:
-        return ec.TOOL_NOT_PUBLISHED, f"version {version.version} is {_value(version.status)}"
-    if _value(server.status) != ToolServerStatus.ACTIVE.value:
-        return ec.TOOL_SUSPENDED, f"is on a {_value(server.status)} server"
+    if enum_value(version.status) not in RUNNABLE_VERSION_STATUSES:
+        return ec.TOOL_NOT_PUBLISHED, f"version {version.version} is {enum_value(version.status)}"
+    if enum_value(server.status) != ToolServerStatus.ACTIVE.value:
+        return ec.TOOL_SUSPENDED, f"is on a {enum_value(server.status)} server"
     if server.config.get("auth_header") and not has_key:
         return ec.TOOL_CREDENTIAL_MISSING, "needs an API key your institution has not set"
     return None
@@ -109,7 +104,7 @@ async def resolve_agent(
         row = await repo.latest_published_version(agent_id)
     else:
         row = await repo.get_version(agent_id, version)
-        if row is not None and row.status not in _RUNNABLE:
+        if row is not None and row.status not in RUNNABLE_VERSION_STATUSES:
             row = None
     if row is None:
         raise EntityNotFoundError(f"Published version of agent {agent_id}")
@@ -130,7 +125,7 @@ async def resolve_agent(
                 exposed_name=b.exposed_name,
                 description=version.description,
                 input_schema=version.input_schema,
-                side_effect=_value(version.side_effect),
+                side_effect=enum_value(version.side_effect),
             )
         )
     # Pinned versions are returned whatever their own status (a deprecated one
@@ -140,8 +135,8 @@ async def resolve_agent(
     skills = [
         ResolvedSkill(name=b.skill_name, description=sv.description, content=sv.content)
         for b, sv, skill in await repo.get_skill_bindings(row.id)
-        if _value(skill.status) != "retired"
-        and _value(sv.status) != "retired"
+        if enum_value(skill.status) != "retired"
+        and enum_value(sv.status) != "retired"
         and (skill.tenant_id in (None, agent.tenant_id) or is_public(skill.visibility))
     ]
     capability = await repo.model_service_capability(row.model_service_id)
@@ -149,11 +144,10 @@ async def resolve_agent(
         agent_id=agent.id,
         tenant_id=agent.tenant_id,
         name=agent.name,
-        status=_value(agent.status),
+        status=enum_value(agent.status),
         agent_version_id=row.id,
         version=row.version,
         spec=row.spec,
-        spec_hash=row.spec_hash,
         model_service_id=row.model_service_id,
         supports_parallel_tool_calls=bool(capability and capability.supports_parallel_tool_calls),
         tools=tools,
@@ -190,6 +184,6 @@ async def resolve_bound_tool(
     return Binding(
         **target.model_dump(),
         agent_id=str(agent.id),
-        agent_status=_value(agent.status),
-        agent_version_status=_value(av.status),
+        agent_status=enum_value(agent.status),
+        agent_version_status=enum_value(av.status),
     )

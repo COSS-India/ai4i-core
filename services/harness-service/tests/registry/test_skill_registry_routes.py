@@ -256,6 +256,20 @@ class TestCreateRequestParsing:
         assert r.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
         create.assert_not_called()
 
+    def test_a_json_body_far_beyond_the_limit_is_413_without_content_length(self, create, monkeypatch):
+        monkeypatch.setattr(_skill_routes.settings, "skill_content_max_bytes", 100)
+        body = json.dumps({"name": "ok", "description": "d", "content": "x" * 100_000}).encode()
+
+        def chunks():
+            for i in range(0, len(body), 4096):
+                yield body[i:i + 4096]
+
+        headers = {**_headers(), "content-type": "application/json"}
+        r = _client().post("/skills", headers=headers, content=chunks())
+        assert r.status_code == 413
+        assert r.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
+        create.assert_not_called()
+
     def test_comments_do_not_count_towards_the_size_limit(self, create, monkeypatch):
         monkeypatch.setattr(_skill_routes.settings, "skill_content_max_bytes", 100)
         text = "---\nname: ok\ndescription: d\n---\nshort<!-- " + "x" * 200 + " -->"

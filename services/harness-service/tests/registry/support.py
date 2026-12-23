@@ -140,7 +140,7 @@ class Gateway:
 def gateway() -> Gateway:
     upstream = McpUpstream()
     state = build_state(
-        Settings(_env_file=None, llm_base_url="http://llm.invalid", egress_allow_hosts="", egress_proxy_url=None),
+        Settings(_env_file=None, environment="test", llm_base_url="http://llm.invalid", egress_allow_hosts="", egress_proxy_url=None),
         internal_transport=httpx.MockTransport(lambda request: httpx.Response(500)),
         upstream_transport_factory=lambda: _Transport(upstream.app()),
         resolver=_resolver,

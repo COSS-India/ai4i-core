@@ -14,12 +14,12 @@ from uuid import UUID
 
 from ai4i_core.exceptions import AppError
 
-from app.registry.models.tool import Visibility
+from app.registry.models.tool import Visibility, enum_value
 from app.registry.schemas.sharing import VisibilityData, VisibilityUpdate
 
 
 def current_visibility(row: Any) -> str:
-    return getattr(row.visibility, "value", row.visibility)
+    return enum_value(row.visibility)
 
 
 def ensure_tenant_scoped(row_tenant_id: Optional[int], label: str) -> None:

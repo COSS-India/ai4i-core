@@ -1,13 +1,13 @@
 import { isAxiosError, type AxiosError } from "axios";
 
 /**
- * Error body of the agent registry (platform-core) and agent runtime:
+ * Error body of the agent registry (harness-service) and agent runtime:
  * - `{ detail: { code, message, details?: { errors: [{ code, message, field? }] } } }`
  *   (app errors; agent publish lists one entry per failure)
  * - `{ detail: [{ loc, msg }] }` (request validation, 422)
  * - `{ detail: "..." }` (gateway)
  */
-export interface AgenticErrorItem {
+interface AgenticErrorItem {
   code: string | null;
   message: string;
   /** Where the failure is: `model_service_id`, `spec.<path>`, `bindings.<exposed_name>`, a request field. */

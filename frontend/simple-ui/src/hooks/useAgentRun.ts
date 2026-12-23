@@ -195,11 +195,6 @@ export function applyEvent(turn: Turn, message: SseMessage): Turn {
   }
 }
 
-/**
- * Playground run loop: POST /runs, then follow GET /runs/{id}/events (fetch +
- * stream parser, reconnecting with Last-Event-ID), then GET /runs/{id} for the
- * final totals. Keeps thread_id so the next message continues the conversation.
- */
 /** A 4xx other than 429 will not succeed on retry, so the stream is not resumed. */
 function isFatalStreamError(error: unknown): error is RunStreamHttpError {
   return error instanceof RunStreamHttpError && error.status >= 400 && error.status < 500 && error.status !== 429;
@@ -289,6 +284,11 @@ function statusAfterCreate(runStatus: string, current: TurnStatus): TurnStatus {
   return current === "starting" ? "queued" : current;
 }
 
+/**
+ * Playground run loop: POST /runs, then follow GET /runs/{id}/events (fetch +
+ * stream parser, reconnecting with Last-Event-ID), then GET /runs/{id} for the
+ * final totals. Keeps thread_id so the next message continues the conversation.
+ */
 export function useAgentRun(agentId: string) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -365,6 +365,7 @@ export function useAgentRun(agentId: string) {
           ...(threadId ? { thread_id: threadId } : {}),
           input: { messages: [{ role: "user", content: text }] },
         });
+        if (controller.signal.aborted) return;
         setThreadId(created.thread_id);
         updateTurn(turnId, (t) => ({
           ...t,

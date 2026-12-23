@@ -1,7 +1,4 @@
 import {
-  Alert,
-  AlertDescription,
-  AlertIcon,
   FormControl,
   FormErrorMessage,
   IconButton,
@@ -53,7 +50,6 @@ interface FormState {
   /** "" = the key is sent as entered. */
   authScheme: AuthScheme | "";
   visibility: Visibility;
-  /** Other institutions' calls use this key when they have none of their own. */
 }
 
 const INITIAL_FORM: FormState = {

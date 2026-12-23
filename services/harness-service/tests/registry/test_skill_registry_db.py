@@ -367,7 +367,7 @@ class TestAgentSkills:
         await skill_service.publish_skill_version(db, A, skill.id, 3)
         again = await internal_service.resolve_agent(db, created.agent.id, TENANT_A, None)
         assert again.skills[0].content == "second text"
-        assert again.spec_hash == published.spec_hash
+        assert again.agent_version_id == resolved.agent_version_id
 
     async def test_publish_share_locks_the_bound_skills(self, db):
         from sqlalchemy import event

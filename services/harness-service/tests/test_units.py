@@ -390,3 +390,30 @@ def test_claim_call_stops_the_call_over_the_limit_within_one_turn():
     with pytest.raises(RunTerminated) as stopped:
         claim_call(ctx, ("lookup", "c"), retry=False)
     assert stopped.value.code == errors.LIMIT_MAX_TOOL_CALLS
+
+
+def test_an_over_long_model_tool_call_id_is_replaced():
+    ai = from_openai_assistant({"tool_calls": [
+        {"id": "x" * 65, "function": {"name": "lookup", "arguments": "{}"}},
+        {"id": "y" * 64, "function": {"name": "lookup", "arguments": "{}"}},
+    ]}, "s2_")
+    assert [c["id"] for c in ai.tool_calls] == ["s2_call0", "s2_" + "y" * 64]
+
+
+def test_startup_refuses_egress_allow_hosts_outside_local():
+    from app.main import check_egress_settings
+
+    cfg = _egress_settings("staging", egress_proxy_url="http://egress-proxy:3128", egress_allow_hosts="tools.internal")
+    with pytest.raises(RuntimeError, match="EGRESS_ALLOW_HOSTS must be empty"):
+        check_egress_settings(cfg)
+    check_egress_settings(_egress_settings("development", egress_allow_hosts="tools.internal"))
+
+
+def test_environment_is_required(monkeypatch):
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    with pytest.raises(ValidationError, match="environment"):
+        Settings(_env_file=None, llm_base_url="http://llm/api/v1", internal_service_token="t")

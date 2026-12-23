@@ -224,7 +224,6 @@ def _bound(**kw):
     base = dict(
         exposed_name="get_usage",
         tool_id=uuid.uuid4(),
-        found=True,
         tool_tenant_id=7,
         version=1,
         version_status="published",
@@ -278,12 +277,6 @@ class TestPublishValidation:
     def test_other_tenants_tool_reads_as_not_found_unless_its_server_is_public(self):
         assert _codes(bindings=[_bound(tool_tenant_id=8)]) == ["TOOL_NOT_FOUND"]
         assert _codes(bindings=[_bound(tool_tenant_id=8, server_public=True)]) == []
-
-    def test_missing_tool(self):
-        assert _codes(bindings=[_bound(found=False)]) == ["TOOL_NOT_FOUND"]
-
-    def test_duplicate_exposed_name(self):
-        assert _codes(bindings=[_bound(), _bound()]) == ["DUPLICATE_EXPOSED_NAME"]
 
     def test_limits_above_platform_maxima(self):
         spec = json.loads(json.dumps(SPEC))
@@ -473,3 +466,41 @@ class TestCredentialContext:
         assert crypto.decrypt(tool_token, b"other_context") is None
         other_token = crypto.encrypt("s3cret", b"other_context")
         assert crypto.decrypt(other_token, crypto.TOOL_CREDENTIAL_CONTEXT) is None
+
+
+class TestHardeningBounds:
+    def test_output_json_schema_must_be_a_valid_schema(self):
+        spec = json.loads(json.dumps(SPEC))
+        spec["output"] = {"json_schema": {"type": "nope"}}
+        with pytest.raises(PydanticValidationError, match="output.json_schema"):
+            AgentSpec.model_validate(spec)
+
+    def test_output_and_repeat_limits_have_platform_maxima(self):
+        spec = json.loads(json.dumps(SPEC))
+        spec["limits"]["max_output_tokens"] = 1_000_001
+        spec["limits"]["max_same_call_repeats"] = 101
+        assert _codes(spec=spec) == ["LIMIT_ABOVE_PLATFORM_MAX", "LIMIT_ABOVE_PLATFORM_MAX"]
+
+    def test_openapi_doc_size_is_capped(self):
+        doc = {"openapi": "3.1.0", "paths": {}, "x-pad": "x" * (1024 * 1024)}
+        with pytest.raises(PydanticValidationError, match="openapi_doc exceeds"):
+            ToolServerCreate(name="in.acme.crm", source_type="openapi", endpoint_url="https://x.example", openapi_doc=doc)
+
+    def test_a_server_with_too_many_tools_is_refused(self):
+        from app.registry.services.drift import MAX_TOOLS_PER_SERVER
+
+        tools = [DiscoveredTool(upstream_name=f"t{i}", input_schema={"type": "object"})
+                 for i in range(MAX_TOOLS_PER_SERVER + 1)]
+        with pytest.raises(AppError) as exc:
+            index_discovered(tools)
+        assert exc.value.code == "TOO_MANY_TOOLS"
+
+    async def test_tool_bindings_per_version_are_capped(self, monkeypatch):
+        from app.registry.schemas.agent import BindingIn
+        from app.registry.services import agent_service
+
+        monkeypatch.setattr(agent_service.settings, "agent_max_tools", 2)
+        bindings = [BindingIn(tool_id=uuid.uuid4(), exposed_name=f"t{i}") for i in range(3)]
+        with pytest.raises(ValidationError) as exc:
+            await agent_service._resolve_bindings(None, 7, bindings)
+        assert exc.value.code == "TOO_MANY_TOOLS"

@@ -32,12 +32,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.gateway.services.executor import ToolExecutor
 from app.registry.models.agent import Agent, AgentStatus, AgentTool, AgentVersion, AgentVersionTest
-from app.registry.models.tool import RegistryVersionStatus, Tool, ToolServer, ToolVersion
+from app.registry.models.tool import RegistryVersionStatus, Tool, ToolServer, ToolVersion, enum_value
 from app.registry.repositories.agent_repository import AgentRepository
 from app.registry.repositories.skill_repository import SkillRepository
 from app.registry.repositories.tool_repository import ToolRepository
 from app.registry.repositories.version_status import step_version_status
-from app.registry.repositories.visibility import RUNNABLE_VERSION_STATUSES, ListQuery
+from app.registry.repositories.visibility import OPEN_VERSION_STATUSES, RUNNABLE_VERSION_STATUSES, ListQuery
 from app.registry.schemas.agent import (
     AgentCreate,
     AgentCreatedData,
@@ -78,16 +78,11 @@ from app.registry.services.scope import (
 )
 from app.registry.services.tool_service import run_test_call, test_error_code, test_passed
 
-_IN_REVIEW = (RegistryVersionStatus.DRAFT.value, RegistryVersionStatus.REVIEW_FAILED.value)
 TEST_LIST_LIMIT = 50
 
 
-def _value(v):
-    return getattr(v, "value", v)
-
-
 def _status(row) -> str:
-    return _value(row.status)
+    return enum_value(row.status)
 
 
 async def _visible_agent(
@@ -155,7 +150,7 @@ async def _version_item(
                 tool_name=tools[b.exposed_name][1].name,
                 tool_version_id=tools[b.exposed_name][0].id,
                 version=tools[b.exposed_name][0].version,
-                status=_value(tools[b.exposed_name][0].status),
+                status=enum_value(tools[b.exposed_name][0].status),
                 pin_latest=b.pin_latest,
             )
             if full
@@ -183,6 +178,12 @@ async def _resolve_bindings(session: AsyncSession, tenant_id: int, bindings: Lis
     bound to its latest published version (else, for an own or global tool,
     its newest version) and marked ``pin_latest``: publish re-points it at
     the latest published version."""
+    cap = settings.agent_max_tools
+    if len(bindings) > cap:
+        raise ValidationError(
+            message=f"An agent version can bind at most {cap} tools; {len(bindings)} given.",
+            code="TOO_MANY_TOOLS",
+        )
     repo = ToolRepository(session)
     found = await repo.tools_by_id([b.tool_id for b in bindings])
     published = await repo.latest_published(found)
@@ -370,7 +371,7 @@ async def update_agent_status(
     repo = AgentRepository(session)
     agent = await _visible_agent(repo, scope, agent_id, for_update=True)
     _writable_agent_status(agent)
-    if body.status != _value(agent.status):
+    if body.status != enum_value(agent.status):
         await repo.set_agent_status(agent, body.status, scope.user_id)
     # Applied on every PATCH, changed or not, and before commit: if auth-service
     # can't apply it the status change rolls back, and repeating the same PATCH
@@ -403,7 +404,8 @@ async def update_agent_version(
     review_failed version becomes a draft again; any other status is 409."""
     require_write(scope)
     repo = AgentRepository(session)
-    agent = await _visible_agent(repo, scope, agent_id)
+    # FOR SHARE: a concurrent status change (FOR UPDATE) waits for this edit.
+    agent = await _visible_agent(repo, scope, agent_id, for_share=True)
     _writable_agent_status(agent)
     row = await _version_or_404(repo, agent_id, version, for_update=True)
     tool_values = await _resolve_bindings(session, agent.tenant_id, body.bindings)
@@ -569,11 +571,10 @@ def _bound_tools(
             BoundTool(
                 exposed_name=b.exposed_name,
                 tool_id=tool.id,
-                found=True,
                 tool_tenant_id=tool.tenant_id,
                 version=version.version,
-                version_status=_value(version.status),
-                server_status=_value(server.status),
+                version_status=enum_value(version.status),
+                server_status=enum_value(server.status),
                 server_public=is_public(server.visibility),
                 key_not_shareable=key_not_shareable(tool, server),
                 tool_removed=tool.removed_at is not None,
@@ -595,7 +596,7 @@ async def review_agent_version(
     agent = await _visible_agent(repo, scope, agent_id, for_share=True)
     _writable_agent_status(agent)
     row = await _version_or_404(repo, agent_id, version, for_update=True)
-    if _status(row) not in _IN_REVIEW:
+    if _status(row) not in OPEN_VERSION_STATUSES:
         raise AppError(
             f"Agent version {version} is {_status(row)}; only a draft or failed version can be reviewed.",
             code="INVALID_STATUS_TRANSITION",
@@ -643,8 +644,8 @@ async def review_agent_version(
                 skill_version_id=target.id,
                 version=target.version,
                 skill_tenant_id=skill.tenant_id,
-                skill_status=_value(skill.status),
-                version_status=_value(target.status),
+                skill_status=enum_value(skill.status),
+                version_status=enum_value(target.status),
                 skill_public=is_public(skill.visibility),
             )
         )
@@ -717,9 +718,9 @@ async def set_agent_visibility(
     session: AsyncSession, scope: CallerScope, agent_id: UUID, body: VisibilityUpdate
 ) -> VisibilityData:
     """Let every tenant find and run the agent once it has a published
-    version, or stop that (see sharing.py). Other tenants' runs use the
-    agent's tools with their own API keys, so no runnable version may bind a
-    tool that takes a key on a private server (409 TOOL_KEY_NOT_SHAREABLE)."""
+    version, or stop that (see sharing.py). Other tenants' runs need an API key
+    for each keyed tool, so no runnable version may bind a tool that takes a key
+    on a private server that doesn't share it (409 TOOL_KEY_NOT_SHAREABLE)."""
     require_write(scope)
     repo = AgentRepository(session)
     agent = await _visible_agent(repo, scope, agent_id, for_update=True)
@@ -735,7 +736,7 @@ async def set_agent_visibility(
         if unshareable:
             raise AppError(
                 f"{label} can't be shared: {', '.join(unshareable)} need an API key and their server is private, "
-                "so other institutions can't set theirs. Share the server, or publish a version without them "
+                "so other institutions can't set theirs. Share the server or its key, or publish a version without them "
                 "and retire the versions that use them.",
                 code="TOOL_KEY_NOT_SHAREABLE",
                 status_code=409,

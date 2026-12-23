@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class RunTokenRequest(BaseModel):
@@ -42,6 +42,13 @@ class RunTokenRequest(BaseModel):
         ..., description="When the run was accepted. A user's logout at or after it ends the run, re-mints included."
     )
     ttl_seconds: int = Field(..., gt=0, description="Token lifetime; capped at 900 s.")
+
+    @model_validator(mode="after")
+    def has_principal(self) -> "RunTokenRequest":
+        # A token with neither would skip the logout check and never be billed.
+        if self.user_id is None and self.api_key_id is None:
+            raise ValueError("user_id or api_key_id is required")
+        return self
 
 
 class RunTokenResponse(BaseModel):

@@ -155,9 +155,7 @@ export default function VisibilityControl({
       {control}
       <ConfirmDialog
         isOpen={warning !== null}
-        onClose={() => {
-          if (!isSaving) setWarning(null);
-        }}
+        onClose={() => setWarning(null)}
         onConfirm={() => void apply("private", true)}
         title={`Make ${name} private?`}
         body={<Text fontSize="sm">{warning}</Text>}

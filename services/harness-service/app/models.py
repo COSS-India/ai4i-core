@@ -19,7 +19,6 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 SCHEMA = "agent_runtime"
 
-RUN_STATUSES = ("queued", "running", "completed", "failed", "cancelled", "expired")
 ACTIVE_STATUSES = ("queued", "running")
 TERMINAL_STATUSES = ("completed", "failed", "cancelled", "expired")
 

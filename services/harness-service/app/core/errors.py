@@ -29,6 +29,21 @@ INVALID_CURSOR = "INVALID_CURSOR"
 INTERNAL_ERROR = "INTERNAL_ERROR"
 TOOL_GATEWAY_UNAVAILABLE = "TOOL_GATEWAY_UNAVAILABLE"
 
+# Tool-call codes (the gateway and the registry).
+# The tool's owner no longer shares it with the run's tenant.
+TOOL_NOT_SHARED = "TOOL_NOT_SHARED"
+# The tool version is not published or deprecated, or its server no longer lists the tool.
+TOOL_NOT_PUBLISHED = "TOOL_NOT_PUBLISHED"
+# The server takes an API key and the caller's tenant has none (and no default is set).
+TOOL_CREDENTIAL_MISSING = "TOOL_CREDENTIAL_MISSING"
+# The output does not match the tool's output schema.
+OUTPUT_SCHEMA_MISMATCH = "OUTPUT_SCHEMA_MISMATCH"
+TOOL_SUSPENDED = "TOOL_SUSPENDED"
+UPSTREAM_TIMEOUT = "UPSTREAM_TIMEOUT"
+EGRESS_DENIED = "EGRESS_DENIED"
+TOOL_MISCONFIGURED = "TOOL_MISCONFIGURED"
+DISCOVERY_FAILED = "DISCOVERY_FAILED"
+
 
 class NotFound(AppError):
     def __init__(self, what: str, code: str = "NOT_FOUND"):

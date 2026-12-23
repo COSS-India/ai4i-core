@@ -67,8 +67,6 @@ _ERROR_DESCRIPTIONS = {
     403: "Not authorized.",
     404: "Not found.",
     409: "Conflict.",
-    413: "Payload too large.",
-    415: "Unsupported media type.",
     429: "Rate limit exceeded.",
     503: "Service unavailable.",
 }

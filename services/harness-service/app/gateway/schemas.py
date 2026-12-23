@@ -21,7 +21,7 @@ class Credential(BaseModel):
 
 class ToolCallRequest(BaseModel):
     run_id: str = Field(min_length=1, max_length=64)
-    tool_call_id: str = Field(min_length=1, max_length=256)
+    tool_call_id: str = Field(min_length=1, max_length=128)
     exposed_name: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     arguments: dict[str, Any] = Field(default_factory=dict)
 

@@ -1,4 +1,4 @@
-import { Alert, AlertDescription, AlertIcon, Box, Button, Tab, TabList, TabPanel, TabPanels, Tabs, Text } from "@chakra-ui/react";
+import { Box, Tab, TabList, TabPanel, TabPanels, Tabs, Text } from "@chakra-ui/react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/router";
 import React, { useMemo, useState } from "react";
@@ -6,6 +6,7 @@ import DataTable, { DEFAULT_PAGE_SIZE_OPTIONS, type DataTableColumn } from "../c
 import CreateButton from "../common/CreateButton";
 import ManagementPageHeader from "../common/ManagementPageHeader";
 import { SOURCE_TYPE_LABELS, StatusBadge } from "../agentic/agenticDisplay";
+import LoadErrorAlert from "../agentic/LoadErrorAlert";
 import RegisterToolServerDrawer from "./RegisterToolServerDrawer";
 import ToolCatalog from "./ToolCatalog";
 import { agentRegistryKeys, listToolServers, type ToolServerListItem } from "../../services/agentRegistryService";
@@ -145,13 +146,7 @@ export default function ToolServersManagement({ canManage }: Readonly<ToolServer
               }
               emptyContent={
                 loadError ? (
-                  <Alert status="error" borderRadius="md">
-                    <AlertIcon />
-                    <AlertDescription flex="1">{loadError.message}</AlertDescription>
-                    <Button size="sm" onClick={() => void serversQuery.refetch()}>
-                      Retry
-                    </Button>
-                  </Alert>
+                  <LoadErrorAlert error={loadError} onRetry={() => void serversQuery.refetch()} />
                 ) : undefined
               }
               noResultsMessage="No tool servers match your search."

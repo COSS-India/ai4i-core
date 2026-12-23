@@ -490,9 +490,9 @@ class TestServers:
         gateway.upstream.tools = [usage_tool(), usage_tool("b"), usage_tool("c")]
         server = await register(session, gateway)
         await publish_tool(session, gateway, next(t.id for t in server.tools if t.name == "get_usage"))
-        (row,) = [s for s in await tool_service.list_servers(session, A) if s.id == server.id]
+        (row,) = [s for s in (await tool_service.list_servers(session, A))[0] if s.id == server.id]
         assert (row.tool_count, row.published_count, row.draft_count) == (3, 1, 2)
-        assert all(s.id != server.id for s in await tool_service.list_servers(session, B))
+        assert all(s.id != server.id for s in (await tool_service.list_servers(session, B))[0])
 
     async def test_changing_the_key_header_is_a_new_server_version(self, session, gateway):
         server = await register(session, gateway)

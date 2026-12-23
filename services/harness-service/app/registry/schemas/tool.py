@@ -39,6 +39,9 @@ def _http_url(v: str) -> str:
     return v
 
 
+OPENAPI_DOC_MAX_BYTES = 1024 * 1024
+
+
 def _json_size(value: Any) -> int:
     return len(json.dumps(value, separators=(",", ":")).encode("utf-8"))
 
@@ -114,6 +117,13 @@ class ToolServerCreate(_GlobalFlag):
     @classmethod
     def http_url(cls, v: str) -> str:
         return _http_url(v)
+
+    @field_validator("openapi_doc")
+    @classmethod
+    def bounded_doc(cls, v: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if v is not None and _json_size(v) > OPENAPI_DOC_MAX_BYTES:
+            raise ValueError(f"openapi_doc exceeds {OPENAPI_DOC_MAX_BYTES // 1024} KB")
+        return v
 
     @model_validator(mode="after")
     def consistent(self):
@@ -324,7 +334,7 @@ class ToolVersionCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    from_version: int = Field(..., ge=1)
+    from_version: int = Field(..., ge=1, le=2_147_483_647)
 
 
 class ToolVersionStatusBody(BaseModel):
@@ -498,7 +508,7 @@ class DiscoverResult(BaseModel):
 # ── Envelopes ────────────────────────────────────────────────────────────────
 
 
-class ToolServerListData(BaseModel):
+class ToolServerListData(CappedList):
     items: List[ToolServerListItem]
 
 

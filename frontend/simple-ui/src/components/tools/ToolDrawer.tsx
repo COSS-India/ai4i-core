@@ -35,7 +35,7 @@ import ReadOnlyField from "../common/ReadOnlyField";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
 import ReviewPanel from "../agentic/ReviewPanel";
 import TestResultView, { TestOutcomeBadge } from "../agentic/TestResultView";
-import { JsonBlock, ShortHash, SideEffectBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
+import { isInReview, JsonBlock, ShortHash, SideEffectBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
 import {
   agentRegistryKeys,
   createToolVersion,
@@ -56,8 +56,6 @@ import { exampleFromSchema, parseJsonObject } from "../../utils/jsonSchemaExampl
 import { showToast } from "../../utils/toast";
 import { fmtDate } from "../../utils/valueFormatters";
 
-const isOpen = (v: ToolVersionDetail) => v.status === "draft" || v.status === "review_failed";
-
 /** A test's output when this drawer ran it; otherwise only why it failed. */
 function TestOutput({ test, result }: Readonly<{ test: ToolTestItem; result: TestCallResult | null }>) {
   if (result) return <TestResultView result={result} label={`Output of the test at ${test.tested_at}`} />;
@@ -76,7 +74,7 @@ function TestOutput({ test, result }: Readonly<{ test: ToolTestItem; result: Tes
 }
 
 /** Why the reviewer can't approve the version yet; null when its newest test of the current definition passed. */
-export function toolApproveBlockedReason(version: ToolVersionDetail, tests: ToolTestItem[]): string | null {
+function toolApproveBlockedReason(version: ToolVersionDetail, tests: ToolTestItem[]): string | null {
   if (!version.output_schema) return "Set an output schema first: every result of the tool is checked against it.";
   const latest = tests[0];
   if (!latest || !latest.current) return "Test this version as it is now before approving it.";
@@ -202,8 +200,8 @@ function VersionBody({
     enabled: canEdit,
   });
   const tests = testsQuery.data ?? [];
-  const open = isOpen(version);
-  const inReview = tool.versions.find(isOpen);
+  const open = isInReview(version.status);
+  const inReview = tool.versions.find((v) => isInReview(v.status));
 
   return (
     <VStack align="stretch" spacing={5}>
@@ -622,9 +620,7 @@ function VersionActions({
       ) : null}
       <ConfirmDialog
         isOpen={confirming}
-        onClose={() => {
-          if (!isSaving) setConfirming(false);
-        }}
+        onClose={() => setConfirming(false)}
         onConfirm={() => void step()}
         title={next === "deprecated" ? `Deprecate version ${version.version}?` : `Retire version ${version.version}?`}
         body={

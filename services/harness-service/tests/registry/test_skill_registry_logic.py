@@ -401,10 +401,6 @@ class TestPublishValidationOfSkills:
         probs = publish_problems([skill(tenant=TENANT + 1, skill_status="retired", version_status="draft")])
         assert [p.code for p in probs] == ["SKILL_VERSION_NOT_FOUND"]
 
-    def test_duplicate_names(self):
-        (p,) = publish_problems([skill("same"), skill("same", tenant=None)])
-        assert (p.code, p.field) == ("DUPLICATE_SKILL_NAME", "skills")
-
     def test_count_cap(self):
         skills = [skill(f"s{i}") for i in range(3)]
         assert publish_problems(skills, max_skills=3) == []
@@ -415,7 +411,7 @@ class TestPublishValidationOfSkills:
         assert publish_problems([skill(f"s{i}") for i in range(50)]) == []
 
     def test_load_skill_is_reserved_when_skills_are_bound(self):
-        tool = BoundTool("load_skill", uuid.uuid4(), True, TENANT, version=1, version_status="published", server_status="active")
+        tool = BoundTool("load_skill", uuid.uuid4(), TENANT, version=1, version_status="published", server_status="active")
         (p,) = publish_problems([skill()], bindings=[tool])
         assert (p.code, p.field) == ("RESERVED_TOOL_NAME", "bindings.load_skill")
         assert publish_problems([], bindings=[tool]) == []

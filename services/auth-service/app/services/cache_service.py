@@ -38,7 +38,7 @@ REDIS_TIER_PREFIX = "core:tier:"
 REDIS_TIER_TTL_SECONDS = 10 * 60
 
 # Run-token revocation markers, checked by /validate for every run-token call
-# (LLM calls via the gateway, tool calls via tool-gateway-service, which does
+# (LLM calls via the gateway, tool calls via harness-service's tool gateway, which does
 # not cache validation). run:revoked:{run_id} (TTL = max run-token lifetime),
 # agent:revoked:{agent_id} (no TTL; removed on un-suspend).
 REDIS_RUN_REVOKED_PREFIX = "run:revoked:"

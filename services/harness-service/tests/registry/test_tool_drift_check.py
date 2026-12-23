@@ -190,4 +190,4 @@ def test_drift_interval_has_a_floor():
     from app.core.config import Settings
 
     with pytest.raises(pydantic.ValidationError):
-        Settings(tool_drift_check_interval_s=0)
+        Settings(environment="test", tool_drift_check_interval_s=0)

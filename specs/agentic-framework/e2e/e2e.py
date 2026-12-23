@@ -158,7 +158,7 @@ def mcp_starts(tag):
 
 def mint_run_token(run_id, agent_id, agent_version_id, tenant_id=1, ttl=60):
     r = c.post(f"{AUTH}/internal/run-tokens", headers={"X-Internal-Service-Token": os.environ["INTERNAL_TOKEN"]},
-               json={"tenant_id": tenant_id, "user_id": None, "application_id": None, "api_key_id": None, "tier_id": None,
+               json={"tenant_id": tenant_id, "user_id": str(uuid.uuid4()), "application_id": None, "api_key_id": None, "tier_id": None,
                      "agent_id": agent_id, "agent_name": "e2e-agent", "agent_version_id": agent_version_id, "run_id": run_id,
                      "run_created_at": datetime.now(timezone.utc).isoformat(), "ttl_seconds": ttl})
     return r.json()["token"]
@@ -1013,11 +1013,14 @@ def main():
 
     # ── run token scope ──
     rid = str(uuid.uuid4())
-    r = c.post(os.getenv("AUTH_URL", "http://localhost:8081") + "/internal/run-tokens",
-               headers={"X-Internal-Service-Token": os.environ["INTERNAL_TOKEN"]},
-               json={"tenant_id": 1, "user_id": None, "application_id": None, "api_key_id": None, "tier_id": None,
-                     "agent_id": agent["id"], "agent_name": agent["name"], "agent_version_id": str(uuid.uuid4()), "run_id": rid,
-                     "run_created_at": datetime.now(timezone.utc).isoformat(), "ttl_seconds": 60})
+    mint = {"tenant_id": 1, "user_id": str(uuid.uuid4()), "application_id": None, "api_key_id": None, "tier_id": None,
+            "agent_id": agent["id"], "agent_name": agent["name"], "agent_version_id": str(uuid.uuid4()), "run_id": rid,
+            "run_created_at": datetime.now(timezone.utc).isoformat(), "ttl_seconds": 60}
+    mint_url = os.getenv("AUTH_URL", "http://localhost:8081") + "/internal/run-tokens"
+    internal = {"X-Internal-Service-Token": os.environ["INTERNAL_TOKEN"]}
+    check("a run token needs a user or an API key",
+          c.post(mint_url, headers=internal, json={**mint, "user_id": None}).status_code == 422)
+    r = c.post(mint_url, headers=internal, json=mint)
     rt = r.json()["token"]
     chat = {"model": service_id, "messages": [{"role": "user", "content": "Hello"}]}
     check("run token can call chat completions", c.post(f"{EDGE}/chat/completions", headers=h(rt), json=chat).status_code == 200)

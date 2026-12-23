@@ -2,8 +2,7 @@
 
 ``run_tool_call`` is the reusable core: the HTTP route below is a thin wrapper
 around it, and ``app.clients.Clients.call_tool`` calls it directly in-process
-(same run-token re-validation, same span, same usage record — just no network
-hop, since the gateway now lives in this same process).
+(same run-token re-validation, same span, same usage record).
 """
 
 import logging
@@ -18,7 +17,7 @@ from opentelemetry.context import Context
 from opentelemetry.trace import SpanKind, Status, StatusCode
 from pydantic import ValidationError
 
-from app.gateway.core import genai_semconv as semconv
+from app.core import semconv
 from app.gateway.schemas import ToolCallRequest, ToolCallResponse
 from app.gateway.services.auth_client import AuthRejected, AuthUnavailable
 from app.gateway.services.registry_client import RegistryUnavailable
@@ -36,8 +35,8 @@ router = APIRouter()
 
 
 class ToolCallRejected(Exception):
-    """The run token was missing, invalid, or didn't match the body's run_id —
-    mirrors the HTTP status/body the (removed) network hop used to return."""
+    """The run token was missing, invalid, or didn't match the body's run_id;
+    carries the HTTP status and body the route returns."""
 
     def __init__(self, status_code: int, body: bytes, media_type: str = "application/json"):
         super().__init__(status_code)
@@ -74,32 +73,32 @@ async def run_tool_call(
         context=trace_context,
         kind=SpanKind.INTERNAL,
         attributes={
-            semconv.GEN_AI_OPERATION_NAME: semconv.SPAN_EXECUTE_TOOL,
-            semconv.GEN_AI_TOOL_NAME: body.exposed_name,
-            semconv.GEN_AI_TOOL_CALL_ID: body.tool_call_id,
-            semconv.GEN_AI_AGENT_ID: identity.agent_id,
-            semconv.AI4I_RUN_ID: identity.run_id,
-            semconv.AI4I_TENANT_ID: identity.tenant_id,
+            semconv.ATTR_OPERATION_NAME: semconv.SPAN_EXECUTE_TOOL,
+            semconv.ATTR_TOOL_NAME: body.exposed_name,
+            semconv.ATTR_TOOL_CALL_ID: body.tool_call_id,
+            semconv.ATTR_AGENT_ID: identity.agent_id,
+            semconv.ATTR_RUN_ID: identity.run_id,
+            semconv.ATTR_TENANT_ID: identity.tenant_id,
         },
     ) as span:
         span_context = span.get_span_context()
         correlation_id = correlation_id or get_trace_id() or f"{span_context.trace_id:032x}"
-        span.set_attribute(semconv.CORRELATION_ID, correlation_id)
-        span.set_attribute(semconv.PLATFORM_TENANT_ID, str(identity.tenant_id))
+        span.set_attribute(semconv.ATTR_CORRELATION_ID, correlation_id)
+        span.set_attribute(semconv.ATTR_PLATFORM_TENANT_ID, str(identity.tenant_id))
         if identity.application_id is not None:
-            span.set_attribute(semconv.PLATFORM_APP_ID, str(identity.application_id))
+            span.set_attribute(semconv.ATTR_PLATFORM_APP_ID, str(identity.application_id))
         try:
             result = await state.executor.execute(identity, body)
         except RegistryUnavailable:
-            span.set_attribute(semconv.ERROR_TYPE, "REGISTRY_UNAVAILABLE")
+            span.set_attribute(semconv.ATTR_ERROR_TYPE, "REGISTRY_UNAVAILABLE")
             span.set_status(Status(StatusCode.ERROR))
             raise
         response = result.response
         response.latency_ms = int((time.perf_counter() - started) * 1000)
         if result.tool_id:
-            span.set_attribute(semconv.AI4I_TOOL_ID, result.tool_id)
+            span.set_attribute(semconv.ATTR_TOOL_ID, result.tool_id)
         if response.error_code:
-            span.set_attribute(semconv.ERROR_TYPE, response.error_code)
+            span.set_attribute(semconv.ATTR_ERROR_TYPE, response.error_code)
             span.set_status(Status(StatusCode.ERROR))
 
     if is_billable(response):

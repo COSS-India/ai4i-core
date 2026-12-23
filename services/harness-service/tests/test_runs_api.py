@@ -3,6 +3,8 @@
 import asyncio
 import uuid
 
+import pytest
+
 from app.core import errors
 from tests.conftest import llm_reply, tool_call
 
@@ -340,3 +342,22 @@ async def test_idempotency_key_of_another_caller_conflicts_without_leaking(harne
     assert r.status_code == 409
     assert "IDEMPOTENCY_KEY_CONFLICT" in r.text
     assert run_a["run_id"] not in r.text
+
+
+async def test_a_store_error_before_the_run_starts_leaves_it_for_redelivery(harness, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    from app.core.errors import TransientError
+
+    agent = harness.up.add_agent()
+    created = await harness.start_run(agent)
+    run_id = uuid.UUID(created["run_id"])
+
+    async def unavailable(_run_id):
+        raise OperationalError("SELECT", {}, ConnectionError("db down"))
+
+    with monkeypatch.context() as m:
+        m.setattr(harness.executor.store, "get_run", unavailable)
+        with pytest.raises(TransientError):
+            await harness.executor.process(run_id)
+    assert (await harness.executor.store.get_run(run_id)).status == "queued"
