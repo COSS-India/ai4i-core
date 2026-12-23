@@ -13,9 +13,9 @@ import { formatFileSize } from "../../utils/helpers";
 /** The agent part of GET /agents/limits. */
 export type AgentRegistryLimits = RegistryLimits["agent"];
 
-/** Tools an agent can be given: with a published version, on an active server. */
+/** Tools an agent can be given: published, on an active server that still lists them. */
 export function bindableTools(catalog: ToolCatalogItem[]): ToolCatalogItem[] {
-  return catalog.filter((e) => e.published_version !== null && e.tool_server.status === "active" && !e.removed_at);
+  return catalog.filter((e) => e.status === "published" && e.tool_server.status === "active" && !e.removed_at);
 }
 
 /** Why a bound tool can't run now, or null when it can. */
@@ -26,8 +26,8 @@ export function bindingProblem(entry: ToolCatalogItem): string | null {
   if (entry.removed_at) {
     return "Its server no longer lists this tool. The agent version can be saved, but it can't call the tool until the server lists it again.";
   }
-  if (entry.published_version === null) {
-    return `This tool has no published version yet (version ${entry.version} is ${entry.status.replace("_", " ")}). The agent version can be saved, but the review publishes it only once the tool is published.`;
+  if (entry.status !== "published") {
+    return `This tool is ${entry.status.replace("_", " ")}. The version can be saved, but the review publishes it only once the tool is published.`;
   }
   return null;
 }
@@ -55,8 +55,6 @@ export interface BindingDraft {
   /** Client-side row key. */
   key: string;
   toolId: string;
-  /** A pinned tool version; undefined follows the latest published version (publish pins it). */
-  version?: number;
   exposedName: string;
 }
 
@@ -152,7 +150,6 @@ export function formFromVersion(version: AgentVersionItem): AgentFormState {
     bindings: version.bindings.map((b) => ({
       key: newBindingKey(),
       toolId: b.tool_id ?? "",
-      ...(b.pin_latest || b.version === null ? {} : { version: b.version }),
       exposedName: b.exposed_name,
     })),
     skills: version.skills.map((s) => ({
@@ -236,11 +233,7 @@ export function bodyFromForm(form: AgentFormState): AgentVersionBody {
       limits,
       output: form.output,
     },
-    bindings: form.bindings.map((b) => ({
-      tool_id: b.toolId,
-      ...(b.version === undefined ? {} : { version: b.version }),
-      exposed_name: b.exposedName,
-    })),
+    bindings: form.bindings.map((b) => ({ tool_id: b.toolId, exposed_name: b.exposedName })),
     skills: form.skills.map((s) => ({
       skill_id: s.skillId,
       ...(s.version === undefined ? {} : { version: s.version }),

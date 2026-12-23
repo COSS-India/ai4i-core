@@ -20,16 +20,16 @@ def _sha256(obj: Any) -> str:
 
 
 def definition_hash(definition: Mapping[str, Any]) -> str:
-    """tool_versions.definition_hash: the definition the model and the gateway use,
+    """tools.definition_hash: the definition the model and the gateway use,
     side_effect included, so a read tool turning into a write tool is a
     change. Limits are not part of it."""
     return _sha256({field: definition.get(field) for field in DEFINITION_FIELDS})
 
 
-def binding_row(exposed_name: str, tool_version_id: Any, definition_hash_value: Optional[str] = None) -> Dict[str, Any]:
+def binding_row(exposed_name: str, tool_id: Any, definition_hash_value: Optional[str] = None) -> Dict[str, Any]:
     """A tool binding as hashed. With ``definition_hash_value`` (review tests)
-    a change to a draft version's definition changes the hash too."""
-    row: Dict[str, Any] = {"exposed_name": exposed_name, "tool_version_id": str(tool_version_id)}
+    a change to the tool's definition changes the hash too."""
+    row: Dict[str, Any] = {"exposed_name": exposed_name, "tool_id": str(tool_id)}
     if definition_hash_value is not None:
         row["definition_hash"] = definition_hash_value
     return row

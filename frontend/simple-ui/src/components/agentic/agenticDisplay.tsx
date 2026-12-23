@@ -11,6 +11,7 @@ const STATUS_BADGES: Record<string, BadgeDef> = {
   review_failed: { label: "Review failed", colorScheme: "red" },
   published: { label: "Published", colorScheme: "green" },
   deprecated: { label: "Deprecated", colorScheme: "orange" },
+  disabled: { label: "Disabled", colorScheme: "gray" },
   queued: { label: "Queued", colorScheme: "gray" },
   running: { label: "Running", colorScheme: "blue" },
   completed: { label: "Completed", colorScheme: "green" },
@@ -32,6 +33,7 @@ export function StatusBadge({ status }: Readonly<{ status: string }>) {
 const TOOL_STATUS_TIPS: Record<string, string> = {
   draft: "Not callable yet: test it and approve it to publish it.",
   review_failed: "Not callable: the review failed. Fix it, test it again and approve it.",
+  disabled: "Not callable: disabled by its owner. Enabling it makes it a draft to review again.",
 };
 
 /** A version still being reviewed: it can be edited, tested and approved. */
@@ -52,23 +54,11 @@ export function ToolStatusBadge({ status }: Readonly<{ status: string }>) {
   );
 }
 
-/**
- * A tool's newest version and its status, plus the newest published version when that is an
- * older one (it keeps running while the newer one is reviewed).
- */
-export function ToolVersionStatus({
-  version,
-  status,
-  publishedVersion,
-  removed = false,
-}: Readonly<{ version: number; status: string; publishedVersion: number | null; removed?: boolean }>) {
+/** A tool's status, plus "Not on server" while its server no longer lists it. */
+export function ToolState({ status, removed = false }: Readonly<{ status: string; removed?: boolean }>) {
   return (
     <HStack spacing={1} flexWrap="wrap">
-      <Text fontSize="xs" color="ink.500" fontFamily="mono">{`v${version}`}</Text>
       <ToolStatusBadge status={status} />
-      {publishedVersion !== null && publishedVersion !== version ? (
-        <Text fontSize="xs" color="ink.500">{`v${publishedVersion} published`}</Text>
-      ) : null}
       {removed ? (
         <Badge colorScheme="red" fontSize="xs" px={2} py={0.5} borderRadius="md" title="The server no longer lists this tool; it isn't called until it is listed again.">
           Not on server

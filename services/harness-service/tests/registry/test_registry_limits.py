@@ -64,16 +64,16 @@ def test_the_runtime_caps_every_limit_at_the_publish_maximum():
 async def test_the_database_checks_match_the_limits(session):
     rows = (await session.execute(text(
         "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint"
-        " WHERE conname IN ('ck_tool_versions_timeout_ms', 'ck_tool_versions_max_output_bytes')"
+        " WHERE conname IN ('ck_tools_timeout_ms', 'ck_tools_max_output_bytes')"
     ))).all()
     checks = dict(rows)
-    assert f">= {limits.TOOL_TIMEOUT_MS_MIN}" in checks["ck_tool_versions_timeout_ms"]
-    assert f"<= {limits.TOOL_TIMEOUT_MS_MAX}" in checks["ck_tool_versions_timeout_ms"]
-    assert f">= {limits.TOOL_MAX_OUTPUT_BYTES_MIN}" in checks["ck_tool_versions_max_output_bytes"]
-    assert f"<= {limits.TOOL_MAX_OUTPUT_BYTES_MAX}" in checks["ck_tool_versions_max_output_bytes"]
+    assert f">= {limits.TOOL_TIMEOUT_MS_MIN}" in checks["ck_tools_timeout_ms"]
+    assert f"<= {limits.TOOL_TIMEOUT_MS_MAX}" in checks["ck_tools_timeout_ms"]
+    assert f">= {limits.TOOL_MAX_OUTPUT_BYTES_MIN}" in checks["ck_tools_max_output_bytes"]
+    assert f"<= {limits.TOOL_MAX_OUTPUT_BYTES_MAX}" in checks["ck_tools_max_output_bytes"]
     defaults = dict((await session.execute(text(
         "SELECT column_name, column_default FROM information_schema.columns"
-        " WHERE table_name = 'tool_versions' AND column_name IN ('timeout_ms', 'max_output_bytes')"
+        " WHERE table_name = 'tools' AND column_name IN ('timeout_ms', 'max_output_bytes')"
     ))).all())
     assert defaults == {
         "timeout_ms": str(limits.TOOL_TIMEOUT_MS_DEFAULT),

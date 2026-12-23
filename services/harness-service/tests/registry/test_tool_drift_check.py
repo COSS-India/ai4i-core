@@ -143,7 +143,7 @@ def _factory(session):
 
 @pytest.mark.asyncio
 class TestRunCheckDb:
-    async def test_a_change_is_a_new_draft_version_and_a_failed_discovery_changes_nothing(self, session, gateway):
+    async def test_a_change_goes_back_to_draft_and_a_failed_discovery_changes_nothing(self, session, gateway):
         changed_server, changed_tool = await published_server(session, gateway, scope=A)
         down_server, down_tool = await published_server(session, gateway, scope=B)
         await session.execute(
@@ -164,14 +164,12 @@ class TestRunCheckDb:
 
         assert down_server.id in result.failed
         rows = (await session.execute(
-            text("SELECT tool_id, version, status, created_by FROM tool_versions WHERE tool_id IN (:a, :b)"),
+            text("SELECT id, status, updated_by FROM tools WHERE id IN (:a, :b)"),
             {"a": changed_tool.id, "b": down_tool.id},
         )).all()
-        state = {(r.tool_id, r.version): (r.status, r.created_by) for r in rows}
-        # The change is a new draft version; version 1 keeps running.
-        assert state[(changed_tool.id, 2)] == ("draft", drift_check.SYSTEM_ACTOR)
-        assert state[(changed_tool.id, 1)][0] == "published"
-        assert {k: v[0] for k, v in state.items() if k[0] == down_tool.id} == {(down_tool.id, 1): "published"}
+        state = {r.id: (r.status, r.updated_by) for r in rows}
+        assert state[changed_tool.id] == ("draft", drift_check.SYSTEM_ACTOR)
+        assert state[down_tool.id][0] == "published"
 
 
     async def test_a_server_that_lists_no_tools_keeps_them(self, session, gateway):

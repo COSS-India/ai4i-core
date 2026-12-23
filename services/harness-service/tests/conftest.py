@@ -47,6 +47,7 @@ MIGRATIONS = (
     _VERSIONS / "80e52382ec8c_tool_servers_share_key.py",
     _VERSIONS / "cd32564e1034_tool_versions.py",
     _VERSIONS / "8d61e2530c8c_tools_removed_at.py",
+    _VERSIONS / "b82434c5a8f1_tools_carry_their_definition.py",
 )
 sys.path.insert(0, str(SERVICE_ROOT))
 os.chdir(SERVICE_ROOT)
@@ -323,7 +324,6 @@ class Upstreams:
 class _FakeToolResult:
     response: Any
     tool_id: Optional[str] = None
-    tool_version_id: Optional[str] = None
 
 
 class _FakeValidator:

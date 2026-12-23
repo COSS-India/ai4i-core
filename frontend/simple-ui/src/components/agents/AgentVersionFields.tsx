@@ -86,8 +86,7 @@ function BindingsEditor({
   const pickTool = (binding: BindingDraft, toolId: string) => {
     const entry = byToolId.get(toolId);
     const keepName = binding.exposedName && binding.toolId;
-    // A newly picked tool follows its latest published version.
-    patch(binding.key, { toolId, version: undefined, exposedName: keepName ? binding.exposedName : (entry?.name ?? "") });
+    patch(binding.key, { toolId, exposedName: keepName ? binding.exposedName : (entry?.name ?? "") });
   };
 
   return (
@@ -134,7 +133,7 @@ function BindingsEditor({
                 >
                   {notOffered ? (
                     <option value={binding.toolId}>
-                      {entry ? `${optionLabel(entry)} (not offered)` : `Unavailable tool ${binding.toolId}`}
+                      {entry ? `${optionLabel(entry)} (${entry.status})` : `Unavailable tool ${binding.toolId}`}
                     </option>
                   ) : null}
                   {servers.map(([serverId, serverName]) => (
@@ -170,15 +169,9 @@ function BindingsEditor({
             {entry ? (
               <HStack spacing={2} mt={3} flexWrap="wrap">
                 <SideEffectBadge sideEffect={entry.side_effect} />
-                {entry.published_version === null ? <ToolStatusBadge status={entry.status} /> : null}
+                {entry.status !== "published" ? <ToolStatusBadge status={entry.status} /> : null}
                 <Text fontSize="xs" color="ink.500">
-                  {`${entry.tool_server.name} · ${
-                    binding.version !== undefined
-                      ? `pinned to version ${binding.version}`
-                      : entry.published_version !== null
-                        ? `follows the latest published version (v${entry.published_version}); publishing the agent pins it`
-                        : "no published version yet"
-                  }`}
+                  {entry.tool_server.name}
                 </Text>
               </HStack>
             ) : null}
@@ -487,7 +480,7 @@ export default function AgentVersionFields({
 
       <FormSection
         title="Tools"
-        description="Bind published tool versions. The agent can call only the tools listed here."
+        description="Bind published tools. The agent can call only the tools listed here."
       >
         <BindingsEditor
           bindings={form.bindings}

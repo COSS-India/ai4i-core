@@ -31,13 +31,12 @@ from app.registry.schemas.agent import AgentSpec
 
 @dataclass(frozen=True)
 class BoundTool:
-    """A tool binding as publish sees it: the version it will be pinned to."""
+    """A tool binding as publish sees it."""
 
     exposed_name: str
     tool_id: UUID
     tool_tenant_id: Optional[int]
-    version: int
-    version_status: str
+    tool_status: str
     server_status: str
     server_public: bool = False
     # Takes an API key on a tenant's private server (resolve.key_not_shareable).
@@ -119,11 +118,11 @@ def _binding_problems(b: BoundTool, agent_tenant_id: int, agent_public: bool) ->
                 field,
             )
         )
-    elif b.version_status != "published":
+    elif b.tool_status != "published":
         problems.append(
             Problem(
                 "TOOL_NOT_PUBLISHED",
-                f"Tool bound as '{b.exposed_name}' version {b.version} is {b.version_status}, not published.",
+                f"Tool bound as '{b.exposed_name}' is {b.tool_status}, not published.",
                 field,
             )
         )

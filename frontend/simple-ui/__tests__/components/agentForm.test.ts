@@ -9,16 +9,17 @@ import {
 } from "../../src/components/agents/agentForm";
 import type { ToolCatalogItem } from "../../src/services/agentRegistryService";
 
-const entry = (id: string, published: number | null, serverStatus: string, removedAt: string | null = null) =>
-  ({ id, published_version: published, removed_at: removedAt, tool_server: { status: serverStatus } }) as unknown as ToolCatalogItem;
+const entry = (id: string, status: string, serverStatus: string, removedAt: string | null = null) =>
+  ({ id, status, removed_at: removedAt, tool_server: { status: serverStatus } }) as unknown as ToolCatalogItem;
 
 describe("bindableTools", () => {
-  it("offers tools with a published version, on an active server, still listed by it", () => {
+  it("offers published tools on an active server that still lists them", () => {
     const catalog = [
-      entry("ok", 1, "active"),
-      entry("unpublished", null, "active"),
-      entry("suspended-server", 1, "suspended"),
-      entry("removed", 1, "active", "2026-12-01T00:00:00Z"),
+      entry("ok", "published", "active"),
+      entry("unpublished", "draft", "active"),
+      entry("disabled", "disabled", "active"),
+      entry("suspended-server", "published", "suspended"),
+      entry("removed", "published", "active", "2026-12-01T00:00:00Z"),
     ];
     expect(bindableTools(catalog).map((e) => e.id)).toEqual(["ok"]);
   });

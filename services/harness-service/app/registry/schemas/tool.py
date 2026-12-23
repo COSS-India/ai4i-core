@@ -29,7 +29,7 @@ _HEADER_NAME = r"^[A-Za-z0-9-]{1,100}$"
 
 SourceType = Literal["mcp_remote", "openapi"]
 ServerStatus = Literal["active", "suspended", "retired"]
-VersionStatus = Literal["draft", "review_failed", "published", "deprecated", "retired"]
+ToolStatusValue = Literal["draft", "review_failed", "published", "disabled"]
 SideEffect = Literal["read", "write"]
 ReviewDecision = Literal["approve", "reject"]
 # How the key is written in its header: as is (None), "Bearer <key>", or "Basic base64(<user:password>)".
@@ -229,21 +229,20 @@ class ToolServerListItem(ToolServerItem):
 
 
 class ToolItem(BaseModel):
-    """A tool as listed on its server: its newest version, and the newest
-    published one (description and side effect are that version's, else the
-    newest's)."""
+    """A tool as listed on its server."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     name: str
     upstream_name: str
     description: str
     side_effect: SideEffect
-    version: int
-    status: VersionStatus
-    published_version: Optional[int] = None
+    status: ToolStatusValue
     has_output_schema: bool = False
+    reviewed_at: Optional[datetime] = None
     published_at: Optional[datetime] = None
-    # Set while the server no longer lists the tool: no version of it is called.
+    # Set while the server no longer lists the tool: it is not called.
     removed_at: Optional[datetime] = None
 
 
@@ -269,11 +268,14 @@ class ToolServerRef(BaseModel):
     share_key: bool = False
 
 
-class ToolVersionDetail(BaseModel):
-    """One version of a tool: its definition, limits and review."""
+class ToolDetail(BaseModel):
+    """A tool with its definition and review."""
 
-    version: int
-    status: VersionStatus
+    id: UUID
+    tenant_id: Optional[int] = None
+    name: str
+    owned: bool
+    tool_server: ToolServerRef
     upstream_name: str
     description: str
     input_schema: Dict[str, Any]
@@ -283,75 +285,40 @@ class ToolVersionDetail(BaseModel):
     definition_hash: str
     timeout_ms: int
     max_output_bytes: int
+    status: ToolStatusValue
     review_comment: Optional[str] = None
     reviewed_by: Optional[str] = None
     reviewed_at: Optional[datetime] = None
     published_at: Optional[datetime] = None
     published_by: Optional[str] = None
-    created_at: datetime
-    updated_at: datetime
-
-
-class ToolDetail(BaseModel):
-    """A tool with its versions, newest first. Another tenant sees only the
-    published and deprecated ones."""
-
-    id: UUID
-    tenant_id: Optional[int] = None
-    name: str
-    owned: bool
-    tool_server: ToolServerRef
-    versions: List[ToolVersionDetail]
-    # Set while the server no longer lists the tool: no version of it is called.
+    # Set while the server no longer lists the tool: it is not called.
     removed_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 
 
 class ToolCatalogItem(BaseModel):
-    """GET /tools row: one tool with its server, its newest version (for
-    another tenant: newest published) and the newest published one; the
-    description, schema and side effect are the published version's, else the
-    newest's. Another tenant's tool is listed only once a version is published
-    on a public server."""
+    """GET /tools row: one tool with its server. Another tenant's tool
+    (``owned`` False) is listed only once published on a public server."""
 
     id: UUID
     tenant_id: Optional[int] = None
     name: str
+    status: ToolStatusValue
     owned: bool
     tool_server: ToolServerRef
-    version: int
-    status: VersionStatus
-    published_version: Optional[int] = None
     description: str
     side_effect: SideEffect
     input_schema: Dict[str, Any]
     has_output_schema: bool
     published_at: Optional[datetime] = None
-    # Set while the server no longer lists the tool: no version of it is called.
+    # Set while the server no longer lists the tool: it is not called.
     removed_at: Optional[datetime] = None
 
 
-class ToolVersionCreate(BaseModel):
-    """A new draft version, copied from ``from_version`` (its definition,
-    output schema and limits), to change what a published version can't."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    from_version: int = Field(..., ge=1, le=2_147_483_647)
-
-
-class ToolVersionStatusBody(BaseModel):
-    """published → deprecated (still runs for agents pinned to it), deprecated → retired."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    status: Literal["deprecated", "retired"]
-
-
-class ToolVersionUpdate(BaseModel):
-    """Edits to a draft or review_failed version. A new ``output_schema``
-    changes the definition, so a failed version goes back to draft."""
+class ToolUpdate(BaseModel):
+    """Owner edits. A new ``output_schema`` changes the definition, so a
+    published or failed tool goes back to draft; limits don't."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -439,9 +406,8 @@ class ToolTestItem(BaseModel):
 
     id: UUID
     tool_id: UUID
-    version: int
     definition_hash: str
-    # False when the version's definition changed after this test.
+    # False when the tool's definition changed after this test.
     current: bool = True
     arguments: Dict[str, Any]
     passed: bool
@@ -456,13 +422,12 @@ class ToolTestItem(BaseModel):
 
 
 class ChangedTool(BaseModel):
-    """``added``: a new tool (version 1); ``changed``: a new or updated draft
-    ``version``; ``removed``: gone upstream, so none of its versions is called;
-    ``restored``: listed again after it was removed."""
+    """``added``: a new draft tool; ``changed``: its definition changed, so it is
+    back in draft for a new review; ``removed``: gone upstream, so it is not
+    called; ``restored``: listed again after it was removed."""
 
     tool_id: UUID
     name: str
-    version: Optional[int] = None
     change: Literal["added", "changed", "removed", "restored"]
 
 

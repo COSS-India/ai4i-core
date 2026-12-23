@@ -1,15 +1,13 @@
 """Refresh planning: compares a server's discovered definitions with its
-stored tools and their versions.
+stored tools.
 
-- A discovered tool with no stored row becomes a new tool with a draft
-  version 1.
-- A changed definition updates the tool's draft or review_failed version, or
-  else becomes a new draft version; published versions are never changed.
-- A stored tool no longer discovered is marked removed: no version of it is
-  called or offered to new agents, and agents bound to it keep their binding.
-  Its versions are unchanged, so it works again once discovered again.
-- A tool whose versions are all retired gets a new draft version when it is
-  discovered again.
+- A discovered tool with no stored row becomes a new draft tool.
+- A stored tool whose discovered definition differs is updated in place and
+  sent back to draft for a new review, so it is not called until it is
+  approved again (a disabled tool stays disabled).
+- A stored tool no longer discovered is marked removed: it is not called or
+  offered to new agents, and agents bound to it keep their binding. It works
+  again once discovered again.
 - An output schema the owner set is kept when the upstream gives none, so
   a refresh never undoes it.
 """
@@ -20,15 +18,13 @@ from typing import Dict, List, Optional
 
 from ai4i_core.exceptions import AppError
 
-from app.registry.models.tool import RegistryVersionStatus, enum_value
-from app.registry.repositories.visibility import OPEN_VERSION_STATUSES
 from app.registry.schemas.tool import DiscoveredTool
 from app.registry.services.hashing import definition_hash
 
 _INVALID_NAME_CHARS = re.compile(r"[^a-zA-Z0-9_-]")
 
-
 MAX_TOOLS_PER_SERVER = 500
+
 
 def tool_name(upstream_name: str) -> str:
     """tools.name (``^[a-zA-Z0-9_-]{1,64}$``) derived from the upstream name."""
@@ -45,8 +41,7 @@ class Discovered:
 @dataclass
 class RefreshPlan:
     new_tools: List[Discovered] = field(default_factory=list)
-    # (tool, its open version to update or None for a new version, the version
-    # the definition is compared with and copied from, the new definition)
+    # (stored tool, its new definition)
     changed: List[tuple] = field(default_factory=list)
     # Tools no longer discovered, and removed ones discovered again.
     removed: List = field(default_factory=list)
@@ -87,23 +82,19 @@ def keep_output_schema(d: Discovered, stored_output_schema: Optional[dict]) -> D
     return _discovered(d.name, d.tool.model_copy(update={"output_schema": stored_output_schema}))
 
 
-def plan_refresh(stored: List[tuple], discovered: Dict[str, Discovered]) -> RefreshPlan:
-    """``stored``: (Tool, its versions newest first) for each of the server's tools."""
+def plan_refresh(stored: List, discovered: Dict[str, Discovered]) -> RefreshPlan:
+    """``stored``: the server's Tool rows."""
     plan = RefreshPlan()
-    by_name = {tool.name: (tool, versions) for tool, versions in stored}
+    by_name = {t.name: t for t in stored}
     for name, d in discovered.items():
-        found = by_name.get(name)
-        if found is None:
+        tool = by_name.get(name)
+        if tool is None:
             plan.new_tools.append(d)
             continue
-        tool, versions = found
         if tool.removed_at is not None:
             plan.restored.append(tool)
-        open_version = next((v for v in versions if enum_value(v.status) in OPEN_VERSION_STATUSES), None)
-        base = open_version or versions[0]
-        effective = keep_output_schema(d, base.output_schema)
-        all_retired = all(enum_value(v.status) == RegistryVersionStatus.RETIRED.value for v in versions)
-        if effective.definition_hash != base.definition_hash or all_retired:
-            plan.changed.append((tool, open_version, base, effective))
-    plan.removed = [tool for tool, _versions in stored if tool.name not in discovered and tool.removed_at is None]
+        effective = keep_output_schema(d, tool.output_schema)
+        if effective.definition_hash != tool.definition_hash:
+            plan.changed.append((tool, effective))
+    plan.removed = [tool for tool in stored if tool.name not in discovered and tool.removed_at is None]
     return plan

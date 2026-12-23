@@ -9,7 +9,7 @@ const ToolsPage: React.FC = () => {
   return (
     <AgenticPageShell
       title="Tools"
-      description="Tool servers and the tool versions agents can call"
+      description="Tool servers and the tools agents can call"
       fillHeight
     >
       <ToolServersManagement

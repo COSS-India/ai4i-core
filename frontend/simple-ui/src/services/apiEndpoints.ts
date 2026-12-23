@@ -287,13 +287,11 @@ export const apiEndpoints = {
     /** GET — the tool catalog: own, global and other institutions' published shared tools. */
     tools: `${API_V1}/tools`,
     tool: (toolId: string) => `${API_V1}/tools/${encodeURIComponent(toolId)}`,
-    /** POST — a new draft version from another. Per version: PATCH edits a draft, tests (POST runs one,
-     *  GET lists them), review, status (deprecate or retire). */
-    toolVersions: (toolId: string) => `${API_V1}/tools/${encodeURIComponent(toolId)}/versions`,
-    toolVersion: (toolId: string, version: number) => `${API_V1}/tools/${encodeURIComponent(toolId)}/versions/${version}`,
-    toolVersionTests: (toolId: string, version: number) => `${API_V1}/tools/${encodeURIComponent(toolId)}/versions/${version}/tests`,
-    toolVersionReview: (toolId: string, version: number) => `${API_V1}/tools/${encodeURIComponent(toolId)}/versions/${version}/review`,
-    toolVersionStatus: (toolId: string, version: number) => `${API_V1}/tools/${encodeURIComponent(toolId)}/versions/${version}/status`,
+    /** POST runs one test call; GET lists them. */
+    toolTests: (toolId: string) => `${API_V1}/tools/${encodeURIComponent(toolId)}/tests`,
+    toolReview: (toolId: string) => `${API_V1}/tools/${encodeURIComponent(toolId)}/review`,
+    /** `step` is `disable` (published → disabled) or `enable` (disabled → draft). */
+    toolStep: (toolId: string, step: "disable" | "enable") => `${API_V1}/tools/${encodeURIComponent(toolId)}/${step}`,
     /** PATCH — ADMIN only. `modelId` is the mm_models `model_id` hash. */
     modelToolCapability: (modelId: string) =>
       `${API_V1}/models/${encodeURIComponent(modelId)}/tool-capability`,

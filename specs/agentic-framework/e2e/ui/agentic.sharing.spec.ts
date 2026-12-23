@@ -155,7 +155,7 @@ test.describe.serial("agentic framework UI: sharing between institutions", () =>
     await row.click();
     const drawer = dialog(b);
     await expect(drawer.getByText(/^Published$/).first()).toBeVisible();
-    await expect(drawer.getByRole("button", { name: /^(Run test|Approve and publish|Reject|Deprecate|Retire|New version|Save output schema)/ })).toHaveCount(0);
+    await expect(drawer.getByRole("button", { name: /^(Run test|Approve and publish|Reject|Disable tool|Save output schema)/ })).toHaveCount(0);
     await b.keyboard.press("Escape");
   });
 

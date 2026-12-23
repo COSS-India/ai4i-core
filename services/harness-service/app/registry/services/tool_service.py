@@ -1,21 +1,18 @@
-"""Tool registry: tool servers and their keys, the tool catalog, tool
-versions, review tests and the review itself.
+"""Tool registry: tool servers and their keys, the tool catalog, tool edits,
+review tests and the review itself.
 
-Lifecycle of a tool version: every discovered tool starts with a draft
-version 1. Its owner tests the version with arguments of their choice (the
-arguments and the verdict are stored in tool_tests) and then reviews it:
-``approve`` publishes it, and needs an output schema and a passing newest test
-of its current definition; ``reject`` needs a comment and sets
-``review_failed``. A published version only steps to ``deprecated`` (still
-runs for agents pinned to it) and then ``retired``; it never goes back to
-draft. A changed definition is a new version: a refresh updates the tool's
-draft or review_failed version, or adds a new draft one; the owner can also
-copy a version into a new draft. A tool has at most one version in review.
+Lifecycle of a tool: every discovered tool starts as ``draft``. Its owner
+tests it with arguments of their choice (each call is stored in tool_tests
+with its result and whether the output matched the output schema) and then
+reviews it: ``approve`` publishes it, and needs an output schema and a
+passing newest test of the current definition; ``reject`` needs a comment
+and sets ``review_failed``. A changed definition (refresh, a new output
+schema) sends a published or failed tool back to draft. ``disable`` takes a
+published tool out of use; ``enable`` returns it to draft for a new review.
 
 Who sees what: a tenant sees its own and global servers and tools, and
-other tenants' tools with a published version on public, active servers
-(only their published and deprecated versions). ADMIN reads everything. Only
-the owner (ADMIN for global rows) changes a server or tool.
+other tenants' published tools on public, active servers. ADMIN reads
+everything. Only the owner (ADMIN for global rows) changes a server or tool.
 
 API keys: one per server and tenant; the server's default key (tenant
 NULL, global servers only) serves a tenant without its own, and so does the
@@ -43,18 +40,17 @@ from app.registry.services.call_targets import call_target, server_config_of
 from app.gateway.services.discovery import Discoverer
 from app.gateway.services.executor import ToolExecutor
 from app.registry.models.tool import (
-    RegistryVersionStatus,
     Tool,
     ToolCredential,
     ToolServer,
     ToolServerStatus,
+    ToolStatus,
     ToolTest,
-    ToolVersion,
     Visibility,
     enum_value,
 )
 from app.registry.repositories.tool_repository import ToolRepository
-from app.registry.repositories.visibility import OPEN_VERSION_STATUSES, RUNNABLE_VERSION_STATUSES, ListQuery
+from app.registry.repositories.visibility import ListQuery
 from app.registry.schemas.sharing import VisibilityData, VisibilityUpdate
 from app.registry.schemas.tool import (
     ChangedTool,
@@ -76,10 +72,7 @@ from app.registry.schemas.tool import (
     ToolServerUpdate,
     ToolTestBody,
     ToolTestItem,
-    ToolVersionCreate,
-    ToolVersionDetail,
-    ToolVersionStatusBody,
-    ToolVersionUpdate,
+    ToolUpdate,
 )
 from app.registry.services import discovery, sharing
 from app.registry.services.credentials import credential_payload, encrypt
@@ -99,9 +92,7 @@ from app.registry.services.scope import (
 
 logger = logging.getLogger(__name__)
 
-_PUBLISHED = RegistryVersionStatus.PUBLISHED.value
-_DEPRECATED = RegistryVersionStatus.DEPRECATED.value
-_RETIRED = RegistryVersionStatus.RETIRED.value
+_IN_REVIEW = (ToolStatus.DRAFT.value, ToolStatus.REVIEW_FAILED.value)
 
 
 def _now() -> datetime:
@@ -167,87 +158,56 @@ def _server_ref(scope: CallerScope, server: ToolServer) -> ToolServerRef:
     )
 
 
-def _shown_version(versions: List[ToolVersion]) -> ToolVersion:
-    """The version a list row describes: the newest published, else the newest."""
-    return next((v for v in versions if enum_value(v.status) == _PUBLISHED), versions[0])
-
-
-def _published_number(versions: List[ToolVersion]) -> Optional[int]:
-    return next((v.version for v in versions if enum_value(v.status) == _PUBLISHED), None)
-
-
-def _tool_item(tool: Tool, versions: List[ToolVersion]) -> ToolItem:
-    shown = _shown_version(versions)
+def _tool_item(tool: Tool) -> ToolItem:
     return ToolItem(
         id=tool.id,
         name=tool.name,
-        upstream_name=shown.upstream_name,
-        description=shown.description,
-        side_effect=enum_value(shown.side_effect),
-        version=versions[0].version,
-        status=enum_value(versions[0].status),
-        published_version=_published_number(versions),
-        has_output_schema=shown.output_schema is not None,
-        published_at=shown.published_at,
+        upstream_name=tool.upstream_name,
+        description=tool.description,
+        side_effect=enum_value(tool.side_effect),
+        status=enum_value(tool.status),
+        has_output_schema=tool.output_schema is not None,
+        reviewed_at=tool.reviewed_at,
+        published_at=tool.published_at,
         removed_at=tool.removed_at,
     )
 
 
-def _version_detail(v: ToolVersion, owned: bool) -> ToolVersionDetail:
-    return ToolVersionDetail(
-        version=v.version,
-        status=enum_value(v.status),
-        upstream_name=v.upstream_name,
-        description=v.description,
-        input_schema=v.input_schema,
-        output_schema=v.output_schema,
-        http_binding=_shown_http_binding(v.http_binding, owned),
-        side_effect=enum_value(v.side_effect),
-        definition_hash=v.definition_hash,
-        timeout_ms=v.timeout_ms,
-        max_output_bytes=v.max_output_bytes,
-        review_comment=v.review_comment,
-        reviewed_by=v.reviewed_by,
-        reviewed_at=v.reviewed_at,
-        published_at=v.published_at,
-        published_by=v.published_by,
-        created_at=v.created_at,
-        updated_at=v.updated_at,
-    )
-
-
-def _sees_every_version(scope: CallerScope, tool: Tool) -> bool:
-    """The owner, ADMIN and anyone for a global tool see every version;
-    another tenant sees the published and deprecated ones."""
-    return tool.tenant_id is None or is_owned(scope, tool.tenant_id) or scope.is_admin
-
-
-def _tool_detail(scope: CallerScope, tool: Tool, server: ToolServer, versions: List[ToolVersion]) -> ToolDetail:
+def _tool_detail(scope: CallerScope, tool: Tool, server: ToolServer) -> ToolDetail:
     owned = is_owned(scope, tool.tenant_id)
-    if not _sees_every_version(scope, tool):
-        versions = [v for v in versions if enum_value(v.status) in RUNNABLE_VERSION_STATUSES]
     return ToolDetail(
         id=tool.id,
         tenant_id=tool.tenant_id,
         name=tool.name,
         owned=owned,
         tool_server=_server_ref(scope, server),
-        versions=[_version_detail(v, owned) for v in versions],
+        upstream_name=tool.upstream_name,
+        description=tool.description,
+        input_schema=tool.input_schema,
+        output_schema=tool.output_schema,
+        http_binding=_shown_http_binding(tool.http_binding, owned),
+        side_effect=enum_value(tool.side_effect),
+        definition_hash=tool.definition_hash,
+        timeout_ms=tool.timeout_ms,
+        max_output_bytes=tool.max_output_bytes,
+        status=enum_value(tool.status),
+        review_comment=tool.review_comment,
+        reviewed_by=tool.reviewed_by,
+        reviewed_at=tool.reviewed_at,
+        published_at=tool.published_at,
+        published_by=tool.published_by,
         removed_at=tool.removed_at,
         created_at=tool.created_at,
         updated_at=tool.updated_at,
     )
 
 
-def _test_item(
-    test: ToolTest, tool_id: UUID, version: ToolVersion, result: Optional[TestCallResult] = None
-) -> ToolTestItem:
+def _test_item(test: ToolTest, current_hash: str, result: Optional[TestCallResult] = None) -> ToolTestItem:
     return ToolTestItem(
         id=test.id,
-        tool_id=tool_id,
-        version=version.version,
+        tool_id=test.tool_id,
         definition_hash=test.definition_hash,
-        current=test.definition_hash == version.definition_hash,
+        current=test.definition_hash == current_hash,
         arguments=test.arguments,
         passed=test.passed,
         error_code=test.error_code,
@@ -272,19 +232,14 @@ async def _credential_state(repo: ToolRepository, scope: CallerScope, server: To
 async def _server_detail(repo: ToolRepository, scope: CallerScope, server: ToolServer) -> ToolServerDetail:
     owned = is_owned(scope, server.tenant_id)
     tools = await repo.list_tools(server.id)
-    versions = await repo.versions_of([t.id for t in tools])
-    every = _sees_every_tool(scope, server)
-    items = []
-    for tool in tools:
-        shown = versions[tool.id] if every else [v for v in versions[tool.id] if enum_value(v.status) == _PUBLISHED]
-        if shown:
-            items.append(_tool_item(tool, shown))
+    if not _sees_every_tool(scope, server):
+        tools = [t for t in tools if enum_value(t.status) == ToolStatus.PUBLISHED.value]
     return ToolServerDetail(
         **_server_item(scope, server).model_dump(),
         # The document may carry the upstream's own URLs and keys: owner and ADMIN only.
         openapi_doc=server_config_of(server).openapi_doc if owned or scope.is_admin else None,
         credential=await _credential_state(repo, scope, server),
-        tools=items,
+        tools=[_tool_item(t) for t in tools],
     )
 
 
@@ -332,14 +287,14 @@ async def _visible_tool(
     repo: ToolRepository, scope: CallerScope, tool_id: UUID, *, shared: bool = False
 ) -> Tuple[Tool, ToolServer]:
     """(tool, server) if the caller may see the tool: own or global, or with
-    ``shared`` any tool for ADMIN and another tenant's tool with a published
-    version on a public active server."""
+    ``shared`` any tool for ADMIN and another tenant's published tool on a
+    public active server."""
     tool = await repo.get_tool(tool_id)
     if tool is None:
         raise EntityNotFoundError(f"Tool {tool_id}")
     server = await repo.get_server(tool.tool_server_id)
     visible_shared = shared and (
-        scope.is_admin or (_shared_server(server) and tool.id in await repo.latest_published([tool.id]))
+        scope.is_admin or (_shared_server(server) and enum_value(tool.status) == ToolStatus.PUBLISHED.value)
     )
     ensure_visible(scope, tool.tenant_id, f"Tool {tool_id}", shared=visible_shared)
     return tool, server
@@ -354,17 +309,6 @@ async def _owned_tool(repo: ToolRepository, scope: CallerScope, tool_id: UUID) -
     server = await repo.get_server(found.tool_server_id, for_update=True)
     tool = await repo.get_tool(tool_id, for_update=True)
     return tool, server
-
-
-async def _owned_version(
-    repo: ToolRepository, scope: CallerScope, tool_id: UUID, version: int
-) -> Tuple[Tool, ToolServer, ToolVersion]:
-    """The caller's tool and one of its versions, locked."""
-    tool, server = await _owned_tool(repo, scope, tool_id)
-    row = await repo.get_version(tool.id, version, for_update=True)
-    if row is None:
-        raise EntityNotFoundError(f"Version {version} of tool {tool_id}")
-    return tool, server, row
 
 
 # ── review test calls ──
@@ -424,14 +368,12 @@ async def get_server(session: AsyncSession, scope: CallerScope, server_id: UUID)
     return await _server_detail(repo, scope, server)
 
 
-def _new_version(
-    tool_id: UUID, number: int, d: Discovered, actor: Optional[str], limits: Optional[ToolVersion] = None
-) -> ToolVersion:
-    """A draft version of ``d``'s definition; limits copied from ``limits``."""
+def _new_tool(server: ToolServer, d: Discovered, actor: Optional[str]) -> Tool:
     t = d.tool
-    row = ToolVersion(
-        tool_id=tool_id,
-        version=number,
+    return Tool(
+        tenant_id=server.tenant_id,
+        tool_server_id=server.id,
+        name=d.name,
         upstream_name=t.upstream_name,
         description=t.description,
         input_schema=t.input_schema,
@@ -439,30 +381,21 @@ def _new_version(
         http_binding=t.http_binding,
         side_effect=t.side_effect,
         definition_hash=d.definition_hash,
-        status=RegistryVersionStatus.DRAFT.value,
+        status=ToolStatus.DRAFT.value,
         created_by=actor,
         updated_by=actor,
     )
-    if limits is not None:
-        row.timeout_ms = limits.timeout_ms
-        row.max_output_bytes = limits.max_output_bytes
-    return row
 
 
-async def _add_tool(repo: ToolRepository, server: ToolServer, d: Discovered, actor: Optional[str]) -> Tool:
-    """A new tool with its draft version 1."""
-    tool = Tool(tenant_id=server.tenant_id, tool_server_id=server.id, name=d.name, created_by=actor, updated_by=actor)
-    await repo.add(tool)
-    await repo.add(_new_version(tool.id, 1, d, actor))
-    return tool
-
-
-def _reopen(version: ToolVersion) -> None:
-    """An open version whose definition changed needs a new review."""
-    version.status = RegistryVersionStatus.DRAFT.value
-    version.review_comment = None
-    version.reviewed_by = None
-    version.reviewed_at = None
+def _back_to_draft(tool: Tool) -> None:
+    """A changed definition needs a new review."""
+    if enum_value(tool.status) in (ToolStatus.PUBLISHED.value, ToolStatus.REVIEW_FAILED.value):
+        tool.status = ToolStatus.DRAFT.value
+    tool.review_comment = None
+    tool.reviewed_by = None
+    tool.reviewed_at = None
+    tool.published_at = None
+    tool.published_by = None
 
 
 async def create_server(
@@ -518,7 +451,7 @@ async def create_server(
                 )
             )
         for d in discovered.values():
-            await _add_tool(repo, server, d, actor)
+            await repo.add(_new_tool(server, d, actor))
         detail = await _server_detail(repo, scope, server)
         await session.commit()
     except IntegrityError as exc:
@@ -691,17 +624,17 @@ async def delete_credential(
     return state
 
 
-def _apply_definition(version: ToolVersion, d: Discovered, actor: Optional[str]) -> None:
+def _apply_definition(tool: Tool, d: Discovered, actor: Optional[str]) -> None:
     t = d.tool
-    version.upstream_name = t.upstream_name
-    version.description = t.description
-    version.input_schema = t.input_schema
-    version.output_schema = t.output_schema
-    version.http_binding = t.http_binding
-    version.side_effect = t.side_effect
-    version.definition_hash = d.definition_hash
-    version.updated_by = actor
-    _reopen(version)
+    tool.upstream_name = t.upstream_name
+    tool.description = t.description
+    tool.input_schema = t.input_schema
+    tool.output_schema = t.output_schema
+    tool.http_binding = t.http_binding
+    tool.side_effect = t.side_effect
+    tool.definition_hash = d.definition_hash
+    tool.updated_by = actor
+    _back_to_draft(tool)
 
 
 async def refresh_server(
@@ -712,10 +645,9 @@ async def refresh_server(
     *,
     trust_empty: bool = True,
 ) -> RefreshData:
-    """Re-discover: new tools get a draft version 1; a changed definition
-    updates the tool's version in review or becomes a new draft version
-    (published versions keep running), and so does a tool whose versions are
-    all retired; a tool the server no longer has is marked removed, and one
+    """Re-discover: new tools are added as drafts; a changed definition is
+    updated and the tool goes back to draft, so it is not called until it is
+    approved again; a tool the server no longer has is marked removed, and one
     listed again is restored. The server's version goes up when anything
     changed. ``trust_empty=False`` (the scheduled check): a server that lists
     no tools at all is refused (409 DISCOVERY_EMPTY) rather than having every
@@ -741,8 +673,7 @@ async def refresh_server(
 
     server = await _writable_server(repo, scope, server_id)
     tools = await repo.list_tools(server.id, for_update=True)
-    versions = await repo.versions_of([t.id for t in tools])
-    plan = plan_refresh([(t, versions[t.id]) for t in tools], discovered)
+    plan = plan_refresh(tools, discovered)
     if not discovered and plan.removed and not trust_empty:
         raise AppError(
             f"Tool server '{server.name}' listed no tools; its tools are kept until a refresh by hand confirms it.",
@@ -752,17 +683,13 @@ async def refresh_server(
     actor = scope.user_id
     changes: List[ChangedTool] = []
     for d in plan.new_tools:
-        tool = await _add_tool(repo, server, d, actor)
-        changes.append(ChangedTool(tool_id=tool.id, name=tool.name, version=1, change="added"))
-    for tool, open_version, base, d in plan.changed:
-        if open_version is not None:
-            _apply_definition(open_version, d, actor)
-            number = open_version.version
-        else:
-            number = versions[tool.id][0].version + 1
-            await repo.add(_new_version(tool.id, number, d, actor, limits=base))
-        changes.append(ChangedTool(tool_id=tool.id, name=tool.name, version=number, change="changed"))
-        logger.info("Tool %s (%s) changed upstream; draft version %s", tool.name, tool.id, number)
+        tool = _new_tool(server, d, actor)
+        await repo.add(tool)
+        changes.append(ChangedTool(tool_id=tool.id, name=tool.name, change="added"))
+    for tool, d in plan.changed:
+        _apply_definition(tool, d, actor)
+        changes.append(ChangedTool(tool_id=tool.id, name=tool.name, change="changed"))
+        logger.info("Tool %s (%s) changed upstream; back to draft", tool.name, tool.id)
     for tool in plan.removed:
         tool.removed_at = _now()
         tool.updated_by = actor
@@ -818,170 +745,86 @@ async def list_tools(
     session: AsyncSession, scope: CallerScope, query: ListQuery, status: Optional[str] = None
 ) -> ToolCatalogListData:
     """The tools the caller can see, by name: its tenant's, global ones and
-    other tenants' tools with a published version on public servers
-    (``query.owner`` narrows it; ``every`` is every tenant's, for ADMIN);
-    ``status``: only tools with a version in that status."""
+    other tenants' published tools on public servers (``query.owner``
+    narrows it; ``every`` is every tenant's, for ADMIN)."""
     require_read(scope)
     require_list_access(scope, query.owner.value)
-    repo = ToolRepository(session)
-    rows, truncated = query.cut(await repo.list_visible_tools(scope.tenant_id, query, status))
-    versions = await repo.versions_of([tool.id for tool, _server in rows])
-    items = []
-    for tool, server in rows:
-        mine = versions[tool.id]
-        if not _sees_every_version(scope, tool):
-            mine = [v for v in mine if enum_value(v.status) == _PUBLISHED]
-        if not mine:
-            # Its only published version was deprecated since the row was read.
-            continue
-        shown = _shown_version(mine)
-        items.append(
+    rows, truncated = query.cut(await ToolRepository(session).list_visible_tools(scope.tenant_id, query, status))
+    return ToolCatalogListData(
+        items=[
             ToolCatalogItem(
                 id=tool.id,
                 tenant_id=tool.tenant_id,
                 name=tool.name,
+                status=enum_value(tool.status),
                 owned=is_owned(scope, tool.tenant_id),
                 tool_server=_server_ref(scope, server),
-                version=mine[0].version,
-                status=enum_value(mine[0].status),
-                published_version=_published_number(mine),
-                description=shown.description,
-                side_effect=enum_value(shown.side_effect),
-                input_schema=shown.input_schema,
-                has_output_schema=shown.output_schema is not None,
-                published_at=shown.published_at,
+                description=tool.description,
+                side_effect=enum_value(tool.side_effect),
+                input_schema=tool.input_schema,
+                has_output_schema=tool.output_schema is not None,
+                published_at=tool.published_at,
                 removed_at=tool.removed_at,
             )
-        )
-    return ToolCatalogListData(items=items, truncated=truncated)
+            for tool, server in rows
+        ],
+        truncated=truncated,
+    )
 
 
 async def get_tool(session: AsyncSession, scope: CallerScope, tool_id: UUID) -> ToolDetail:
     require_read(scope)
+    tool, server = await _visible_tool(ToolRepository(session), scope, tool_id, shared=True)
+    return _tool_detail(scope, tool, server)
+
+
+async def update_tool(session: AsyncSession, scope: CallerScope, tool_id: UUID, body: ToolUpdate) -> ToolDetail:
+    """Set the output schema or limits. A new output schema changes the
+    definition: the tool goes back to draft and the server's version goes up."""
+    require_write(scope)
     repo = ToolRepository(session)
-    tool, server = await _visible_tool(repo, scope, tool_id, shared=True)
-    return _tool_detail(scope, tool, server, await repo.list_versions(tool.id))
-
-
-async def _detail_after_write(
-    session: AsyncSession, repo: ToolRepository, scope: CallerScope, tool: Tool, server: ToolServer
-) -> ToolDetail:
+    tool, server = await _owned_tool(repo, scope, tool_id)
+    actor = scope.user_id
+    if "output_schema" in body.model_fields_set and body.output_schema != tool.output_schema:
+        tool.output_schema = body.output_schema
+        new_hash = definition_hash({field: enum_value(getattr(tool, field)) for field in DEFINITION_FIELDS})
+        if new_hash != tool.definition_hash:
+            tool.definition_hash = new_hash
+            _back_to_draft(tool)
+            server.version += 1
+            server.updated_by = actor
+    if body.timeout_ms is not None:
+        tool.timeout_ms = body.timeout_ms
+    if body.max_output_bytes is not None:
+        tool.max_output_bytes = body.max_output_bytes
+    tool.updated_by = actor
     await session.flush()
-    detail = _tool_detail(scope, tool, server, await repo.list_versions(tool.id))
+    detail = _tool_detail(scope, tool, server)
     await session.commit()
     return detail
 
 
-def _require_open(tool: Tool, version: ToolVersion, action: str) -> None:
-    status = enum_value(version.status)
-    if status not in OPEN_VERSION_STATUSES:
-        raise AppError(
-            f"Version {version.version} of tool '{tool.name}' is {status}; only a draft or failed version "
-            f"can be {action}. Create a new version from it instead.",
-            code="VERSION_NOT_EDITABLE",
-            status_code=409,
-        )
-
-
-async def create_version(
-    session: AsyncSession, scope: CallerScope, tool_id: UUID, body: ToolVersionCreate
-) -> ToolDetail:
-    """A new draft version copied from ``body.from_version``. A tool has at
-    most one version in review, so this is refused while it has one."""
-    require_write(scope)
-    repo = ToolRepository(session)
-    tool, server = await _owned_tool(repo, scope, tool_id)
-    versions = await repo.list_versions(tool.id, for_update=True)
-    in_review = next((v for v in versions if enum_value(v.status) in OPEN_VERSION_STATUSES), None)
-    if in_review is not None:
-        raise AppError(
-            f"Version {in_review.version} of tool '{tool.name}' is still in review; finish it first.",
-            code="VERSION_IN_REVIEW",
-            status_code=409,
-        )
-    source = next((v for v in versions if v.version == body.from_version), None)
-    if source is None:
-        raise EntityNotFoundError(f"Version {body.from_version} of tool {tool_id}")
-    actor = scope.user_id
-    await repo.add(
-        ToolVersion(
-            tool_id=tool.id,
-            version=versions[0].version + 1,
-            upstream_name=source.upstream_name,
-            description=source.description,
-            input_schema=source.input_schema,
-            output_schema=source.output_schema,
-            http_binding=source.http_binding,
-            side_effect=source.side_effect,
-            definition_hash=source.definition_hash,
-            timeout_ms=source.timeout_ms,
-            max_output_bytes=source.max_output_bytes,
-            status=RegistryVersionStatus.DRAFT.value,
-            created_by=actor,
-            updated_by=actor,
-        )
-    )
-    return await _detail_after_write(session, repo, scope, tool, server)
-
-
-async def update_version(
-    session: AsyncSession, scope: CallerScope, tool_id: UUID, version: int, body: ToolVersionUpdate
-) -> ToolDetail:
-    """Set a draft or failed version's output schema or limits. A new output
-    schema changes the definition: a failed version goes back to draft and
-    the server's version goes up."""
-    require_write(scope)
-    repo = ToolRepository(session)
-    tool, server, row = await _owned_version(repo, scope, tool_id, version)
-    _require_open(tool, row, "edited")
-    actor = scope.user_id
-    if "output_schema" in body.model_fields_set and body.output_schema != row.output_schema:
-        row.output_schema = body.output_schema
-        new_hash = definition_hash({field: enum_value(getattr(row, field)) for field in DEFINITION_FIELDS})
-        if new_hash != row.definition_hash:
-            row.definition_hash = new_hash
-            _reopen(row)
-            server.version += 1
-            server.updated_by = actor
-    if body.timeout_ms is not None:
-        row.timeout_ms = body.timeout_ms
-    if body.max_output_bytes is not None:
-        row.max_output_bytes = body.max_output_bytes
-    row.updated_by = actor
-    return await _detail_after_write(session, repo, scope, tool, server)
-
-
-async def test_version(
-    session: AsyncSession,
-    scope: CallerScope,
-    tool_id: UUID,
-    version: int,
-    body: ToolTestBody,
-    executor: ToolExecutor,
+async def test_tool(
+    session: AsyncSession, scope: CallerScope, tool_id: UUID, body: ToolTestBody, executor: ToolExecutor
 ) -> ToolTestItem:
-    """Call a version once with ``body.arguments`` using the caller's key (or
+    """Call the tool once with ``body.arguments`` using the caller's key (or
     the server's default). Stores the arguments and the verdict; the output is
     in the answer only. No row is locked while the upstream answers."""
     require_write(scope)
     repo = ToolRepository(session)
     tool, server = await _visible_tool(repo, scope, tool_id)
     ensure_writable(scope, tool.tenant_id, f"Tool {tool_id}")
-    row = await repo.get_version(tool.id, version)
-    if row is None:
-        raise EntityNotFoundError(f"Version {version} of tool {tool_id}")
-    if enum_value(row.status) == _RETIRED:
-        raise AppError(f"Version {version} of tool '{tool.name}' is retired.", code="VERSION_RETIRED", status_code=409)
     if enum_value(server.status) != ToolServerStatus.ACTIVE.value:
         raise AppError(
             f"Tool server '{server.name}' is {enum_value(server.status)}.", code="TOOL_SERVER_NOT_ACTIVE", status_code=409
         )
-    target = call_target(tool, row, server, await repo.credential_for(server.id, scope.tenant_id))
-    version_id, tested_hash = row.id, row.definition_hash
+    target = call_target(tool, server, await repo.credential_for(server.id, scope.tenant_id))
+    tested_hash = tool.definition_hash
     await session.commit()  # end the read transaction before the call
 
     result = await run_test_call(executor, target, body.arguments)
     test = ToolTest(
-        tool_version_id=version_id,
+        tool_id=tool_id,
         tenant_id=scope.tenant_id,
         definition_hash=tested_hash,
         arguments=body.arguments,
@@ -990,99 +833,95 @@ async def test_version(
         tested_by=scope.user_id,
     )
     await repo.add(test)
-    current = await repo.get_version(tool.id, version)
-    item = _test_item(test, tool.id, current, result)
+    current = await repo.get_tool(tool_id)
+    item = _test_item(test, current.definition_hash, result)
     await session.commit()
     return item
 
 
-async def list_version_tests(
-    session: AsyncSession, scope: CallerScope, tool_id: UUID, version: int
-) -> List[ToolTestItem]:
-    """A version's newest test calls (owner and ADMIN only: they hold its
-    arguments). A platform-global tool's tests are ADMIN's."""
+async def list_tool_tests(session: AsyncSession, scope: CallerScope, tool_id: UUID) -> List[ToolTestItem]:
+    """The tool's newest test calls (owner and ADMIN only: they hold its
+    arguments and output). A platform-global tool's tests are ADMIN's."""
     require_read(scope)
     repo = ToolRepository(session)
     tool, _server = await _visible_tool(repo, scope, tool_id, shared=scope.is_admin)
     if not (is_owned(scope, tool.tenant_id) or scope.is_admin):
         raise EntityNotFoundError(f"Tool {tool_id}")
-    row = await repo.get_version(tool.id, version)
-    if row is None:
-        raise EntityNotFoundError(f"Version {version} of tool {tool_id}")
-    return [_test_item(t, tool.id, row) for t in await repo.list_tests(row.id, TEST_LIST_LIMIT)]
+    return [_test_item(t, tool.definition_hash) for t in await repo.list_tests(tool.id, TEST_LIST_LIMIT)]
 
 
-async def review_version(
-    session: AsyncSession, scope: CallerScope, tool_id: UUID, version: int, body: ReviewBody
-) -> ToolDetail:
-    """``approve``: a draft or review_failed version → published, when it has
-    an output schema and its newest test of the current definition passed.
+async def review_tool(session: AsyncSession, scope: CallerScope, tool_id: UUID, body: ReviewBody) -> ToolDetail:
+    """``approve``: draft or review_failed → published, when the tool has an
+    output schema and its newest test of the current definition passed.
     ``reject``: → review_failed, with the reviewer's comment."""
     require_write(scope)
     repo = ToolRepository(session)
-    tool, server, row = await _owned_version(repo, scope, tool_id, version)
-    _require_open(tool, row, "reviewed")
+    tool, server = await _owned_tool(repo, scope, tool_id)
+    status = enum_value(tool.status)
+    if status not in _IN_REVIEW:
+        raise AppError(
+            f"Tool '{tool.name}' is {status}; only a draft or failed tool can be reviewed.",
+            code="INVALID_STATUS_TRANSITION",
+            status_code=409,
+        )
     actor = scope.user_id
     now = _now()
-    label = f"Version {version} of tool '{tool.name}'"
     if body.decision == "approve":
-        if row.output_schema is None:
+        if tool.output_schema is None:
             raise AppError(
-                f"{label} has no output schema. Set one before publishing.",
+                f"Tool '{tool.name}' has no output schema. Set one before publishing.",
                 code="OUTPUT_SCHEMA_REQUIRED",
                 status_code=409,
             )
-        latest = await repo.latest_test(row.id)
-        if latest is None or latest.definition_hash != row.definition_hash:
+        latest = await repo.latest_test(tool.id)
+        if latest is None or latest.definition_hash != tool.definition_hash:
             raise AppError(
-                f"{label} has no test of its current definition. Test it before publishing.",
+                f"Tool '{tool.name}' has no test of its current definition. Test it before publishing.",
                 code="TEST_REQUIRED",
                 status_code=409,
             )
         if not latest.passed:
             raise AppError(
-                f"The latest test of {label.lower()} failed. Reject it with a comment, or test it again.",
+                f"The latest test of tool '{tool.name}' failed. Reject it with a comment, or test it again.",
                 code="TEST_FAILED",
                 status_code=409,
             )
-        row.status = _PUBLISHED
-        row.published_at = now
-        row.published_by = actor
+        tool.status = ToolStatus.PUBLISHED.value
+        tool.published_at = now
+        tool.published_by = actor
     else:
-        row.status = RegistryVersionStatus.REVIEW_FAILED.value
-    row.review_comment = body.comment
-    row.reviewed_by = actor
-    row.reviewed_at = now
-    row.updated_by = actor
-    return await _detail_after_write(session, repo, scope, tool, server)
+        tool.status = ToolStatus.REVIEW_FAILED.value
+    tool.review_comment = body.comment
+    tool.reviewed_by = actor
+    tool.reviewed_at = now
+    tool.updated_by = actor
+    await session.flush()
+    detail = _tool_detail(scope, tool, server)
+    await session.commit()
+    return detail
 
 
-async def set_version_status(
-    session: AsyncSession, scope: CallerScope, tool_id: UUID, version: int, body: ToolVersionStatusBody
-) -> ToolDetail:
-    """published → deprecated (agents pinned to it keep running; new agents
-    can't pick it), deprecated → retired (nothing runs it; refused while a
-    published or deprecated agent version is pinned to it)."""
+async def set_tool_enabled(session: AsyncSession, scope: CallerScope, tool_id: UUID, enabled: bool) -> ToolDetail:
+    """``disable``: published → disabled; agents can no longer call it.
+    ``enable``: disabled → draft, to be reviewed again."""
     require_write(scope)
     repo = ToolRepository(session)
-    tool, server, row = await _owned_version(repo, scope, tool_id, version)
-    status = enum_value(row.status)
-    required = _PUBLISHED if body.status == _DEPRECATED else _DEPRECATED
+    tool, server = await _owned_tool(repo, scope, tool_id)
+    status = enum_value(tool.status)
+    required = ToolStatus.DISABLED.value if enabled else ToolStatus.PUBLISHED.value
     if status != required:
         raise AppError(
-            f"Version {version} of tool '{tool.name}' is {status}; only a {required} version can become {body.status}.",
+            f"Tool '{tool.name}' is {status}; only a {required} tool can be {'enabled' if enabled else 'disabled'}.",
             code="INVALID_STATUS_TRANSITION",
             status_code=409,
         )
-    if body.status == _RETIRED:
-        in_use = await repo.count_runnable_agent_versions(row.id)
-        if in_use:
-            raise AppError(
-                f"Version {version} of tool '{tool.name}' is pinned by {in_use} published agent version(s). "
-                "Publish those agents with a newer tool version and retire their old versions first.",
-                code="TOOL_VERSION_IN_USE",
-                status_code=409,
-            )
-    row.status = body.status
-    row.updated_by = scope.user_id
-    return await _detail_after_write(session, repo, scope, tool, server)
+    if enabled:
+        _back_to_draft(tool)
+        tool.status = ToolStatus.DRAFT.value
+    else:
+        tool.status = ToolStatus.DISABLED.value
+    tool.updated_by = scope.user_id
+    await session.flush()
+    detail = _tool_detail(scope, tool, server)
+    await session.commit()
+    return detail

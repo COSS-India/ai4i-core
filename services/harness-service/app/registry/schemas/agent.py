@@ -78,9 +78,6 @@ class AgentSpec(_Strict):
 
 class BindingIn(_Strict):
     tool_id: UUID
-    # Omitted: the binding follows the tool's latest published version and is
-    # pinned to it when the agent version is published.
-    version: Optional[int] = Field(None, gt=0, le=2_147_483_647)
     exposed_name: str = Field(..., pattern=_EXPOSED_NAME_PATTERN)
 
 
@@ -138,19 +135,13 @@ class AgentStatusUpdate(_Strict):
 
 
 class BindingItem(BaseModel):
-    """A bound tool version. For another tenant's public agent only
-    ``exposed_name`` is set: the rest identifies the owner's tools."""
+    """A bound tool. For another tenant's public agent only ``exposed_name``
+    is set: the rest identifies the owner's tools."""
 
     exposed_name: str
     tool_id: Optional[UUID] = None
     tool_name: Optional[str] = None
-    tool_version_id: Optional[UUID] = None
-    version: Optional[int] = None
-    # The version's status.
-    status: Optional[str] = None
-    # True while the binding follows the tool's latest published version;
-    # publish pins it.
-    pin_latest: bool = False
+    tool_status: Optional[str] = None
 
 
 class SkillBindingItem(BaseModel):
@@ -275,7 +266,6 @@ class AgentTestBody(_Strict):
 class AgentToolTestResult(BaseModel):
     exposed_name: str
     tool_id: UUID
-    version: int
     passed: bool
     # Set when the tool was called.
     arguments: Optional[Dict[str, Any]] = None

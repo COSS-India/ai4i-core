@@ -6,18 +6,16 @@ any other row of another tenant is 404. Reads need X-Tenant-ID or ADMIN;
 writes need ADMIN or TENANT ADMIN, and global rows (``"global": true``) are
 ADMIN only. API keys are write-only.
 
-A tool's versions go draft → published → deprecated → retired, never back
-to draft. Its owner tests a version (POST /tools/{id}/versions/{v}/tests)
-and reviews it (POST /tools/{id}/versions/{v}/review): approve publishes it,
-reject needs a comment. A changed definition is a new version. Agents call
-published and deprecated versions only.
+A tool starts as a draft. Its owner tests it (POST /tools/{id}/tests) and
+reviews it (POST /tools/{id}/review): approve publishes it, reject needs a
+comment. Only published tools can be called by agents.
 """
 
-from typing import Annotated, Optional
+from typing import Optional
 from uuid import UUID
 
 from ai4i_core.bootstrap.database import get_db
-from fastapi import APIRouter, Depends, Path, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.registry.repositories.visibility import ListQuery
@@ -38,22 +36,17 @@ from app.registry.schemas.tool import (
     ToolServerListData,
     ToolServerShareKey,
     ToolServerUpdate,
+    ToolStatusValue,
     ToolTestBody,
     ToolTestListData,
     ToolTestResponse,
-    ToolVersionCreate,
-    ToolVersionStatusBody,
-    ToolVersionUpdate,
+    ToolUpdate,
     UpdateToolResponse,
-    VersionStatus,
     UpdateToolServerResponse,
 )
 from app.registry.services import tool_service
 from app.registry.services.listing import list_params
 from app.registry.services.scope import caller_scope
-
-# tool_versions.version is an int4: a larger value would reach the database and fail there.
-_Version = Annotated[int, Path(gt=0, le=2_147_483_647)]
 
 router = APIRouter(tags=["Tool Registry"])
 
@@ -182,13 +175,12 @@ async def update_tool_server_visibility(
 async def list_tools(
     request: Request,
     query: ListQuery = Depends(list_params),
-    tool_status: Optional[VersionStatus] = Query(None, alias="status"),
+    tool_status: Optional[ToolStatusValue] = Query(None, alias="status"),
     session: AsyncSession = Depends(get_db),
 ) -> ListToolCatalogResponse:
     """Tools by name: the caller's tenant's, global ones and other tenants'
-    tools with a published version on public servers (``owner`` narrows it;
-    ``every`` is every tenant's, for ADMIN; ``status``: tools with a version
-    in that status). At most REGISTRY_LIST_LIMIT rows."""
+    published tools on public servers (``owner`` narrows it; ``every`` is
+    every tenant's, for ADMIN). At most REGISTRY_LIST_LIMIT rows."""
     data = await tool_service.list_tools(session, caller_scope(request), query, tool_status)
     return ListToolCatalogResponse(success=True, data=data)
 
@@ -199,74 +191,58 @@ async def get_tool(tool_id: UUID, request: Request, session: AsyncSession = Depe
     return GetToolResponse(success=True, data=data)
 
 
-def _version_message(data, version: int) -> str:
-    v = next(x for x in data.versions if x.version == version)
-    return f"Version {version} of tool '{data.name}' is {v.status}."
-
-
-@router.post("/tools/{tool_id}/versions", status_code=status.HTTP_201_CREATED, responses=error_responses(403, 404, 409))
-async def create_tool_version(
-    tool_id: UUID, payload: ToolVersionCreate, request: Request, session: AsyncSession = Depends(get_db)
+@router.patch("/tools/{tool_id}", responses=error_responses(403, 404))
+async def update_tool(
+    tool_id: UUID, payload: ToolUpdate, request: Request, session: AsyncSession = Depends(get_db)
 ) -> UpdateToolResponse:
-    """A new draft version copied from ``from_version``; refused while the tool
-    has a version in review (409 VERSION_IN_REVIEW)."""
-    data = await tool_service.create_version(session, caller_scope(request), tool_id, payload)
-    return UpdateToolResponse(success=True, data=data, meta=MessageMeta(message=_version_message(data, data.versions[0].version)))
+    """Set the output schema (required to publish) or the call limits. A new
+    output schema sends a published or failed tool back to draft."""
+    data = await tool_service.update_tool(session, caller_scope(request), tool_id, payload)
+    return UpdateToolResponse(success=True, data=data, meta=MessageMeta(message=f"Tool '{data.name}' updated."))
 
 
-@router.patch("/tools/{tool_id}/versions/{version}", responses=error_responses(403, 404, 409))
-async def update_tool_version(
-    tool_id: UUID, version: _Version, payload: ToolVersionUpdate, request: Request, session: AsyncSession = Depends(get_db)
-) -> UpdateToolResponse:
-    """Set a draft or failed version's output schema (required to publish) or
-    call limits (409 VERSION_NOT_EDITABLE otherwise)."""
-    data = await tool_service.update_version(session, caller_scope(request), tool_id, version, payload)
-    return UpdateToolResponse(
-        success=True, data=data, meta=MessageMeta(message=f"Version {version} of tool '{data.name}' updated.")
-    )
-
-
-@router.post(
-    "/tools/{tool_id}/versions/{version}/tests", status_code=status.HTTP_201_CREATED, responses=error_responses(403, 404, 409)
-)
-async def test_tool_version(
-    tool_id: UUID, version: _Version, payload: ToolTestBody, request: Request, session: AsyncSession = Depends(get_db)
+@router.post("/tools/{tool_id}/tests", status_code=status.HTTP_201_CREATED, responses=error_responses(403, 404, 409))
+async def test_tool(
+    tool_id: UUID, payload: ToolTestBody, request: Request, session: AsyncSession = Depends(get_db)
 ) -> ToolTestResponse:
-    """Call the version once with ``arguments``; the arguments and the verdict
-    are stored, the output is in the answer only. It passes when the call
-    succeeds and the output matches the output schema."""
-    item = await tool_service.test_version(session, caller_scope(request), tool_id, version, payload, _executor(request))
+    """Call the tool once with ``arguments`` and store the result. It passes
+    when the call succeeds and the output matches the output schema."""
+    item = await tool_service.test_tool(session, caller_scope(request), tool_id, payload, _executor(request))
     return ToolTestResponse(
         success=True, data=item, meta=MessageMeta(message="Test passed." if item.passed else "Test failed.")
     )
 
 
-@router.get("/tools/{tool_id}/versions/{version}/tests", responses=error_responses(403, 404))
-async def list_tool_version_tests(
-    tool_id: UUID, version: _Version, request: Request, session: AsyncSession = Depends(get_db)
-) -> ListToolTestResponse:
-    """The version's newest test calls, newest first."""
-    items = await tool_service.list_version_tests(session, caller_scope(request), tool_id, version)
+@router.get("/tools/{tool_id}/tests", responses=error_responses(403, 404))
+async def list_tool_tests(tool_id: UUID, request: Request, session: AsyncSession = Depends(get_db)) -> ListToolTestResponse:
+    """The tool's newest test calls, newest first."""
+    items = await tool_service.list_tool_tests(session, caller_scope(request), tool_id)
     return ListToolTestResponse(success=True, data=ToolTestListData(items=items))
 
 
-@router.post("/tools/{tool_id}/versions/{version}/review", responses=error_responses(403, 404, 409))
-async def review_tool_version(
-    tool_id: UUID, version: _Version, payload: ReviewBody, request: Request, session: AsyncSession = Depends(get_db)
+@router.post("/tools/{tool_id}/review", responses=error_responses(403, 404, 409))
+async def review_tool(
+    tool_id: UUID, payload: ReviewBody, request: Request, session: AsyncSession = Depends(get_db)
 ) -> UpdateToolResponse:
-    """``approve`` publishes a draft or failed version: it needs an output
-    schema and a passing newest test of its current definition (409
+    """``approve`` publishes a draft or failed tool: it needs an output
+    schema and a passing newest test of the current definition (409
     OUTPUT_SCHEMA_REQUIRED, TEST_REQUIRED, TEST_FAILED). ``reject`` sets
     review_failed and needs a comment."""
-    data = await tool_service.review_version(session, caller_scope(request), tool_id, version, payload)
-    return UpdateToolResponse(success=True, data=data, meta=MessageMeta(message=_version_message(data, version)))
+    data = await tool_service.review_tool(session, caller_scope(request), tool_id, payload)
+    return UpdateToolResponse(success=True, data=data, meta=MessageMeta(message=f"Tool '{data.name}' is {data.status}."))
 
 
-@router.post("/tools/{tool_id}/versions/{version}/status", responses=error_responses(403, 404, 409))
-async def set_tool_version_status(
-    tool_id: UUID, version: _Version, payload: ToolVersionStatusBody, request: Request, session: AsyncSession = Depends(get_db)
-) -> UpdateToolResponse:
-    """published → deprecated, deprecated → retired (409 TOOL_VERSION_IN_USE
-    while a published agent version is pinned to it)."""
-    data = await tool_service.set_version_status(session, caller_scope(request), tool_id, version, payload)
-    return UpdateToolResponse(success=True, data=data, meta=MessageMeta(message=_version_message(data, version)))
+@router.post("/tools/{tool_id}/disable", responses=error_responses(403, 404, 409))
+async def disable_tool(tool_id: UUID, request: Request, session: AsyncSession = Depends(get_db)) -> UpdateToolResponse:
+    """published → disabled: agents can no longer call it."""
+    data = await tool_service.set_tool_enabled(session, caller_scope(request), tool_id, enabled=False)
+    return UpdateToolResponse(success=True, data=data, meta=MessageMeta(message=f"Tool '{data.name}' disabled."))
+
+
+@router.post("/tools/{tool_id}/enable", responses=error_responses(403, 404, 409))
+async def enable_tool(tool_id: UUID, request: Request, session: AsyncSession = Depends(get_db)) -> UpdateToolResponse:
+    """disabled → draft, to be tested and reviewed again."""
+    data = await tool_service.set_tool_enabled(session, caller_scope(request), tool_id, enabled=True)
+    return UpdateToolResponse(
+        success=True, data=data, meta=MessageMeta(message=f"Tool '{data.name}' is a draft again; review it to publish.")
+    )

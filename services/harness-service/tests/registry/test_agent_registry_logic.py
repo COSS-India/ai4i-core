@@ -115,20 +115,16 @@ class TestHashes:
 _NOW = datetime(2026, 12, 22, tzinfo=timezone.utc)
 
 
-def _version(d=None, number=1, status="published", output_schema=None):
-    """A stored tool version; its definition is ``d``'s, else an older one."""
+def _stored(d=None, name="get_usage", status="published", output_schema=None, removed_at=None):
+    """A stored tool row as plan_refresh sees it."""
     return SimpleNamespace(
-        version=number,
+        id=uuid.uuid4(),
+        name=name,
         status=status,
         output_schema=output_schema,
         definition_hash=d.definition_hash if d is not None else "old",
+        removed_at=removed_at,
     )
-
-
-def _stored(d=None, name="get_usage", status="published", output_schema=None, versions=None, removed_at=None):
-    """(tool, its versions newest first), as refresh passes them to plan_refresh."""
-    tool = SimpleNamespace(id=uuid.uuid4(), name=name, removed_at=removed_at)
-    return tool, versions or [_version(d, status=status, output_schema=output_schema)]
 
 
 class TestDrift:
@@ -146,19 +142,12 @@ class TestDrift:
         plan = plan_refresh([_stored(d["get_usage"])], d)
         assert (plan.new_tools, plan.changed, plan.removed) == ([], [], [])
 
-    def test_a_change_to_a_published_tool_is_a_new_version(self):
+    def test_changed_definition_is_planned_with_the_new_definition(self):
         d = index_discovered([_tool(description="changed")])
-        tool, versions = _stored()
-        ((planned, open_version, base, new),) = plan_refresh([(tool, versions)], d).changed
-        assert (planned, open_version, base) == (tool, None, versions[0])
-        assert new.tool.description == "changed"
-
-    def test_a_change_updates_the_version_in_review(self):
-        d = index_discovered([_tool(description="changed")])
-        draft, published = _version(number=2, status="draft"), _version(number=1)
-        tool, versions = _stored(versions=[draft, published])
-        ((_, open_version, base, _new),) = plan_refresh([(tool, versions)], d).changed
-        assert open_version is draft and base is draft
+        s = _stored()
+        plan = plan_refresh([s], d)
+        ((tool, new),) = plan.changed
+        assert tool is s and new.tool.description == "changed"
 
     def test_an_output_schema_set_by_the_owner_is_kept(self):
         schema = {"type": "object"}
@@ -171,29 +160,21 @@ class TestDrift:
     def test_an_upstream_output_schema_wins(self):
         upstream = index_discovered([_tool().model_copy(update={"output_schema": {"type": "string"}})])
         stored = _stored(output_schema={"type": "object"})
-        ((_, _, _, new),) = plan_refresh([stored], upstream).changed
+        ((_, new),) = plan_refresh([stored], upstream).changed
         assert new.tool.output_schema == {"type": "string"}
 
-    def test_a_tool_gone_upstream_is_removed_whatever_its_versions(self):
-        published, deprecated = _stored(name="a"), _stored(name="b", status="deprecated")
-        draft = _stored(name="c", status="draft")
-        plan = plan_refresh([published, deprecated, draft], index_discovered([]))
-        assert plan.removed == [published[0], deprecated[0], draft[0]]
+    def test_a_tool_gone_upstream_is_removed_whatever_its_status(self):
+        published, draft, disabled = _stored(name="a"), _stored(name="b", status="draft"), _stored(name="c", status="disabled")
+        assert plan_refresh([published, draft, disabled], index_discovered([])).removed == [published, draft, disabled]
 
     def test_a_removed_tool_is_not_removed_again(self):
         assert plan_refresh([_stored(name="gone", removed_at=_NOW)], index_discovered([])).removed == []
 
     def test_a_removed_tool_listed_again_is_restored(self):
         d = index_discovered([_tool()])
-        tool, versions = _stored(d["get_usage"], removed_at=_NOW)
-        plan = plan_refresh([(tool, versions)], d)
+        tool = _stored(d["get_usage"], removed_at=_NOW)
+        plan = plan_refresh([tool], d)
         assert (plan.restored, plan.changed, plan.removed) == ([tool], [], [])
-
-    def test_a_tool_whose_versions_are_all_retired_gets_a_new_draft(self):
-        d = index_discovered([_tool()])
-        tool, versions = _stored(d["get_usage"], status="retired")  # same definition
-        ((_, open_version, base, _new),) = plan_refresh([(tool, versions)], d).changed
-        assert (open_version, base) == (None, versions[0])
 
     def test_name_collision_is_rejected(self):
         tools = [_tool(name="a.b"), _tool(name="a/b")]
@@ -225,8 +206,7 @@ def _bound(**kw):
         exposed_name="get_usage",
         tool_id=uuid.uuid4(),
         tool_tenant_id=7,
-        version=1,
-        version_status="published",
+        tool_status="published",
         server_status="active",
     )
     base.update(kw)
@@ -264,9 +244,9 @@ class TestPublishValidation:
     def test_model_service_checks(self, service, code):
         assert code in _codes(service=service)
 
-    @pytest.mark.parametrize("status", ["draft", "review_failed", "deprecated", "retired"])
+    @pytest.mark.parametrize("status", ["draft", "review_failed", "disabled"])
     def test_unpublished_tool(self, status):
-        assert _codes(bindings=[_bound(version_status=status)]) == ["TOOL_NOT_PUBLISHED"]
+        assert _codes(bindings=[_bound(tool_status=status)]) == ["TOOL_NOT_PUBLISHED"]
 
     def test_a_tool_its_server_no_longer_lists(self):
         assert _codes(bindings=[_bound(tool_removed=True)]) == ["TOOL_NOT_PUBLISHED"]
@@ -294,7 +274,7 @@ class TestPublishValidation:
         assert _codes(spec=spec, service=ModelServiceInfo(True, True, True)) == []
 
     def test_all_failures_reported_together(self):
-        codes = _codes(service=None, bindings=[_bound(version_status="draft", server_status="retired")])
+        codes = _codes(service=None, bindings=[_bound(tool_status="draft", server_status="retired")])
         assert codes == ["MODEL_SERVICE_NOT_FOUND", "TOOL_NOT_PUBLISHED", "TOOL_SERVER_NOT_ACTIVE"]
 
 
@@ -502,5 +482,5 @@ class TestHardeningBounds:
         monkeypatch.setattr(agent_service.settings, "agent_max_tools", 2)
         bindings = [BindingIn(tool_id=uuid.uuid4(), exposed_name=f"t{i}") for i in range(3)]
         with pytest.raises(ValidationError) as exc:
-            await agent_service._resolve_bindings(None, 7, bindings)
+            await agent_service._check_bindings_visible(None, 7, bindings)
         assert exc.value.code == "TOO_MANY_TOOLS"
