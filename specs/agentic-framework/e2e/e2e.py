@@ -617,6 +617,12 @@ def scenario_billing_tracing(service_id):
     rid, totals = res["run_id"], res["totals"]
     if res["status"] != "completed":
         return
+    msgs = data(c.get(f"{EDGE}/threads/{res['thread_id']}/messages", headers=h(key)))["messages"]
+    check("an API key reads its run's thread history", any(m.get("role") == "user" for m in msgs), str(len(msgs)))
+    check("a login cannot call A2A (API keys only)",
+          c.get(f"{EDGE}/a2a/{agent['id']}/.well-known/agent-card.json", headers=h(tok)).status_code == 401)
+    check("an API key gets the A2A agent card",
+          c.get(f"{EDGE}/a2a/{agent['id']}/.well-known/agent-card.json", headers=h(key)).status_code == 200)
     tool_events = [e["data"] for e in events(rid, tok=key) if e["type"] == "step.tool.completed"]
     billable = [e for e in tool_events if e.get("error_code") in (None, "UPSTREAM_ERROR", "UPSTREAM_TIMEOUT")]
 
@@ -978,8 +984,11 @@ def main():
     r = c.post(f"{EDGE}/runs", headers=h(TA), json={"agent_id": agent["id"], "thread_id": first["thread_id"],
                                                     "input": {"messages": [{"role": "user", "content": "Hello again"}]}})
     wait_run(r.json()["run_id"])
-    msgs = data(c.get(f"{EDGE}/threads/{first['thread_id']}/messages", headers=h(TA)))["messages"]
-    check("thread keeps history across runs", sum(1 for m in msgs if m.get("role") in ("user", "human")) == 2, str(len(msgs)))
+    runs = [x for x in data(c.get(f"{EDGE}/runs", headers=h(TA), params={"agent_id": agent["id"]}))["items"]
+            if x["thread_id"] == first["thread_id"]]
+    check("thread keeps its runs together", len(runs) == 2, str(len(runs)))
+    check("a login cannot read thread history (API keys only)",
+          c.get(f"{EDGE}/threads/{first['thread_id']}/messages", headers=h(TA)).status_code == 401)
 
     # ── idempotency ──
     key = "idem-" + SUFFIX
@@ -1004,7 +1013,6 @@ def main():
     check("tenant B cannot run tenant A's agent",
           c.post(f"{EDGE}/runs", headers=h(TB), json={"agent_id": agent["id"], "input": {"messages": [{"role": "user", "content": "hi"}]}}).status_code == 404)
     check("tenant B cannot read tenant A's run", c.get(f"{EDGE}/runs/{res['run_id']}", headers=h(TB)).status_code == 404)
-    check("tenant B cannot read tenant A's thread", c.get(f"{EDGE}/threads/{res['thread_id']}/messages", headers=h(TB)).status_code == 404)
     r = c.post(f"{EDGE}/agents", headers=h(TB), json={"name": f"thief-{SUFFIX}", "model_service_id": service_id, "spec": spec(),
                                                       "bindings": [{"tool_id": tv["get_tenant_usage"]["id"], "exposed_name": "steal"}]})
     check("tenant B cannot bind a tool on tenant A's private server", r.status_code == 404, f"{r.status_code} {r.text[:200]}")

@@ -344,12 +344,12 @@ Checkpointer tables (`langgraph-checkpoint-postgres`) live in the same schema. T
 
 | Method | Path | Behaviour |
 |---|---|---|
-| POST | `/api/v1/runs` | body `{agent_id, version?, thread_id?, input: {messages:[...]}, idempotency_key?, stream?: bool}`. `version` omitted = latest published. Returns `202 {run_id, thread_id, status}`. With `stream=true` it returns an SSE response instead. The caller must be a user or an API key (`X-User-ID` or `X-API-Key-ID`), else 401: the run token is minted for one of them. The same holds for every A2A JSON-RPC call |
+| POST | `/api/v1/runs` | body `{agent_id, version?, thread_id?, input: {messages:[...]}, idempotency_key?, stream?: bool}`. `version` omitted = latest published. Returns `202 {run_id, thread_id, status}`. With `stream=true` it returns an SSE response instead. The caller must be a user or an API key (`X-User-ID` or `X-API-Key-ID`), else 401: the run token is minted for one of them. A user's login is how the Playground runs agents; every other caller uses an API key |
 | GET | `/api/v1/runs` | the tenant's runs, newest first, keyset-paged; filters `agent_id`, `thread_id`, `status`; summaries without input or output |
 | GET | `/api/v1/runs/{id}` | status, totals, final output, error |
 | GET | `/api/v1/runs/{id}/events` | SSE; `Last-Event-ID` resumes from `seq` |
 | POST | `/api/v1/runs/{id}/cancel` | effective at the next step boundary |
-| GET | `/api/v1/threads/{id}/messages` | message history from the latest checkpoint |
+| GET | `/api/v1/threads/{id}/messages` | message history from the latest checkpoint. API key only (`X-API-Key-ID`), else 401 |
 
 SSE events: `run.started`, `step.llm.completed`, `step.tool.started`, `step.tool.completed`, `message.delta`, `run.completed`, `run.failed`, `run.cancelled`. Tool events carry `tool_call_id`, `exposed_name`, `status` and `latency_ms`, never arguments or outputs.
 

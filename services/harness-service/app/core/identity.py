@@ -61,3 +61,12 @@ def get_run_identity(request: Request) -> Identity:
     if identity.user_id is None and identity.api_key_id is None:
         raise AuthenticationRequiredError("Starting a run needs X-User-ID or X-API-Key-ID.")
     return identity
+
+
+def get_api_key_identity(request: Request) -> Identity:
+    """The identity of an API-key caller. A2A and thread history are API-only:
+    the UI's Playground starts runs with the user's login through /runs only."""
+    identity = get_identity(request)
+    if identity.api_key_id is None:
+        raise AuthenticationRequiredError("This endpoint needs an API key.")
+    return identity
