@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import logging
+import math
 import os
 import shutil
 import tempfile
@@ -282,19 +283,49 @@ def _input_text_characters(part: Any) -> int:
     return 0
 
 
-def responses_audio_minutes(body: Any) -> float:
+def _reply_audio_seconds(body: Any) -> Any:
+    metadata = body.get("metadata") if isinstance(body, dict) else None
+    return metadata.get("audio_seconds") if isinstance(metadata, dict) else None
+
+
+def responses_audio_minutes(body: Any) -> Optional[float]:
     """Billed size of an asr /responses reply: ``metadata.audio_seconds`` in
     minutes. The request carries only an audio URL, which the model fetches
-    itself, so the model's own count is the only one there is; missing or
-    unreadable bills 0, with a warning."""
-    metadata = body.get("metadata") if isinstance(body, dict) else None
-    raw = metadata.get("audio_seconds") if isinstance(metadata, dict) else None
+    itself, so the model's own count is the only one there is. None when it
+    is missing, not a number, negative or not finite: such a reply can't be
+    billed and is refused (see _refuse_unbillable_reply), never billed 0."""
     try:
-        seconds = float(raw)
+        seconds = float(_reply_audio_seconds(body))
     except (TypeError, ValueError):
-        logger.warning("ASR /responses reply has no usable metadata.audio_seconds (%r): billed 0", raw)
-        return 0.0
-    return seconds / 60.0 if seconds > 0 else 0.0
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return seconds / 60.0
+
+
+def _is_completed_reply(body: Any) -> bool:
+    return isinstance(body, dict) and body.get("status", "completed") == "completed"
+
+
+def _refuse_unbillable_reply(
+    responses: bool, task_type: str, status_code: int, body: Any, service_id: str,
+) -> Tuple[int, Any]:
+    """A completed asr /responses reply without a usable
+    ``metadata.audio_seconds`` becomes a 502, logged as an error to alert on,
+    instead of being served unbilled. Anything else is returned as is."""
+    if not (responses and task_type == _TASK_TYPE_ASR and status_code < 400 and _is_completed_reply(body)):
+        return status_code, body
+    if responses_audio_minutes(body) is not None:
+        return status_code, body
+    logger.error(
+        "ASR /responses reply from service %s has no usable metadata.audio_seconds (%r): refused with 502",
+        service_id, _reply_audio_seconds(body),
+    )
+    return 502, {"error": {
+        "message": "The speech-to-text model's reply has no usable metadata.audio_seconds, so it cannot be billed.",
+        "type": "server_error",
+        "code": "UNBILLABLE_REPLY",
+    }}
 
 
 def _set_audio_unit_type(infer_attrs: Dict[str, Any], task_type: str) -> None:
@@ -315,10 +346,11 @@ def _record_responses_usage(
     model_attrs: Dict[str, Any], infer_attrs: Dict[str, Any],
 ) -> None:
     """Bills a /responses call in its task's unit, only when it completed."""
-    if status_code >= 400 or not isinstance(body, dict) or body.get("status", "completed") != "completed":
+    if status_code >= 400 or not _is_completed_reply(body):
         return
     units = responses_audio_minutes(body) if task_type == _TASK_TYPE_ASR else responses_characters(payload)
-    _publish_input_units(units, model_attrs, infer_attrs)
+    if units is not None:  # an unusable asr count was already refused as a 502
+        _publish_input_units(units, model_attrs, infer_attrs)
 
 
 def _record_speech_usage(payload: Any, model_attrs: Dict[str, Any], infer_attrs: Dict[str, Any]) -> None:
@@ -372,6 +404,57 @@ def _record_usage(
         _record_speech_usage(payload, model_attrs, infer_attrs)
     elif isinstance(body, dict) and not speech:
         _record_chat_usage(body, model_attrs, infer_attrs)
+
+
+_AUTH_TYPE_API_KEY = "api_key"
+_PERMISSION_DENIED = "You do not have permission to access this endpoint."
+
+
+def _permission_denied(message: str = _PERMISSION_DENIED) -> Tuple[int, Dict[str, Any]]:
+    return 403, {"error": {"message": message, "type": "permission_error"}}
+
+
+def _missing_gateway_header_error(headers: Any) -> Optional[Tuple[int, Dict[str, Any]]]:
+    """403 when the request came through forward-auth (X-Auth-Type or
+    X-Tenant-ID set) without a header the /responses checks read.
+    auth-service sends X-Quota-Exhausted-Services on API-key calls only (JWT
+    calls have no pay-per-use quota), so it is required unless X-Auth-Type
+    says the call is not an API-key one."""
+    auth_type = headers.get("X-Auth-Type")
+    if not (auth_type or headers.get("X-Tenant-ID")):
+        return None
+    missing = None
+    if headers.get("X-Permission-IDS") is None:
+        missing = "X-Permission-IDS"
+    elif auth_type in (None, "", _AUTH_TYPE_API_KEY) and headers.get("X-Quota-Exhausted-Services") is None:
+        missing = "X-Quota-Exhausted-Services"
+    if missing is None:
+        return None
+    logger.error("/responses request without the gateway's %s header: refused with 403", missing)
+    return _permission_denied(f"Request refused: the gateway did not forward {missing}.")
+
+
+def _task_permission_error(headers: Any, task_type: str) -> Optional[Tuple[int, Dict[str, Any]]]:
+    """403 without the task's permission (asr.inference / tts.inference)."""
+    raw_ids = headers.get("X-Permission-IDS")
+    required = _RESPONSES_PERMISSION_IDS.get(task_type)
+    if raw_ids is None or required is None or required in _header_ids(raw_ids):
+        return None
+    return _permission_denied()
+
+
+def _task_quota_error(headers: Any, task_type: str) -> Optional[Tuple[int, Dict[str, Any]]]:
+    """429 when the task type's quota is exhausted for the tenant."""
+    exhausted = {
+        s.strip().lower() for s in (headers.get("X-Quota-Exhausted-Services") or "").split(",") if s.strip()
+    }
+    if task_type.lower() not in exhausted:
+        return None
+    return 429, {"error": {
+        "message": f"Quota exhausted for service '{task_type.lower()}' in the current billing period.",
+        "type": "insufficient_quota",
+        "code": "QUOTA_EXCEEDED",
+    }}
 
 
 def _header_ids(value: str) -> List[int]:
@@ -999,36 +1082,26 @@ class OpenAIProxyService:
     ) -> None:
         """The checks auth-service makes by path for /asr and /tts routes,
         made here once /responses knows the task type. Both read headers the
-        gateway sets from /auth/validate; without one (no gateway, e.g. an
-        internal call) that check is skipped, as the tier gate is.
+        gateway sets from /auth/validate.
+
+        Fails closed: a request that came through forward-auth (X-Auth-Type
+        or X-Tenant-ID set) but lacks a header a check needs is refused with
+        403, not let through unchecked. A request with no gateway headers at
+        all (an internal call) skips both checks, as it skips the tier gate.
 
         403 without the task's permission (asr.inference / tts.inference);
         429 when the task type's quota is exhausted for the tenant."""
         if request is None:
             return
-        raw_ids = request.headers.get("X-Permission-IDS")
-        required = _RESPONSES_PERMISSION_IDS.get(task_type)
-        if raw_ids is not None and required is not None and required not in _header_ids(raw_ids):
+        error = (
+            _missing_gateway_header_error(request.headers)
+            or _task_permission_error(request.headers, task_type)
+            or _task_quota_error(request.headers, task_type)
+        )
+        if error is not None:
+            status_code, body = error
             raise LLMProxyError(
-                403,
-                {"error": {
-                    "message": "You do not have permission to access this endpoint.",
-                    "type": "permission_error",
-                }},
-                service_id=service_id, model_name=model_name, task_type=task_type,
-            )
-        exhausted = {
-            s.strip().lower() for s in request.headers.get("X-Quota-Exhausted-Services", "").split(",") if s.strip()
-        }
-        if task_type.lower() in exhausted:
-            raise LLMProxyError(
-                429,
-                {"error": {
-                    "message": f"Quota exhausted for service '{task_type.lower()}' in the current billing period.",
-                    "type": "insufficient_quota",
-                    "code": "QUOTA_EXCEEDED",
-                }},
-                service_id=service_id, model_name=model_name, task_type=task_type,
+                status_code, body, service_id=service_id, model_name=model_name, task_type=task_type,
             )
 
     async def proxy_responses(self, payload: Any, request: Optional[Any] = None) -> Tuple[int, Any]:
@@ -1122,6 +1195,7 @@ class OpenAIProxyService:
                     self._failure_reason = _transport_reason(exc)
                     return 502, {"detail": "Upstream LLM request failed"}
 
+                status_code, body = _refuse_unbillable_reply(responses, task_type, status_code, body, service_id)
                 self._failure_reason = "upstream_5xx" if status_code >= 500 else None
                 if status_code >= 400:
                     # Same reasoning as above: a real upstream 4xx/5xx doesn't

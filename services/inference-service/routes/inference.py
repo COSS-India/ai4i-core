@@ -26,6 +26,7 @@ from config import settings
 from models.common import ChatCompletionResponse, GenericInferenceResponse
 from orchestrator import Orchestrator
 from services.llm_service import OpenAIProxyService, SpeechAudio, openai_error_body
+from services.responses_url_guard import responses_input_url_error
 from services.service_fallback import fallback_span_attrs
 from trace.request_span import traced_span, get_context_attributes
 from utils.failover import AllServicesUnavailableError
@@ -1138,6 +1139,8 @@ async def audio_speech(
 # unchanged (bar `model`, swapped for the upstream model name) and the reply
 # comes back unchanged. asr bills the reply's metadata.audio_seconds as
 # minutes (the request has only an audio URL); tts bills input characters.
+# URLs in `input` are fetched by the model server, so they must point at
+# public hosts (services/responses_url_guard.py).
 # auth-service maps quotas by path and cannot tell which task this is, so the
 # task's permission and quota are checked here once the service is resolved.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1159,11 +1162,11 @@ _RESPONSES_TTS_EXAMPLE = {
 
 _RESPONSES_RESPONSES: Dict[int | str, Dict[str, Any]] = {
     200: {"description": "The model's Response object, as returned by the model."},
-    400: {"description": "Invalid request (e.g. no `input`, or `model` is not a speech-to-text or text-to-speech model)."},
+    400: {"description": "Invalid request (e.g. no `input`, an `input` URL that is not public, or `model` is not a speech-to-text or text-to-speech model)."},
     403: {"description": "The model is not available for the caller's tier, or the caller lacks the task's permission."},
     404: {"description": "Model not found or not published."},
     429: {"description": "The caller's quota for the model's task type is exhausted."},
-    502: {"description": "Upstream model unreachable."},
+    502: {"description": "Upstream model unreachable, or its speech-to-text reply has no usable `metadata.audio_seconds`."},
 }
 
 
@@ -1205,7 +1208,7 @@ async def responses(
         # Task type unknown until the service resolves; set below.
         _seed_llm_request_attrs(req_attrs, request, task_type="")
 
-        invalid = _responses_request_error(payload)
+        invalid = _responses_request_error(payload) or await responses_input_url_error(payload)
         if invalid is not None:
             # Never proxied, so never billed; still traced like /audio/speech.
             param, message = invalid

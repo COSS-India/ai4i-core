@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from routes.inference import router
-from services import llm_service
+from services import llm_service, responses_url_guard
 
 _HINDI = "नमस्ते, आप कैसे हैं?"
 _AUDIO_URL = "http://files/test.wav"
@@ -88,6 +88,18 @@ class _Upstream:
         return self.handler(request)
 
 
+# Hosts the stubbed DNS knows; any other host goes to the real lookup (IP
+# literals and localhost resolve offline, *.invalid never does).
+_DNS = {"files": ["93.184.216.34"], "internal.svc": ["10.1.2.3"], "mixed.example": ["93.184.216.34", "127.0.0.1"]}
+_real_host_addresses = responses_url_guard._host_addresses
+
+
+async def _fake_host_addresses(host: str) -> List[str]:
+    if host in _DNS:
+        return _DNS[host]
+    return await _real_host_addresses(host)
+
+
 def _json(body: Any, status: int = 200):
     return lambda _req: httpx.Response(status, json=body)
 
@@ -123,6 +135,7 @@ def harness():
             patch.object(llm_service.httpx, "AsyncClient", new=client_factory),
             patch.object(llm_service, "get_fallbacks", new=AsyncMock(return_value=fallbacks or [])),
             patch.object(llm_service, "traced_inference", new=recording_traced_inference),
+            patch.object(responses_url_guard, "_host_addresses", new=_fake_host_addresses),
         ])
         for p in patches:
             p.start()
@@ -160,9 +173,42 @@ def test_asr_billed_in_minutes_from_audio_seconds(harness):
     assert "input_type" not in span
 
 
-@pytest.mark.parametrize("audio_seconds", [None, "", "n/a", "-3"])
-def test_asr_without_usable_audio_seconds_bills_zero(harness, audio_seconds):
+@pytest.mark.parametrize("audio_seconds", [None, "", "n/a", "-3", "inf", "nan", "1e999"])
+def test_asr_without_usable_audio_seconds_is_refused_not_served_free(harness, audio_seconds):
     client, _, spans = harness(_SERVICES, _json(_asr_reply(audio_seconds)))
+    resp = client.post("/api/v1/responses", json=_ASR_REQUEST)
+
+    assert resp.status_code == 502
+    assert resp.json()["error"]["code"] == "UNBILLABLE_REPLY"
+    (span,) = spans
+    assert span["status"] == "failure"
+    assert span["input_tokens"] == 0
+
+
+def test_asr_unbillable_reply_falls_back_to_a_billable_one(harness):
+    services = {**_SERVICES, "asr-2": _service("asr", base_endpoint="http://asr-2:8000/v1")}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seconds = None if req.url.host == "asr-host" else "60"
+        return httpx.Response(200, json=_asr_reply(seconds))
+
+    client, _, spans = harness(services, handler, fallbacks=["asr-2"])
+    resp = client.post("/api/v1/responses", json=_ASR_REQUEST)
+
+    assert resp.status_code == 200
+    assert spans[-1]["input_tokens"] == pytest.approx(1.0)
+
+
+def test_asr_zero_audio_seconds_is_served_and_billed_zero(harness):
+    client, _, spans = harness(_SERVICES, _json(_asr_reply("0")))
+    resp = client.post("/api/v1/responses", json=_ASR_REQUEST)
+
+    assert resp.status_code == 200
+    assert spans[0]["input_tokens"] == 0
+
+
+def test_incomplete_asr_reply_without_audio_seconds_is_served_unbilled(harness):
+    client, _, spans = harness(_SERVICES, _json(_asr_reply(None, status="incomplete")))
     resp = client.post("/api/v1/responses", json=_ASR_REQUEST)
 
     assert resp.status_code == 200
@@ -372,3 +418,99 @@ def test_request_span_of_a_rejected_quota_still_carries_the_task_type(harness, r
     (span,) = request_spans
     assert span["task_type"] == "tts"
     assert span["status_code"] == 429
+
+
+# ── fail closed behind the gateway ───────────────────────────────────────────
+
+_GATEWAY_API_KEY = {
+    "X-Auth-Type": "api_key", "X-Tenant-ID": "t1", "X-Permission-IDS": "[61,62]", "X-Quota-Exhausted-Services": "",
+}
+
+
+def _without(headers: Dict[str, str], name: str) -> Dict[str, str]:
+    return {k: v for k, v in headers.items() if k != name}
+
+
+@pytest.mark.parametrize("headers, status", [
+    (_GATEWAY_API_KEY, 200),
+    (_without(_GATEWAY_API_KEY, "X-Permission-IDS"), 403),
+    (_without(_GATEWAY_API_KEY, "X-Quota-Exhausted-Services"), 403),
+    # Tenant set, auth type not forwarded: can't be told from an API-key call.
+    ({"X-Tenant-ID": "t1", "X-Permission-IDS": "[62]"}, 403),
+    ({"X-Tenant-ID": "t1"}, 403),
+    # JWT calls get no quota header from auth-service: not required for them.
+    ({"X-Auth-Type": "access", "X-Tenant-ID": "t1", "X-Permission-IDS": "[62]"}, 200),
+    ({"X-Auth-Type": "access", "X-Tenant-ID": "t1"}, 403),
+    # No gateway headers at all: an internal call, checks skipped.
+    ({}, 200),
+])
+def test_missing_gateway_header_fails_closed(harness, headers, status):
+    client, upstream, _ = harness(_SERVICES, _json(_tts_reply()))
+    resp = client.post("/api/v1/responses", json=_TTS_REQUEST, headers=headers)
+
+    assert resp.status_code == status
+    if status == 403:
+        assert resp.json()["error"]["type"] == "permission_error"
+        assert upstream.requests == []
+
+
+def test_asr_only_key_cannot_use_tts_through_the_gateway(harness):
+    client, upstream, _ = harness(_SERVICES, _json(_tts_reply()))
+    headers = {**_GATEWAY_API_KEY, "X-Permission-IDS": "[61]"}
+    resp = client.post("/api/v1/responses", json=_TTS_REQUEST, headers=headers)
+
+    assert resp.status_code == 403
+    assert upstream.requests == []
+
+
+# ── input URLs (SSRF) ────────────────────────────────────────────────────────
+
+def _asr_request_for(url: str) -> Dict[str, Any]:
+    return {**_ASR_REQUEST, "input": [{"role": "user", "content": [{"type": "input_audio", "audio_url": url}]}]}
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:8080/a.wav",
+    "http://localhost/a.wav",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.5/a.wav",
+    "http://[::1]/a.wav",
+    "http://[::ffff:127.0.0.1]/a.wav",
+    "http://internal.svc/a.wav",
+    "http://mixed.example/a.wav",
+    "http://nonexistent.invalid/a.wav",
+    "file:///etc/passwd",
+    "gopher://files/a",
+    "ftp://files/a.wav",
+    "http:///a.wav",
+    "http://[::1/a.wav",
+])
+def test_non_public_input_url_rejected_before_any_call(harness, url):
+    client, upstream, spans = harness(_SERVICES, _json(_asr_reply()))
+    resp = client.post("/api/v1/responses", json=_asr_request_for(url))
+
+    assert resp.status_code == 400
+    assert resp.json()["error"]["param"] == "input"
+    assert upstream.requests == []
+    assert spans == []
+
+
+def test_url_nested_anywhere_in_input_is_checked(harness):
+    client, upstream, _ = harness(_SERVICES, _json(_asr_reply()))
+    body = {**_ASR_REQUEST, "input": [{"role": "user", "content": [
+        {"type": "input_file", "file": {"url": "http://127.0.0.1/a.wav"}},
+    ]}]}
+    resp = client.post("/api/v1/responses", json=body)
+
+    assert resp.status_code == 400
+    assert upstream.requests == []
+
+
+@pytest.mark.parametrize("url", ["https://files/a.wav", "http://files/a.wav", "data:audio/wav;base64,UklGRg=="])
+def test_public_or_data_input_url_forwarded(harness, url):
+    client, upstream, _ = harness(_SERVICES, _json(_asr_reply()))
+    resp = client.post("/api/v1/responses", json=_asr_request_for(url))
+
+    assert resp.status_code == 200, resp.text
+    assert len(upstream.requests) == 1
+
