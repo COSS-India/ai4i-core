@@ -4,20 +4,36 @@ Shared permission checking — NO service-local permission logic allowed.
 This is the single enforcement point for permission checks across all services.
 """
 
-from typing import Optional
+from typing import Optional, Union
 
-# Process-wide fallback map (endpoint key → permission id int). Auth-service and
-# inference apps populate this once at startup after resolving names → DB IDs.
-_GLOBAL_ENDPOINT_PERMISSION_MAP: dict[str, int] = {}
+# One permission id, or several of which the caller needs any one: an endpoint
+# whose task is chosen by the request body (POST /api/v1/responses serves ASR
+# or TTS by its `model`) can only require "one of them" here; the service that
+# resolves the task then enforces the exact one.
+RequiredPermission = Union[int, tuple[int, ...]]
+
+# Process-wide fallback map (endpoint key → required permission). Auth-service
+# and inference apps populate this once at startup after resolving names → DB IDs.
+_GLOBAL_ENDPOINT_PERMISSION_MAP: dict[str, RequiredPermission] = {}
 
 
-def set_global_endpoint_permission_map(mapping: dict[str, int]) -> None:
+def parse_required_permission(value) -> RequiredPermission:
+    """api_permissions.json's permissionRequired: an id, or a non-empty list
+    of ids (any one of them is enough)."""
+    if isinstance(value, list):
+        if not value:
+            raise ValueError("permissionRequired list must not be empty")
+        return tuple(int(v) for v in value)
+    return int(value)
+
+
+def set_global_endpoint_permission_map(mapping: dict[str, RequiredPermission]) -> None:
     """Replace the process-wide endpoint → permission_id map."""
     _GLOBAL_ENDPOINT_PERMISSION_MAP.clear()
     _GLOBAL_ENDPOINT_PERMISSION_MAP.update(mapping)
 
 
-def get_global_endpoint_permission_map() -> dict[str, int]:
+def get_global_endpoint_permission_map() -> dict[str, RequiredPermission]:
     """Return a copy of the process-wide endpoint → permission_id map."""
     return dict(_GLOBAL_ENDPOINT_PERMISSION_MAP)
 
@@ -66,7 +82,7 @@ class PermissionChecker:
         self._template_index_fp = fp
         return index
 
-    def get_required_permission(self, method: str, path: str) -> Optional[int]:
+    def get_required_permission(self, method: str, path: str) -> Optional[RequiredPermission]:
         """
         Look up the required permission for an endpoint.
         Supports exact match and path templates (e.g., /api-keys/{key_id}).
@@ -100,19 +116,22 @@ class PermissionChecker:
 
     @staticmethod
     def check_endpoint_access(
-        required: int | str | None,
+        required: RequiredPermission | str | None,
         user_permission_ids: list[int] | None = None,
     ) -> bool:
         """
         Shared endpoint permission check. Single source of truth.
 
         Compares the required permission_id (int) against the caller's
-        permission_ids from their JWT claims. Endpoints without a required
-        permission are public. ADMIN role gets all permissions in data
+        permission_ids from their JWT claims; a tuple of ids is satisfied by
+        any one of them. Endpoints without a required permission are public. ADMIN role gets all permissions in data
         (seeded), so no role-based bypass is needed here.
         """
         if required is None:
             return True
+
+        if isinstance(required, tuple):
+            return bool(user_permission_ids) and any(r in user_permission_ids for r in required)
 
         if isinstance(required, int) or (isinstance(required, str) and required.isdigit()):
             req_id = int(required)

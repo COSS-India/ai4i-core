@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 from app.core.constants import UNASSIGNED_TIER_ID
 from app.core.jwt_verifier import JWTExpiredError, JWTVerificationError
-from app.core.permission_checker import endpoint_permission_map_loaded, permission_checker
+from app.core.permission_checker import RequiredPermission, endpoint_permission_map_loaded, permission_checker
 from app.core.redis import get_redis
 from app.core.exceptions import AuthenticationRequiredError, InvalidAPIKeyError
 from app.dependencies.auth import check_token_revocation, get_jwt_verifier
@@ -105,7 +105,7 @@ def is_jwt_strict(token: str) -> bool:
         return False
 
 
-def _required_endpoint_permission(request: Request) -> tuple[bool, int | None]:
+def _required_endpoint_permission(request: Request) -> tuple[bool, RequiredPermission | None]:
     """Look up the permission required for X-Original-Method:X-Original-URI.
 
     Returns:
@@ -113,6 +113,7 @@ def _required_endpoint_permission(request: Request) -> tuple[bool, int | None]:
                       permission checker isn't loaded yet. Caller decides.
       (True,  None) — endpoint is public (no permission required).
       (True,  <id>) — endpoint requires this permission.
+      (True,  (<id>, ...)) — endpoint requires any one of these.
     """
     method = request.headers.get("X-Original-Method")
     uri = request.headers.get("X-Original-URI")
@@ -130,12 +131,13 @@ def _check_endpoint_permission(request: Request, permission_ids: list[int]) -> b
     """Authorize a caller's permission_ids against the endpoint's required perm.
 
     Allow when: gateway didn't signal an endpoint (direct call), OR the
-    endpoint is public, OR the caller holds the required permission.
+    endpoint is public, OR the caller holds the required permission (any
+    one of them, for an endpoint mapped to several).
     """
     looked_up, required = _required_endpoint_permission(request)
     if not looked_up:
         return True
-    return required is None or required in permission_ids
+    return permission_checker.check_endpoint_access(required, permission_ids)
 
 
 def _set_tenant_headers(response: Response, tenant_id: object) -> None:

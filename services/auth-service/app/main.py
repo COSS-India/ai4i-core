@@ -16,7 +16,11 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
-from app.core.permission_checker import set_global_endpoint_permission_map
+from app.core.permission_checker import (
+    RequiredPermission,
+    parse_required_permission,
+    set_global_endpoint_permission_map,
+)
 from app.core import pii_crypto
 from app.core.config import settings
 from app.core.constants import ENV_DEVELOPMENT
@@ -163,8 +167,8 @@ def load_api_permissions(app: FastAPI) -> None:
         API_PERMISSIONS.clear()
         API_PERMISSIONS.update(payload)
 
-        endpoint_to_id: dict[str, int] = {
-            m["endpoint"]: int(m["permissionRequired"])
+        endpoint_to_id: dict[str, RequiredPermission] = {
+            m["endpoint"]: parse_required_permission(m["permissionRequired"])
             for m in API_PERMISSIONS.get("apiMappings", [])
         }
 
