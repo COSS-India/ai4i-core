@@ -94,6 +94,10 @@ class Settings(BaseSettings):
     TIMEOUT_AUDIO_SPEECH_API: int = Field(
         600, gt=0, description="/audio/speech upstream HTTP timeout in seconds"
     )
+    # /responses (asr and tts): long audio, like /audio/*.
+    TIMEOUT_RESPONSES_API: int = Field(
+        600, gt=0, description="/responses upstream HTTP timeout in seconds"
+    )
     # /audio/speech takes text, so it has no upload limit.
     MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API: int = Field(
         500, gt=0, description="Largest audio file /audio/transcriptions accepts, in MB"

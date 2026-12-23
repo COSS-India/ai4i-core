@@ -1127,6 +1127,113 @@ async def audio_speech(
     return await _run_llm_chat_consolidated(request, payload, "/audio/speech", task_type="TTS")
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# OpenAI Responses API (/v1/responses) for speech models — JSON in, JSON out.
+#
+# One path for several task types: the task is the task_type of the service
+# `model` names (asr or tts for now), which then classifies the spans, the
+# billing unit, the permission and the quota — exactly as on
+# /audio/transcriptions and /audio/speech. The service must be registered with
+# its /v1 base; /responses is appended to it. The body goes to the model
+# unchanged (bar `model`, swapped for the upstream model name) and the reply
+# comes back unchanged. asr bills the reply's metadata.audio_seconds as
+# minutes (the request has only an audio URL); tts bills input characters.
+# auth-service maps quotas by path and cannot tell which task this is, so the
+# task's permission and quota are checked here once the service is resolved.
+# ─────────────────────────────────────────────────────────────────────────────
+
+_RESPONSES_ASR_EXAMPLE = {
+    "model": "your-asr-service-id",
+    "metadata": {"language": "hi"},
+    "input": [{"role": "user", "content": [
+        {"type": "input_audio", "audio_url": "https://example.com/audio.wav"},
+    ]}],
+}
+
+_RESPONSES_TTS_EXAMPLE = {
+    "model": "your-tts-service-id",
+    "input": "नमस्ते, आप कैसे हैं?",
+    "instructions": "A female speaker with a clear voice speaks at a moderate pace.",
+    "audio": {"voice": "alloy", "format": "wav"},
+}
+
+_RESPONSES_RESPONSES: Dict[int | str, Dict[str, Any]] = {
+    200: {"description": "The model's Response object, as returned by the model."},
+    400: {"description": "Invalid request (e.g. no `input`, or `model` is not a speech-to-text or text-to-speech model)."},
+    403: {"description": "The model is not available for the caller's tier, or the caller lacks the task's permission."},
+    404: {"description": "Model not found or not published."},
+    429: {"description": "The caller's quota for the model's task type is exhausted."},
+    502: {"description": "Upstream model unreachable."},
+}
+
+
+def _responses_request_error(payload: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """``(param, message)`` when the request must not reach the model, else None."""
+    model = payload.get("model")
+    if not isinstance(model, str) or not model.strip():
+        return "model", "'model' is required."
+    input_ = payload.get("input")
+    if isinstance(input_, str):
+        if not input_.strip():
+            return "input", "'input' must not be empty."
+    elif not isinstance(input_, list) or not input_:
+        return "input", "'input' must be a non-empty string or list."
+    if payload.get("stream"):
+        return "stream", "Streaming is not supported on /responses."
+    return None
+
+
+@router.post(
+    "/responses",
+    summary="OpenAI-compatible Responses API (speech-to-text and text-to-speech).",
+    description=(
+        "Runs a speech model through OpenAI's Responses API. The task is the "
+        "model's: a speech-to-text model transcribes `input_audio`, a "
+        "text-to-speech model speaks `input` (audio returned base64 in the "
+        "output). The response is the model's Response object, unchanged."
+    ),
+    responses=_RESPONSES_RESPONSES,
+)
+async def responses(
+    request: Request,
+    payload: Dict[str, Any] = Body(..., examples=[_RESPONSES_ASR_EXAMPLE, _RESPONSES_TTS_EXAMPLE]),
+) -> JSONResponse:
+    service_id = payload.get("model", "")
+    request.state.service_id = service_id if isinstance(service_id, str) else ""
+
+    with traced_span("request", root=True, classify_status=True) as req_attrs:
+        # Task type unknown until the service resolves; set below.
+        _seed_llm_request_attrs(req_attrs, request, task_type="")
+
+        invalid = _responses_request_error(payload)
+        if invalid is not None:
+            # Never proxied, so never billed; still traced like /audio/speech.
+            param, message = invalid
+            req_attrs["status"] = "failure"
+            req_attrs["status_code"] = 400
+            req_attrs["_error_description"] = message
+            with traced_span("model") as model_attrs:
+                OpenAIProxyService._seed_model_attrs(
+                    model_attrs, request.state.service_id, task_type="", failure_status_code=400,
+                )
+            status_code, body = 400, {"error": {"message": message, "type": "invalid_request_error", "param": param}}
+        else:
+            status_code, body = await OpenAIProxyService().proxy_responses(payload, request)
+            req_attrs["service_id"] = getattr(request.state, "service_id", "") or req_attrs["service_id"]
+            _apply_llm_fallback_attrs(req_attrs, request)
+            if status_code >= 400:
+                req_attrs["status"] = "failure"
+                req_attrs["status_code"] = status_code
+                req_attrs["_error_description"] = _llm_error_description(status_code, body)
+        # Set by the proxy once the service resolved ("asr"/"tts").
+        req_attrs["task_type"] = getattr(request.state, "task_type", "") or ""
+        _bridge_llm_usage_to_request(request)
+
+    if status_code >= 400:
+        body = openai_error_body(status_code, body)
+    return JSONResponse(status_code=status_code, content=body)
+
+
 @router.get(
     "/inference/health",
     summary="Health Check",
