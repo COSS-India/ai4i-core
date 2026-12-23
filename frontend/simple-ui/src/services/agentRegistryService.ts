@@ -88,7 +88,7 @@ export const agentRegistryKeys = {
   agent: (id: string) => ["agents", id] as const,
   agentVersion: (id: string, version: number) => ["agents", id, "versions", version] as const,
   agentVersionTests: (id: string, version: number) => ["agents", id, "versions", version, "tests"] as const,
-  limits: ["registry-limits"] as const,
+  limits: (scope: LimitsScope) => ["registry-limits", scope] as const,
 };
 
 /** A review: `approve` publishes (after a passing test); `reject` needs a comment. */
@@ -296,9 +296,12 @@ export async function listAgents(owner: OwnerFilter, tenantId?: number): Promise
   return agentListResponseSchema.parse(response.data).data;
 }
 
+/** Which page asks for the limits: tools and skills pages (tools.read) or agents pages (agents.read). */
+export type LimitsScope = "tools" | "agents";
+
 /** The limits the registry and runtime enforce; the UI checks input against these, never its own copies. */
-export async function getRegistryLimits(): Promise<RegistryLimits> {
-  const response = await apiClient.get(ep.limits);
+export async function getRegistryLimits(scope: LimitsScope): Promise<RegistryLimits> {
+  const response = await apiClient.get(ep.limits(scope));
   return registryLimitsResponseSchema.parse(response.data).data;
 }
 

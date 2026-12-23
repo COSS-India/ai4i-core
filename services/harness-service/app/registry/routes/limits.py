@@ -1,7 +1,10 @@
-"""GET /api/v1/agents/limits: the limits the registry and runtime enforce, so
-clients check input against the platform's values instead of copies of them.
+"""GET /api/v1/tools/limits and GET /api/v1/agents/limits: the limits the
+registry and runtime enforce, so clients check input against the platform's
+values instead of copies of them. The same body on both paths: the tools and
+skills pages read it with tools.read, the agents pages with agents.read.
 
-Mounted before the agents router: /agents/{agent_id} would otherwise take the path.
+Mounted before the tools and agents routers: /tools/{tool_id} and
+/agents/{agent_id} would otherwise take the paths.
 """
 
 from fastapi import APIRouter, Request
@@ -20,7 +23,7 @@ from app.registry.schemas.limits import (
 )
 from app.registry.services.scope import caller_scope, require_read
 
-router = APIRouter(prefix="/agents", tags=["Agent Registry"])
+router = APIRouter(tags=["Agent Registry"])
 
 
 def registry_limits() -> RegistryLimitsData:
@@ -63,7 +66,8 @@ def registry_limits() -> RegistryLimitsData:
     )
 
 
-@router.get("/limits", responses=error_responses(403))
+@router.get("/tools/limits", responses=error_responses(403))
+@router.get("/agents/limits", responses=error_responses(403))
 async def get_registry_limits(request: Request) -> RegistryLimitsResponse:
     """The limits tool, agent and skill requests are checked against, with
     this environment's settings applied."""

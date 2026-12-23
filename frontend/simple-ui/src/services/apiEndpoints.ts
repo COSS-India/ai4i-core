@@ -274,8 +274,11 @@ export const apiEndpoints = {
 
   /** Agentic framework: tool, skill and agent registry (harness-service). */
   agentRegistry: {
-    /** GET — the limits the registry and runtime enforce, with this environment's settings. */
-    limits: `${API_V1}/agents/limits`,
+    /**
+     * GET — the limits the registry and runtime enforce, with this environment's settings.
+     * The same body on both paths: `tools` needs tools.read, `agents` needs agents.read.
+     */
+    limits: (scope: "tools" | "agents") => `${API_V1}/${scope}/limits`,
     toolServers: `${API_V1}/tool-servers`,
     toolServer: (serverId: string) => `${API_V1}/tool-servers/${encodeURIComponent(serverId)}`,
     toolServerRefresh: (serverId: string) =>

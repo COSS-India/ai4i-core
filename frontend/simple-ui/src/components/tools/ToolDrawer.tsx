@@ -316,7 +316,7 @@ function LimitsEditor({ tool, onSaved }: Readonly<{ tool: ToolDetail; onSaved: (
   const [maxBytes, setMaxBytes] = useState(String(tool.max_output_bytes));
   const [isSaving, setSaving] = useState(false);
   const [error, setError] = useState<AgenticApiError | null>(null);
-  const limits = useRegistryLimits().data?.tool;
+  const limits = useRegistryLimits("tools").data?.tool;
   const timeout = Number(timeoutMs);
   const bytes = Number(maxBytes);
   const timeoutError = rangeError(timeout, limits?.timeout_ms, "ms");
@@ -505,7 +505,12 @@ function ToolReview({
   return (
     <VStack align="stretch" spacing={3}>
       {error ? <ApiErrorAlert error={error} title="Review not saved" /> : null}
-      <ReviewPanel approveBlockedReason={toolApproveBlockedReason(tool, tests)} isSaving={isSaving} onReview={review} />
+      <ReviewPanel
+        approveBlockedReason={toolApproveBlockedReason(tool, tests)}
+        isSaving={isSaving}
+        onReview={review}
+        scope="tools"
+      />
     </VStack>
   );
 }

@@ -264,7 +264,12 @@ export default function AgentReviewDrawer({
           ) : null}
           {canReview && inReview ? (
             <FormSection title="Review">
-              <ReviewPanel approveBlockedReason={agentApproveBlockedReason(tests)} isSaving={isReviewing || isTesting} onReview={review} />
+              <ReviewPanel
+                approveBlockedReason={agentApproveBlockedReason(tests)}
+                isSaving={isReviewing || isTesting}
+                onReview={review}
+                scope="agents"
+              />
             </FormSection>
           ) : null}
         </VStack>

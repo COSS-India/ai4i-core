@@ -87,3 +87,11 @@ async def test_the_app_routes_limits_before_agent_ids(harness):
     r = await harness.api.get("/api/v1/agents/limits", headers=harness.headers())
     assert r.status_code == 200, r.text
     assert r.json()["data"]["agent"]["instructions_max_bytes"] == limits.INSTRUCTIONS_MAX_BYTES
+
+
+@pytest.mark.asyncio
+async def test_the_tools_pages_read_the_same_limits_before_tool_ids(harness):
+    tools = await harness.api.get("/api/v1/tools/limits", headers=harness.headers())
+    agents = await harness.api.get("/api/v1/agents/limits", headers=harness.headers())
+    assert tools.status_code == 200, tools.text
+    assert tools.json() == agents.json()

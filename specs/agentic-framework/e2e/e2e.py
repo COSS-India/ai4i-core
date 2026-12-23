@@ -1086,6 +1086,9 @@ def main():
     # ── permissions (edge) ──
     check("USER can start a run", c.post(f"{EDGE}/runs", headers=h(TUSER), json={"agent_id": agent["id"], "input": {"messages": [{"role": "user", "content": "Hello"}]}}).status_code == 202)
     check("USER can list agents", c.get(f"{EDGE}/agents", headers=h(TUSER)).status_code == 200)
+    tool_limits = c.get(f"{EDGE}/tools/limits", headers=h(TUSER))
+    check("registry limits are published on the tools path too (tools.read)",
+          tool_limits.status_code == 200 and "tool" in data(tool_limits), f"{tool_limits.status_code} {tool_limits.text[:200]}")
     limits = c.get(f"{EDGE}/agents/limits", headers=h(TUSER))
     check("registry limits are published to any reader", limits.status_code == 200
           and data(limits)["agent"]["spec_limits"]["max_steps"]["max"] >= data(limits)["agent"]["spec_limits"]["max_steps"]["default"],

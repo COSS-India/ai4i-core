@@ -2,21 +2,23 @@ import { Box, Button, FormControl, FormErrorMessage, HStack, Text, Textarea, VSt
 import React, { useState } from "react";
 import FieldLabel from "../common/FieldLabel";
 import { useRegistryLimits } from "../../hooks/useAgentRegistry";
-import type { ReviewBody } from "../../services/agentRegistryService";
+import type { LimitsScope, ReviewBody } from "../../services/agentRegistryService";
 
 type ReviewPanelProps = {
   /** Why approval isn't possible yet (no passing test, ...); null when it is. */
   approveBlockedReason: string | null;
   isSaving: boolean;
   onReview: (body: ReviewBody) => void | Promise<void>;
+  /** The page's area, for the limits request: "tools" or "agents". */
+  scope: LimitsScope;
 };
 
 /**
  * The reviewer's decision. Approving publishes; rejecting needs a comment that
  * says what to fix. The newest test decides whether approval is possible.
  */
-export default function ReviewPanel({ approveBlockedReason, isSaving, onReview }: Readonly<ReviewPanelProps>) {
-  const commentMax = useRegistryLimits().data?.review_comment_max_chars;
+export default function ReviewPanel({ approveBlockedReason, isSaving, onReview, scope }: Readonly<ReviewPanelProps>) {
+  const commentMax = useRegistryLimits(scope).data?.review_comment_max_chars;
   const [comment, setComment] = useState("");
   const [rejectTried, setRejectTried] = useState(false);
   const trimmed = comment.trim();

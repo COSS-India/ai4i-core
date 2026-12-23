@@ -67,7 +67,7 @@ export default function UploadSkillDrawer({
   existing = null,
 }: Readonly<UploadSkillDrawerProps>) {
   const queryClient = useQueryClient();
-  const limitsQuery = useRegistryLimits();
+  const limitsQuery = useRegistryLimits("tools");
   const limits = limitsQuery.data?.skill;
   const fileInputRef = useRef<HTMLInputElement>(null);
   // The file picked last; a read of an earlier pick that finishes late is dropped.

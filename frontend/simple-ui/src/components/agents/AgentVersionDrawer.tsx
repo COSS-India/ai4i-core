@@ -152,7 +152,7 @@ function AgentVersionEditor({
 /** Create an agent (version 1 draft), edit a draft version, or view any version. */
 export default function AgentVersionDrawer({ target, onClose, onCreated }: Readonly<AgentVersionDrawerProps>) {
   const queryClient = useQueryClient();
-  const limitsQuery = useRegistryLimits();
+  const limitsQuery = useRegistryLimits("agents");
   const limits = limitsQuery.data?.agent;
   // The form is built once the platform's limits are known: a new agent starts at their defaults.
   const formTarget = limits ? target : null;

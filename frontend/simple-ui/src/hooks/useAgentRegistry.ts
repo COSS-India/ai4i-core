@@ -4,6 +4,7 @@ import {
   agentRegistryKeys,
   getAgent,
   getRegistryLimits,
+  type LimitsScope,
   listTools,
   type ToolCatalogItem,
 } from "../services/agentRegistryService";
@@ -59,11 +60,14 @@ export function latestPublishedVersion(
   return published.length ? Math.max(...published) : null;
 }
 
-/** The platform's registry limits (GET /agents/limits). They change only with a deployment. */
-export function useRegistryLimits() {
+/**
+ * The platform's registry limits. They change only with a deployment. ``scope`` is the
+ * page's area, so the request needs the permission the page already has.
+ */
+export function useRegistryLimits(scope: LimitsScope) {
   return useQuery({
-    queryKey: agentRegistryKeys.limits,
-    queryFn: getRegistryLimits,
+    queryKey: agentRegistryKeys.limits(scope),
+    queryFn: () => getRegistryLimits(scope),
     staleTime: 30 * 60 * 1000,
   });
 }

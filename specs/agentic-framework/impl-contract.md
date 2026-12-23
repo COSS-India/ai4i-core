@@ -43,7 +43,7 @@ Public routes, under `/api/v1`. Writes need ADMIN or TENANT_ADMIN; reads any cal
 | POST/GET | `/skills` | write / read |
 | GET/PUT/DELETE | `/skills/{id}` | read / write / write. PUT adds a draft version; DELETE is a soft delete (`?force=true`, ADMIN only, overrides 409 `SKILL_IN_USE`) |
 | POST | `/skills/{id}/versions/{version}/publish`, `/deprecate` | write; permission `tools.publish` |
-| GET | `/agents/limits` | read (`agents.read`): the registry limits with this environment's settings; matched before `/agents/{id}` |
+| GET | `/agents/limits`, `/tools/limits` | read (`agents.read`, `tools.read`): the registry limits with this environment's settings, the same body on both; matched before `/agents/{id}` and `/tools/{id}` |
 | POST/GET | `/agents` | write / read |
 | GET/PATCH | `/agents/{id}` | read / write (`status` only) |
 | GET/PUT | `/agents/{id}/versions/{version}` | read / write (draft or review_failed) |

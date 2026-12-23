@@ -84,6 +84,7 @@ EXPECTED = {
     "PATCH:/api/v1/skills/{skill_id}/visibility": "tools.publish",
     "GET:/api/v1/agents": "agents.read",
     "GET:/api/v1/agents/limits": "agents.read",
+    "GET:/api/v1/tools/limits": "tools.read",
     "POST:/api/v1/agents": "agents.write",
     "GET:/api/v1/agents/{agent_id}": "agents.read",
     "PATCH:/api/v1/agents/{agent_id}": "agents.write",
