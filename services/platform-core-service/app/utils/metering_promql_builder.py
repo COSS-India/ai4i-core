@@ -59,9 +59,15 @@ THROUGHPUT_BUCKET_CONFIG: dict = {
 }
 
 # Matches endpoints ending in /inference (excludes /inference/health) plus LLM chat
-# paths, OpenAI transcriptions and OpenAI text-to-speech.
+# paths, OpenAI transcriptions, OpenAI text-to-speech and the Responses API.
 # Anchored in Prometheus =~ so /api/v1/chat(/completions)? matches both label forms.
-INFERENCE_ENDPOINT_REGEX = r"(.*/inference|/api/v1/chat(/completions)?|/api/v1/audio/transcriptions|/api/v1/audio/speech)"
+# /api/v1/responses serves asr and tts on one path, so it counts in totals but
+# no task filter (ENDPOINT_TO_TASK) can claim it: by-task numbers for it come
+# from the usage_events data source, which reads the service's task type.
+INFERENCE_ENDPOINT_REGEX = (
+    r"(.*/inference|/api/v1/chat(/completions)?|/api/v1/audio/transcriptions|/api/v1/audio/speech"
+    r"|/api/v1/responses)"
+)
 
 # LLM chat paths only — narrower than INFERENCE_ENDPOINT_REGEX, which also
 # matches non-LLM /inference endpoints. Used by the model-consumption tab,

@@ -208,12 +208,13 @@ class OpenSearchMeteringService(MeteringService):
                 filters.append({"terms": {"path": paths}})
             else:
                 # INFERENCE_ENDPOINT_REGEX equivalent: any path ending in
-                # "/inference", plus the two LLM chat paths and /audio/speech.
+                # "/inference", plus the two LLM chat paths, /audio/speech
+                # and /responses.
                 filters.append({
                     "bool": {
                         "should": [
                             {"wildcard": {"path": "*/inference"}},
-                            {"terms": {"path": [*_LLM_CHAT_PATHS, "/api/v1/audio/speech"]}},
+                            {"terms": {"path": [*_LLM_CHAT_PATHS, "/api/v1/audio/speech", "/api/v1/responses"]}},
                         ],
                         "minimum_should_match": 1,
                     }
