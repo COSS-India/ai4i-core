@@ -18,10 +18,6 @@ class QuotaUsageItem(BaseModel):
     # (a grant resets on reassignment, it isn't cumulative) — None when no tenant in
     # scope has a quota snapshot for it. Same unit as consumption.
     allocated: Optional[float] = None
-    # Derived from allocated and consumption; all None when allocated is None.
-    remaining: Optional[float] = None            # allocated − consumption; negative when over quota
-    percentageUsed: Optional[float] = None       # consumption / allocated × 100
-    percentageRemaining: Optional[float] = None  # 100 − percentageUsed
     # No money here: ppu_quota_usage has no per-task-type money column; spend only
     # exists per institution, in SummaryBudget.
 
@@ -87,6 +83,7 @@ class MonthlyQuota(BaseModel):
     used: float
     remaining: float            # limit − used; negative when over quota
     percentageUsed: float
+    percentageRemaining: float  # 100 − percentageUsed; negative when over quota
 
 
 class CostShare(BaseModel):
