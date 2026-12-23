@@ -78,9 +78,9 @@ The tool gateway runs inside the harness-service process, so there is no separat
 | `id` | UUID PK | |
 | `tenant_id` | int NULL | |
 | `name` | varchar(128) | reverse-DNS, e.g. `in.acme.crm`. Unique (`tenant_id`, `name`, NULLs equal) |
-| `source_type` | enum `mcp_remote`, `openapi` | |
+| `source_type` | enum `mcp_remote`, `openapi`, `custom_python` | `custom_python`: tools from an uploaded Python script ([custom-python-tools.md](custom-python-tools.md)) |
 | `version` | int | starts at 1; +1 when the server's settings or one of its tools' definitions change |
-| `config` | jsonb | one shape per `source_type`, checked in the service: `endpoint_url` (https; resolved IPs must be public, §8), `openapi_doc` (`openapi` only; shown to the owner and ADMIN only), `protocol_version` (from the MCP handshake), `auth_header` (header that carries the API key; absent = no key), `auth_scheme` (`Bearer`: sent as `Bearer <key>`; `Basic`: the key is `user:password`, sent base64-encoded; absent: as stored). No secrets |
+| `config` | jsonb | one shape per `source_type`, checked in the service: `endpoint_url` (https; resolved IPs must be public, §8), `openapi_doc` (`openapi` only; shown to the owner and ADMIN only), `python_code` (`custom_python` only, which has no `endpoint_url` or key; shown to the owner and ADMIN only), `protocol_version` (from the MCP handshake), `auth_header` (header that carries the API key; absent = no key), `auth_scheme` (`Bearer`: sent as `Bearer <key>`; `Basic`: the key is `user:password`, sent base64-encoded; absent: as stored). No secrets |
 | `visibility` | enum `private`, `public` | sharing is per server: other tenants see and bind its tools that have a published version |
 | `status` | enum `active`, `suspended`, `retired` | `suspended` blocks every call immediately |
 | `share_key` | bool | default false; a tenant's keyed server only: other tenants' calls use the owner's key when they have none of their own |
@@ -226,7 +226,7 @@ All routes are under `/api/v1`, served by harness-service. Tenant scope comes fr
 
 | Method | Path | Permission | Behaviour |
 |---|---|---|---|
-| POST | `/tool-servers` | `tools.write` | create with `endpoint_url`, `openapi_doc` (at most 1 MB; its local `$ref`s are inlined, each shared schema once, and a tool whose input or output schema expands past 20,000 nodes fails discovery), `auth_header` + `api_key` (stored as the caller's key), `visibility`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a tool with a `draft` version 1; a server with more than 500 tools is refused (422 `TOO_MANY_TOOLS`) |
+| POST | `/tool-servers` | `tools.write` | create with `python_code` for `custom_python` (tools read from the script's AST, which must load in the isolated runner, else 422 `INVALID_PYTHON_TOOL`; see [custom-python-tools.md](custom-python-tools.md)), otherwise with `endpoint_url`, `openapi_doc` (at most 1 MB; its local `$ref`s are inlined, each shared schema once, and a tool whose input or output schema expands past 20,000 nodes fails discovery), `auth_header` + `api_key` (stored as the caller's key), `visibility`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a tool with a `draft` version 1; a server with more than 500 tools is refused (422 `TOO_MANY_TOOLS`) |
 | POST | `/tool-servers/{id}/refresh` | `tools.write` | re-discover (§5.4) |
 | PATCH | `/tool-servers/{id}` | `tools.write` | `status`, `auth_header`; clearing `auth_header` also clears `share_key` |
 | PATCH | `/tool-servers/{id}/share-key` | `tools.publish` | `share_key`: needs the owner's key stored (422 `SHARE_KEY_NOT_ALLOWED`); turning it off, or removing the owner's key while shared, is refused (409 `TOOL_KEY_NOT_SHAREABLE`) on a private server the owner's public agents use. Removing the owner's key turns it off |
