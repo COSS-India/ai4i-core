@@ -496,9 +496,14 @@ async def update_server(
         server.updated_by = actor
     if "auth_header" in body.model_fields_set:
         config = server_config_of(server)
-        if body.auth_header and enum_value(server.source_type) == ToolSourceType.CUSTOM_PYTHON.value:
+        if (
+            body.auth_header
+            and enum_value(server.source_type) == ToolSourceType.CUSTOM_PYTHON.value
+            and not config.endpoint_url
+        ):
             raise AppError(
-                f"Tool server '{server.name}' runs a Python script and takes no API key.",
+                f"Tool server '{server.name}' has no endpoint_url, so there is no API to send a key to. "
+                "Register it again with endpoint_url.",
                 code="INVALID_PARAMETER",
                 status_code=422,
             )

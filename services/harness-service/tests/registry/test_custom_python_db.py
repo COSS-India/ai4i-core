@@ -121,12 +121,35 @@ async def test_refresh_re_reads_the_stored_script_without_changes(session, gatew
     assert data.server.version == 1
 
 
-async def test_no_api_key_settings(session, gateway):
+async def test_an_api_key_needs_the_api_it_is_sent_to(session, gateway):
     server = await _register(session, gateway)
-    with pytest.raises(AppError, match="takes no API key"):
+    with pytest.raises(AppError, match="no endpoint_url"):
         await tool_service.update_server(session, A, server.id, ToolServerUpdate(auth_header="X-Api-Key"))
     with pytest.raises(AppError):
         await tool_service.set_credential(session, A, server.id, ToolCredentialSet(api_key="k"))
+
+
+async def test_api_key_is_stored_per_tenant_and_resolved_for_the_call(session, gateway):
+    body = ToolServerCreate(
+        name="in.acme.keyed", source_type="custom_python", python_code=SCRIPT,
+        endpoint_url="https://api.acme.test", auth_header="X-Api-Key", api_key="owner-key",
+    )
+    server = await tool_service.create_server(session, A, body, gateway.discoverer)
+    assert (server.endpoint_url, server.auth_header) == ("https://api.acme.test", "X-Api-Key")
+    assert server.credential.own is True
+    tool = next(t for t in server.tools if t.name == "get_usage")
+    await _publish(session, gateway, tool.id)
+    service_id = await model_service(session)
+    created = await agent_service.create_agent(session, A, agent_body(service_id, [(tool.id, "get_usage")]))
+    await publish_agent(session, gateway, created.agent.id, arguments={})
+    agent = await resolve.resolve_agent(session, created.agent.id, TENANT_A, None)
+    binding = await resolve.resolve_bound_tool(session, agent.agent_version_id, "get_usage", TENANT_A)
+    assert binding.server.endpoint_url == "https://api.acme.test"
+    assert (binding.credential.header_name, binding.credential.secret) == ("X-Api-Key", "owner-key")
+    # Another institution using the public server stores its own key.
+    await tool_service.set_server_visibility(session, A, server.id, VisibilityUpdate(visibility="public"))
+    state = await tool_service.set_credential(session, B, server.id, ToolCredentialSet(api_key="b-key"))
+    assert state.own is True
 
 
 async def test_drift_check_leaves_custom_python_servers_out(session, gateway):

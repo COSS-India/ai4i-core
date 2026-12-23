@@ -70,10 +70,11 @@ def _check_source(
     if source_type == "custom_python":
         if not python_code or not python_code.strip():
             raise ValueError("python_code is required for source_type 'custom_python'")
-        if endpoint_url is not None or openapi_doc is not None:
-            raise ValueError("endpoint_url and openapi_doc are not allowed for source_type 'custom_python'")
-        if auth_header is not None:
-            raise ValueError("a custom_python server takes no API key")
+        if openapi_doc is not None:
+            raise ValueError("openapi_doc is not allowed for source_type 'custom_python'")
+        if auth_header is not None and endpoint_url is None:
+            # The key is only ever added to the script's requests to this URL's host.
+            raise ValueError("a custom_python server with an API key needs endpoint_url: the API the key is sent to")
         return
     if python_code is not None:
         raise ValueError("python_code is only allowed for source_type 'custom_python'")
@@ -133,9 +134,10 @@ class _GlobalFlag(BaseModel):
 class ToolServerCreate(_GlobalFlag):
     """Register a server and discover its tools; each becomes a draft tool.
     ``api_key`` is stored encrypted as the owner's key (for a global server,
-    the default key) and never returned. A ``custom_python`` server has no
-    endpoint or key: ``python_code`` is a script whose ``class Tools`` public
-    methods are its tools."""
+    the default key) and never returned. For ``custom_python``,
+    ``python_code`` is a script whose ``class Tools`` public methods are its
+    tools; ``endpoint_url`` is optional and names the API the script calls: the
+    key, when there is one, is added only to the script's requests to that host."""
 
     name: str = Field(..., max_length=128)
     source_type: SourceType
