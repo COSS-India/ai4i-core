@@ -367,3 +367,46 @@ class TestLLMCachedInputMetric:
 ])
 def test_detect_service_type_audio_speech_is_tts(path, expected):
     assert ObservabilityMiddleware._detect_service_type(path) == expected
+
+
+class TestTaskTypeFromState:
+    """A path serving several task types (/responses) detects as "unknown";
+    the route's request.state.task_type, set once the service resolves,
+    decides the service type. A path with its own type keeps it."""
+
+    def _client(self, path, task_type):
+        collector = MagicMock()
+        app = FastAPI()
+        app.add_middleware(ObservabilityMiddleware, metrics_collector=collector, config=PluginConfig(enabled=True))
+
+        @app.post(path)
+        async def handler(request: Request):
+            if task_type is not None:
+                request.state.task_type = task_type
+            set_billed_state(request, billed_input=7)
+            return {"ok": True}
+
+        return TestClient(app), app
+
+    @pytest.mark.parametrize("task_type, expected", [("tts", "tts"), ("asr", "asr"), (None, "unknown")])
+    def test_responses_uses_the_resolved_task_type(self, task_type, expected):
+        recorded = {}
+
+        def capture(self, **kwargs):
+            recorded.update(kwargs)
+
+        client, _ = self._client("/api/v1/responses", task_type)
+        with patch.object(ObservabilityMiddleware, "_schedule_metrics", capture):
+            assert client.post("/api/v1/responses", json={}).status_code == 200
+        assert recorded["service_type"] == expected
+
+    def test_path_type_is_not_overridden(self):
+        recorded = {}
+
+        def capture(self, **kwargs):
+            recorded.update(kwargs)
+
+        client, _ = self._client("/api/v1/nmt/inference", "tts")
+        with patch.object(ObservabilityMiddleware, "_schedule_metrics", capture):
+            client.post("/api/v1/nmt/inference", json={})
+        assert recorded["service_type"] == "translation"
