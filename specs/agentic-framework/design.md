@@ -19,7 +19,6 @@ Background research: `reports/Agentic platform for AI Switch.md`.
 - Human approval pauses per call. A tool, write tools included, is callable once a reviewer has tested and approved it (§5.7).
 - Per-user OAuth to third-party SaaS. Phase 1 credentials are static API keys, one per server and tenant.
 - Calling external agents over A2A, scheduled runs and multi-day runs. Published agents are served over A2A: `a2a.md`.
-- A UI. Phase 1 is API-only.
 
 ## 3. Phase 0 results
 
