@@ -16,7 +16,7 @@ from app.registry.schemas.tool import (
     ToolServerCreate,
     ToolServerUpdate,
     ToolTestBody,
-    ToolVersionUpdate,
+    ToolUpdate,
 )
 from app.registry.services import agent_service, resolve, tool_service
 from tests.registry.support import A, B, TENANT_A, agent_body, model_service, publish_agent, register
@@ -47,12 +47,12 @@ async def _register(session, gateway, scope=A, code=SCRIPT, name="in.acme.pyusag
 
 
 async def _publish(session, gateway, tool_id, scope=A):
-    await tool_service.update_version(session, scope, tool_id, 1, ToolVersionUpdate(output_schema=OUTPUT_SCHEMA))
-    test = await tool_service.test_version(
-        session, scope, tool_id, 1, ToolTestBody(arguments={"month": "2026-12"}), gateway.executor
+    await tool_service.update_tool(session, scope, tool_id, ToolUpdate(output_schema=OUTPUT_SCHEMA))
+    test = await tool_service.test_tool(
+        session, scope, tool_id, ToolTestBody(arguments={"month": "2026-12"}), gateway.executor
     )
     assert test.passed, test
-    return await tool_service.review_version(session, scope, tool_id, 1, ReviewBody(decision="approve"))
+    return await tool_service.review_tool(session, scope, tool_id, ReviewBody(decision="approve"))
 
 
 async def test_methods_register_as_draft_tools(session, gateway):
@@ -70,8 +70,8 @@ async def test_methods_register_as_draft_tools(session, gateway):
 async def test_test_call_runs_the_script(session, gateway):
     server = await _register(session, gateway)
     tool = next(t for t in server.tools if t.name == "get_usage")
-    test = await tool_service.test_version(
-        session, A, tool.id, 1, ToolTestBody(arguments={"month": "2026-12"}), gateway.executor
+    test = await tool_service.test_tool(
+        session, A, tool.id, ToolTestBody(arguments={"month": "2026-12"}), gateway.executor
     )
     assert test.passed, test
     assert test.result.content == '{"month": "2026-12", "calls": 7}'

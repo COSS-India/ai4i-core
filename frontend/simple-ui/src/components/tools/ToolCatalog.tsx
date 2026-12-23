@@ -15,7 +15,7 @@ import {
   ListCutNotice,
   SOURCE_TYPE_LABELS,
   SideEffectBadge,
-  ToolVersionStatus,
+  ToolState,
 } from "../agentic/agenticDisplay";
 import { OwnerCell, VisibilityBadge } from "../agentic/VisibilityControl";
 import { useRegistryFilters } from "../agentic/useRegistryFilters";
@@ -110,7 +110,7 @@ function buildColumns(
       truncate: false,
       cell: (t) => (
         <HStack spacing={1}>
-          <ToolVersionStatus version={t.version} status={t.status} publishedVersion={t.published_version} removed={!!t.removed_at} />
+          <ToolState status={t.status} removed={!!t.removed_at} />
           {t.tool_server.status === "active" ? null : (
             <Tooltip label={`Its server is ${t.tool_server.status}: the tool can't be called.`} hasArrow placement="top">
               <Badge colorScheme="orange" fontSize="xs" px={2} py={0.5} borderRadius="md">
@@ -151,19 +151,22 @@ function buildColumns(
   ];
 }
 
-type ToolCatalogProps = { canManage: boolean };
+type ToolCatalogProps = { canManage: boolean; canPublish: boolean };
 
 /**
  * Every tool the institution can use, across servers: its own (any status),
  * platform-wide ones and the published ones other institutions share. Rows
  * open the tool: its definition, tests and review.
  */
-export default function ToolCatalog({ canManage }: Readonly<ToolCatalogProps>) {
+export default function ToolCatalog({ canManage, canPublish }: Readonly<ToolCatalogProps>) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const filters = useRegistryFilters(OWNER_LABELS);
   const { owner, tenantId } = filters;
   const [selected, setSelected] = useState<ToolCatalogItem | null>(null);
+  // Its own institution's tool, or a platform-wide one for the adopter admin.
+  const mayChangeSelected =
+    selected !== null && (selected.owned || (selected.tenant_id === null && filters.isAdmin));
 
   const toolsQuery = useQuery({
     queryKey: agentRegistryKeys.tools(owner, tenantId),
@@ -241,9 +244,8 @@ export default function ToolCatalog({ canManage }: Readonly<ToolCatalogProps>) {
       />
       <ToolDrawer
         toolId={selected?.id ?? null}
-        canEdit={
-          canManage && selected !== null && (selected.owned || (selected.tenant_id === null && filters.isAdmin))
-        }
+        canEdit={canManage && mayChangeSelected}
+        canPublish={canPublish && mayChangeSelected}
         onClose={() => setSelected(null)}
         onChanged={async () => {
           await Promise.all([

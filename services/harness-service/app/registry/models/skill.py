@@ -25,6 +25,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import UUID
 
+from app.core.limits import SKILL_DESCRIPTION_MAX_CHARS
 from app.registry.models.base import Base
 from app.registry.models.tool import (
     RegistryVersionStatus,
@@ -35,7 +36,6 @@ from app.registry.models.tool import (
 )
 
 SKILL_NAME_PATTERN = r"^[a-z0-9-]{1,64}$"
-SKILL_DESCRIPTION_MAX_CHARS = 1024
 
 
 class SkillStatus(str, enum.Enum):

@@ -25,18 +25,18 @@ from uuid import UUID
 from pydantic import ValidationError as PydanticValidationError
 
 from app.registry.repositories.agent_repository import ModelServiceInfo
-from app.registry.schemas.agent import PLATFORM_LIMIT_MAXIMA, AgentSpec
+from app.core.limits import SPEC_LIMIT_MAXIMA
+from app.registry.schemas.agent import AgentSpec
 
 
 @dataclass(frozen=True)
 class BoundTool:
-    """A tool binding as publish sees it: the version it will be pinned to."""
+    """A tool binding as publish sees it."""
 
     exposed_name: str
     tool_id: UUID
     tool_tenant_id: Optional[int]
-    version: int
-    version_status: str
+    tool_status: str
     server_status: str
     server_public: bool = False
     # Takes an API key on a tenant's private server (resolve.key_not_shareable).
@@ -118,11 +118,11 @@ def _binding_problems(b: BoundTool, agent_tenant_id: int, agent_public: bool) ->
                 field,
             )
         )
-    elif b.version_status != "published":
+    elif b.tool_status != "published":
         problems.append(
             Problem(
                 "TOOL_NOT_PUBLISHED",
-                f"Tool bound as '{b.exposed_name}' version {b.version} is {b.version_status}, not published.",
+                f"Tool bound as '{b.exposed_name}' is {b.tool_status}, not published.",
                 field,
             )
         )
@@ -198,7 +198,7 @@ def _spec_problems(
         return [_schema_problem(err) for err in exc.errors(include_url=False)]
     problems: List[Problem] = []
     limits = parsed.limits.model_dump()
-    for key, maximum in PLATFORM_LIMIT_MAXIMA.items():
+    for key, maximum in SPEC_LIMIT_MAXIMA.items():
         if limits[key] > maximum:
             problems.append(
                 Problem(

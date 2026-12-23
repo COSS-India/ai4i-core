@@ -21,6 +21,8 @@ Shared secret for service-to-service internal calls: header `X-Internal-Service-
 
 Role checks parse `X-Permission-IDS` (`ROLE_ADMIN=1`, `ROLE_MODERATOR=2`, `ROLE_TENANT_ADMIN=5`): platform-core `app/core/permissions.py`, harness `app/core/identity.py`.
 
+The UI gates the Tools, Skills and Agents pages on the permission names in `GET /api/v1/auth/me` (`data.permissions`: `tools.read`, `tools.write`, `tools.publish`, `agents.read`, `agents.write`, `agents.publish`, `agents.run`), never on role names, so changing which roles hold them needs no UI change.
+
 ## 1. Registry (harness-service)
 
 Public routes, under `/api/v1`. Writes need ADMIN or TENANT_ADMIN; reads any caller with `X-Tenant-ID`, or ADMIN.
@@ -34,15 +36,14 @@ Public routes, under `/api/v1`. Writes need ADMIN or TENANT_ADMIN; reads any cal
 | PATCH | `/tool-servers/{id}/visibility` | write; permission `tools.publish` |
 | POST | `/tool-servers/{id}/refresh` | write |
 | GET | `/tools?owner=&tenant_id=&status=` | read; the catalog and the binding picker |
-| GET | `/tools/{id}` | read; the tool and its versions, newest first |
-| POST | `/tools/{id}/versions` | write; body `{from_version}`: a new draft copy |
-| PATCH | `/tools/{id}/versions/{version}` | write; a draft or failed version's `output_schema`, `timeout_ms`, `max_output_bytes` |
-| POST/GET | `/tools/{id}/versions/{version}/tests` | write / read; body `{arguments}` |
-| POST | `/tools/{id}/versions/{version}/review` | write; permission `tools.publish`; body `{decision: approve\|reject, comment?}` |
-| POST | `/tools/{id}/versions/{version}/status` | write; permission `tools.publish`; body `{status: deprecated\|retired}` |
+| GET/PATCH | `/tools/{id}` | read / write (`output_schema`, `timeout_ms`, `max_output_bytes`) |
+| POST/GET | `/tools/{id}/tests` | write / read; body `{arguments}` |
+| POST | `/tools/{id}/review` | write; permission `tools.publish`; body `{decision: approve\|reject, comment?}` |
+| POST | `/tools/{id}/disable`, `/enable` | write; permission `tools.publish` |
 | POST/GET | `/skills` | write / read |
 | GET/PUT/DELETE | `/skills/{id}` | read / write / write. PUT adds a draft version; DELETE is a soft delete (`?force=true`, ADMIN only, overrides 409 `SKILL_IN_USE`) |
 | POST | `/skills/{id}/versions/{version}/publish`, `/deprecate` | write; permission `tools.publish` |
+| GET | `/agents/limits` | read (`agents.read`): the registry limits with this environment's settings; matched before `/agents/{id}` |
 | POST/GET | `/agents` | write / read |
 | GET/PATCH | `/agents/{id}` | read / write (`status` only) |
 | GET/PUT | `/agents/{id}/versions/{version}` | read / write (draft or review_failed) |
@@ -69,9 +70,9 @@ Tool-server create body:
 Agent create body:
 ```json
 { "name": "usage-helper", "model_service_id": "…", "visibility": "public"|"private", "spec": { …design.md §5.5… },
-  "bindings": [ { "tool_id": "uuid", "version": 2, "exposed_name": "get_usage" } ] }
+  "bindings": [ { "tool_id": "uuid", "exposed_name": "get_usage" } ] }
 ```
-`version` is optional: omitted, the binding follows the tool's latest published version and publishing the agent pins it. PUT on a draft version takes the same body minus `name` and `visibility`.
+PUT on a draft version takes the same body minus `name` and `visibility`.
 
 Agent create and draft PUT also take `"skills": [{"skill_id": "uuid", "version": 2}]` (`version` optional: the latest published version, pinned at publish). Agent version responses list `skills: [{skill_id, skill_version_id, name, version, pin_latest}]` without content.
 
@@ -89,7 +90,7 @@ In-process resolution (`app/registry/services/resolve.py`):
   "skills": [ { "name": "invoice-summary", "description": "…", "content": "…" } ] }
 ```
 
-**`resolve_bound_tool(agent_version_id, exposed_name, tenant_id)`**, for the tool gateway. Not found if it isn't bound, or the agent is another tenant's and not public. 403 `TOOL_NOT_SHARED` when it is bound but the tool is no longer usable by the agent's owner. The key is the run's tenant's, else the server's default, else the owner's when the server has `share_key`. The tool fields are the bound version's; `tool_status` is its status.
+**`resolve_bound_tool(agent_version_id, exposed_name, tenant_id)`**, for the tool gateway. Not found if it isn't bound, or the agent is another tenant's and not public. 403 `TOOL_NOT_SHARED` when it is bound but the tool is no longer usable by the agent's owner. The key is the run's tenant's, else the server's default.
 ```json
 { "agent_id": "uuid", "agent_status": "active", "agent_version_status": "published",
   "tool_id": "uuid", "tool_status": "published",
@@ -100,7 +101,7 @@ In-process resolution (`app/registry/services/resolve.py`):
   "credential": { "header_name": "X-Api-Key", "scheme": null, "secret": "plaintext" } }
 ```
 
-Migrations in `infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_core/`: `a9e1c0d2b3f4` (registry), `d7a3c9e5b1f8` (skills), `f3b8a1c6d2e7` (visibility), `daa7fb3057c7` (review: tools carry their definition, per-tenant keys, `tool_tests`, `agent_version_tests`, `agent_tools`, `agent_skills`). A bearer or basic credential keeps its scheme in `config.auth_scheme`; a published or deprecated agent version that had fixed tool arguments goes to `review_failed` with a comment, since fixed arguments no longer exist. `008d815b36c9`: test records keep the arguments and verdict, not the tool output. `80e52382ec8c`: `tool_servers.share_key`. `cd32564e1034`: tool versions; each tool's definition becomes its version 1 (a disabled tool's is retired), tests and agent bindings point at it, stored agent test results name version 1, and a draft agent version's bindings follow the latest published version. `8d61e2530c8c`: `tools.removed_at`. Settings: `MAX_REQUEST_BYTES` (4194304, every route: a larger body is 413 `PAYLOAD_TOO_LARGE` as it arrives), `SKILL_CONTENT_MAX_BYTES` (20480), `AGENT_MAX_SKILLS` (20), `AGENT_MAX_TOOLS` (32), `REGISTRY_LIST_LIMIT` (1000), `TOOL_DRIFT_CHECK_INTERVAL_S` (21600).
+Migrations in `infrastructure/databases/migrations/postgres/alembic/versions/ai4iplatform_core/`: `a9e1c0d2b3f4` (registry), `d7a3c9e5b1f8` (skills), `f3b8a1c6d2e7` (visibility), `daa7fb3057c7` (review: tools carry their definition, per-tenant keys, `tool_tests`, `agent_version_tests`, `agent_tools`, `agent_skills`). A bearer or basic credential keeps its scheme in `config.auth_scheme`; a published or deprecated agent version that had fixed tool arguments goes to `review_failed` with a comment, since fixed arguments no longer exist. `008d815b36c9`: test records keep the arguments and verdict, not the tool output. `80e52382ec8c`: `tool_servers.share_key`. `cd32564e1034`: tool versions (undone by `b82434c5a8f1`). `8d61e2530c8c`: `tools.removed_at`. `b82434c5a8f1`: tools carry their definition again; each tool takes the definition of the version that ran (newest published or deprecated, else newest; deprecated becomes published, retired becomes disabled), tests and agent bindings point at the tool, and `tool_versions` is dropped. Settings: `MAX_REQUEST_BYTES` (4194304, every route: a larger body is 413 `PAYLOAD_TOO_LARGE` as it arrives), `SKILL_CONTENT_MAX_BYTES` (20480), `AGENT_MAX_SKILLS` (20), `AGENT_MAX_TOOLS` (32), `REGISTRY_LIST_LIMIT` (1000), `TOOL_DRIFT_CHECK_INTERVAL_S` (21600).
 
 ## 2. auth-service run tokens
 

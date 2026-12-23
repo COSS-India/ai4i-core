@@ -1,9 +1,8 @@
 import { Box, Button, FormControl, FormErrorMessage, HStack, Text, Textarea, VStack } from "@chakra-ui/react";
 import React, { useState } from "react";
 import FieldLabel from "../common/FieldLabel";
+import { useRegistryLimits } from "../../hooks/useAgentRegistry";
 import type { ReviewBody } from "../../services/agentRegistryService";
-
-const COMMENT_MAX = 2000;
 
 type ReviewPanelProps = {
   /** Why approval isn't possible yet (no passing test, ...); null when it is. */
@@ -17,6 +16,7 @@ type ReviewPanelProps = {
  * says what to fix. The newest test decides whether approval is possible.
  */
 export default function ReviewPanel({ approveBlockedReason, isSaving, onReview }: Readonly<ReviewPanelProps>) {
+  const commentMax = useRegistryLimits().data?.review_comment_max_chars;
   const [comment, setComment] = useState("");
   const [rejectTried, setRejectTried] = useState(false);
   const trimmed = comment.trim();
@@ -29,7 +29,7 @@ export default function ReviewPanel({ approveBlockedReason, isSaving, onReview }
         <Textarea
           value={comment}
           onChange={(e) => setComment(e.target.value)}
-          maxLength={COMMENT_MAX}
+          maxLength={commentMax}
           rows={3}
           placeholder="Required to reject; optional when approving."
         />

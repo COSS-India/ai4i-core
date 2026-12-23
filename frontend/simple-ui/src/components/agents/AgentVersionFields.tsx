@@ -34,15 +34,17 @@ import {
   LIMIT_FIELDS,
   bindableTools,
   bindingProblem,
-  PLATFORM_LIMIT_MAXIMA,
+  limitRange,
   newBindingKey,
   newSkillKey,
   type AgentFormErrors,
   type AgentFormState,
+  type AgentRegistryLimits,
   type BindingDraft,
   type LimitKey,
   type SkillDraft,
 } from "./agentForm";
+import { formatFileSize } from "../../utils/helpers";
 
 const HINTS = FIELD_HINTS.agent;
 const LIMIT_HINTS = HINTS as unknown as Record<string, { tip: string }>;
@@ -84,8 +86,7 @@ function BindingsEditor({
   const pickTool = (binding: BindingDraft, toolId: string) => {
     const entry = byToolId.get(toolId);
     const keepName = binding.exposedName && binding.toolId;
-    // A newly picked tool follows its latest published version.
-    patch(binding.key, { toolId, version: undefined, exposedName: keepName ? binding.exposedName : (entry?.name ?? "") });
+    patch(binding.key, { toolId, exposedName: keepName ? binding.exposedName : (entry?.name ?? "") });
   };
 
   return (
@@ -132,7 +133,7 @@ function BindingsEditor({
                 >
                   {notOffered ? (
                     <option value={binding.toolId}>
-                      {entry ? `${optionLabel(entry)} (not offered)` : `Unavailable tool ${binding.toolId}`}
+                      {entry ? `${optionLabel(entry)} (${entry.status})` : `Unavailable tool ${binding.toolId}`}
                     </option>
                   ) : null}
                   {servers.map(([serverId, serverName]) => (
@@ -168,15 +169,9 @@ function BindingsEditor({
             {entry ? (
               <HStack spacing={2} mt={3} flexWrap="wrap">
                 <SideEffectBadge sideEffect={entry.side_effect} />
-                {entry.published_version === null ? <ToolStatusBadge status={entry.status} /> : null}
+                {entry.status !== "published" ? <ToolStatusBadge status={entry.status} /> : null}
                 <Text fontSize="xs" color="ink.500">
-                  {`${entry.tool_server.name} · ${
-                    binding.version !== undefined
-                      ? `pinned to version ${binding.version}`
-                      : entry.published_version !== null
-                        ? `follows the latest published version (v${entry.published_version}); publishing the agent pins it`
-                        : "no published version yet"
-                  }`}
+                  {entry.tool_server.name}
                 </Text>
               </HStack>
             ) : null}
@@ -320,6 +315,8 @@ function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>)
 
 type AgentVersionFieldsProps = {
   form: AgentFormState;
+  /** GET /agents/limits: each limit's range, shown as hints and NumberInput bounds. */
+  limits: AgentRegistryLimits;
   onChange: (next: AgentFormState) => void;
   errors: AgentFormErrors;
   showName: boolean;
@@ -335,6 +332,7 @@ type AgentVersionFieldsProps = {
 
 export default function AgentVersionFields({
   form,
+  limits,
   onChange,
   errors,
   showName,
@@ -402,7 +400,7 @@ export default function AgentVersionFields({
           {errors.instructions ? (
             <FormErrorMessage>{errors.instructions}</FormErrorMessage>
           ) : (
-            <FieldHint>{HINTS.instructions.helper}</FieldHint>
+            <FieldHint>{`Up to ${formatFileSize(limits.instructions_max_bytes)}`}</FieldHint>
           )}
         </FormControl>
       </FormSection>
@@ -412,8 +410,8 @@ export default function AgentVersionFields({
           <FormControl isRequired isInvalid={!!errors.temperature}>
             <FieldLabel hint={HINTS.temperature.tip}>Temperature</FieldLabel>
             <NumberInput
-              min={0}
-              max={2}
+              min={limits.temperature.min}
+              max={limits.temperature.max}
               step={0.1}
               precision={2}
               clampValueOnBlur={false}
@@ -422,7 +420,11 @@ export default function AgentVersionFields({
             >
               <NumberInputField />
             </NumberInput>
-            {errors.temperature ? <FormErrorMessage>{errors.temperature}</FormErrorMessage> : null}
+            {errors.temperature ? (
+              <FormErrorMessage>{errors.temperature}</FormErrorMessage>
+            ) : (
+              <FieldHint>{`${limits.temperature.min} to ${limits.temperature.max}`}</FieldHint>
+            )}
           </FormControl>
           <FormControl isRequired isInvalid={!!errors.maxTokens}>
             <FieldLabel hint={HINTS.maxTokens.tip}>Max tokens per response</FieldLabel>
@@ -448,7 +450,8 @@ export default function AgentVersionFields({
         <SimpleGrid columns={{ base: 1, md: 2 }} spacing={3}>
           {LIMIT_FIELDS.map((field) => {
             const error = errors[`limits.${field.key}`];
-            const maximum = PLATFORM_LIMIT_MAXIMA[field.key];
+            const range = limitRange(limits, field.key);
+            const maximum = range?.max;
             let feedback: React.ReactNode = null;
             if (error) feedback = <FormErrorMessage>{error}</FormErrorMessage>;
             else if (maximum !== undefined) {
@@ -458,7 +461,7 @@ export default function AgentVersionFields({
               <FormControl key={field.key} isRequired isInvalid={!!error}>
                 <FieldLabel hint={LIMIT_HINTS[field.hintKey]?.tip}>{field.label}</FieldLabel>
                 <NumberInput
-                  min={field.min}
+                  min={range?.min}
                   max={maximum}
                   step={1}
                   clampValueOnBlur={false}
@@ -477,7 +480,7 @@ export default function AgentVersionFields({
 
       <FormSection
         title="Tools"
-        description="Bind published tool versions. The agent can call only the tools listed here."
+        description="Bind published tools. The agent can call only the tools listed here."
       >
         <BindingsEditor
           bindings={form.bindings}

@@ -77,9 +77,14 @@ const TABS = ["tools", "servers"] as const;
 /** Fills the page height inside the tabs, as the tables expect (see DataTable `fillHeight`). */
 const FILL = { display: "flex", flexDirection: "column", minH: 0, flex: 1 } as const;
 
-type ToolServersManagementProps = { canManage: boolean };
+type ToolServersManagementProps = {
+  /** tools.write: register servers, edit and test tools. */
+  canManage: boolean;
+  /** tools.publish: review tools, share servers. */
+  canPublish: boolean;
+};
 
-export default function ToolServersManagement({ canManage }: Readonly<ToolServersManagementProps>) {
+export default function ToolServersManagement({ canManage, canPublish }: Readonly<ToolServersManagementProps>) {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [isRegisterOpen, setRegisterOpen] = useState(false);
@@ -125,7 +130,7 @@ export default function ToolServersManagement({ canManage }: Readonly<ToolServer
         </TabList>
         <TabPanels {...FILL}>
           <TabPanel px={0} pt={4} {...FILL}>
-            <ToolCatalog canManage={canManage} />
+            <ToolCatalog canManage={canManage} canPublish={canPublish} />
           </TabPanel>
           <TabPanel px={0} pt={4} {...FILL}>
             <DataTable

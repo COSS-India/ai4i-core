@@ -27,7 +27,7 @@ from app.core import crypto
 from app.core.config import Settings
 from app.gateway.state import build_state
 from app.registry.schemas.agent import AgentCreate, AgentTestBody
-from app.registry.schemas.tool import ReviewBody, ToolServerCreate, ToolServerShareKey, ToolTestBody, ToolVersionUpdate
+from app.registry.schemas.tool import ReviewBody, ToolServerCreate, ToolServerShareKey, ToolTestBody, ToolUpdate
 from app.registry.services import agent_service, tool_service
 from app.registry.services.listing import list_query
 from app.registry.services.scope import CallerScope
@@ -231,20 +231,14 @@ async def register(session, gw: Gateway, scope=A, share_key: bool = False, **kwa
     return server
 
 
-async def newest_version(session, tool_id, scope=A) -> int:
-    return (await tool_service.get_tool(session, scope, tool_id)).versions[0].version
-
-
-async def publish_tool(session, gw: Gateway, tool_id, scope=A, arguments=None, schema=USAGE_SCHEMA, version=None):
-    """Output schema, a passing test and an approving review: the tool's
-    ``version`` (default: its newest) is published."""
-    version = version or await newest_version(session, tool_id, scope)
-    await tool_service.update_version(session, scope, tool_id, version, ToolVersionUpdate(output_schema=schema))
-    test = await tool_service.test_version(
-        session, scope, tool_id, version, ToolTestBody(arguments=arguments or {"month": "2026-12"}), gw.executor
+async def publish_tool(session, gw: Gateway, tool_id, scope=A, arguments=None, schema=USAGE_SCHEMA):
+    """Output schema, a passing test and an approving review: the tool is published."""
+    await tool_service.update_tool(session, scope, tool_id, ToolUpdate(output_schema=schema))
+    test = await tool_service.test_tool(
+        session, scope, tool_id, ToolTestBody(arguments=arguments or {"month": "2026-12"}), gw.executor
     )
     assert test.passed, test
-    return await tool_service.review_version(session, scope, tool_id, version, ReviewBody(decision="approve"))
+    return await tool_service.review_tool(session, scope, tool_id, ReviewBody(decision="approve"))
 
 
 async def published_server(session, gw: Gateway, scope=A, **kwargs):

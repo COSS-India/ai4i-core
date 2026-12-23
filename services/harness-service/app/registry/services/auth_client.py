@@ -22,7 +22,7 @@ async def set_agent_revoked(http_client: httpx.AsyncClient, agent_id: UUID, revo
             "POST" if revoked else "DELETE",
             url,
             headers={"X-Internal-Service-Token": settings.internal_service_token},
-            timeout=10,
+            timeout=settings.internal_http_timeout_s,
         )
     except httpx.HTTPError as exc:
         logger.warning("auth-service agent revoke request failed: %s", exc)

@@ -18,7 +18,7 @@ from app.registry.models.tool import (
     ToolServerStatus,
     ToolSideEffect,
     ToolSourceType,
-    ToolVersion,
+    ToolStatus,
     ToolTest,
     Visibility,
 )
@@ -40,7 +40,7 @@ __all__ = [
     "ToolServerStatus",
     "ToolSideEffect",
     "ToolSourceType",
-    "ToolVersion",
+    "ToolStatus",
     "ToolTest",
     "Visibility",
 ]

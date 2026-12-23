@@ -14,9 +14,7 @@ from app.registry.schemas.tool import (
     ToolCredentialSet,
     ToolServerUpdate,
     ToolTestBody,
-    ToolVersionCreate,
-    ToolVersionStatusBody,
-    ToolVersionUpdate,
+    ToolUpdate,
 )
 from app.registry.services import tool_service
 from app.registry.services.listing import list_query
@@ -47,27 +45,6 @@ async def _tool(session, scope, tool_id):
     return await tool_service.get_tool(session, scope, tool_id)
 
 
-def _v(detail, version=None):
-    """A version of a ToolDetail: ``version``, else the newest."""
-    return next(v for v in detail.versions if version is None or v.version == version)
-
-
-async def _update(session, scope, tool_id, body, version=1):
-    return await tool_service.update_version(session, scope, tool_id, version, body)
-
-
-async def _run(session, scope, tool_id, body, gw, version=1):
-    return await tool_service.test_version(session, scope, tool_id, version, body, gw.executor)
-
-
-async def _review(session, scope, tool_id, body, version=1):
-    return await tool_service.review_version(session, scope, tool_id, version, body)
-
-
-async def _tests(session, scope, tool_id, version=1):
-    return await tool_service.list_version_tests(session, scope, tool_id, version)
-
-
 class TestRegistration:
     async def test_every_discovered_tool_starts_as_a_draft(self, session, gateway):
         gateway.upstream.tools = [usage_tool(), usage_tool("set_flag", annotations={})]
@@ -76,9 +53,9 @@ class TestRegistration:
         assert server.visibility == "public"
         assert server.auth_header == "X-Api-Key"
         assert server.credential.model_dump() == {"own": True, "default": False, "owner": False}
-        assert {t.name: (t.version, t.status, t.published_version, t.side_effect) for t in server.tools} == {
-            "get_usage": (1, "draft", None, "read"),
-            "set_flag": (1, "draft", None, "write"),
+        assert {t.name: (t.status, t.side_effect) for t in server.tools} == {
+            "get_usage": ("draft", "read"),
+            "set_flag": ("draft", "write"),
         }
 
     async def test_discovery_sends_the_key_in_its_header_and_stores_it_encrypted(self, session, gateway):
@@ -117,8 +94,8 @@ class TestReview:
     async def test_a_passing_test_and_approval_publish_the_tool(self, session, gateway):
         server = await register(session, gateway)
         tool_id = server.tools[0].id
-        await _update(session, A, tool_id, ToolVersionUpdate(output_schema=USAGE_SCHEMA))
-        test = await _run(session, A, tool_id, _test(), gateway)
+        await tool_service.update_tool(session, A, tool_id, ToolUpdate(output_schema=USAGE_SCHEMA))
+        test = await tool_service.test_tool(session, A, tool_id, _test(), gateway.executor)
         assert test.passed and test.current
         assert test.arguments == {"month": "2026-12"}
         assert test.result.status == "ok" and test.result.output_errors == []
@@ -126,52 +103,52 @@ class TestReview:
         assert call["body"]["params"] == {"name": "get_usage", "arguments": {"month": "2026-12"}}
         assert call["headers"]["x-api-key"] == KEY_A
 
-        v1 = _v(await _review(session, A, tool_id, ReviewBody(decision="approve", comment="Looks right")))
-        assert (v1.version, v1.status) == (1, "published")
-        assert (v1.reviewed_by, v1.published_by, v1.review_comment) == ("user-a", "user-a", "Looks right")
-        assert v1.reviewed_at is not None and v1.published_at is not None
+        tool = await tool_service.review_tool(session, A, tool_id, ReviewBody(decision="approve", comment="Looks right"))
+        assert tool.status == "published"
+        assert (tool.reviewed_by, tool.published_by, tool.review_comment) == ("user-a", "user-a", "Looks right")
+        assert tool.reviewed_at is not None and tool.published_at is not None
 
     async def test_publishing_needs_an_output_schema(self, session, gateway):
         server = await register(session, gateway)
         tool_id = server.tools[0].id
-        assert (await _run(session, A, tool_id, _test(), gateway)).passed
+        assert (await tool_service.test_tool(session, A, tool_id, _test(), gateway.executor)).passed
         with pytest.raises(AppError) as exc:
-            await _review(session, A, tool_id, ReviewBody(decision="approve"))
+            await tool_service.review_tool(session, A, tool_id, ReviewBody(decision="approve"))
         assert exc.value.code == "OUTPUT_SCHEMA_REQUIRED"
 
     async def test_publishing_needs_a_test_of_the_current_definition(self, session, gateway):
         server = await register(session, gateway)
         tool_id = server.tools[0].id
-        await _update(session, A, tool_id, ToolVersionUpdate(output_schema={"type": "object"}))
+        await tool_service.update_tool(session, A, tool_id, ToolUpdate(output_schema={"type": "object"}))
         with pytest.raises(AppError) as exc:
-            await _review(session, A, tool_id, ReviewBody(decision="approve"))
+            await tool_service.review_tool(session, A, tool_id, ReviewBody(decision="approve"))
         assert exc.value.code == "TEST_REQUIRED"
-        await _run(session, A, tool_id, _test(), gateway)
+        await tool_service.test_tool(session, A, tool_id, _test(), gateway.executor)
         # A new output schema is a new definition: the earlier test no longer counts.
-        await _update(session, A, tool_id, ToolVersionUpdate(output_schema=USAGE_SCHEMA))
+        await tool_service.update_tool(session, A, tool_id, ToolUpdate(output_schema=USAGE_SCHEMA))
         with pytest.raises(AppError) as exc:
-            await _review(session, A, tool_id, ReviewBody(decision="approve"))
+            await tool_service.review_tool(session, A, tool_id, ReviewBody(decision="approve"))
         assert exc.value.code == "TEST_REQUIRED"
-        (old,) = await _tests(session, A, tool_id)
+        (old,) = await tool_service.list_tool_tests(session, A, tool_id)
         assert old.current is False
 
     async def test_output_breaking_the_schema_fails_the_test_and_blocks_approval(self, session, gateway):
         server = await register(session, gateway)
         tool_id = server.tools[0].id
         schema = {**USAGE_SCHEMA, "properties": {**USAGE_SCHEMA["properties"], "calls": {"type": "string"}}}
-        await _update(session, A, tool_id, ToolVersionUpdate(output_schema=schema))
-        test = await _run(session, A, tool_id, _test(), gateway)
+        await tool_service.update_tool(session, A, tool_id, ToolUpdate(output_schema=schema))
+        test = await tool_service.test_tool(session, A, tool_id, _test(), gateway.executor)
         assert not test.passed
         assert test.result.error_code == "OUTPUT_SCHEMA_MISMATCH"
         assert test.result.output_errors == ["calls: 42 is not of type 'string'"]
         # The reviewer gets the output in the answer; the record keeps only the verdict.
         assert '"calls": 42' in test.result.content
         assert test.error_code == "OUTPUT_SCHEMA_MISMATCH"
-        (stored,) = await _tests(session, A, tool_id)
+        (stored,) = await tool_service.list_tool_tests(session, A, tool_id)
         assert (stored.passed, stored.error_code, stored.result) == (False, "OUTPUT_SCHEMA_MISMATCH", None)
         assert stored.arguments == {"month": "2026-12"}
         with pytest.raises(AppError) as exc:
-            await _review(session, A, tool_id, ReviewBody(decision="approve"))
+            await tool_service.review_tool(session, A, tool_id, ReviewBody(decision="approve"))
         assert exc.value.code == "TEST_FAILED"
 
     async def test_a_failing_call_fails_the_test(self, session, gateway):
@@ -179,12 +156,12 @@ class TestReview:
             "content": [{"type": "text", "text": "upstream broke"}], "isError": True,
         }
         server = await register(session, gateway)
-        test = await _run(session, A, server.tools[0].id, _test(), gateway)
+        test = await tool_service.test_tool(session, A, server.tools[0].id, _test(), gateway.executor)
         assert not test.passed and test.result.error_code == test.error_code == "UPSTREAM_ERROR"
 
     async def test_arguments_breaking_the_input_schema_fail_without_calling(self, session, gateway):
         server = await register(session, gateway)
-        test = await _run(session, A, server.tools[0].id, _test({"month": 5}), gateway)
+        test = await tool_service.test_tool(session, A, server.tools[0].id, _test({"month": 5}), gateway.executor)
         assert not test.passed and test.result.error_code == "INVALID_ARGUMENTS"
         assert gateway.upstream.calls("tools/call") == []
 
@@ -192,198 +169,130 @@ class TestReview:
         with pytest.raises(PydanticValidationError, match="comment is required to reject"):
             ReviewBody(decision="reject", comment="  ")
         server = await register(session, gateway)
-        v1 = _v(await _review(
+        tool = await tool_service.review_tool(
             session, A, server.tools[0].id, ReviewBody(decision="reject", comment="Returns the wrong month.")
-        ))
-        assert (v1.status, v1.review_comment, v1.reviewed_by) == ("review_failed", "Returns the wrong month.", "user-a")
-        assert v1.published_at is None
+        )
+        assert (tool.status, tool.review_comment, tool.reviewed_by) == ("review_failed", "Returns the wrong month.", "user-a")
+        assert tool.published_at is None
 
     async def test_a_failed_tool_can_be_fixed_tested_and_approved(self, session, gateway):
         server = await register(session, gateway)
         tool_id = server.tools[0].id
-        await _review(session, A, tool_id, ReviewBody(decision="reject", comment="No schema."))
-        v1 = _v(await publish_tool(session, gateway, tool_id))
-        assert v1.status == "published" and v1.review_comment is None
+        await tool_service.review_tool(session, A, tool_id, ReviewBody(decision="reject", comment="No schema."))
+        tool = await publish_tool(session, gateway, tool_id)
+        assert tool.status == "published" and tool.review_comment is None
 
-    async def test_a_published_version_is_not_reviewed_or_edited_again(self, session, gateway):
+    async def test_a_published_tool_is_not_reviewed_again(self, session, gateway):
         server, _ = await published_server(session, gateway)
-        tool_id = server.tools[0].id
         with pytest.raises(AppError) as exc:
-            await _review(session, A, tool_id, ReviewBody(decision="reject", comment="x"))
-        assert exc.value.code == "VERSION_NOT_EDITABLE"
-        with pytest.raises(AppError) as exc:
-            await _update(session, A, tool_id, ToolVersionUpdate(timeout_ms=5000))
-        assert exc.value.code == "VERSION_NOT_EDITABLE"
+            await tool_service.review_tool(session, A, server.tools[0].id, ReviewBody(decision="reject", comment="x"))
+        assert exc.value.code == "INVALID_STATUS_TRANSITION"
 
     async def test_tests_are_kept_newest_first(self, session, gateway):
         server = await register(session, gateway)
         tool_id = server.tools[0].id
-        first = await _run(session, A, tool_id, _test({"month": "2026-01"}), gateway)
+        first = await tool_service.test_tool(session, A, tool_id, _test({"month": "2026-01"}), gateway.executor)
         # tested_at is now(), fixed for the test's one transaction: date the first test back
         # so the order doesn't depend on where Postgres happens to store the rows.
         await session.execute(
             text("UPDATE tool_tests SET tested_at = tested_at - interval '1 second' WHERE id = :id"),
             {"id": first.id},
         )
-        await _run(session, A, tool_id, _test({"month": "2026-02"}), gateway)
-        tests = await _tests(session, A, tool_id)
+        await tool_service.test_tool(session, A, tool_id, _test({"month": "2026-02"}), gateway.executor)
+        tests = await tool_service.list_tool_tests(session, A, tool_id)
         assert [t.arguments["month"] for t in tests] == ["2026-02", "2026-01"]
         assert all(t.tested_by == "user-a" for t in tests)
 
     async def test_only_the_owner_tests_and_reviews(self, session, gateway):
         server, tool = await published_server(session, gateway)
         with pytest.raises(EntityNotFoundError):
-            await _run(session, B, tool.id, _test(), gateway)
+            await tool_service.test_tool(session, B, tool.id, _test(), gateway.executor)
         with pytest.raises(EntityNotFoundError):
-            await tool_service.set_version_status(session, B, tool.id, 1, ToolVersionStatusBody(status="deprecated"))
+            await tool_service.set_tool_enabled(session, B, tool.id, enabled=False)
         with pytest.raises(EntityNotFoundError):
-            await _tests(session, B, tool.id)
+            await tool_service.list_tool_tests(session, B, tool.id)
         with pytest.raises(InsufficientPermissionsError):
-            await _review(session, READER_A, tool.id, ReviewBody(decision="approve"))
+            await tool_service.review_tool(session, READER_A, tool.id, ReviewBody(decision="approve"))
 
     async def test_a_suspended_server_is_not_tested(self, session, gateway):
         server = await register(session, gateway)
         await tool_service.update_server(session, A, server.id, ToolServerUpdate(status="suspended"))
         with pytest.raises(AppError) as exc:
-            await _run(session, A, server.tools[0].id, _test(), gateway)
+            await tool_service.test_tool(session, A, server.tools[0].id, _test(), gateway.executor)
         assert exc.value.code == "TOOL_SERVER_NOT_ACTIVE"
 
 
-class TestVersions:
-    """A published version never changes and never goes back to draft: a
-    change is a new version."""
-
-    async def test_a_new_version_copies_a_published_one_and_the_old_keeps_running(self, session, gateway):
+class TestChanges:
+    async def test_a_new_output_schema_sends_a_published_tool_back_to_draft(self, session, gateway):
         server, tool = await published_server(session, gateway)
         before = (await tool_service.get_server(session, A, server.id)).version
-        detail = await tool_service.create_version(session, A, tool.id, ToolVersionCreate(from_version=1))
-        v2 = _v(detail)
-        assert (v2.version, v2.status, v2.output_schema) == (2, "draft", USAGE_SCHEMA)
-        assert _v(detail, 1).status == "published"
-        updated = await _update(session, A, tool.id, ToolVersionUpdate(output_schema={"type": "object"}), version=2)
-        assert _v(updated, 2).definition_hash != _v(updated, 1).definition_hash
+        updated = await tool_service.update_tool(session, A, tool.id, ToolUpdate(output_schema={"type": "object"}))
+        assert updated.status == "draft"
+        assert (updated.reviewed_at, updated.published_at) == (None, None)
         assert (await tool_service.get_server(session, A, server.id)).version == before + 1
-        listed = next(t for t in (await tool_service.list_tools(session, A, list_query("mine"))).items if t.id == tool.id)
-        assert (listed.version, listed.status, listed.published_version) == (2, "draft", 1)
 
-    async def test_one_version_in_review_at_a_time(self, session, gateway):
+    async def test_limits_change_without_a_new_review(self, session, gateway):
         server, tool = await published_server(session, gateway)
-        await tool_service.create_version(session, A, tool.id, ToolVersionCreate(from_version=1))
-        with pytest.raises(AppError) as exc:
-            await tool_service.create_version(session, A, tool.id, ToolVersionCreate(from_version=1))
-        assert exc.value.code == "VERSION_IN_REVIEW"
-
-    async def test_limits_of_a_draft_change_without_a_new_server_version(self, session, gateway):
-        server = await register(session, gateway)
         before = (await tool_service.get_server(session, A, server.id)).version
-        v1 = _v(await _update(session, A, server.tools[0].id, ToolVersionUpdate(timeout_ms=5000, max_output_bytes=1024)))
-        assert (v1.status, v1.timeout_ms, v1.max_output_bytes) == ("draft", 5000, 1024)
+        updated = await tool_service.update_tool(session, A, tool.id, ToolUpdate(timeout_ms=5000, max_output_bytes=1024))
+        assert (updated.status, updated.timeout_ms, updated.max_output_bytes) == ("published", 5000, 1024)
         assert (await tool_service.get_server(session, A, server.id)).version == before
 
-    async def test_deprecate_then_retire(self, session, gateway):
-        _, tool = await published_server(session, gateway)
-        with pytest.raises(AppError) as exc:
-            await tool_service.set_version_status(session, A, tool.id, 1, ToolVersionStatusBody(status="retired"))
-        assert exc.value.code == "INVALID_STATUS_TRANSITION"
-        deprecated = await tool_service.set_version_status(session, A, tool.id, 1, ToolVersionStatusBody(status="deprecated"))
-        assert _v(deprecated).status == "deprecated"
-        retired = await tool_service.set_version_status(session, A, tool.id, 1, ToolVersionStatusBody(status="retired"))
-        assert _v(retired).status == "retired"
-        with pytest.raises(AppError) as exc:
-            await _run(session, A, tool.id, _test(), gateway)
-        assert exc.value.code == "VERSION_RETIRED"
-
-    async def test_a_published_version_is_immutable_in_the_database(self, session, gateway):
-        from tests.registry.support import in_savepoint
-
-        _, tool = await published_server(session, gateway)
-        statement = text("UPDATE tool_versions SET description = 'x' WHERE tool_id = :t")
-        with pytest.raises(Exception, match="only the status steps"):
-            await in_savepoint(session, statement, {"t": tool.id})
-
-    async def test_refresh_adds_new_versions_and_marks_removed_tools(self, session, gateway):
-        gateway.upstream.tools = [usage_tool(), usage_tool("old_tool"), usage_tool("draft_tool")]
+    async def test_refresh_adds_changes_and_removes(self, session, gateway):
+        gateway.upstream.tools = [usage_tool(), usage_tool("old_tool")]
         server = await register(session, gateway)
         ids = {t.name: t.id for t in server.tools}
         await publish_tool(session, gateway, ids["get_usage"])
-        await publish_tool(session, gateway, ids["old_tool"])
         before = (await tool_service.get_server(session, A, server.id)).version
-        gateway.upstream.tools = [
-            usage_tool(description="Usage for a month, in calls"),
-            usage_tool("draft_tool", description="Changed while in review"),
-            usage_tool("new_tool"),
-        ]
+        gateway.upstream.tools = [usage_tool(description="Usage for a month, in calls"), usage_tool("new_tool")]
 
         data = await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
-        assert {(c.name, c.version, c.change) for c in data.changes} == {
-            ("new_tool", 1, "added"), ("get_usage", 2, "changed"), ("draft_tool", 1, "changed"),
-            ("old_tool", None, "removed"),
+        assert {(c.name, c.change) for c in data.changes} == {
+            ("new_tool", "added"), ("get_usage", "changed"), ("old_tool", "removed"),
         }
-        listed = {t.name: (t.version, t.status, t.published_version, t.removed_at is not None) for t in data.server.tools}
+        listed = {t.name: (t.status, t.removed_at is not None) for t in data.server.tools}
         assert listed == {
-            "get_usage": (2, "draft", 1, False),  # v1 keeps running
-            "draft_tool": (1, "draft", None, False),  # updated in place
-            "new_tool": (1, "draft", None, False),
-            "old_tool": (1, "published", 1, True),  # not called until listed again
+            "get_usage": ("draft", False),  # changed upstream: back to draft, not called until approved again
+            "new_tool": ("draft", False),
+            "old_tool": ("draft", True),  # marked removed: not called until listed again
         }
         assert data.server.version == before + 1
         changed = await _tool(session, A, ids["get_usage"])
-        assert _v(changed, 2).description == "Usage for a month, in calls"
-        assert _v(changed, 1).description != "Usage for a month, in calls"
+        assert changed.description == "Usage for a month, in calls"
         # The output schema the owner set is kept: the upstream gives none.
-        assert _v(changed, 2).output_schema == USAGE_SCHEMA
+        assert changed.output_schema == USAGE_SCHEMA
 
-    async def test_a_retired_tool_that_comes_back_gets_a_new_draft(self, session, gateway):
+    async def test_a_removed_tool_is_restored_when_listed_again(self, session, gateway):
         server, tool = await published_server(session, gateway)
-        for step in ("deprecated", "retired"):
-            await tool_service.set_version_status(session, A, tool.id, 1, ToolVersionStatusBody(status=step))
-        data = await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
-        assert [(c.version, c.change) for c in data.changes] == [(2, "changed")]
-        assert [(v.version, v.status) for v in (await _tool(session, A, tool.id)).versions] == [(2, "draft"), (1, "retired")]
-
-    async def test_another_tenants_hidden_versions_dont_match_a_status_filter(self, session, gateway):
-        server, tool = await published_server(session, gateway)
-        await tool_service.create_version(session, A, tool.id, ToolVersionCreate(from_version=1))
-        drafts = (await tool_service.list_tools(session, B, list_query("shared"), "draft")).items
-        assert tool.id not in {t.id for t in drafts}
-        published = (await tool_service.list_tools(session, B, list_query("shared"), "published")).items
-        assert tool.id in {t.id for t in published}
-        assert tool.id in {t.id for t in (await tool_service.list_tools(session, A, list_query("mine"), "draft")).items}
-
-    async def test_a_tool_deprecated_while_another_tenant_lists_it_is_left_out(self, session, gateway, monkeypatch):
-        from app.registry.repositories.tool_repository import ToolRepository
-
-        _, tool = await published_server(session, gateway)
-        read_versions = ToolRepository.versions_of
-
-        async def deprecated_meanwhile(repo, tool_ids):
-            # The owner deprecates the only published version between the two reads.
-            await tool_service.set_version_status(session, A, tool.id, 1, ToolVersionStatusBody(status="deprecated"))
-            return await read_versions(repo, tool_ids)
-
-        monkeypatch.setattr(ToolRepository, "versions_of", deprecated_meanwhile)
-        items = (await tool_service.list_tools(session, B, list_query("shared"))).items
-        assert tool.id not in {t.id for t in items}
-
-    async def test_a_second_change_updates_the_draft_version(self, session, gateway):
-        server, tool = await published_server(session, gateway)
-        gateway.upstream.tools = [usage_tool(description="v2")]
+        gateway.upstream.tools = []
         await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
-        gateway.upstream.tools = [usage_tool(description="v2 again")]
+        assert (await _tool(session, A, tool.id)).removed_at is not None
+        gateway.upstream.tools = [usage_tool()]
         data = await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
-        assert [(c.version, c.change) for c in data.changes] == [(2, "changed")]
-        assert [v.version for v in (await _tool(session, A, tool.id)).versions] == [2, 1]
+        assert [(c.name, c.change) for c in data.changes] == [("get_usage", "restored")]
+        restored = await _tool(session, A, tool.id)
+        assert restored.removed_at is None and restored.status == "published"
 
     async def test_refresh_without_changes_keeps_the_review(self, session, gateway):
         server, tool = await published_server(session, gateway)
         before = (await tool_service.get_server(session, A, server.id)).version
         data = await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
         assert data.changes == [] and data.server.version == before
-        assert _v(await _tool(session, A, tool.id)).status == "published"
+        assert (await _tool(session, A, tool.id)).status == "published"
+
+    async def test_disable_and_enable(self, session, gateway):
+        _, tool = await published_server(session, gateway)
+        disabled = await tool_service.set_tool_enabled(session, A, tool.id, enabled=False)
+        assert disabled.status == "disabled"
+        enabled = await tool_service.set_tool_enabled(session, A, tool.id, enabled=True)
+        assert enabled.status == "draft" and enabled.published_at is None
+        with pytest.raises(AppError) as exc:
+            await tool_service.set_tool_enabled(session, A, tool.id, enabled=False)
+        assert exc.value.code == "INVALID_STATUS_TRANSITION"
 
     async def test_an_invalid_output_schema_is_rejected(self):
         with pytest.raises(PydanticValidationError, match="not a valid JSON Schema"):
-            ToolVersionUpdate(output_schema={"type": "nope"})
+            ToolUpdate(output_schema={"type": "nope"})
 
 
 class TestSharing:
@@ -449,9 +358,8 @@ class TestKeys:
 
         repo = ToolRepository(session)
         row, srv = await session.get(Tool, tool.id), await session.get(ToolServer, server.id)
-        version = await repo.get_version(tool.id, 1)
-        assert call_target(row, version, srv, await repo.credential_for(server.id, B.tenant_id)).credential.secret == KEY_B
-        assert call_target(row, version, srv, await repo.credential_for(server.id, A.tenant_id)).credential.secret == KEY_A
+        assert call_target(row, srv, await repo.credential_for(server.id, B.tenant_id)).credential.secret == KEY_B
+        assert call_target(row, srv, await repo.credential_for(server.id, A.tenant_id)).credential.secret == KEY_A
         # A tenant with no key of its own and no default gets none.
         assert await repo.credential_for(server.id, 424242) is None
 
@@ -534,10 +442,10 @@ class TestReviewFindings:
     async def test_a_global_tools_tests_are_admins_only(self, session, gateway):
         server = await register(session, gateway, ADMIN, **{"global": True})
         tool_id = server.tools[0].id
-        await _run(session, ADMIN, tool_id, _test(), gateway)
-        assert len(await _tests(session, ADMIN, tool_id)) == 1
+        await tool_service.test_tool(session, ADMIN, tool_id, _test(), gateway.executor)
+        assert len(await tool_service.list_tool_tests(session, ADMIN, tool_id)) == 1
         with pytest.raises(EntityNotFoundError):
-            await _tests(session, A, tool_id)
+            await tool_service.list_tool_tests(session, A, tool_id)
 
     async def test_a_tenant_removes_its_key_after_the_server_goes_private(self, session, gateway):
         from app.registry.repositories.tool_repository import ToolRepository

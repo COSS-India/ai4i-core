@@ -8,9 +8,10 @@ import pytest
 from ai4i_core.exceptions import AppError
 from pydantic import ValidationError
 
+from app.core.limits import PYTHON_CODE_MAX_BYTES
 from app.gateway.services.python_tools.parser import ScriptError, parse_tools
 from app.gateway.services.python_tools.runner import PythonRunner
-from app.registry.schemas.tool import PYTHON_CODE_MAX_BYTES, ToolServerCreate, server_config
+from app.registry.schemas.tool import ToolServerCreate, server_config
 from app.registry.services import discovery
 from tests.gateway.conftest import make_binding
 
@@ -321,7 +322,7 @@ def test_create_body_for_custom_python():
         ({}, "python_code is required"),
         ({"python_code": SCRIPT, "endpoint_url": "https://x.test"}, "not allowed"),
         ({"python_code": SCRIPT, "auth_header": "X-Key"}, "takes no API key"),
-        ({"python_code": "#" * (PYTHON_CODE_MAX_BYTES + 1)}, "exceeds"),
+        ({"python_code": "#" * (PYTHON_CODE_MAX_BYTES + 1)}, "the limit is 262144 bytes"),
     ],
 )
 def test_create_body_rejects_bad_custom_python(extra, message):

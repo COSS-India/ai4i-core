@@ -1,11 +1,9 @@
-"""ORM models for the tool registry: tool_servers, tool_credentials, tools,
-tool_versions and tool_tests (ai4iplatform_core, schema public).
+"""ORM models for the tool registry: tool_servers, tool_credentials, tools and
+tool_tests (ai4iplatform_core, schema public).
 
-``tenant_id`` NULL marks a platform-global row (ADMIN only). A tool is a name
-on its server; each of its versions carries a definition and goes
-draft → published → deprecated → retired (or draft → review_failed), never
-back to draft. A changed definition is a new version. ``tool_servers.version``
-counts the server's changes.
+``tenant_id`` NULL marks a platform-global row (ADMIN only). A tool carries
+its own definition; a changed definition sends it back to ``draft`` for a new
+review. ``tool_servers.version`` counts the server's changes.
 """
 
 import enum
@@ -29,6 +27,14 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.sql import func
 
+from app.core.limits import (
+    TOOL_MAX_OUTPUT_BYTES_DEFAULT,
+    TOOL_MAX_OUTPUT_BYTES_MAX,
+    TOOL_MAX_OUTPUT_BYTES_MIN,
+    TOOL_TIMEOUT_MS_DEFAULT,
+    TOOL_TIMEOUT_MS_MAX,
+    TOOL_TIMEOUT_MS_MIN,
+)
 from app.registry.models.base import Base
 
 
@@ -53,8 +59,19 @@ def enum_value(v: Any) -> Any:
     return getattr(v, "value", v)
 
 
+class ToolStatus(str, enum.Enum):
+    """draft → published after a passing test and review, or → review_failed
+    with the reviewer's comment; published ⇄ disabled. A changed definition
+    sends the tool back to draft."""
+
+    DRAFT = "draft"
+    REVIEW_FAILED = "review_failed"
+    PUBLISHED = "published"
+    DISABLED = "disabled"
+
+
 class RegistryVersionStatus(str, enum.Enum):
-    """Shared by tool_versions, agent_versions and skill_versions."""
+    """Shared by agent_versions and skill_versions."""
 
     DRAFT = "draft"
     REVIEW_FAILED = "review_failed"
@@ -174,11 +191,16 @@ class ToolCredential(_Audited, Base):
     rotated_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
-class Tool(_Audited, Base):
-    """A tool of a server, by name; its definitions are its versions."""
-
+class Tool(_Audited, _Reviewed, Base):
     __tablename__ = "tools"
-    __table_args__ = (UniqueConstraint("tool_server_id", "name", name="uq_tools_server_name"),)
+    __table_args__ = (
+        UniqueConstraint("tool_server_id", "name", name="uq_tools_server_name"),
+        CheckConstraint(f"timeout_ms BETWEEN {TOOL_TIMEOUT_MS_MIN} AND {TOOL_TIMEOUT_MS_MAX}", name="ck_tools_timeout_ms"),
+        CheckConstraint(
+            f"max_output_bytes BETWEEN {TOOL_MAX_OUTPUT_BYTES_MIN} AND {TOOL_MAX_OUTPUT_BYTES_MAX}",
+            name="ck_tools_max_output_bytes",
+        ),
+    )
     __mapper_args__ = {"eager_defaults": True}
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -190,38 +212,8 @@ class Tool(_Audited, Base):
         index=True,
     )
     name = Column(String(64), nullable=False)
-    # Set while the server no longer lists the tool: no version of it is called.
+    # Set while the server no longer lists the tool: it is not called.
     removed_at = Column(DateTime(timezone=True), nullable=True)
-
-
-class ToolVersion(_Audited, _Reviewed, Base):
-    """One definition of a tool. draft/review_failed versions are editable
-    (output schema, limits); a published one only steps to deprecated, then
-    retired (trigger registry_published_immutable). At most one draft or
-    review_failed version per tool."""
-
-    __tablename__ = "tool_versions"
-    __table_args__ = (
-        UniqueConstraint("tool_id", "version", name="uq_tool_versions_tool_version"),
-        CheckConstraint("timeout_ms BETWEEN 1 AND 120000", name="ck_tool_versions_timeout_ms"),
-        CheckConstraint("max_output_bytes BETWEEN 1 AND 262144", name="ck_tool_versions_max_output_bytes"),
-        Index("ix_tool_versions_tool_id_status", "tool_id", "status"),
-        Index(
-            "uq_tool_versions_one_open",
-            "tool_id",
-            unique=True,
-            postgresql_where=text("status IN ('draft', 'review_failed')"),
-        ),
-    )
-    __mapper_args__ = {"eager_defaults": True}
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    tool_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("tools.id", name="fk_tool_versions_tool_id", ondelete="RESTRICT"),
-        nullable=False,
-    )
-    version = Column(Integer, nullable=False)
     upstream_name = Column(String(255), nullable=False)
     description = Column(Text, nullable=False)
     input_schema = Column(JSONB, nullable=False)
@@ -234,30 +226,27 @@ class ToolVersion(_Audited, _Reviewed, Base):
         server_default=ToolSideEffect.WRITE.value,
     )
     definition_hash = Column(String(64), nullable=False)
-    timeout_ms = Column(Integer, nullable=False, server_default=text("30000"))
-    max_output_bytes = Column(Integer, nullable=False, server_default=text("32768"))
+    timeout_ms = Column(Integer, nullable=False, server_default=text(str(TOOL_TIMEOUT_MS_DEFAULT)))
+    max_output_bytes = Column(Integer, nullable=False, server_default=text(str(TOOL_MAX_OUTPUT_BYTES_DEFAULT)))
     status = Column(
-        _enum(RegistryVersionStatus, "registry_version_status"),
-        nullable=False,
-        server_default=RegistryVersionStatus.DRAFT.value,
+        _enum(ToolStatus, "tool_status"), nullable=False, server_default=ToolStatus.DRAFT.value
     )
 
 
 class ToolTest(Base):
-    """One test call of a tool version made for its review: the arguments,
-    whether it passed (call succeeded and the output matches the output
-    schema) and, if not, why. The output is returned to the tester and not
-    stored. The newest test of the version's current definition decides
-    whether it can be published."""
+    """One test call of a tool made for its review: the arguments, whether it
+    passed (call succeeded and the output matches the output schema) and, if
+    not, why. The output is returned to the tester and not stored. The newest
+    test of the tool's current definition decides whether it can be published."""
 
     __tablename__ = "tool_tests"
-    __table_args__ = (Index("ix_tool_tests_tool_version_id_tested_at", "tool_version_id", "tested_at"),)
+    __table_args__ = (Index("ix_tool_tests_tool_id_tested_at", "tool_id", "tested_at"),)
     __mapper_args__ = {"eager_defaults": True}
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    tool_version_id = Column(
+    tool_id = Column(
         UUID(as_uuid=True),
-        ForeignKey("tool_versions.id", name="fk_tool_tests_tool_version_id", ondelete="RESTRICT"),
+        ForeignKey("tools.id", name="fk_tool_tests_tool_id", ondelete="RESTRICT"),
         nullable=False,
     )
     # The tenant whose key the call used (NULL: the server's default key).

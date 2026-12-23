@@ -8,6 +8,7 @@ import {
   agentVersionResponseSchema,
   agentVersionTestListResponseSchema,
   agentVersionTestResponseSchema,
+  registryLimitsResponseSchema,
   credentialStateResponseSchema,
   refreshResponseSchema,
   toolCapabilityResponseSchema,
@@ -29,11 +30,11 @@ import {
   type CappedList,
   type CredentialState,
   type OwnerFilter,
+  type RegistryLimits,
   type RefreshData,
   type ToolCapabilityData,
   type ToolCatalogItem,
   type ToolDetail,
-  type ToolVersionDetail,
   type ToolServerDetail,
   type ToolServerItem,
   type ToolServerListItem,
@@ -55,12 +56,13 @@ export type {
   CappedList,
   CredentialState,
   OwnerFilter,
+  LimitRange,
   RefreshData,
+  RegistryLimits,
   TestCallResult,
   ToolCapabilityData,
   ToolCatalogItem,
   ToolDetail,
-  ToolVersionDetail,
   ToolItem,
   ToolServerDetail,
   ToolServerItem,
@@ -80,12 +82,13 @@ export const agentRegistryKeys = {
   toolLists: ["tools"] as const,
   tools: (owner: OwnerFilter, tenantId?: number) => ["tools", owner, tenantId ?? null] as const,
   tool: (id: string) => ["tool", id] as const,
-  toolVersionTests: (id: string, version: number) => ["tool", id, "versions", version, "tests"] as const,
+  toolTests: (id: string) => ["tool", id, "tests"] as const,
   agents: ["agents"] as const,
   agentList: (owner: OwnerFilter, tenantId?: number) => ["agents", "list", owner, tenantId ?? null] as const,
   agent: (id: string) => ["agents", id] as const,
   agentVersion: (id: string, version: number) => ["agents", id, "versions", version] as const,
   agentVersionTests: (id: string, version: number) => ["agents", id, "versions", version, "tests"] as const,
+  limits: ["registry-limits"] as const,
 };
 
 /** A review: `approve` publishes (after a passing test); `reject` needs a comment. */
@@ -180,45 +183,34 @@ export async function getTool(toolId: string): Promise<ToolDetail> {
   return toolDetailResponseSchema.parse(response.data).data;
 }
 
-/** A new draft version copied from `fromVersion`; refused while the tool has a version in review. */
-export async function createToolVersion(toolId: string, fromVersion: number): Promise<ToolDetail> {
-  const response = await apiClient.post(ep.toolVersions(toolId), { from_version: fromVersion });
-  return toolDetailResponseSchema.parse(response.data).data;
-}
-
-/** A draft or failed version's output schema or limits; a new output schema returns a failed version to draft. */
-export async function updateToolVersion(
+/** A new output schema sends a published or failed tool back to draft; limits don't. */
+export async function updateTool(
   toolId: string,
-  version: number,
   body: { output_schema?: Record<string, unknown> | null; timeout_ms?: number; max_output_bytes?: number },
 ): Promise<ToolDetail> {
-  const response = await apiClient.patch(ep.toolVersion(toolId, version), body);
+  const response = await apiClient.patch(ep.tool(toolId), body);
   return toolDetailResponseSchema.parse(response.data).data;
 }
 
-/** One test call with `args`; the arguments and the verdict are stored, the output is in the answer only. */
-export async function testToolVersion(toolId: string, version: number, args: Record<string, unknown>): Promise<ToolTestItem> {
-  const response = await apiClient.post(ep.toolVersionTests(toolId, version), { arguments: args });
+/** One test call with `args`; stored with its result. */
+export async function testTool(toolId: string, args: Record<string, unknown>): Promise<ToolTestItem> {
+  const response = await apiClient.post(ep.toolTests(toolId), { arguments: args });
   return toolTestResponseSchema.parse(response.data).data;
 }
 
-export async function listToolVersionTests(toolId: string, version: number): Promise<ToolTestItem[]> {
-  const response = await apiClient.get(ep.toolVersionTests(toolId, version));
+export async function listToolTests(toolId: string): Promise<ToolTestItem[]> {
+  const response = await apiClient.get(ep.toolTests(toolId));
   return toolTestListResponseSchema.parse(response.data).data.items;
 }
 
-export async function reviewToolVersion(toolId: string, version: number, body: ReviewBody): Promise<ToolDetail> {
-  const response = await apiClient.post(ep.toolVersionReview(toolId, version), body);
+export async function reviewTool(toolId: string, body: ReviewBody): Promise<ToolDetail> {
+  const response = await apiClient.post(ep.toolReview(toolId), body);
   return toolDetailResponseSchema.parse(response.data).data;
 }
 
-/** published → deprecated (agents pinned to it keep running), deprecated → retired. */
-export async function setToolVersionStatus(
-  toolId: string,
-  version: number,
-  status: "deprecated" | "retired",
-): Promise<ToolDetail> {
-  const response = await apiClient.post(ep.toolVersionStatus(toolId, version), { status });
+/** `disable`: published → disabled. `enable`: disabled → draft, to be reviewed again. */
+export async function stepTool(toolId: string, step: "disable" | "enable"): Promise<ToolDetail> {
+  const response = await apiClient.post(ep.toolStep(toolId, step));
   return toolDetailResponseSchema.parse(response.data).data;
 }
 
@@ -279,8 +271,6 @@ export interface AgentSpec {
 
 export interface BindingBody {
   tool_id: string;
-  /** Omitted: follows the tool's latest published version; publishing the agent pins it. */
-  version?: number;
   exposed_name: string;
 }
 
@@ -304,6 +294,12 @@ export interface AgentVersionBody {
 export async function listAgents(owner: OwnerFilter, tenantId?: number): Promise<CappedList<AgentListItem>> {
   const response = await apiClient.get(ep.agents, { params: { owner, tenant_id: tenantId } });
   return agentListResponseSchema.parse(response.data).data;
+}
+
+/** The limits the registry and runtime enforce; the UI checks input against these, never its own copies. */
+export async function getRegistryLimits(): Promise<RegistryLimits> {
+  const response = await apiClient.get(ep.limits);
+  return registryLimitsResponseSchema.parse(response.data).data;
 }
 
 export async function getAgent(agentId: string): Promise<AgentDetail> {

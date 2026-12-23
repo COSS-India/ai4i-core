@@ -10,20 +10,27 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.limits import (
+    DESCRIPTION_MAX_BYTES,
+    OPENAPI_DOC_MAX_BYTES,
+    PYTHON_CODE_MAX_BYTES,
+    REVIEW_COMMENT_MAX_CHARS,
+    TEST_ARGUMENTS_MAX_BYTES,
+    TOOL_MAX_OUTPUT_BYTES_MAX,
+    TOOL_MAX_OUTPUT_BYTES_MIN,
+    TOOL_TIMEOUT_MS_MAX,
+    TOOL_TIMEOUT_MS_MIN,
+)
 from app.registry.schemas.common import MessageMeta, SuccessResponse, SuccessResponseWithMeta
 from app.registry.schemas.sharing import CappedList, VisibilityValue
 
 # Reverse-DNS, e.g. in.acme.crm: at least two dot-separated lowercase labels.
 _SERVER_NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 _HEADER_NAME = r"^[A-Za-z0-9-]{1,100}$"
-DESCRIPTION_MAX_BYTES = 4096
-REVIEW_COMMENT_MAX_CHARS = 2000
-# Test arguments are stored with the test record; keep them small.
-TEST_ARGUMENTS_MAX_BYTES = 64 * 1024
 
 SourceType = Literal["mcp_remote", "openapi", "custom_python"]
 ServerStatus = Literal["active", "suspended", "retired"]
-VersionStatus = Literal["draft", "review_failed", "published", "deprecated", "retired"]
+ToolStatusValue = Literal["draft", "review_failed", "published", "disabled"]
 SideEffect = Literal["read", "write"]
 ReviewDecision = Literal["approve", "reject"]
 # How the key is written in its header: as is (None), "Bearer <key>", or "Basic base64(<user:password>)".
@@ -39,10 +46,6 @@ def _http_url(v: str) -> str:
     return v
 
 
-OPENAPI_DOC_MAX_BYTES = 1024 * 1024
-# A custom_python script. Keep in step with the UI's upload cap.
-PYTHON_CODE_MAX_BYTES = 256 * 1024
-
 
 def _json_size(value: Any) -> int:
     return len(json.dumps(value, separators=(",", ":")).encode("utf-8"))
@@ -50,7 +53,9 @@ def _json_size(value: Any) -> int:
 
 def _bounded_code(v: Optional[str]) -> Optional[str]:
     if v is not None and len(v.encode("utf-8")) > PYTHON_CODE_MAX_BYTES:
-        raise ValueError(f"python_code exceeds {PYTHON_CODE_MAX_BYTES // 1024} KB")
+        raise ValueError(
+            f"python_code is {len(v.encode('utf-8'))} bytes; the limit is {PYTHON_CODE_MAX_BYTES} bytes"
+        )
     return v
 
 
@@ -265,21 +270,20 @@ class ToolServerListItem(ToolServerItem):
 
 
 class ToolItem(BaseModel):
-    """A tool as listed on its server: its newest version, and the newest
-    published one (description and side effect are that version's, else the
-    newest's)."""
+    """A tool as listed on its server."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     name: str
     upstream_name: str
     description: str
     side_effect: SideEffect
-    version: int
-    status: VersionStatus
-    published_version: Optional[int] = None
+    status: ToolStatusValue
     has_output_schema: bool = False
+    reviewed_at: Optional[datetime] = None
     published_at: Optional[datetime] = None
-    # Set while the server no longer lists the tool: no version of it is called.
+    # Set while the server no longer lists the tool: it is not called.
     removed_at: Optional[datetime] = None
 
 
@@ -307,11 +311,14 @@ class ToolServerRef(BaseModel):
     share_key: bool = False
 
 
-class ToolVersionDetail(BaseModel):
-    """One version of a tool: its definition, limits and review."""
+class ToolDetail(BaseModel):
+    """A tool with its definition and review."""
 
-    version: int
-    status: VersionStatus
+    id: UUID
+    tenant_id: Optional[int] = None
+    name: str
+    owned: bool
+    tool_server: ToolServerRef
     upstream_name: str
     description: str
     input_schema: Dict[str, Any]
@@ -321,81 +328,46 @@ class ToolVersionDetail(BaseModel):
     definition_hash: str
     timeout_ms: int
     max_output_bytes: int
+    status: ToolStatusValue
     review_comment: Optional[str] = None
     reviewed_by: Optional[str] = None
     reviewed_at: Optional[datetime] = None
     published_at: Optional[datetime] = None
     published_by: Optional[str] = None
-    created_at: datetime
-    updated_at: datetime
-
-
-class ToolDetail(BaseModel):
-    """A tool with its versions, newest first. Another tenant sees only the
-    published and deprecated ones."""
-
-    id: UUID
-    tenant_id: Optional[int] = None
-    name: str
-    owned: bool
-    tool_server: ToolServerRef
-    versions: List[ToolVersionDetail]
-    # Set while the server no longer lists the tool: no version of it is called.
+    # Set while the server no longer lists the tool: it is not called.
     removed_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 
 
 class ToolCatalogItem(BaseModel):
-    """GET /tools row: one tool with its server, its newest version (for
-    another tenant: newest published) and the newest published one; the
-    description, schema and side effect are the published version's, else the
-    newest's. Another tenant's tool is listed only once a version is published
-    on a public server."""
+    """GET /tools row: one tool with its server. Another tenant's tool
+    (``owned`` False) is listed only once published on a public server."""
 
     id: UUID
     tenant_id: Optional[int] = None
     name: str
+    status: ToolStatusValue
     owned: bool
     tool_server: ToolServerRef
-    version: int
-    status: VersionStatus
-    published_version: Optional[int] = None
     description: str
     side_effect: SideEffect
     input_schema: Dict[str, Any]
     has_output_schema: bool
     published_at: Optional[datetime] = None
-    # Set while the server no longer lists the tool: no version of it is called.
+    # Set while the server no longer lists the tool: it is not called.
     removed_at: Optional[datetime] = None
 
 
-class ToolVersionCreate(BaseModel):
-    """A new draft version, copied from ``from_version`` (its definition,
-    output schema and limits), to change what a published version can't."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    from_version: int = Field(..., ge=1, le=2_147_483_647)
-
-
-class ToolVersionStatusBody(BaseModel):
-    """published → deprecated (still runs for agents pinned to it), deprecated → retired."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    status: Literal["deprecated", "retired"]
-
-
-class ToolVersionUpdate(BaseModel):
-    """Edits to a draft or review_failed version. A new ``output_schema``
-    changes the definition, so a failed version goes back to draft."""
+class ToolUpdate(BaseModel):
+    """Owner edits. A new ``output_schema`` changes the definition, so a
+    published or failed tool goes back to draft; limits don't."""
 
     model_config = ConfigDict(extra="forbid")
 
     output_schema: Optional[Dict[str, Any]] = None
-    timeout_ms: Optional[int] = Field(None, ge=1, le=120000)
-    max_output_bytes: Optional[int] = Field(None, ge=1, le=262144)
+    timeout_ms: Optional[int] = Field(None, ge=TOOL_TIMEOUT_MS_MIN, le=TOOL_TIMEOUT_MS_MAX)
+    max_output_bytes: Optional[int] = Field(None, ge=TOOL_MAX_OUTPUT_BYTES_MIN, le=TOOL_MAX_OUTPUT_BYTES_MAX)
 
     @model_validator(mode="after")
     def require_a_field(self):
@@ -477,9 +449,8 @@ class ToolTestItem(BaseModel):
 
     id: UUID
     tool_id: UUID
-    version: int
     definition_hash: str
-    # False when the version's definition changed after this test.
+    # False when the tool's definition changed after this test.
     current: bool = True
     arguments: Dict[str, Any]
     passed: bool
@@ -494,13 +465,12 @@ class ToolTestItem(BaseModel):
 
 
 class ChangedTool(BaseModel):
-    """``added``: a new tool (version 1); ``changed``: a new or updated draft
-    ``version``; ``removed``: gone upstream, so none of its versions is called;
-    ``restored``: listed again after it was removed."""
+    """``added``: a new draft tool; ``changed``: its definition changed, so it is
+    back in draft for a new review; ``removed``: gone upstream, so it is not
+    called; ``restored``: listed again after it was removed."""
 
     tool_id: UUID
     name: str
-    version: Optional[int] = None
     change: Literal["added", "changed", "removed", "restored"]
 
 

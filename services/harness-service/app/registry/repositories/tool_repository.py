@@ -1,5 +1,5 @@
-"""Repository for tool_servers, tool_credentials, tools, tool_versions and
-tool_tests. Writes only flush; the calling service owns the transaction.
+"""Repository for tool_servers, tool_credentials, tools and tool_tests.
+Writes only flush; the calling service owns the transaction.
 """
 
 from typing import Dict, Iterable, List, Optional, Set, Tuple
@@ -16,11 +16,11 @@ from app.registry.models.tool import (
     ToolServer,
     ToolServerStatus,
     ToolSourceType,
+    ToolStatus,
     ToolTest,
-    ToolVersion,
     Visibility,
 )
-from app.registry.repositories.visibility import OPEN_VERSION_STATUSES, RUNNABLE_VERSION_STATUSES, ListQuery, Owner
+from app.registry.repositories.visibility import RUNNABLE_VERSION_STATUSES, ListQuery, Owner
 
 
 def _tenant_is(column, tenant_id: Optional[int]):
@@ -41,23 +41,13 @@ def _own_or_global(column, tenant_id: Optional[int]):
     return or_(column == tenant_id, column.is_(None))
 
 
-PUBLISHED = RegistryVersionStatus.PUBLISHED.value
-def has_version_in(statuses):
-    """The Tool row has a version in one of ``statuses``."""
-    return (
-        select(ToolVersion.id)
-        .where(ToolVersion.tool_id == Tool.id, ToolVersion.status.in_(statuses))
-        .exists()
-    )
-
-
 def shared_tool_clause(tenant_id: Optional[int]):
-    """Another tenant's tool the caller may see and bind: with a published
-    version, on an active public server."""
+    """Another tenant's tool the caller may see and bind: published, on an
+    active public server."""
     clause = and_(
         ToolServer.visibility == Visibility.PUBLIC.value,
         ToolServer.status == ToolServerStatus.ACTIVE.value,
-        has_version_in((PUBLISHED,)),
+        Tool.status == ToolStatus.PUBLISHED.value,
         Tool.tenant_id.is_not(None),
     )
     if tenant_id is not None:
@@ -108,26 +98,17 @@ class ToolRepository:
     async def list_servers_with_counts(
         self, tenant_id: Optional[int], fetch_limit: int
     ) -> List[Tuple[ToolServer, int, int, int]]:
-        """The tenant's and global servers with counts of tools, tools with a
-        published version and tools with a version in review."""
-        flags = (
-            select(
-                ToolVersion.tool_id,
-                func.bool_or(ToolVersion.status == PUBLISHED).label("published"),
-                func.bool_or(ToolVersion.status.in_(OPEN_VERSION_STATUSES)).label("in_review"),
-            )
-            .group_by(ToolVersion.tool_id)
-            .subquery()
-        )
+        """The tenant's and global servers with (tools, published, draft) counts."""
         stmt = (
             select(
                 ToolServer,
                 func.count(Tool.id),
-                func.count(Tool.id).filter(flags.c.published.is_(True)),
-                func.count(Tool.id).filter(flags.c.in_review.is_(True)),
+                func.count(Tool.id).filter(Tool.status == ToolStatus.PUBLISHED.value),
+                func.count(Tool.id).filter(
+                    Tool.status.in_((ToolStatus.DRAFT.value, ToolStatus.REVIEW_FAILED.value))
+                ),
             )
             .outerjoin(Tool, Tool.tool_server_id == ToolServer.id)
-            .outerjoin(flags, flags.c.tool_id == Tool.id)
             .where(_own_or_global(ToolServer.tenant_id, tenant_id))
             .group_by(ToolServer.id)
             .order_by(ToolServer.name, ToolServer.id)
@@ -150,7 +131,9 @@ class ToolRepository:
 
     async def has_published_tool(self, server_id: UUID) -> bool:
         stmt = select(
-            select(Tool.id).where(Tool.tool_server_id == server_id, has_version_in((PUBLISHED,))).exists()
+            select(Tool.id)
+            .where(Tool.tool_server_id == server_id, Tool.status == ToolStatus.PUBLISHED.value)
+            .exists()
         )
         return bool((await self._db.execute(stmt)).scalar())
 
@@ -160,8 +143,7 @@ class ToolRepository:
         stmt = (
             select(func.count(func.distinct(AgentVersion.id)), func.count(func.distinct(Agent.tenant_id)))
             .select_from(AgentTool)
-            .join(ToolVersion, ToolVersion.id == AgentTool.tool_version_id)
-            .join(Tool, Tool.id == ToolVersion.tool_id)
+            .join(Tool, Tool.id == AgentTool.tool_id)
             .join(AgentVersion, AgentVersion.id == AgentTool.agent_version_id)
             .join(Agent, Agent.id == AgentVersion.agent_id)
             .where(
@@ -180,8 +162,7 @@ class ToolRepository:
             select(Agent.name)
             .distinct()
             .select_from(AgentTool)
-            .join(ToolVersion, ToolVersion.id == AgentTool.tool_version_id)
-            .join(Tool, Tool.id == ToolVersion.tool_id)
+            .join(Tool, Tool.id == AgentTool.tool_id)
             .join(AgentVersion, AgentVersion.id == AgentTool.agent_version_id)
             .join(Agent, Agent.id == AgentVersion.agent_id)
             .where(
@@ -267,8 +248,7 @@ class ToolRepository:
     async def list_visible_tools(
         self, tenant_id: Optional[int], query: ListQuery, status: Optional[str] = None
     ) -> List[Tuple[Tool, ToolServer]]:
-        """The tools ``query`` lists to the caller, with their server, by name;
-        ``status``: only tools with a version in that status."""
+        """The tools ``query`` lists to the caller, with their server, by name."""
         stmt = (
             select(Tool, ToolServer)
             .join(ToolServer, ToolServer.id == Tool.tool_server_id)
@@ -277,125 +257,42 @@ class ToolRepository:
             .limit(query.fetch_limit)
         )
         if status is not None:
-            # Another tenant's tool shows only its published versions: the filter sees no others.
-            sees_all = true() if query.owner is Owner.EVERY else _own_or_global(Tool.tenant_id, tenant_id)
-            stmt = stmt.where(
-                or_(
-                    and_(sees_all, has_version_in((status,))),
-                    and_(~sees_all, true() if status == PUBLISHED else false()),
-                )
-            )
+            stmt = stmt.where(Tool.status == status)
         return [tuple(row) for row in (await self._db.execute(stmt)).all()]
 
-    # ── versions ──
-
-    async def get_version(self, tool_id: UUID, version: int, *, for_update: bool = False) -> Optional[ToolVersion]:
-        stmt = select(ToolVersion).where(ToolVersion.tool_id == tool_id, ToolVersion.version == version)
-        if for_update:
-            stmt = stmt.with_for_update().execution_options(populate_existing=True)
-        return (await self._db.execute(stmt)).scalar_one_or_none()
-
-    async def list_versions(self, tool_id: UUID, *, for_update: bool = False) -> List[ToolVersion]:
-        """Newest first."""
-        stmt = select(ToolVersion).where(ToolVersion.tool_id == tool_id).order_by(ToolVersion.version.desc())
-        if for_update:
-            stmt = stmt.with_for_update().execution_options(populate_existing=True)
-        return list((await self._db.execute(stmt)).scalars().all())
-
-    async def versions_of(self, tool_ids: Iterable[UUID]) -> Dict[UUID, List[ToolVersion]]:
-        """Each tool's versions, newest first."""
+    async def lock_tools(self, tool_ids: Iterable[UUID]) -> None:
+        """FOR SHARE on the tools, re-read: a concurrent review, disable or
+        refresh waits until this transaction ends, and one that committed first is seen."""
         ids = list(set(tool_ids))
-        if not ids:
-            return {}
-        stmt = (
-            select(ToolVersion)
-            .where(ToolVersion.tool_id.in_(ids))
-            .order_by(ToolVersion.tool_id, ToolVersion.version.desc())
-        )
-        out: Dict[UUID, List[ToolVersion]] = {i: [] for i in ids}
-        for v in (await self._db.execute(stmt)).scalars().all():
-            out[v.tool_id].append(v)
-        return out
-
-    async def versions_by_id(self, version_ids: Iterable[UUID]) -> Dict[UUID, Tuple[ToolVersion, Tool, ToolServer]]:
-        ids = list(set(version_ids))
-        if not ids:
-            return {}
-        stmt = (
-            select(ToolVersion, Tool, ToolServer)
-            .join(Tool, Tool.id == ToolVersion.tool_id)
-            .join(ToolServer, ToolServer.id == Tool.tool_server_id)
-            .where(ToolVersion.id.in_(ids))
-        )
-        return {v.id: (v, t, s) for v, t, s in (await self._db.execute(stmt)).all()}
-
-    async def latest_published(self, tool_ids: Iterable[UUID]) -> Dict[UUID, ToolVersion]:
-        """Each tool's newest published version, for tools that have one."""
-        ids = list(set(tool_ids))
-        if not ids:
-            return {}
-        stmt = (
-            select(ToolVersion)
-            .where(ToolVersion.tool_id.in_(ids), ToolVersion.status == PUBLISHED)
-            .order_by(ToolVersion.tool_id, ToolVersion.version.desc())
-            .distinct(ToolVersion.tool_id)
-        )
-        return {v.tool_id: v for v in (await self._db.execute(stmt)).scalars().all()}
-
-    async def lock_versions(self, version_ids: Iterable[UUID]) -> None:
-        """FOR SHARE on the versions, re-read: a concurrent status change waits
-        until this transaction ends, and one that committed first is seen."""
-        ids = list(set(version_ids))
         if ids:
             stmt = (
-                select(ToolVersion)
-                .where(ToolVersion.id.in_(ids))
+                select(Tool)
+                .where(Tool.id.in_(ids))
                 .with_for_update(read=True)
                 .execution_options(populate_existing=True)
             )
             await self._db.execute(stmt)
 
-    async def count_runnable_agent_versions(self, version_id: UUID) -> int:
-        """Published or deprecated agent versions pinned to the tool version."""
-        stmt = (
-            select(func.count(func.distinct(AgentTool.agent_version_id)))
-            .join(AgentVersion, AgentVersion.id == AgentTool.agent_version_id)
-            .where(AgentTool.tool_version_id == version_id, AgentVersion.status.in_(RUNNABLE_VERSION_STATUSES))
-        )
-        return int((await self._db.execute(stmt)).scalar_one())
-
     # ── tests ──
 
-    async def latest_test(self, version_id: UUID) -> Optional[ToolTest]:
-        stmt = (
-            select(ToolTest)
-            .where(ToolTest.tool_version_id == version_id)
-            .order_by(ToolTest.tested_at.desc())
-            .limit(1)
-        )
+    async def latest_test(self, tool_id: UUID) -> Optional[ToolTest]:
+        stmt = select(ToolTest).where(ToolTest.tool_id == tool_id).order_by(ToolTest.tested_at.desc()).limit(1)
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
-    async def latest_passing_tests(self, versions: List[ToolVersion], tenant_id: Optional[int]) -> Dict[UUID, ToolTest]:
-        """For each version, the newest passing test of its current definition
-        that ``tenant_id`` ran: another tenant's test arguments are never reused."""
-        if not versions:
+    async def latest_passing_tests(self, tools: List[Tool], tenant_id: Optional[int]) -> Dict[UUID, ToolTest]:
+        """For each tool, the newest passing test of its current definition that
+        ``tenant_id`` ran: another tenant's test arguments are never reused."""
+        if not tools:
             return {}
-        pairs = [
-            and_(ToolTest.tool_version_id == v.id, ToolTest.definition_hash == v.definition_hash) for v in versions
-        ]
+        pairs = [and_(ToolTest.tool_id == t.id, ToolTest.definition_hash == t.definition_hash) for t in tools]
         stmt = (
             select(ToolTest)
             .where(ToolTest.passed.is_(True), _tenant_is(ToolTest.tenant_id, tenant_id), or_(*pairs))
-            .order_by(ToolTest.tool_version_id, ToolTest.tested_at.desc())
-            .distinct(ToolTest.tool_version_id)
+            .order_by(ToolTest.tool_id, ToolTest.tested_at.desc())
+            .distinct(ToolTest.tool_id)
         )
-        return {row.tool_version_id: row for row in (await self._db.execute(stmt)).scalars().all()}
+        return {row.tool_id: row for row in (await self._db.execute(stmt)).scalars().all()}
 
-    async def list_tests(self, version_id: UUID, limit: int) -> List[ToolTest]:
-        stmt = (
-            select(ToolTest)
-            .where(ToolTest.tool_version_id == version_id)
-            .order_by(ToolTest.tested_at.desc())
-            .limit(limit)
-        )
+    async def list_tests(self, tool_id: UUID, limit: int) -> List[ToolTest]:
+        stmt = select(ToolTest).where(ToolTest.tool_id == tool_id).order_by(ToolTest.tested_at.desc()).limit(limit)
         return list((await self._db.execute(stmt)).scalars().all())

@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import {
   agentRegistryKeys,
   getAgent,
+  getRegistryLimits,
   listTools,
   type ToolCatalogItem,
 } from "../services/agentRegistryService";
@@ -56,4 +57,13 @@ export function latestPublishedVersion(
 ): number | null {
   const published = (versions ?? []).filter((v) => v.status === "published").map((v) => v.version);
   return published.length ? Math.max(...published) : null;
+}
+
+/** The platform's registry limits (GET /agents/limits). They change only with a deployment. */
+export function useRegistryLimits() {
+  return useQuery({
+    queryKey: agentRegistryKeys.limits,
+    queryFn: getRegistryLimits,
+    staleTime: 30 * 60 * 1000,
+  });
 }

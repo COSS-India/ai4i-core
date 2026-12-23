@@ -23,7 +23,7 @@ import ReadOnlyField from "../common/ReadOnlyField";
 import DataTable, { type DataTableColumn } from "../common/table";
 import { buildManageCrumbs } from "../common/PageBreadcrumb";
 import ApiErrorAlert, { NotFoundAlert } from "../agentic/ApiErrorAlert";
-import { SideEffectBadge, SOURCE_TYPE_LABELS, StatusBadge, ToolVersionStatus } from "../agentic/agenticDisplay";
+import { SideEffectBadge, SOURCE_TYPE_LABELS, StatusBadge, ToolState } from "../agentic/agenticDisplay";
 import VisibilityControl, { VisibilityBadge } from "../agentic/VisibilityControl";
 import ServerKeyControl from "./ServerKeyControl";
 import ToolDrawer from "./ToolDrawer";
@@ -44,9 +44,9 @@ import { INSTITUTION } from "../../config/constants";
 
 const CHANGE_LABEL: Record<string, string> = {
   added: "added as a draft",
-  changed: "changed upstream: a draft version to test and review; the published one keeps running",
-  removed: "no longer on the server: none of its versions is called until it is listed again",
-  restored: "on the server again: its published version runs again",
+  changed: "changed upstream: back to draft, not called until it is reviewed again",
+  removed: "no longer on the server: not called until it is listed again",
+  restored: "on the server again: it runs again",
 };
 
 function RefreshResult({ result, onDismiss }: Readonly<{ result: RefreshData; onDismiss: () => void }>) {
@@ -63,8 +63,7 @@ function RefreshResult({ result, onDismiss }: Readonly<{ result: RefreshData; on
             <UnorderedList>
               {result.changes.map((c) => (
                 <ListItem key={c.tool_id}>
-                  {c.name}
-                  {c.version !== null ? ` (version ${c.version})` : ""}: {CHANGE_LABEL[c.change] ?? c.change}
+                  {c.name}: {CHANGE_LABEL[c.change] ?? c.change}
                 </ListItem>
               ))}
             </UnorderedList>
@@ -119,7 +118,7 @@ const TOOL_COLUMNS: DataTableColumn<ToolItem>[] = [
     truncate: false,
     sortable: true,
     sortAccessor: (t) => t.status,
-    cell: (t) => <ToolVersionStatus version={t.version} status={t.status} publishedVersion={t.published_version} removed={!!t.removed_at} />,
+    cell: (t) => <ToolState status={t.status} removed={!!t.removed_at} />,
   },
   { id: "effect", header: "Side effect", grow: 1, truncate: false, cell: (t) => <SideEffectBadge sideEffect={t.side_effect} /> },
   {
@@ -136,9 +135,16 @@ const TOOL_COLUMNS: DataTableColumn<ToolItem>[] = [
   },
 ];
 
-type ToolServerDetailProps = { serverId: string; canManage: boolean; isPlatformAdmin: boolean };
+type ToolServerDetailProps = {
+  serverId: string;
+  /** tools.write: change the server, store keys, edit and test its tools. */
+  canManage: boolean;
+  /** tools.publish: share the server and its key, review its tools. */
+  canPublish: boolean;
+  isPlatformAdmin: boolean;
+};
 
-export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin }: Readonly<ToolServerDetailProps>) {
+export default function ToolServerDetail({ serverId, canManage, canPublish, isPlatformAdmin }: Readonly<ToolServerDetailProps>) {
   const queryClient = useQueryClient();
   const [selectedTool, setSelectedTool] = useState<string | null>(null);
   const [refreshResult, setRefreshResult] = useState<RefreshData | null>(null);
@@ -224,7 +230,9 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
   const isRetired = server.status === "retired";
   // Only the owning institution changes a server (even the adopter admin can't change
   // another institution's); a platform-wide one only the adopter admin.
-  const canEdit = canManage && !isRetired && (server.owned || (server.tenant_id === null && isPlatformAdmin));
+  const mayChange = !isRetired && (server.owned || (server.tenant_id === null && isPlatformAdmin));
+  const canEdit = canManage && mayChange;
+  const canShare = canPublish && mayChange;
 
   return (
     <Box>
@@ -276,7 +284,7 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
                 id={server.id}
                 name={server.name}
                 visibility={server.visibility}
-                canChange={canEdit}
+                canChange={canShare}
                 onChanged={invalidateServer}
               />
             )}
@@ -285,6 +293,7 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
             <ServerKeyControl
               server={server}
               canManage={canManage && !isRetired}
+              canShare={canPublish && !isRetired}
               isPlatformAdmin={isPlatformAdmin}
               onChanged={invalidateServer}
             />
@@ -324,6 +333,7 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
       <ToolDrawer
         toolId={selectedTool}
         canEdit={canEdit}
+        canPublish={canShare}
         onClose={() => setSelectedTool(null)}
         onChanged={invalidateServer}
       />

@@ -21,6 +21,7 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import settings
+from app.core.limits import skill_file_max_bytes
 from ai4i_core.bootstrap.database import get_db
 from ai4i_core.exceptions import AppError, ValidationError
 from app.registry.schemas.skill import (
@@ -44,9 +45,6 @@ router = APIRouter(prefix="/skills", tags=["Skill Registry"])
 
 _VERSION = Path(..., gt=0, le=2_147_483_647)
 
-# Front matter and HTML comments are removed from an upload, so the file may be
-# larger than the instructions it carries; anything past this is not read.
-_UPLOAD_FACTOR = 4
 _MAX_FORM_FIELDS = 4
 _UPLOAD_ENVELOPE_BYTES = 64 * 1024
 
@@ -90,7 +88,7 @@ async def _read_skill_request(request: Request) -> Tuple[ParsedSkill, bool, str]
     """The skill in the request body, its ``global`` flag and its visibility.
     Multipart takes one .md file; JSON takes name, description and content."""
     max_bytes = settings.skill_content_max_bytes
-    upload_limit = max_bytes * _UPLOAD_FACTOR
+    upload_limit = skill_file_max_bytes(max_bytes)
     content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
 
     if content_type == "multipart/form-data":

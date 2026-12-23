@@ -56,8 +56,8 @@ def _status_error(binding: Binding) -> Optional[ToolCallResponse]:
         return _error(ec.TOOL_SUSPENDED, "The tool server is suspended.")
     if binding.tool_removed:
         return _error(ec.TOOL_NOT_PUBLISHED, "The tool is no longer on its server.")
-    if binding.tool_status not in _CALLABLE_VERSION_STATUSES:
-        return _error(ec.TOOL_NOT_PUBLISHED, "The tool version is not published.")
+    if binding.tool_status != "published":
+        return _error(ec.TOOL_NOT_PUBLISHED, "The tool is not published.")
     if binding.agent_status != "active":
         return _error(ec.AGENT_SUSPENDED, "The agent is suspended.")
     if binding.agent_version_status not in _CALLABLE_VERSION_STATUSES:

@@ -41,10 +41,10 @@ The script is at most 256 KB. Samples: [examples/python-tools](examples/python-t
 
 - `endpoint_url`, `openapi_doc`, `auth_header` and `api_key` are refused for `custom_python`; `python_code` is refused for the other types.
 - The tools are read from the script's AST, so registering runs no tool code. The script is then loaded once in the isolated process to create `Tools()`. A script that doesn't parse, breaks a rule above, or fails to load is refused with 422 `INVALID_PYTHON_TOOL`, whose message says why. Nothing is stored.
-- Each method becomes a tool with a `draft` version 1 and `side_effect` `write` (the script doesn't declare read-only).
+- Each method becomes a `draft` tool with `side_effect` `write` (the script doesn't declare read-only).
 - The server's detail shows `python_code` to its owner and ADMIN only, as `openapi_doc` is. `endpoint_url` is `null`.
 - Refresh re-reads the stored script. The scheduled drift check skips these servers because there is no upstream to drift.
-- The script can't be changed after registration in this release; register a new server instead. Versioning the script per tool version is planned (AI4IDS-3973 §6).
+- The script can't be changed after registration in this release; register a new server instead. Versioning the script is planned (AI4IDS-3973 §6).
 
 ## 3. Running
 
@@ -52,7 +52,7 @@ Every call (a review test or an agent's call) goes through the tool gateway like
 
 - `python -I` in a fresh temporary directory, with an empty environment, so none of the service's secrets reach it. `HTTP(S)_PROXY` is set to `EGRESS_PROXY_URL` when one is configured.
 - OS limits: address space `PYTHON_TOOL_MEMORY_MB` (default 512), CPU time, open files and file size. The process group is killed when the call ends.
-- The tool version's `timeout_ms` applies; past it the call is `UPSTREAM_TIMEOUT`.
+- The tool's `timeout_ms` applies; past it the call is `UPSTREAM_TIMEOUT`.
 
 | Outcome | Response |
 |---|---|

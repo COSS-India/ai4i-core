@@ -12,7 +12,7 @@ is a draft).
 import enum
 import uuid
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.sql import func
 
@@ -80,7 +80,7 @@ class AgentVersion(_Audited, _Reviewed, Base):
 
 class AgentTool(_Audited, Base):
     __tablename__ = "agent_tools"
-    __table_args__ = (Index("ix_agent_tools_tool_version_id", "tool_version_id"),)
+    __table_args__ = (Index("ix_agent_tools_tool_id", "tool_id"),)
     __mapper_args__ = {"eager_defaults": True}
 
     agent_version_id = Column(
@@ -90,14 +90,11 @@ class AgentTool(_Audited, Base):
     )
     # The name the model sees; the primary key makes it unique per agent version.
     exposed_name = Column(String(64), primary_key=True)
-    tool_version_id = Column(
+    tool_id = Column(
         UUID(as_uuid=True),
-        ForeignKey("tool_versions.id", name="fk_agent_tools_tool_version_id", ondelete="RESTRICT"),
+        ForeignKey("tools.id", name="fk_agent_tools_tool_id", ondelete="RESTRICT"),
         nullable=False,
     )
-    # Bound without a version: a draft follows the tool's latest published
-    # version and publishing the agent pins it (as agent_skills.pin_latest).
-    pin_latest = Column(Boolean, nullable=False, server_default=text("false"))
 
 
 class AgentVersionTest(Base):

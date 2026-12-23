@@ -15,7 +15,7 @@ Both lookups take the run's ``tenant_id``.
   part of its tools.
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 from uuid import UUID
 
 from ai4i_core.exceptions import AppError, EntityNotFoundError
@@ -23,8 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import errors as ec
 from app.gateway.schemas import Binding
-from app.registry.models.agent import AgentTool
-from app.registry.models.tool import Tool, ToolServer, ToolServerStatus, ToolVersion, enum_value
+from app.registry.models.tool import Tool, ToolServer, ToolServerStatus, ToolStatus, enum_value
 from app.registry.repositories.agent_repository import AgentRepository
 from app.registry.repositories.tool_repository import ToolRepository
 from app.registry.repositories.visibility import RUNNABLE_VERSION_STATUSES
@@ -54,35 +53,16 @@ def key_not_shareable(tool: Tool, server: ToolServer) -> bool:
     )
 
 
-async def effective_versions(
-    tools_repo: ToolRepository, bindings: List[AgentTool]
-) -> Dict[str, Tuple[ToolVersion, Tool, ToolServer]]:
-    """The tool version each binding uses, by exposed name: the pinned one, or
-    for a ``pin_latest`` binding the tool's latest published version (the
-    pinned one while there is none)."""
-    found = await tools_repo.versions_by_id([b.tool_version_id for b in bindings])
-    latest = await tools_repo.latest_published(
-        found[b.tool_version_id][1].id for b in bindings if b.pin_latest
-    )
-    out: Dict[str, Tuple[ToolVersion, Tool, ToolServer]] = {}
-    for b in bindings:
-        version, tool, server = found[b.tool_version_id]
-        if b.pin_latest and tool.id in latest:
-            version = latest[tool.id]
-        out[b.exposed_name] = (version, tool, server)
-    return out
-
-
 def tool_problem(
-    tool: Tool, version: ToolVersion, server: ToolServer, owner_tenant_id: int, has_key: bool
+    tool: Tool, server: ToolServer, owner_tenant_id: int, has_key: bool
 ) -> Optional[Tuple[str, str]]:
-    """(error code, reason) when a run can't call the tool version now; None when it can."""
+    """(error code, reason) when a run can't call the tool now; None when it can."""
     if not tool_shared_with_owner(tool, server, owner_tenant_id):
         return ec.TOOL_NOT_SHARED, "is no longer shared by its owner"
     if tool.removed_at is not None:
         return ec.TOOL_NOT_PUBLISHED, "is no longer on its server"
-    if enum_value(version.status) not in RUNNABLE_VERSION_STATUSES:
-        return ec.TOOL_NOT_PUBLISHED, f"version {version.version} is {enum_value(version.status)}"
+    if enum_value(tool.status) != ToolStatus.PUBLISHED.value:
+        return ec.TOOL_NOT_PUBLISHED, f"is {enum_value(tool.status)}"
     if enum_value(server.status) != ToolServerStatus.ACTIVE.value:
         return ec.TOOL_SUSPENDED, f"is on a {enum_value(server.status)} server"
     if server.config.get("auth_header") and not has_key:
@@ -110,22 +90,23 @@ async def resolve_agent(
         raise EntityNotFoundError(f"Published version of agent {agent_id}")
 
     bindings = await repo.get_bindings(row.id)
-    found = await effective_versions(tools_repo, bindings)
-    keyed = await tools_repo.servers_with_key({server.id for _v, _t, server in found.values()}, tenant_id)
+    found = await tools_repo.tools_by_id([b.tool_id for b in bindings])
+    keyed = await tools_repo.servers_with_key({server.id for _tool, server in found.values()}, tenant_id)
     tools: List[ResolvedTool] = []
     unavailable: List[str] = []
     for b in bindings:
-        version, tool, server = found[b.exposed_name]
-        problem = tool_problem(tool, version, server, agent.tenant_id, server.id in keyed)
+        tool, server = found[b.tool_id]
+        has_key = server.id in keyed
+        problem = tool_problem(tool, server, agent.tenant_id, has_key)
         if problem is not None:
             unavailable.append(f"'{b.exposed_name}' {problem[1]}")
             continue
         tools.append(
             ResolvedTool(
                 exposed_name=b.exposed_name,
-                description=version.description,
-                input_schema=version.input_schema,
-                side_effect=enum_value(version.side_effect),
+                description=tool.description,
+                input_schema=tool.input_schema,
+                side_effect=enum_value(tool.side_effect),
             )
         )
     # Pinned versions are returned whatever their own status (a deprecated one
@@ -173,14 +154,14 @@ async def resolve_bound_tool(
     binding = await repo.get_binding(agent_version_id, exposed_name)
     if binding is None:
         raise not_found
-    version, tool, server = (await effective_versions(tools_repo, [binding]))[exposed_name]
+    tool, server = (await tools_repo.tools_by_id([binding.tool_id]))[binding.tool_id]
     if not tool_shared_with_owner(tool, server, agent.tenant_id):
         raise AppError(
             f"Tool '{exposed_name}' is no longer shared with this institution.",
             code="TOOL_NOT_SHARED",
             status_code=403,
         )
-    target = call_target(tool, version, server, await tools_repo.credential_for(server.id, tenant_id))
+    target = call_target(tool, server, await tools_repo.credential_for(server.id, tenant_id))
     return Binding(
         **target.model_dump(),
         agent_id=str(agent.id),

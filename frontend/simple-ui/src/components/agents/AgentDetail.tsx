@@ -122,13 +122,18 @@ const VERSION_INFO_COLUMNS: DataTableColumn<AgentVersionSummary>[] = [
 
 type AgentDetailProps = {
   agentId: string;
+  /** agents.write: edit, copy and test versions, change the agent's status. */
   canManage: boolean;
+  /** agents.publish: review, deprecate and retire versions, change visibility. */
+  canPublish: boolean;
+  /** agents.run. */
   canRun: boolean;
 };
 
 export default function AgentDetail({
   agentId,
   canManage: canManageRegistry,
+  canPublish: canPublishRegistry,
   canRun: canRunAgents,
 }: Readonly<AgentDetailProps>) {
   const router = useRouter();
@@ -138,6 +143,7 @@ export default function AgentDetail({
   // Another institution's agent is read-only here. A shared one can still be
   // run; a private one (the adopter admin's view) can't.
   const canManage = canManageRegistry && (agent?.owned ?? false);
+  const canPublish = canPublishRegistry && (agent?.owned ?? false);
   const canRun = canRunAgents && (agent === undefined || agent.owned || agent.visibility === "public");
 
   const [drawer, setDrawer] = useState<AgentVersionDrawerTarget | null>(null);
@@ -271,21 +277,21 @@ export default function AgentDetail({
               label: `Test and review version ${v.version}`,
               icon: <FiCheckSquare />,
               onClick: () => setReviewTarget(v.version),
-              visible: canManage && !isRetired && inReview,
+              visible: (canManage || canPublish) && !isRetired && inReview,
             },
             {
               id: "deprecate",
               label: `Deprecate version ${v.version}`,
               icon: <FiArchive />,
               onClick: () => setVersionStep({ version: v, def: VERSION_STEPS.deprecate }),
-              visible: canManage && v.status === "published",
+              visible: canPublish && v.status === "published",
             },
             {
               id: "retire",
               label: `Retire version ${v.version}`,
               icon: <FiSlash />,
               onClick: () => setVersionStep({ version: v, def: VERSION_STEPS.retire }),
-              visible: canManage && v.status === "deprecated",
+              visible: canPublish && v.status === "deprecated",
             },
           ];
         },
@@ -354,7 +360,7 @@ export default function AgentDetail({
                 id={agent.id}
                 name={agent.name}
                 visibility={agent.visibility}
-                canChange={canManage && agent.status !== "retired"}
+                canChange={canPublish && agent.status !== "retired"}
                 onChanged={invalidateAgent}
               />
             ) : (
@@ -417,6 +423,7 @@ export default function AgentDetail({
         agentId={agentId}
         version={reviewTarget}
         canEdit={canManage && !isRetired}
+        canReview={canPublish && !isRetired}
         onClose={() => setReviewTarget(null)}
         onChanged={async (updated) => {
           queryClient.setQueryData(agentRegistryKeys.agentVersion(agentId, updated.version), updated);

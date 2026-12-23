@@ -19,7 +19,8 @@ import {
 } from "react-icons/io5";
 import {
   canAccessInstitutionManagement,
-  canReadAgentRegistry,
+  canReadAgents,
+  canReadTools,
   canAccessServicesManagement,
   canAccessNotificationsAlerts,
   canAccessUsageDashboard,
@@ -291,6 +292,8 @@ export interface NavVisibilityContext {
   /** Institution id from the access token, if any. */
   tenantId: string | null;
   roles?: string[];
+  /** Permission names from the user's profile; the Harness pages are gated on them. */
+  permissions?: string[];
 }
 
 export function isNavItemVisible(itemId: NavItemId, ctx: NavVisibilityContext): boolean {
@@ -330,9 +333,10 @@ export function isNavItemVisible(itemId: NavItemId, ctx: NavVisibilityContext): 
     case TABS.tierManagement:
       return isAdmin;
     case TABS.agents:
+      return canReadAgents(ctx.permissions);
     case TABS.tools:
     case TABS.skills:
-      return canReadAgentRegistry(roles);
+      return canReadTools(ctx.permissions);
     default:
       return true;
   }

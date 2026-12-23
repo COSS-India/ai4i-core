@@ -15,12 +15,8 @@ const messageMetaSchema = z.object({ message: z.string() }).passthrough().option
 
 export const toolSourceTypeSchema = z.enum(["mcp_remote", "openapi"]);
 export const toolServerStatusSchema = z.enum(["active", "suspended", "retired"]);
-/**
- * A tool version's status: draft → (test, review) → published or review_failed;
- * published → deprecated (still runs for agents pinned to it) → retired. Never back to draft:
- * a change is a new version.
- */
-export const toolStatusSchema = z.enum(["draft", "review_failed", "published", "deprecated", "retired"]);
+/** draft → (test, review) → published or review_failed; published ⇄ disabled. */
+export const toolStatusSchema = z.enum(["draft", "review_failed", "published", "disabled"]);
 export const toolSideEffectSchema = z.enum(["read", "write"]);
 /** How the API key is written in its header: as entered (null), "Bearer <key>" or "Basic base64(user:password)". */
 export const authSchemeSchema = z.enum(["Bearer", "Basic"]);
@@ -38,19 +34,17 @@ export type OwnerFilter = "mine" | "shared" | "all" | "every";
  */
 export const credentialStateSchema = z.object({ own: z.boolean(), default: z.boolean(), owner: z.boolean() });
 
-/** A tool as listed on its server: its newest version, and the newest published one. */
 export const toolItemSchema = z.object({
   id: z.string(),
   name: z.string(),
   upstream_name: z.string(),
   description: z.string(),
   side_effect: toolSideEffectSchema,
-  version: z.number().int(),
   status: toolStatusSchema,
-  published_version: z.number().int().nullable(),
   has_output_schema: z.boolean(),
+  reviewed_at: z.string().nullable(),
   published_at: z.string().nullable(),
-  /** Set while the server no longer lists the tool: none of its versions is called. */
+  /** Set while the server no longer lists the tool: it is not called. */
   removed_at: z.string().nullish(),
 });
 
@@ -102,10 +96,12 @@ export const toolServerRefSchema = z.object({
   share_key: z.boolean(),
 });
 
-/** One version of a tool: its definition, limits and review. */
-export const toolVersionDetailSchema = z.object({
-  version: z.number().int(),
-  status: toolStatusSchema,
+export const toolDetailSchema = z.object({
+  id: z.string(),
+  tenant_id: z.number().int().nullable(),
+  name: z.string(),
+  owned: z.boolean(),
+  tool_server: toolServerRefSchema,
   upstream_name: z.string(),
   description: z.string(),
   input_schema: jsonObject,
@@ -116,40 +112,24 @@ export const toolVersionDetailSchema = z.object({
   definition_hash: z.string(),
   timeout_ms: z.number().int(),
   max_output_bytes: z.number().int(),
+  status: toolStatusSchema,
   review_comment: z.string().nullable(),
   reviewed_by: z.string().nullable(),
   reviewed_at: z.string().nullable(),
   published_at: z.string().nullable(),
   published_by: z.string().nullable(),
-  created_at: z.string(),
-  updated_at: z.string(),
-});
-
-/** A tool with its versions, newest first; another institution sees the published and deprecated ones. */
-export const toolDetailSchema = z.object({
-  id: z.string(),
-  tenant_id: z.number().int().nullable(),
-  name: z.string(),
-  owned: z.boolean(),
-  tool_server: toolServerRefSchema,
-  versions: z.array(toolVersionDetailSchema),
-  /** Set while the server no longer lists the tool: none of its versions is called. */
+  /** Set while the server no longer lists the tool: it is not called. */
   removed_at: z.string().nullish(),
   created_at: z.string(),
   updated_at: z.string(),
 });
 
-/**
- * `GET /tools` row: the newest version (another institution: newest published) and the newest
- * published one. `owned` is false for another institution's shared tool.
- */
+/** `GET /tools` row. `owned` is false for another institution's published shared tool. */
 export const toolCatalogItemSchema = z.object({
   id: z.string(),
   tenant_id: z.number().int().nullable(),
   name: z.string(),
-  version: z.number().int(),
   status: toolStatusSchema,
-  published_version: z.number().int().nullable(),
   owned: z.boolean(),
   tool_server: toolServerRefSchema,
   description: z.string(),
@@ -157,7 +137,7 @@ export const toolCatalogItemSchema = z.object({
   input_schema: jsonObject,
   has_output_schema: z.boolean(),
   published_at: z.string().nullable(),
-  /** Set while the server no longer lists the tool: none of its versions is called. */
+  /** Set while the server no longer lists the tool: it is not called. */
   removed_at: z.string().nullish(),
 });
 
@@ -175,9 +155,8 @@ export const testCallResultSchema = z.object({
 export const toolTestItemSchema = z.object({
   id: z.string(),
   tool_id: z.string(),
-  version: z.number().int(),
   definition_hash: z.string(),
-  /** False once the version's definition changed after this test. */
+  /** False once the tool's definition changed after this test. */
   current: z.boolean(),
   arguments: jsonObject,
   passed: z.boolean(),
@@ -192,13 +171,7 @@ export const toolTestItemSchema = z.object({
 export const refreshDataSchema = z.object({
   server: toolServerDetailSchema,
   changes: z.array(
-    z.object({
-      tool_id: z.string(),
-      name: z.string(),
-      /** added: version 1; changed: the new or updated draft version; removed: none (its versions are retired). */
-      version: z.number().int().nullable(),
-      change: z.enum(["added", "changed", "removed", "restored"]),
-    }),
+    z.object({ tool_id: z.string(), name: z.string(), change: z.enum(["added", "changed", "removed", "restored"]) }),
   ),
 });
 
@@ -309,17 +282,12 @@ export const skillDeleteResponseSchema = z.object({
 
 export const agentStatusSchema = z.enum(["active", "suspended", "retired"]);
 
-/** A bound tool version. Only `exposed_name` is set for another institution's shared agent. */
+/** A bound tool. Only `exposed_name` is set for another institution's shared agent. */
 export const bindingItemSchema = z.object({
   exposed_name: z.string(),
   tool_id: z.string().nullable(),
   tool_name: z.string().nullable(),
-  tool_version_id: z.string().nullable(),
-  version: z.number().int().nullable(),
-  /** The bound version's status. */
-  status: z.string().nullable(),
-  /** True while the binding follows the tool's latest published version; publishing the agent pins it. */
-  pin_latest: z.boolean(),
+  tool_status: z.string().nullable(),
 });
 
 /** The ids are null for another institution's shared agent. */
@@ -408,7 +376,6 @@ export const agentVersionResponseSchema = z.object({
 export const agentToolTestResultSchema = z.object({
   exposed_name: z.string(),
   tool_id: z.string(),
-  version: z.number().int(),
   passed: z.boolean(),
   /** Set when the tool was called. */
   arguments: jsonObject.nullable(),
@@ -532,7 +499,6 @@ export type ToolServerItem = z.infer<typeof toolServerItemSchema>;
 export type ToolServerListItem = z.infer<typeof toolServerListItemSchema>;
 export type ToolServerDetail = z.infer<typeof toolServerDetailSchema>;
 export type ToolDetail = z.infer<typeof toolDetailSchema>;
-export type ToolVersionDetail = z.infer<typeof toolVersionDetailSchema>;
 export type TestCallResult = z.infer<typeof testCallResultSchema>;
 export type ToolTestItem = z.infer<typeof toolTestItemSchema>;
 export type AgentToolTestResult = z.infer<typeof agentToolTestResultSchema>;
@@ -560,3 +526,32 @@ export type RunSummary = z.infer<typeof runSummarySchema>;
 export type RunList = z.infer<typeof runListSchema>;
 /** A registry list; `truncated` when the server stopped at its row limit (REGISTRY_LIST_LIMIT). */
 export type CappedList<T> = { items: T[]; truncated: boolean };
+
+// ── GET /agents/limits ──
+const limitRangeSchema = z.object({ min: z.number(), max: z.number(), default: z.number() });
+export const registryLimitsSchema = z.object({
+  agent: z.object({
+    instructions_max_bytes: z.number().int(),
+    temperature: z.object({ min: z.number(), max: z.number() }),
+    spec_limits: z.record(z.string(), limitRangeSchema),
+    max_tools: z.number().int(),
+    max_skills: z.number().int(),
+  }),
+  tool: z.object({
+    description_max_bytes: z.number().int(),
+    openapi_doc_max_bytes: z.number().int(),
+    test_arguments_max_bytes: z.number().int(),
+    timeout_ms: limitRangeSchema,
+    max_output_bytes: limitRangeSchema,
+  }),
+  skill: z.object({
+    file_max_bytes: z.number().int(),
+    content_max_bytes: z.number().int(),
+    description_max_chars: z.number().int(),
+  }),
+  review_comment_max_chars: z.number().int(),
+  request_max_bytes: z.number().int(),
+});
+export const registryLimitsResponseSchema = z.object({ success: z.boolean(), data: registryLimitsSchema });
+export type RegistryLimits = z.infer<typeof registryLimitsSchema>;
+export type LimitRange = z.infer<typeof limitRangeSchema>;

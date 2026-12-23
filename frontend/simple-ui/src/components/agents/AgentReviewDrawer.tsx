@@ -76,7 +76,6 @@ function TestRun({ test }: Readonly<{ test: AgentVersionTestItem }>) {
             <Text fontSize="sm" fontWeight="600" fontFamily="mono">
               {r.exposed_name}
             </Text>
-            <Text fontSize="xs" color="ink.500">{`v${r.version}`}</Text>
             {r.result ? null : <TestOutcomeBadge passed={r.passed} />}
             {r.error_code && !r.result ? (
               <Text fontSize="xs" fontFamily="mono" color="red.600">
@@ -95,14 +94,23 @@ function TestRun({ test }: Readonly<{ test: AgentVersionTestItem }>) {
 type AgentReviewDrawerProps = {
   agentId: string;
   version: number | null;
-  /** The caller's institution owns the agent and may change it. */
+  /** The caller may test the version (agents.write on an agent its institution owns). */
   canEdit: boolean;
+  /** The caller may approve or reject it (agents.publish on an agent its institution owns). */
+  canReview: boolean;
   onClose: () => void;
   onChanged: (version: AgentVersionItem) => Promise<void>;
 };
 
 /** Test an agent version (every bound tool called once) and review it. */
-export default function AgentReviewDrawer({ agentId, version, canEdit, onClose, onChanged }: Readonly<AgentReviewDrawerProps>) {
+export default function AgentReviewDrawer({
+  agentId,
+  version,
+  canEdit,
+  canReview,
+  onClose,
+  onChanged,
+}: Readonly<AgentReviewDrawerProps>) {
   const queryClient = useQueryClient();
   const open = version !== null;
   const versionQuery = useQuery({
@@ -113,7 +121,7 @@ export default function AgentReviewDrawer({ agentId, version, canEdit, onClose, 
   const testsQuery = useQuery({
     queryKey: agentRegistryKeys.agentVersionTests(agentId, version ?? 0),
     queryFn: () => listAgentVersionTests(agentId, version ?? 0),
-    enabled: open && canEdit,
+    enabled: open && (canEdit || canReview),
   });
   const [argsText, setArgsText] = useState("");
   const [isTesting, setTesting] = useState(false);
@@ -212,10 +220,7 @@ export default function AgentReviewDrawer({ agentId, version, canEdit, onClose, 
                   <Text fontSize="sm" fontFamily="mono">
                     {b.exposed_name}
                   </Text>
-                  {b.version !== null ? (
-                    <Text fontSize="xs" color="ink.500">{`v${b.version}${b.pin_latest ? " (latest published)" : ""}`}</Text>
-                  ) : null}
-                  {b.status ? <ToolStatusBadge status={b.status} /> : null}
+                  {b.tool_status ? <ToolStatusBadge status={b.tool_status} /> : null}
                 </HStack>
               ))
             )}
@@ -257,7 +262,7 @@ export default function AgentReviewDrawer({ agentId, version, canEdit, onClose, 
               {tests[0] ? <TestRun test={tests[0]} /> : null}
             </FormSection>
           ) : null}
-          {canEdit && inReview ? (
+          {canReview && inReview ? (
             <FormSection title="Review">
               <ReviewPanel approveBlockedReason={agentApproveBlockedReason(tests)} isSaving={isReviewing || isTesting} onReview={review} />
             </FormSection>

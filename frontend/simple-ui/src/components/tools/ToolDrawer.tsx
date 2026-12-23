@@ -16,7 +16,6 @@ import {
   HStack,
   NumberInput,
   NumberInputField,
-  Select,
   SimpleGrid,
   Text,
   Textarea,
@@ -38,19 +37,19 @@ import TestResultView, { TestOutcomeBadge } from "../agentic/TestResultView";
 import { isInReview, JsonBlock, ShortHash, SideEffectBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
 import {
   agentRegistryKeys,
-  createToolVersion,
   getTool,
-  listToolVersionTests,
-  reviewToolVersion,
-  setToolVersionStatus,
-  testToolVersion,
-  updateToolVersion,
+  listToolTests,
+  reviewTool,
+  stepTool,
+  testTool,
+  updateTool,
+  type LimitRange,
   type ReviewBody,
   type TestCallResult,
   type ToolDetail,
   type ToolTestItem,
-  type ToolVersionDetail,
 } from "../../services/agentRegistryService";
+import { useRegistryLimits } from "../../hooks/useAgentRegistry";
 import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
 import { exampleFromSchema, parseJsonObject } from "../../utils/jsonSchemaExample";
 import { showToast } from "../../utils/toast";
@@ -73,12 +72,12 @@ function TestOutput({ test, result }: Readonly<{ test: ToolTestItem; result: Tes
   );
 }
 
-/** Why the reviewer can't approve the version yet; null when its newest test of the current definition passed. */
-function toolApproveBlockedReason(version: ToolVersionDetail, tests: ToolTestItem[]): string | null {
-  if (!version.output_schema) return "Set an output schema first: every result of the tool is checked against it.";
+/** Why the reviewer can't approve yet; null when the newest test of the current definition passed. */
+function toolApproveBlockedReason(tool: ToolDetail, tests: ToolTestItem[]): string | null {
+  if (!tool.output_schema) return "Set an output schema first: every result of the tool is checked against it.";
   const latest = tests[0];
-  if (!latest || !latest.current) return "Test this version as it is now before approving it.";
-  if (!latest.passed) return "The newest test failed. Reject the version with a comment, or fix it and test again.";
+  if (!latest || !latest.current) return "Test the tool as it is now before approving it.";
+  if (!latest.passed) return "The newest test failed. Reject the tool with a comment, or fix it and test again.";
   return null;
 }
 
@@ -88,14 +87,19 @@ function pretty(value: unknown): string {
 
 type ToolDrawerProps = {
   toolId: string | null;
-  /** The caller may change the tool: its institution owns it, or it is platform-wide and the caller is the adopter admin. */
+  /**
+   * tools.write on a tool the caller may change (its institution owns it, or it is
+   * platform-wide and the caller is the adopter admin): edit and test it.
+   */
   canEdit: boolean;
+  /** tools.publish on such a tool: review it, disable or enable it. */
+  canPublish: boolean;
   onClose: () => void;
   onChanged: () => Promise<void>;
 };
 
-/** One tool and its versions: each version's definition, output schema and limits, review tests and review. */
-export default function ToolDrawer({ toolId, canEdit, onClose, onChanged }: Readonly<ToolDrawerProps>) {
+/** One tool: its definition, output schema and limits, review tests, and the review. */
+export default function ToolDrawer({ toolId, canEdit, canPublish, onClose, onChanged }: Readonly<ToolDrawerProps>) {
   const toolQuery = useQuery({
     queryKey: agentRegistryKeys.tool(toolId ?? ""),
     queryFn: () => getTool(toolId ?? ""),
@@ -108,7 +112,7 @@ export default function ToolDrawer({ toolId, canEdit, onClose, onChanged }: Read
       onClose={onClose}
       size="wide"
       title={tool?.name ?? "Tool"}
-      description={tool?.versions[0]?.upstream_name}
+      description={tool ? tool.upstream_name : undefined}
       footer={<FormActions hideSubmit cancelLabel="Close" onCancel={onClose} pt={0} />}
     >
       {toolQuery.isLoading ? (
@@ -119,7 +123,7 @@ export default function ToolDrawer({ toolId, canEdit, onClose, onChanged }: Read
       {toolQuery.isError ? (
         <ApiErrorAlert error={parseAgenticError(toolQuery.error, "Could not load this tool.")} title="Could not load the tool" />
       ) : null}
-      {tool ? <ToolBody key={tool.id} tool={tool} canEdit={canEdit} onChanged={onChanged} /> : null}
+      {tool ? <ToolBody key={tool.id} tool={tool} canEdit={canEdit} canPublish={canPublish} onChanged={onChanged} /> : null}
     </FormDrawer>
   );
 }
@@ -127,11 +131,16 @@ export default function ToolDrawer({ toolId, canEdit, onClose, onChanged }: Read
 function ToolBody({
   tool,
   canEdit,
+  canPublish,
   onChanged,
-}: Readonly<{ tool: ToolDetail; canEdit: boolean; onChanged: () => Promise<void> }>) {
+}: Readonly<{ tool: ToolDetail; canEdit: boolean; canPublish: boolean; onChanged: () => Promise<void> }>) {
   const queryClient = useQueryClient();
-  const [selected, setSelected] = useState<number | null>(null);
-  const version = tool.versions.find((v) => v.version === selected) ?? tool.versions[0];
+  const testsQuery = useQuery({
+    queryKey: agentRegistryKeys.toolTests(tool.id),
+    queryFn: () => listToolTests(tool.id),
+    enabled: canEdit || canPublish,
+  });
+  const tests = testsQuery.data ?? [];
 
   const refresh = async (updated?: ToolDetail) => {
     if (updated) queryClient.setQueryData(agentRegistryKeys.tool(tool.id), updated);
@@ -142,161 +151,104 @@ function ToolBody({
     ]);
   };
 
-  if (!version) return <Text fontSize="sm">This tool has no version you can see.</Text>;
-  return (
-    <VStack align="stretch" spacing={5}>
-      {tool.removed_at ? (
-        <Alert status="warning" borderRadius="md">
-          <AlertIcon />
-          {`Its server no longer lists this tool (since ${fmtDate(tool.removed_at)}): no version of it is called until a refresh finds it again.`}
-        </Alert>
-      ) : null}
-      <FormControl>
-        <FieldLabel hint="A published version never changes: a change is a new version.">Version</FieldLabel>
-        <Select
-          value={version.version}
-          onChange={(e) => setSelected(Number(e.target.value))}
-          aria-label={`Version of ${tool.name}`}
-          maxW="sm"
-        >
-          {tool.versions.map((v) => (
-            <option key={v.version} value={v.version}>
-              {`Version ${v.version} · ${v.status.replace("_", " ")}`}
-            </option>
-          ))}
-        </Select>
-      </FormControl>
-      <VersionBody
-        key={version.version}
-        tool={tool}
-        version={version}
-        canEdit={canEdit}
-        onChanged={refresh}
-        onCreated={async (updated) => {
-          setSelected(updated.versions[0].version);
-          await refresh(updated);
-        }}
-      />
-    </VStack>
-  );
-}
-
-function VersionBody({
-  tool,
-  version,
-  canEdit,
-  onChanged,
-  onCreated,
-}: Readonly<{
-  tool: ToolDetail;
-  version: ToolVersionDetail;
-  canEdit: boolean;
-  onChanged: (t?: ToolDetail) => Promise<void>;
-  onCreated: (t: ToolDetail) => Promise<void>;
-}>) {
-  const testsQuery = useQuery({
-    queryKey: agentRegistryKeys.toolVersionTests(tool.id, version.version),
-    queryFn: () => listToolVersionTests(tool.id, version.version),
-    enabled: canEdit,
-  });
-  const tests = testsQuery.data ?? [];
-  const open = isInReview(version.status);
-  const inReview = tool.versions.find((v) => isInReview(v.status));
-
   return (
     <VStack align="stretch" spacing={5}>
       <SimpleGrid columns={{ base: 1, md: 3 }} spacing={4}>
         <ReadOnlyField label="Status">
-          <ToolStatusBadge status={version.status} />
+          <ToolStatusBadge status={tool.status} />
         </ReadOnlyField>
         <ReadOnlyField label="Side effect">
-          <SideEffectBadge sideEffect={version.side_effect} />
+          <SideEffectBadge sideEffect={tool.side_effect} />
         </ReadOnlyField>
         <ReadOnlyField label="Definition">
-          <ShortHash value={version.definition_hash} />
+          <ShortHash value={tool.definition_hash} />
         </ReadOnlyField>
-        {version.published_at ? (
+        {tool.published_at ? (
           <ReadOnlyField label="Published" fullWidth>
-            {`${fmtDate(version.published_at)}${version.published_by ? ` by ${version.published_by}` : ""}`}
+            {`${fmtDate(tool.published_at)}${tool.published_by ? ` by ${tool.published_by}` : ""}`}
           </ReadOnlyField>
         ) : null}
       </SimpleGrid>
-      {version.review_comment ? (
-        <Alert status={version.status === "review_failed" ? "error" : "info"} borderRadius="md" alignItems="flex-start">
+      {tool.removed_at ? (
+        <Alert status="warning" borderRadius="md">
+          <AlertIcon />
+          {`Its server no longer lists this tool (since ${fmtDate(tool.removed_at)}): it isn't called until a refresh finds it again.`}
+        </Alert>
+      ) : null}
+      {tool.review_comment ? (
+        <Alert status={tool.status === "review_failed" ? "error" : "info"} borderRadius="md" alignItems="flex-start">
           <AlertIcon mt={0.5} />
           <Box>
             <AlertTitle fontSize="sm">
-              {version.status === "review_failed" ? "Review failed" : "Review comment"}
-              {version.reviewed_by ? ` · ${version.reviewed_by}` : ""}
+              {tool.status === "review_failed" ? "Review failed" : "Review comment"}
+              {tool.reviewed_by ? ` · ${tool.reviewed_by}` : ""}
             </AlertTitle>
             <AlertDescription fontSize="sm" whiteSpace="pre-wrap">
-              {version.review_comment}
+              {tool.review_comment}
             </AlertDescription>
           </Box>
         </Alert>
       ) : null}
       <FormSection title="Definition">
         <Text fontSize="sm" whiteSpace="pre-wrap" wordBreak="break-word">
-          {version.description || "No description."}
+          {tool.description || "No description."}
         </Text>
         <Box>
           <Text fontSize="sm" color="ink.500" mb={1}>
             Input schema
           </Text>
-          <JsonBlock value={version.input_schema} label={`Input schema of ${tool.name}`} />
+          <JsonBlock value={tool.input_schema} label={`Input schema of ${tool.name}`} />
         </Box>
-        {canEdit && open ? null : (
-          <>
-            <Box>
-              <Text fontSize="sm" color="ink.500" mb={1}>
-                Output schema
-              </Text>
-              {version.output_schema ? (
-                <JsonBlock value={version.output_schema} label={`Output schema of ${tool.name}`} />
-              ) : (
-                <Text fontSize="sm">None yet.</Text>
-              )}
-            </Box>
-            <Text fontSize="xs" color="ink.500">
-              {`Timeout ${version.timeout_ms} ms · max output ${version.max_output_bytes} bytes`}
+        {canEdit ? null : (
+          <Box>
+            <Text fontSize="sm" color="ink.500" mb={1}>
+              Output schema
             </Text>
-          </>
+            {tool.output_schema ? (
+              <JsonBlock value={tool.output_schema} label={`Output schema of ${tool.name}`} />
+            ) : (
+              <Text fontSize="sm">None yet.</Text>
+            )}
+          </Box>
         )}
       </FormSection>
-      {canEdit && open ? <OutputSchemaEditor tool={tool} version={version} onSaved={onChanged} /> : null}
-      {canEdit && open ? <LimitsEditor tool={tool} version={version} onSaved={onChanged} /> : null}
-      {canEdit && version.status !== "retired" ? (
-        <ToolTester tool={tool} version={version} tests={tests} isLoading={testsQuery.isLoading} onTested={() => onChanged()} />
+      {canEdit ? <OutputSchemaEditor tool={tool} onSaved={refresh} /> : null}
+      {canEdit ? <LimitsEditor tool={tool} onSaved={refresh} /> : null}
+      {canEdit ? (
+        <ToolTester tool={tool} tests={tests} isLoading={testsQuery.isLoading} onTested={() => refresh()} />
       ) : null}
-      {canEdit && open ? (
+      {canPublish && isInReview(tool.status) ? (
         <FormSection title="Review">
-          <ToolReview tool={tool} version={version} tests={tests} onReviewed={onChanged} />
+          <ToolReview tool={tool} tests={tests} onReviewed={refresh} />
         </FormSection>
       ) : null}
-      {canEdit && !open ? (
-        <VersionActions tool={tool} version={version} inReview={inReview} onChanged={onChanged} onCreated={onCreated} />
+      {canPublish && (tool.status === "published" || tool.status === "disabled") ? (
+        <ToolEnableToggle tool={tool} onChanged={refresh} />
       ) : null}
     </VStack>
   );
 }
 
-function OutputSchemaEditor({
-  tool,
-  version,
-  onSaved,
-}: Readonly<{ tool: ToolDetail; version: ToolVersionDetail; onSaved: (t: ToolDetail) => Promise<void> }>) {
-  const [text, setText] = useState(pretty(version.output_schema));
+function OutputSchemaEditor({ tool, onSaved }: Readonly<{ tool: ToolDetail; onSaved: (t: ToolDetail) => Promise<void> }>) {
+  const [text, setText] = useState(pretty(tool.output_schema));
   const [isSaving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<AgenticApiError | null>(null);
   const parsed = text.trim() ? parseJsonObject(text) : { value: null, error: null };
-  const unchanged = pretty(parsed.value) === pretty(version.output_schema);
+  const unchanged = pretty(parsed.value) === pretty(tool.output_schema);
 
   const save = async () => {
     setSaving(true);
     setError(null);
     try {
-      const updated = await updateToolVersion(tool.id, version.version, { output_schema: parsed.value });
-      showToast({ type: "success", message: "Output schema saved." });
+      const updated = await updateTool(tool.id, { output_schema: parsed.value });
+      showToast({
+        type: "success",
+        message: updated.status === "draft" && tool.status !== "draft"
+          ? "Output schema saved. The tool is a draft again: test it and review it."
+          : "Output schema saved.",
+      });
+      setConfirming(false);
       await onSaved(updated);
     } catch (e) {
       setError(parseAgenticError(e, "Could not save the output schema."));
@@ -331,36 +283,51 @@ function OutputSchemaEditor({
           size="sm"
           variant="outline"
           isDisabled={!!parsed.error || unchanged}
-          isLoading={isSaving}
-          onClick={() => void save()}
+          isLoading={isSaving && !confirming}
+          onClick={() => (tool.status === "published" ? setConfirming(true) : void save())}
         >
           Save output schema
         </Button>
       </HStack>
+      <ConfirmDialog
+        isOpen={confirming}
+        onClose={() => setConfirming(false)}
+        onConfirm={() => void save()}
+        title="Change the output schema of a published tool?"
+        body="A new output schema is a new definition: the tool becomes a draft, and agents can't call it until it is tested and approved again."
+        confirmLabel="Save and return to draft"
+        confirmColorScheme="orange"
+        isConfirmLoading={isSaving}
+        isCentered
+      />
     </FormSection>
   );
 }
 
-function LimitsEditor({
-  tool,
-  version,
-  onSaved,
-}: Readonly<{ tool: ToolDetail; version: ToolVersionDetail; onSaved: (t: ToolDetail) => Promise<void> }>) {
-  const [timeoutMs, setTimeoutMs] = useState(String(version.timeout_ms));
-  const [maxBytes, setMaxBytes] = useState(String(version.max_output_bytes));
+/** "1 to 120,000 ms." when ``value`` is outside the platform's range; null when inside or the range isn't loaded. */
+function rangeError(value: number, range: LimitRange | undefined, unit: string): string | null {
+  if (!range) return null;
+  if (Number.isInteger(value) && value >= range.min && value <= range.max) return null;
+  return `${range.min.toLocaleString("en-US")} to ${range.max.toLocaleString("en-US")} ${unit}.`;
+}
+
+function LimitsEditor({ tool, onSaved }: Readonly<{ tool: ToolDetail; onSaved: (t: ToolDetail) => Promise<void> }>) {
+  const [timeoutMs, setTimeoutMs] = useState(String(tool.timeout_ms));
+  const [maxBytes, setMaxBytes] = useState(String(tool.max_output_bytes));
   const [isSaving, setSaving] = useState(false);
   const [error, setError] = useState<AgenticApiError | null>(null);
+  const limits = useRegistryLimits().data?.tool;
   const timeout = Number(timeoutMs);
   const bytes = Number(maxBytes);
-  const timeoutError = Number.isInteger(timeout) && timeout >= 1 && timeout <= 120000 ? null : "1 to 120000 ms.";
-  const bytesError = Number.isInteger(bytes) && bytes >= 1 && bytes <= 262144 ? null : "1 to 262144 bytes.";
-  const unchanged = timeout === version.timeout_ms && bytes === version.max_output_bytes;
+  const timeoutError = rangeError(timeout, limits?.timeout_ms, "ms");
+  const bytesError = rangeError(bytes, limits?.max_output_bytes, "bytes");
+  const unchanged = timeout === tool.timeout_ms && bytes === tool.max_output_bytes;
 
   const save = async () => {
     setSaving(true);
     setError(null);
     try {
-      const updated = await updateToolVersion(tool.id, version.version, { timeout_ms: timeout, max_output_bytes: bytes });
+      const updated = await updateTool(tool.id, { timeout_ms: timeout, max_output_bytes: bytes });
       showToast({ type: "success", message: "Limits saved." });
       await onSaved(updated);
     } catch (e) {
@@ -375,25 +342,33 @@ function LimitsEditor({
       <SimpleGrid columns={{ base: 1, md: 2 }} spacing={3}>
         <FormControl isInvalid={!!timeoutError}>
           <FieldLabel>Timeout (ms)</FieldLabel>
-          <NumberInput value={timeoutMs} onChange={setTimeoutMs} min={1} max={120000}>
+          <NumberInput value={timeoutMs} onChange={setTimeoutMs} min={limits?.timeout_ms.min} max={limits?.timeout_ms.max}>
             <NumberInputField />
           </NumberInput>
           {timeoutError ? <FormErrorMessage>{timeoutError}</FormErrorMessage> : null}
         </FormControl>
         <FormControl isInvalid={!!bytesError}>
           <FieldLabel>Max output (bytes)</FieldLabel>
-          <NumberInput value={maxBytes} onChange={setMaxBytes} min={1} max={262144}>
+          <NumberInput
+            value={maxBytes}
+            onChange={setMaxBytes}
+            min={limits?.max_output_bytes.min}
+            max={limits?.max_output_bytes.max}
+          >
             <NumberInputField />
           </NumberInput>
           {bytesError ? <FormErrorMessage>{bytesError}</FormErrorMessage> : null}
         </FormControl>
       </SimpleGrid>
+      <Text fontSize="xs" color="ink.500">
+        Limits don&apos;t change the definition: a published tool stays published.
+      </Text>
       {error ? <ApiErrorAlert error={error} title="Could not save" /> : null}
       <HStack justify="flex-end">
         <Button
           size="sm"
           variant="outline"
-          isDisabled={!!timeoutError || !!bytesError || unchanged}
+          isDisabled={!limits || !!timeoutError || !!bytesError || unchanged}
           isLoading={isSaving}
           onClick={() => void save()}
         >
@@ -406,19 +381,12 @@ function LimitsEditor({
 
 function ToolTester({
   tool,
-  version,
   tests,
   isLoading,
   onTested,
-}: Readonly<{
-  tool: ToolDetail;
-  version: ToolVersionDetail;
-  tests: ToolTestItem[];
-  isLoading: boolean;
-  onTested: () => Promise<void>;
-}>) {
+}: Readonly<{ tool: ToolDetail; tests: ToolTestItem[]; isLoading: boolean; onTested: () => Promise<void> }>) {
   const queryClient = useQueryClient();
-  const [text, setText] = useState(() => pretty(tests[0]?.arguments ?? exampleFromSchema(version.input_schema) ?? {}));
+  const [text, setText] = useState(() => pretty(tests[0]?.arguments ?? exampleFromSchema(tool.input_schema) ?? {}));
   const [isTesting, setTesting] = useState(false);
   const [error, setError] = useState<AgenticApiError | null>(null);
   // Outputs aren't stored: the last run's is kept here while the drawer is open.
@@ -430,12 +398,9 @@ function ToolTester({
     setTesting(true);
     setError(null);
     try {
-      const test = await testToolVersion(tool.id, version.version, parsed.value);
+      const test = await testTool(tool.id, parsed.value);
       if (test.result) setLastRun({ id: test.id, result: test.result });
-      queryClient.setQueryData<ToolTestItem[]>(
-        agentRegistryKeys.toolVersionTests(tool.id, version.version),
-        (old) => [test, ...(old ?? [])],
-      );
+      queryClient.setQueryData<ToolTestItem[]>(agentRegistryKeys.toolTests(tool.id), (old) => [test, ...(old ?? [])]);
       showToast({ type: test.passed ? "success" : "warning", message: test.passed ? "Test passed." : "Test failed." });
       await onTested();
     } catch (e) {
@@ -514,15 +479,9 @@ function ToolTester({
 
 function ToolReview({
   tool,
-  version,
   tests,
   onReviewed,
-}: Readonly<{
-  tool: ToolDetail;
-  version: ToolVersionDetail;
-  tests: ToolTestItem[];
-  onReviewed: (t: ToolDetail) => Promise<void>;
-}>) {
+}: Readonly<{ tool: ToolDetail; tests: ToolTestItem[]; onReviewed: (t: ToolDetail) => Promise<void> }>) {
   const [isSaving, setSaving] = useState(false);
   const [error, setError] = useState<AgenticApiError | null>(null);
 
@@ -530,14 +489,10 @@ function ToolReview({
     setSaving(true);
     setError(null);
     try {
-      const updated = await reviewToolVersion(tool.id, version.version, body);
-      const after = updated.versions.find((v) => v.version === version.version);
+      const updated = await reviewTool(tool.id, body);
       showToast({
         type: "success",
-        message:
-          after?.status === "published"
-            ? `${tool.name} version ${version.version} is published.`
-            : `${tool.name} version ${version.version} failed review.`,
+        message: updated.status === "published" ? `${tool.name} is published.` : `${tool.name} failed review.`,
       });
       await onReviewed(updated);
     } catch (e) {
@@ -550,89 +505,53 @@ function ToolReview({
   return (
     <VStack align="stretch" spacing={3}>
       {error ? <ApiErrorAlert error={error} title="Review not saved" /> : null}
-      <ReviewPanel approveBlockedReason={toolApproveBlockedReason(version, tests)} isSaving={isSaving} onReview={review} />
+      <ReviewPanel approveBlockedReason={toolApproveBlockedReason(tool, tests)} isSaving={isSaving} onReview={review} />
     </VStack>
   );
 }
 
-/** A published or deprecated version: copy it into a new draft, or take the next status step. */
-function VersionActions({
-  tool,
-  version,
-  inReview,
-  onChanged,
-  onCreated,
-}: Readonly<{
-  tool: ToolDetail;
-  version: ToolVersionDetail;
-  inReview: ToolVersionDetail | undefined;
-  onChanged: (t: ToolDetail) => Promise<void>;
-  onCreated: (t: ToolDetail) => Promise<void>;
-}>) {
+function ToolEnableToggle({ tool, onChanged }: Readonly<{ tool: ToolDetail; onChanged: (t: ToolDetail) => Promise<void> }>) {
   const [confirming, setConfirming] = useState(false);
   const [isSaving, setSaving] = useState(false);
-  const next = version.status === "published" ? "deprecated" : version.status === "deprecated" ? "retired" : null;
+  const disabling = tool.status === "published";
 
-  const copy = async () => {
+  const apply = async () => {
     setSaving(true);
     try {
-      const updated = await createToolVersion(tool.id, version.version);
-      showToast({ type: "success", message: `Version ${updated.versions[0].version} is a draft: edit it, test it and review it.` });
-      await onCreated(updated);
-    } catch (e) {
-      showToast({ type: "error", message: parseAgenticError(e, "Could not create the version.").message });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const step = async () => {
-    if (!next) return;
-    setSaving(true);
-    try {
-      const updated = await setToolVersionStatus(tool.id, version.version, next);
-      showToast({ type: "success", message: `${tool.name} version ${version.version} is ${next}.` });
+      const updated = await stepTool(tool.id, disabling ? "disable" : "enable");
+      showToast({
+        type: "success",
+        message: disabling ? `${tool.name} is disabled.` : `${tool.name} is a draft again: test it and review it.`,
+      });
       setConfirming(false);
       await onChanged(updated);
     } catch (e) {
-      showToast({ type: "error", message: parseAgenticError(e, "Could not change the version.").message });
+      showToast({ type: "error", message: parseAgenticError(e, "Could not change the tool.").message });
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <VStack align="stretch" spacing={2}>
-      <HStack justify="flex-end" spacing={2}>
-        <Button size="sm" variant="outline" isDisabled={!!inReview} isLoading={isSaving && !confirming} onClick={() => void copy()}>
-          {`New version from v${version.version}`}
-        </Button>
-        {next ? (
-          <Button size="sm" variant="outline" colorScheme={next === "retired" ? "red" : "orange"} onClick={() => setConfirming(true)}>
-            {next === "deprecated" ? "Deprecate" : "Retire"}
-          </Button>
-        ) : null}
-      </HStack>
-      {inReview ? (
-        <Text fontSize="xs" color="ink.500" textAlign="right">
-          {`Version ${inReview.version} is in review; finish it before starting another.`}
-        </Text>
-      ) : null}
+    <HStack justify="flex-end">
+      <Button size="sm" variant="outline" colorScheme={disabling ? "red" : "blue"} onClick={() => setConfirming(true)}>
+        {disabling ? "Disable tool" : "Enable tool"}
+      </Button>
       <ConfirmDialog
         isOpen={confirming}
         onClose={() => setConfirming(false)}
-        onConfirm={() => void step()}
-        title={next === "deprecated" ? `Deprecate version ${version.version}?` : `Retire version ${version.version}?`}
+        onConfirm={() => void apply()}
+        title={disabling ? `Disable ${tool.name}?` : `Enable ${tool.name}?`}
         body={
-          next === "deprecated"
-            ? "Agents already pinned to it keep running; new agents can't pick it."
-            : "Nothing can call it any more. It is refused while a published agent version is pinned to it."
+          disabling
+            ? "Agents can no longer call it: runs of agents that use it are refused until it is published again."
+            : "It becomes a draft. Test it and approve it to publish it again."
         }
-        confirmLabel={next === "deprecated" ? "Deprecate" : "Retire"}
-        confirmColorScheme={next === "retired" ? "red" : "orange"}
+        confirmLabel={disabling ? "Disable" : "Enable"}
+        confirmColorScheme={disabling ? "red" : "blue"}
         isConfirmLoading={isSaving}
         isCentered
       />
-    </VStack>
+    </HStack>
   );
 }

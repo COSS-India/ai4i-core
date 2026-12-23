@@ -11,7 +11,7 @@ while custom_python servers exist: the older service could not read them.
 Delete those servers first.
 
 Revision ID: df03c7c7c3e9
-Revises: 8d61e2530c8c
+Revises: b82434c5a8f1
 Create Date: 2026-12-23
 
 """
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "df03c7c7c3e9"
-down_revision: Union[str, None] = "8d61e2530c8c"
+down_revision: Union[str, None] = "b82434c5a8f1"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

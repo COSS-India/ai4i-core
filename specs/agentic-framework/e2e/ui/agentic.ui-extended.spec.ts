@@ -157,7 +157,7 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     await user.getByText("get_tenant_usage", { exact: true }).first().click();
     const drawer = dialog(user);
     await expect(drawer.getByText(/^Published$/).first()).toBeVisible();
-    await expect(drawer.getByRole("button", { name: /^(Run test|Approve and publish|Reject|Deprecate|Retire|New version|Save )/ })).toHaveCount(0);
+    await expect(drawer.getByRole("button", { name: /^(Run test|Approve and publish|Reject|Disable tool|Save )/ })).toHaveCount(0);
     await user.keyboard.press("Escape");
 
     await user.goto("/agents");
@@ -243,7 +243,7 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     await drawer.getByRole("button", { name: "Test version" }).click();
     await expect(drawer.getByText(/^Failed$/).first()).toBeVisible();
     await expect(drawer.getByText("TOOL_NOT_PUBLISHED").first()).toBeVisible();
-    await expect(drawer.getByText("The tool version 1 is draft.").first()).toBeVisible();
+    await expect(drawer.getByText("The tool is draft.").first()).toBeVisible();
     await expect(drawer.getByRole("button", { name: "Approve and publish" })).toBeDisabled();
     await drawer.getByPlaceholder("Required to reject; optional when approving.").fill("translate_text is not reviewed yet.");
     await drawer.getByRole("button", { name: "Reject" }).click();
@@ -322,36 +322,32 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     expect((await api(token, "GET", `/agents/${fx.life.id}`)).data.status).toBe("retired");
   });
 
-  test("drift: refresh adds a draft version while the agent keeps running on the published one", async () => {
+  test("drift: refresh sends the changed tool back to review and its agent stops until it is published again", async () => {
     const mutated = await (await fetch(`${MCP_BASE}/_mutate`, { method: "POST" })).json();
     expect(mutated.mutated).toBe("get_tenant_usage");
     await page.goto(`/tools/${fx.server.id}`);
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(page.getByText("1 tool(s) changed. Test and review them.")).toBeVisible();
-    await expect(page.getByText(/\(version 2\): changed upstream: a draft version/)).toBeVisible();
+    await expect(page.getByText(/changed upstream: back to draft/)).toBeVisible();
     const row = page.getByRole("row").filter({ has: page.getByText("get_tenant_usage", { exact: true }) });
     await expect(row.getByText(/^Draft$/)).toBeVisible();
-    await expect(row.getByText("v1 published")).toBeVisible();
 
-    // The published agent is pinned to version 1: it keeps running.
     await page.goto(`/agents/${fx.ops.id}`);
     await playgroundSend(page, "usage of Key Rotation Test Institute");
-    await expect(page.getByText("Completed", { exact: true }).last()).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText(/can't run: tool 'get_tenant_usage' is draft/).first()).toBeVisible({ timeout: 30_000 });
 
-    // Version 2 is reviewed on its own.
+    // Reviewed and published again, the agent runs again.
     await page.goto(`/tools/${fx.server.id}`);
     await page.getByText("get_tenant_usage", { exact: true }).first().click();
     const drawer = dialog(page);
-    await expect(drawer.getByLabel("Version of get_tenant_usage")).toHaveValue("2");
     await drawer.getByRole("button", { name: "Run test" }).click();
     await expect(drawer.getByText(/^Passed$/).first()).toBeVisible();
     await drawer.getByRole("button", { name: "Approve and publish" }).click();
-    await expect(page.getByText("get_tenant_usage version 2 is published.").first()).toBeVisible();
-    // Version 1 can be deprecated; agents pinned to it keep running.
-    await drawer.getByLabel("Version of get_tenant_usage").selectOption("1");
-    await drawer.getByRole("button", { name: "Deprecate" }).click();
-    await page.getByRole("alertdialog").or(page.getByRole("dialog")).last().getByRole("button", { name: "Deprecate", exact: true }).click();
-    await expect(page.getByText("get_tenant_usage version 1 is deprecated.").first()).toBeVisible();
+    await expect(page.getByText("get_tenant_usage is published.").first()).toBeVisible();
+    await page.waitForTimeout(31_000); // gateway binding cache TTL
+    await page.goto(`/agents/${fx.ops.id}`);
+    await playgroundSend(page, "usage of Key Rotation Test Institute");
+    await expect(page.getByText("Completed", { exact: true }).last()).toBeVisible({ timeout: 60_000 });
   });
 
   test("ADMIN edits a model's tool-calling settings on Model Management", async ({ browser }) => {
