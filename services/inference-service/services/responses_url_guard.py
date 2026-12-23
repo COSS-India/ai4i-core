@@ -111,10 +111,12 @@ async def _redirect_location(url: str, transport: Optional[httpx.AsyncBaseTransp
     """The Location ``url`` redirects to, or None when it answers 2xx. Only
     the status and headers are read, never the body. Raises httpx.HTTPError
     when ``url`` can't be reached, _NotFetchable on any other answer."""
-    async with httpx.AsyncClient(follow_redirects=False, timeout=_PROBE_TIMEOUT, transport=transport) as client:
-        async with client.stream("GET", url) as response:
-            status = response.status_code
-            location = response.headers.get("location")
+    async with (
+        httpx.AsyncClient(follow_redirects=False, timeout=_PROBE_TIMEOUT, transport=transport) as client,
+        client.stream("GET", url) as response,
+    ):
+        status = response.status_code
+        location = response.headers.get("location")
     if 200 <= status < 300:
         return None
     if status in _REDIRECT_STATUSES and location:
