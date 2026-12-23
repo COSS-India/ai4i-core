@@ -13,6 +13,7 @@ AUTH = os.getenv("AUTH_URL", "http://localhost:8081")
 ROUTES = [
     ("/api/v1/runs", os.getenv("RUNTIME_URL", "http://localhost:8096")),
     ("/api/v1/threads", os.getenv("RUNTIME_URL", "http://localhost:8096")),
+    ("/api/v1/a2a", os.getenv("RUNTIME_URL", "http://localhost:8096")),
     ("/api/v1/tool-servers", os.getenv("RUNTIME_URL", "http://localhost:8096")),
     ("/api/v1/tools", os.getenv("RUNTIME_URL", "http://localhost:8096")),
     ("/api/v1/agents", os.getenv("RUNTIME_URL", "http://localhost:8096")),

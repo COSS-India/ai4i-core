@@ -15,7 +15,7 @@ from app.a2a.handler import SCOPE_KEY, A2AScope, RunsRequestHandler
 from app.clients import ResolvedAgent
 from app.core import errors
 from app.core.errors import NotFound, TransientError, UpstreamUnavailable
-from app.core.identity import get_identity, get_run_identity
+from app.core.identity import get_api_key_identity
 from app.dependencies import Runtime, get_runtime
 from app.repositories.runs import Identity
 
@@ -50,7 +50,7 @@ async def _published_agent(rt: Runtime, identity: Identity, agent_id: uuid.UUID)
 async def agent_card(
     agent_id: uuid.UUID,
     request: Request,
-    identity: Identity = Depends(get_identity),
+    identity: Identity = Depends(get_api_key_identity),
     rt: Runtime = Depends(get_runtime),
 ) -> JSONResponse:
     """The agent card of the agent's latest published version."""
@@ -89,7 +89,7 @@ async def _without_extra_members(request: Request) -> Request:
 async def jsonrpc(
     agent_id: uuid.UUID,
     request: Request,
-    identity: Identity = Depends(get_run_identity),
+    identity: Identity = Depends(get_api_key_identity),
     rt: Runtime = Depends(get_runtime),
 ) -> Response:
     """A2A JSON-RPC 2.0 (1.0 and 0.3 methods). Tasks are runs of this agent."""

@@ -19,7 +19,6 @@ Background research: `reports/Agentic platform for AI Switch.md`.
 - Human approval pauses per call. A tool, write tools included, is callable once a reviewer has tested and approved it (§5.7).
 - Per-user OAuth to third-party SaaS. Phase 1 credentials are static API keys, one per server and tenant.
 - Calling external agents over A2A, scheduled runs and multi-day runs. Published agents are served over A2A: `a2a.md`.
-- A UI. Phase 1 is API-only.
 
 ## 3. Phase 0 results
 
@@ -344,12 +343,12 @@ Checkpointer tables (`langgraph-checkpoint-postgres`) live in the same schema. T
 
 | Method | Path | Behaviour |
 |---|---|---|
-| POST | `/api/v1/runs` | body `{agent_id, version?, thread_id?, input: {messages:[...]}, idempotency_key?, stream?: bool}`. `version` omitted = latest published. Returns `202 {run_id, thread_id, status}`. With `stream=true` it returns an SSE response instead. The caller must be a user or an API key (`X-User-ID` or `X-API-Key-ID`), else 401: the run token is minted for one of them. The same holds for every A2A JSON-RPC call |
+| POST | `/api/v1/runs` | body `{agent_id, version?, thread_id?, input: {messages:[...]}, idempotency_key?, stream?: bool}`. `version` omitted = latest published. Returns `202 {run_id, thread_id, status}`. With `stream=true` it returns an SSE response instead. The caller must be a user or an API key (`X-User-ID` or `X-API-Key-ID`), else 401: the run token is minted for one of them. A user's login is how the Playground runs agents; every other caller uses an API key |
 | GET | `/api/v1/runs` | the tenant's runs, newest first, keyset-paged; filters `agent_id`, `thread_id`, `status`; summaries without input or output |
 | GET | `/api/v1/runs/{id}` | status, totals, final output, error |
 | GET | `/api/v1/runs/{id}/events` | SSE; `Last-Event-ID` resumes from `seq` |
 | POST | `/api/v1/runs/{id}/cancel` | effective at the next step boundary |
-| GET | `/api/v1/threads/{id}/messages` | message history from the latest checkpoint |
+| GET | `/api/v1/threads/{id}/messages` | message history from the latest checkpoint. API key only (`X-API-Key-ID`), else 401 |
 
 SSE events: `run.started`, `step.llm.completed`, `step.tool.started`, `step.tool.completed`, `message.delta`, `run.completed`, `run.failed`, `run.cancelled`. Tool events carry `tool_call_id`, `exposed_name`, `status` and `latency_ms`, never arguments or outputs.
 
@@ -417,7 +416,7 @@ A run token is an RS256 JWT signed with the existing key set (`kid` rotation unc
 ## 8. Egress
 
 - `endpoint_url` must be `https`. At registration and on every call, the resolved IPs must not be loopback, RFC 1918, link-local (169.254.0.0/16 incl. metadata), CGNAT, ULA or cluster CIDRs. The check runs on the resolved address that is actually connected to (DNS-rebinding safe), and every redirect hop is checked again; max 3 redirects.
-- The in-process check above runs in a pod that also holds the Postgres credentials and the internal service token, so it must not be the only barrier. In every deployed environment `EGRESS_PROXY_URL` is mandatory: all tool and discovery traffic goes through an allowlisting proxy that blocks RFC 1918, link-local/metadata and cluster ranges and re-validates each redirect hop. harness-service refuses to start when `ENVIRONMENT` is not a local one and `EGRESS_PROXY_URL` is unset, unless `EGRESS_PROXY_REQUIRED=false`, an interim opt-out for environments that have no proxy yet. The opt-out requires `EGRESS_DENY_CIDRS` to list the cluster and VPC ranges, because some deployments use public address space that the in-process check would otherwise allow; startup fails without it and logs a warning with it. `EGRESS_ALLOW_HOSTS` is refused at startup outside a local `ENVIRONMENT`. `ENVIRONMENT` has no default, so an unset value never counts as local.
+- The in-process check above runs in a pod that also holds the Postgres credentials and the internal service token, so it must not be the only barrier. In every deployed environment `EGRESS_PROXY_URL` is mandatory: all tool and discovery traffic goes through an allowlisting proxy that blocks RFC 1918, link-local/metadata and cluster ranges and re-validates each redirect hop. harness-service refuses to start when `ENVIRONMENT` is not a local one and `EGRESS_PROXY_URL` is unset, unless `EGRESS_PROXY_REQUIRED=false`, an interim opt-out for environments that have no proxy yet. The opt-out requires `EGRESS_DENY_CIDRS` to list the cluster and VPC ranges, because some deployments use public address space that the in-process check would otherwise allow; startup fails without it and logs a warning with it. `EGRESS_ALLOW_HOSTS` names in-cluster tool servers that bypass the IP check; outside a local `ENVIRONMENT` each entry must be `host:port`, so it opens one service and not every port on a host, and startup logs the list as a warning. `ENVIRONMENT` has no default, so an unset value never counts as local.
 - The harness-service pods have a NetworkPolicy that allows egress to the egress proxy, Postgres, Redis, auth-service, platform-core, the APISIX base used for `LLM_BASE_URL`, Kafka and the OTEL collector, and nothing else. A direct route to a tenant URL, a cluster CIDR or the metadata address is therefore dropped even if the in-process check is bypassed. This replaces the earlier per-gateway-pod policy. Under the `EGRESS_PROXY_REQUIRED=false` opt-out there is no proxy to route through, so the interim policy instead allows TCP 443 to any address except the cluster, VPC, RFC 1918, link-local/metadata and CGNAT ranges (plus the internal services above); that keeps a second barrier until the proxy exists.
 - Request body to upstream max 1 MB.
 

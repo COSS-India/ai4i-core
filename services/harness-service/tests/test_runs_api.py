@@ -303,7 +303,6 @@ async def test_users_in_one_tenant_cannot_see_each_others_runs(harness):
     assert (await harness.api.get(f"/api/v1/runs/{rid}", headers=h_b)).status_code == 404
     assert (await harness.api.get(f"/api/v1/runs/{rid}/events", headers=h_b)).status_code == 404
     assert (await harness.api.post(f"/api/v1/runs/{rid}/cancel", headers=h_b)).status_code == 404
-    assert (await harness.api.get(f"/api/v1/threads/{tid}/messages", headers=h_b)).status_code == 404
     listed = (await harness.api.get("/api/v1/runs", headers=h_b)).json()["items"]
     assert rid not in {r["run_id"] for r in listed}
     cont = await harness.api.post("/api/v1/runs", headers=h_b, json={
@@ -372,6 +371,27 @@ async def test_a_run_needs_a_user_or_an_api_key(harness):
     r = await harness.api.post(f"/api/v1/a2a/{agent['agent_id']}", json={"jsonrpc": "2.0", "id": 1, "method": "message/send",
                                                                   "params": {}}, headers=headers)
     assert r.status_code == 401
+
+
+async def test_a2a_and_thread_history_need_an_api_key(harness):
+    # The Playground starts runs with the user's login (/runs); everything else is API-only.
+    agent = harness.up.add_agent()
+    harness.up.llm_script = [llm_reply("a"), llm_reply("b")]
+    by_user = await _run_as(harness, agent, USER_A)
+    by_key = await _run_as(harness, agent, KEY_OF_A)
+    user = harness.headers(**USER_A)
+    assert (await harness.api.get(f"/api/v1/threads/{by_user['thread_id']}/messages", headers=user)).status_code == 401
+    assert (await harness.api.get(f"/api/v1/a2a/{agent['agent_id']}/.well-known/agent-card.json",
+                                  headers=user)).status_code == 401
+    r = await harness.api.post(f"/api/v1/a2a/{agent['agent_id']}", json={"jsonrpc": "2.0", "id": 1, "method": "message/send",
+                                                                  "params": {}}, headers=user)
+    assert r.status_code == 401
+    key = harness.headers(**KEY_OF_A)
+    assert (await harness.api.get(f"/api/v1/threads/{by_key['thread_id']}/messages", headers=key)).status_code == 200
+    # A key reads only its own threads, not the threads of the user who created it.
+    assert (await harness.api.get(f"/api/v1/threads/{by_user['thread_id']}/messages", headers=key)).status_code == 404
+    assert (await harness.api.get(f"/api/v1/a2a/{agent['agent_id']}/.well-known/agent-card.json",
+                                  headers=key)).status_code == 200
 
 
 async def test_a_permanent_store_error_is_not_retried(harness, monkeypatch):

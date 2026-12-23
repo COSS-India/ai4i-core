@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends
 
 from app.agent.messages import to_openai
 from app.core.errors import NotFound
-from app.core.identity import get_identity
+from app.core.identity import get_api_key_identity
 from app.dependencies import Runtime, get_runtime
 from app.repositories.runs import Identity
 from app.runtime.executor import langgraph_thread_id
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/threads", tags=["threads"])
 @router.get("/{thread_id}/messages", response_model=ThreadMessages)
 async def thread_messages(
     thread_id: uuid.UUID,
-    identity: Annotated[Identity, Depends(get_identity)],
+    identity: Annotated[Identity, Depends(get_api_key_identity)],
     rt: Annotated[Runtime, Depends(get_runtime)],
 ):
     # Visibility check before any checkpoint read (checkpoints carry no tenant column).

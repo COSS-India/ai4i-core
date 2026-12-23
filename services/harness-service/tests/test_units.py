@@ -400,13 +400,31 @@ def test_an_over_long_model_tool_call_id_is_replaced():
     assert [c["id"] for c in ai.tool_calls] == ["s2_call0", "s2_" + "y" * 64]
 
 
-def test_startup_refuses_egress_allow_hosts_outside_local():
+def test_startup_refuses_a_portless_egress_allow_host_outside_local():
     from app.main import check_egress_settings
 
-    cfg = _egress_settings("staging", egress_proxy_url="http://egress-proxy:3128", egress_allow_hosts="tools.internal")
-    with pytest.raises(RuntimeError, match="EGRESS_ALLOW_HOSTS must be empty"):
+    cfg = _egress_settings(
+        "staging", egress_proxy_url="http://egress-proxy:3128", egress_allow_hosts="tools.internal:8102,tools.other"
+    )
+    with pytest.raises(RuntimeError, match="need a port when ENVIRONMENT='staging': tools.other$"):
         check_egress_settings(cfg)
     check_egress_settings(_egress_settings("development", egress_allow_hosts="tools.internal"))
+
+
+def test_startup_allows_egress_allow_hosts_with_ports_outside_local(caplog):
+    # Staging's demo MCP server is a ClusterIP service reached over http.
+    from app.main import check_egress_settings
+
+    cfg = _egress_settings(
+        "staging",
+        egress_proxy_required=False,
+        egress_deny_cidrs="20.0.0.0/16",
+        egress_allow_hosts="temp-agent-deploy:8102,temp-agent-deploy.staging.svc.cluster.local:8102",
+    )
+    with caplog.at_level("WARNING", logger="app.main"):
+        check_egress_settings(cfg)
+    assert "bypasses the tool egress IP check for: temp-agent-deploy.staging.svc.cluster.local:8102, " \
+        "temp-agent-deploy:8102" in caplog.text
 
 
 def test_environment_is_required(monkeypatch):
