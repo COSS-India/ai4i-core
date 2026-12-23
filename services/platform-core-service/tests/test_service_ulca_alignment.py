@@ -377,20 +377,19 @@ class TestSchemaTaskTypeCrossCheck:
         assert req.taskType == "tts"
 
 
-class TestAuthenticationTokenTaskType:
-    """inferenceEndPoint.authenticationToken is accepted for every task
-    type: any model endpoint (vLLM, Triton, ...) can require auth."""
+class TestAuthenticationTokenTaskTypeGate:
+    """inferenceEndPoint.authenticationToken is only meaningful for LLM
+    task type services."""
 
     _LLM_SCHEMA = [{"taskType": "llm", "request": {}, "response": {}}]
 
-    def test_accepted_on_create_for_non_llm_task_type(self) -> None:
+    def test_rejected_on_create_for_non_llm_task_type(self) -> None:
         base = {**_ULCA_BASE, "inferenceEndPoint": {
             **_ULCA_BASE["inferenceEndPoint"],
-            "authenticationToken": "triton-secret",
+            "authenticationToken": "sk-vllm-secret",
         }}
-        req = ServiceCreateRequest(serviceId="svc-1", **base)
-        assert req.taskType != "llm"
-        assert req.inferenceEndPoint.authenticationToken == "triton-secret"
+        with pytest.raises(PydanticValidationError, match="only supported for LLM task type"):
+            ServiceCreateRequest(serviceId="svc-1", **base)
 
     def test_accepted_on_create_for_llm_task_type(self) -> None:
         base = {
@@ -406,16 +405,16 @@ class TestAuthenticationTokenTaskType:
         req = ServiceCreateRequest(serviceId="svc-1", **base)
         assert req.inferenceEndPoint.authenticationToken == "sk-vllm-secret"
 
-    def test_accepted_on_update_for_non_llm_task_type(self) -> None:
-        req = ServiceUpdateRequest(
-            serviceId="svc-1",
-            taskType="asr",
-            inferenceEndPoint={"authenticationToken": "triton-secret"},
-            costPerUnit=1.0,
-            unitSize=1,
-            tierIds=["tier-1"],
-        )
-        assert req.inferenceEndPoint.authenticationToken == "triton-secret"
+    def test_rejected_on_update_when_task_type_present_and_not_llm(self) -> None:
+        with pytest.raises(PydanticValidationError, match="only supported for LLM task type"):
+            ServiceUpdateRequest(
+                serviceId="svc-1",
+                taskType="asr",
+                inferenceEndPoint={"authenticationToken": "sk-vllm-secret"},
+                costPerUnit=1.0,
+                unitSize=1,
+                tierIds=["tier-1"],
+            )
 
     def test_accepted_on_update_for_llm_task_type(self) -> None:
         req = ServiceUpdateRequest(
