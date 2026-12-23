@@ -777,17 +777,19 @@ function ServiceFormConnectionSection({
         </FormControl>
       )}
 
-      <AuthTokenField
-        isView={isView}
-        editingService={editingService}
-        authToken={authToken}
-        handleAuthTokenChange={handleAuthTokenChange}
-        hasAuthToken={hasAuthToken}
-        isShowingSavedAuthMask={isShowingSavedAuthMask}
-        showAuthToken={showAuthToken}
-        onToggleShowAuthToken={onToggleShowAuthToken}
-        authTokenFieldCopy={authTokenFieldCopy}
-      />
+      {isLlmTaskType ? (
+        <AuthTokenField
+          isView={isView}
+          editingService={editingService}
+          authToken={authToken}
+          handleAuthTokenChange={handleAuthTokenChange}
+          hasAuthToken={hasAuthToken}
+          isShowingSavedAuthMask={isShowingSavedAuthMask}
+          showAuthToken={showAuthToken}
+          onToggleShowAuthToken={onToggleShowAuthToken}
+          authTokenFieldCopy={authTokenFieldCopy}
+        />
+      ) : null}
 
       {isView ? (
         <ReadOnlyField label="Hardware Description">

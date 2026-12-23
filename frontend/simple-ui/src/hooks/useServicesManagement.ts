@@ -249,7 +249,8 @@ function buildServiceUpdatePayload(options: {
   const trimmedToken = authToken.trim();
   const tokenIsSavedMask =
     !!savedAuthTokenMask && trimmedToken === savedAuthTokenMask;
-  if (trimmedToken && !tokenIsSavedMask) {
+  const isLlm = (formData.task_type || "").trim().toLowerCase() === "llm";
+  if (isLlm && trimmedToken && !tokenIsSavedMask) {
     updateData.authToken = trimmedToken;
   }
   return updateData;
@@ -282,7 +283,7 @@ function buildServiceCreatePayload(options: {
     unitSize: prices.unitSize ? Number(prices.unitSize) : undefined,
     tierIds: selectedTiers,
   };
-  if (trimmedToken) {
+  if (taskIsLlm && trimmedToken) {
     serviceData.authToken = trimmedToken;
   }
   return serviceData;
@@ -1136,6 +1137,11 @@ export function useServicesManagement() {
       name: taskType.trim().toLowerCase() === "llm" ? "" : prev.name,
       serviceId: "",
     }));
+    if (taskType.trim().toLowerCase() !== "llm") {
+      setAuthToken("");
+      setHasAuthToken(false);
+      setSavedAuthTokenMask("");
+    }
   };
 
   const toggleTier = (tier: string) => {
