@@ -497,6 +497,12 @@ class TestSharedKey:
         assert test.passed
         assert gateway.upstream.calls("tools/call")[-1]["headers"]["x-api-key"] == KEY_A
 
+    async def test_without_a_tenant_the_owner_key_is_used(self, session, gateway):
+        from app.registry.repositories.tool_repository import ToolRepository
+
+        server, _ = await published_server(session, gateway, share_key=True)
+        assert (await ToolRepository(session).credential_for(server.id, None)).tenant_id == TENANT_A
+
     async def test_your_own_key_comes_first(self, session, gateway):
         from app.registry.repositories.tool_repository import ToolRepository
 

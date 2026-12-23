@@ -369,9 +369,20 @@ class TestKeys:
         from app.registry.repositories.tool_repository import ToolRepository
 
         assert (await ToolRepository(session).credential_for(global_server.id, TENANT_A)).tenant_id is None
+        # No tenant (ADMIN, the drift check): the server's default key.
+        assert (await ToolRepository(session).credential_for(global_server.id, None)).tenant_id is None
         state = await tool_service.set_credential(session, B, global_server.id, ToolCredentialSet(api_key=KEY_B))
         assert state.model_dump() == {"own": True, "default": True, "owner": False}
         assert (await ToolRepository(session).credential_for(global_server.id, B.tenant_id)).tenant_id == B.tenant_id
+
+    async def test_a_global_server_refreshes_with_its_default_key(self, session, gateway):
+        # The drift check refreshes as the server's owner, which for a global server is no tenant.
+        global_server = await register(session, gateway, ADMIN, **{"global": True})
+        calls = len(gateway.upstream.calls("tools/list"))
+        data = await tool_service.refresh_server(session, ADMIN, global_server.id, gateway.discoverer)
+        assert data.changes == []
+        listed = gateway.upstream.calls("tools/list")
+        assert len(listed) == calls + 1 and listed[-1]["headers"]["x-api-key"]
 
     async def test_a_server_without_a_key_header_takes_no_key(self, session, gateway):
         server = await register(session, gateway, api_key=None)

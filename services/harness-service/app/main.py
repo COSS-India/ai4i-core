@@ -148,8 +148,9 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     )
     app.state.settings = cfg
     register_exception_handlers(app)
-    app.add_middleware(RequestMiddleware)
+    # The body cap inside RequestMiddleware: outside it, a BaseHTTPMiddleware turns its 413 into a 400.
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=cfg.max_request_bytes)
+    app.add_middleware(RequestMiddleware)
     app.include_router(health.router)
     app.include_router(api_router)
     app.include_router(gateway_tool_calls.router)

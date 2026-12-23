@@ -33,6 +33,15 @@ def _usable_key(tenant_id: Optional[int]):
     return or_(_own_or_global(ToolCredential.tenant_id, tenant_id), shared)
 
 
+def _key_preference(tenant_id: Optional[int]) -> list:
+    """ORDER BY for the usable keys: the tenant's own first (when there is a
+    tenant), then the server's default, then the owner's shared key."""
+    order = [ToolCredential.tenant_id.is_not(None)]
+    if tenant_id is not None:
+        order.insert(0, ToolCredential.tenant_id.is_distinct_from(tenant_id))
+    return order
+
+
 def _own_or_global(column, tenant_id: Optional[int]):
     """Own tenant's rows plus global rows; global only when no tenant."""
     if tenant_id is None:
@@ -185,10 +194,7 @@ class ToolRepository:
             select(ToolCredential)
             .join(ToolServer, ToolServer.id == ToolCredential.tool_server_id)
             .where(ToolCredential.tool_server_id == server_id, _usable_key(tenant_id))
-            .order_by(
-                ToolCredential.tenant_id.is_distinct_from(tenant_id) if tenant_id is not None else true(),
-                ToolCredential.tenant_id.is_not(None),
-            )
+            .order_by(*_key_preference(tenant_id))
             .limit(1)
         )
         return (await self._db.execute(stmt)).scalar_one_or_none()

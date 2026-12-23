@@ -435,3 +435,24 @@ def test_environment_is_required(monkeypatch):
     monkeypatch.delenv("ENVIRONMENT", raising=False)
     with pytest.raises(ValidationError, match="environment"):
         Settings(_env_file=None, llm_base_url="http://llm/api/v1", internal_service_token="t")
+
+
+async def test_the_app_answers_413_for_a_body_over_the_cap():
+    # RequestMiddleware (a BaseHTTPMiddleware) outside the cap would turn its 413 into a 400.
+    import httpx
+
+    from app.main import create_app
+
+    app = create_app(_egress_settings("development", max_request_bytes=1024))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://harness") as client:
+        body = {"name": "in.acme.crm", "source_type": "openapi", "openapi_doc": {"x": "y" * 4096}}
+        declared = await client.post("/api/v1/tool-servers", json=body)
+
+        async def chunks():
+            for _ in range(8):
+                yield b"x" * 512
+
+        streamed = await client.post("/api/v1/tool-servers", content=chunks(), headers={"Content-Type": "application/json"})
+    for response in (declared, streamed):
+        assert response.status_code == 413, response.text
+        assert response.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
