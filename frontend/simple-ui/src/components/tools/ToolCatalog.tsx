@@ -106,10 +106,11 @@ function buildColumns(
     {
       id: "status",
       header: "Status",
-      grow: 1,
+      // Fits two stacked badges (the tool's status and "Server suspended") without cutting them.
+      width: "180px",
       truncate: false,
       cell: (t) => (
-        <HStack spacing={1}>
+        <HStack spacing={1} flexWrap="wrap" rowGap={1}>
           <ToolState status={t.status} removed={!!t.removed_at} />
           {t.tool_server.status === "active" ? null : (
             <Tooltip label={`Its server is ${t.tool_server.status}: the tool can't be called.`} hasArrow placement="top">

@@ -116,7 +116,7 @@ export default function ToolServersManagement({ canManage, canPublish }: Readonl
       <ManagementPageHeader
         crumbs={false}
         title="Tools"
-        description="Find the tools your institution can use, including the ones other institutions share. Register MCP and OpenAPI servers, publish the versions agents can call, and choose which tools to share."
+        description="Find the tools your institution can use, including the ones other institutions share. Register MCP and OpenAPI servers, test and publish the tools agents can call, and choose which tools to share."
         actions={
           canManage ? (
             <CreateButton onClick={() => setRegisterOpen(true)}>Register server</CreateButton>

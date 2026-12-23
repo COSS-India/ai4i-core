@@ -114,7 +114,8 @@ const TOOL_COLUMNS: DataTableColumn<ToolItem>[] = [
   {
     id: "status",
     header: "Status",
-    grow: 2,
+    // Fits the status badge and "Not on server" without cutting them.
+    width: "180px",
     truncate: false,
     sortable: true,
     sortAccessor: (t) => t.status,
