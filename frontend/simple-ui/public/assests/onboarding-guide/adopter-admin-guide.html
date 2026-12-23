@@ -1,77 +1,107 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI4I Orchestrate — Adopter Admin Guide</title><style>:root{--navy:#172937;--orange:#B64E20;--body:#334653;--grey:#7A8691;--line:#D5DADF;--soft:#F4F6F8;--slate:#5B7083;--red:#C0392B}
+<title>AI4I Orchestrate — Adopter Admin Guide</title><style>:root{--ink:#1B2839;--body:#374553;--muted:#657380;--faint:#78838F;--accent:#B83F0F;--accent-ink:#95330C;--accent-bg:#FEF0E5;--line:#E2E7EB;--field:#DADFE7;--soft:#F6F8FA;--red:#B42318;--slate:#5B7083;--side:334px;--bar:76px}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth;scroll-padding-top:72px}
-body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;color:var(--body);font-size:16px;line-height:1.6;background:#fff}
-.toc{position:fixed;top:0;left:0;bottom:0;width:290px;overflow-y:auto;padding:28px 20px 40px;border-right:1px solid var(--line);background:var(--soft);font-size:14px}
-.toc-title{font-weight:700;color:var(--navy);font-size:15px;margin-bottom:14px}
-.toc a{display:block;text-decoration:none;color:var(--body);padding:4px 8px;border-radius:6px;line-height:1.4}
-.toc a:hover{background:#E8ECF0;color:var(--navy)}
-.toc a.part{margin-top:14px;font-weight:700;color:var(--orange);font-size:12px;letter-spacing:.04em;text-transform:uppercase}
-.toc a.active{background:#E1E7ED;color:var(--navy);font-weight:600}
-main{margin-left:290px;max-width:1080px;padding:48px 64px 120px}
-.logo img{height:46px;width:auto}
-.kicker{color:var(--orange);font-weight:700;font-size:13px;letter-spacing:.32em;text-transform:uppercase;margin:6px 0 4px}
-h1{color:var(--navy);font-size:34px;line-height:1.2;margin:0 0 8px}
-h1.doc-title{font-size:40px}
-p.sub{color:var(--grey);margin:0 0 28px}
-section.part{margin-top:72px;padding-top:28px;border-top:3px solid var(--navy)}
-h2{color:var(--navy);font-size:27px;margin:56px 0 16px;line-height:1.25}
-h2 .num{color:var(--orange)}
-h3{color:var(--navy);font-size:20px;margin:36px 0 10px}
-h4{color:var(--navy);font-size:16.5px;margin:22px 0 6px}
-p{margin:0 0 12px}
-strong{color:var(--navy)}
-.step{color:var(--orange);font-weight:700;font-size:13px;letter-spacing:.14em;margin:30px 0 4px}
-ul.bullets{margin:0 0 16px;padding-left:24px}
-ul.bullets li{margin-bottom:6px}
-ul.checklist{list-style:none;padding:0;margin:0 0 10px}
-ul.checklist li{margin:0 0 8px;padding-left:34px;position:relative}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--bar) + 24px)}
+body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;color:var(--body);font-size:17px;line-height:1.75;background:#fff}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.side{position:fixed;top:0;left:0;bottom:0;width:var(--side);overflow-y:auto;padding:30px 28px 48px 24px;border-right:1px solid var(--line);background:var(--soft);z-index:6;scrollbar-width:thin;scrollbar-color:#C6CED8 transparent}
+.side .logo img{display:block;height:64px;width:auto}
+.brand{font-weight:700;color:var(--ink);font-size:19px;line-height:1.3;margin-top:20px}
+.brand-sub{color:var(--muted);font-size:14px;margin-top:6px}
+.search{position:relative;margin:26px 0 10px}
+.search svg{position:absolute;left:14px;top:17px;width:16px;height:16px;stroke:var(--muted);fill:none;stroke-width:1.8;stroke-linecap:round}
+.search input{width:100%;height:50px;border:1px solid var(--field);border-radius:10px;background:#fff;padding:0 14px 0 40px;font:inherit;font-size:16px;color:var(--ink)}
+.search input::placeholder{color:var(--muted);opacity:1}
+.toc .grp{padding:0 12px;margin:28px 0 10px;font-weight:700;font-size:13px;line-height:1.4;letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.toc .grp a{color:inherit;text-decoration:none}
+.toc .grp a:hover{color:var(--accent)}
+.toc a.sec{position:relative;display:block;text-decoration:none;color:#465463;padding:8px 13px;margin-bottom:3px;border-radius:8px;font-size:15px;line-height:22px}
+.toc a.sec:hover{background:#EBEFF3;color:var(--ink)}
+.toc a.sec.active{background:var(--accent-bg);color:var(--accent-ink);font-weight:700}
+.toc a.sec.active:before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:4px;border-radius:2px;background:var(--accent)}
+.results{margin-top:16px}
+.results .count{font-size:14px;color:var(--muted);margin:0 0 8px}
+.results a{display:block;text-decoration:none;color:var(--body);font-size:14px;line-height:1.45;padding:9px 12px;border-radius:8px;overflow-wrap:anywhere}
+.results a:hover{background:#EBEFF3}
+.results a b{display:block;color:var(--ink);font-size:14px}
+.results mark{background:#FFDCC2;color:inherit;border-radius:2px}
+.hit{animation:hit 2.4s ease-out}
+@keyframes hit{0%,40%{background:var(--accent-bg);box-shadow:0 0 0 8px var(--accent-bg)}100%{background:transparent;box-shadow:0 0 0 8px transparent}}
+.topbar{position:sticky;top:0;margin-left:var(--side);height:var(--bar);display:flex;align-items:center;gap:14px;padding:0 72px;background:#fff;border-bottom:1px solid var(--line);font-size:14.5px;z-index:5}
+.topbar .root{color:var(--muted);text-decoration:none;white-space:nowrap}
+.topbar .root:hover{color:var(--accent)}
+.topbar .sep{color:#A5AEB8}
+.topbar .here{color:var(--ink);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu{display:none;border:1px solid var(--field);background:#fff;border-radius:8px;height:40px;padding:0 14px;font:inherit;font-weight:600;color:var(--ink);cursor:pointer}
+main{margin-left:var(--side);padding:56px 64px 120px}
+.wrap{max-width:1104px;margin:0 auto}
+.kicker{color:var(--accent);font-weight:700;font-size:14px;letter-spacing:.13em;text-transform:uppercase;line-height:1.4;margin:0 0 6px}
+h1{color:var(--ink);letter-spacing:-.02em;font-size:36px;line-height:1.25;margin:0 0 14px}
+h1.doc-title{font-size:52px;line-height:1.2;margin:16px 0 18px}
+p.sub{color:var(--muted);margin:0}
+.parts{display:grid;grid-template-columns:repeat(4,1fr);margin:34px 0 0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--line);gap:1px}
+.parts a{display:block;background:#fff;padding:16px 17px 18px;text-decoration:none;color:var(--ink);font-weight:600;font-size:14.5px;line-height:1.4;transition:background .15s,color .15s}
+.parts a span{display:block;color:var(--accent);font-weight:700;font-size:13px;letter-spacing:.1em;margin-bottom:10px}
+.parts a:hover{background:var(--accent-bg);color:var(--accent-ink)}
+.parts a:focus-visible{outline-offset:-3px}
+section.part{scroll-margin-top:-32px;margin-top:104px;padding-top:56px;border-top:1px solid var(--line)}
+.parts + section.part{scroll-margin-top:0;margin-top:64px;padding-top:0;border-top:0}
+h2{display:flex;gap:16px;align-items:baseline;color:var(--ink);letter-spacing:-.01em;font-size:28px;line-height:1.3;margin:76px 0 24px}
+section.part + h2{margin-top:56px}
+h2 .num{color:var(--accent);font-size:18px;letter-spacing:0;min-width:28px}
+h3{color:var(--ink);font-size:18.5px;line-height:1.4;margin:40px 0 12px}
+h2 + h3{margin-top:0}
+h4{color:var(--ink);font-size:17px;margin:26px 0 8px}
+p{margin:0 0 18px}
+strong{color:var(--ink);font-weight:600}
+.step{color:var(--accent);font-weight:700;font-size:13.5px;letter-spacing:.12em;margin:40px 0 6px}
+ul.bullets{margin:0 0 20px;padding-left:24px}
+ul.bullets li{margin-bottom:8px}
+ul.bullets li::marker{color:var(--accent)}
+ul.bullets strong a{color:inherit;text-decoration-color:var(--accent);text-underline-offset:4px;text-decoration-thickness:1px}
+ul.bullets strong a:hover{color:var(--accent)}
+ul.checklist{list-style:none;padding:0;margin:0 0 12px}
+ul.checklist li{margin:0 0 10px;padding-left:34px;position:relative}
 ul.checklist label{cursor:pointer;display:block}
-ul.checklist input{position:absolute;left:4px;top:5px;width:17px;height:17px;accent-color:var(--orange);cursor:pointer}
-ul.checklist li.info{color:var(--body);font-size:15px}
-ul.checklist input:checked+span{color:var(--grey);text-decoration:line-through}
-.progress{font-weight:600;color:var(--navy)}
-table{border-collapse:collapse;width:100%;margin:12px 0 22px;font-size:15px}
-table th,table td{border:1px solid var(--line);padding:9px 14px;vertical-align:top;text-align:left}
-table.meta th,table.outcome th{width:170px;font-weight:600;color:var(--navy);background:var(--soft);text-align:center;vertical-align:middle}
-table.terms thead th{background:var(--soft);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--grey)}
-table.terms tbody th{width:180px;color:var(--navy)}
+ul.checklist input{position:absolute;left:4px;top:6px;width:18px;height:18px;margin:0;accent-color:var(--accent);cursor:pointer}
+ul.checklist li.info{font-size:16px;color:var(--muted)}
+ul.checklist input:checked+span{color:var(--muted);text-decoration:line-through}
+.progress{font-weight:600;color:var(--ink)}
+table{border-collapse:separate;border-spacing:0;width:100%;margin:16px 0 28px;font-size:16px;line-height:1.65;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+table th,table td{border-bottom:1px solid var(--line);padding:13px 18px;vertical-align:top;text-align:left}
+table tbody tr:last-child>*{border-bottom:0}
+table.meta th,table.outcome th{width:170px;font-weight:600;color:var(--ink);background:var(--soft)}
+table.terms thead th{background:var(--soft);font-size:13px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+table.terms tbody th{width:190px;font-weight:600;color:var(--ink)}
 table.terms td p{margin:0 0 8px}table.terms td p:last-child{margin:0}
-figure.screen{margin:12px 0 26px;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--soft)}
+figure.screen{margin:16px 0 32px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--soft)}
 figure.screen img{display:block;width:100%;height:auto;background:#fff;cursor:zoom-in}
-figure.screen figcaption{padding:9px 14px;font-size:13.5px;color:var(--grey);background:#fff;border-top:1px solid var(--line)}
-figcaption .lbl{font-weight:700;color:var(--navy);letter-spacing:.12em;font-size:11px;margin-right:12px}
-aside.callout{border-left:4px solid var(--slate);padding:4px 0 4px 18px;margin:20px 0 24px}
-aside.callout.important{border-left-color:var(--red)}
-.clabel{font-weight:700;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--slate);margin-bottom:2px}
+figure.screen figcaption{padding:11px 18px;font-size:14.5px;line-height:1.5;color:var(--muted);background:#fff;border-top:1px solid var(--line)}
+figcaption .lbl{font-weight:700;color:var(--ink);letter-spacing:.1em;font-size:12px;margin-right:12px}
+aside.callout{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:16px 20px;margin:24px 0 28px}
+aside.callout.important{background:#FEF3F2;border-color:#F7D3CF}
+.clabel{font-weight:700;font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--slate);margin-bottom:4px}
 aside.important .clabel{color:var(--red)}
 aside.callout p:last-child{margin-bottom:0}
 .lightbox{position:fixed;inset:0;background:rgba(15,23,32,.9);display:none;align-items:center;justify-content:center;z-index:10;cursor:zoom-out;padding:20px}
-.lightbox.open{display:flex}.lightbox img{max-width:100%;max-height:100%}.lightbox:focus{outline:none}
-figure.screen img:focus-visible{outline:3px solid var(--orange);outline-offset:-3px}
-.topbar{display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:4;height:56px;margin-left:290px;padding:0 64px;background:#fff;border-bottom:1px solid var(--line)}
-.topbar-title{font-weight:700;color:var(--navy);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.nav-toggle,.topbar-title,.nav-backdrop{display:none}
-.nav-toggle,.print-btn{flex-shrink:0;height:36px;border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--navy);cursor:pointer}
-.print-btn{margin-left:auto;padding:0 14px;font-family:inherit;font-size:14px;font-weight:600}
-.print-btn:hover{background:var(--soft)}.print-btn:disabled{cursor:progress;color:var(--grey)}
-.nav-toggle:focus-visible,.print-btn:focus-visible,.toc a:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
-@media (max-width:900px){
-html{scroll-padding-top:68px}
-.topbar{height:52px;margin-left:0;padding:0 14px}
-.topbar-title{display:block}
-.nav-toggle{display:block;width:38px;font-size:18px;line-height:1}
-.print-btn{padding:0 11px;font-size:13px}
-.toc{z-index:6;width:min(290px,85vw);transform:translateX(-100%);visibility:hidden;transition:transform .2s,visibility 0s .2s;box-shadow:none}
-.toc.open{transform:none;visibility:visible;transition:transform .2s;box-shadow:0 0 24px rgba(15,23,32,.25)}
-.nav-backdrop{position:fixed;inset:0;z-index:5;background:rgba(15,23,32,.4)}
-.nav-backdrop.open{display:block}
-body.nav-open{overflow:hidden}
-main{margin-left:0;padding:24px 18px 80px}}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.toc{transition:none}}
-@media print{.toc,.topbar,.nav-backdrop{display:none}main{margin:0;padding:0;max-width:none}figure.screen,table{break-inside:avoid}h2,h3,.step{break-after:avoid}}
+.lightbox.open{display:flex}.lightbox img{max-width:100%;max-height:100%}
+.lightbox:focus{outline:none}
+figure.screen img{cursor:zoom-in}
+.print-btn{margin-left:auto;flex-shrink:0;height:40px;border:1px solid var(--field);border-radius:8px;background:#fff;padding:0 14px;font:inherit;font-size:14.5px;font-weight:600;color:var(--ink);cursor:pointer}
+.print-btn:hover{background:var(--soft)}
+.print-btn:disabled{cursor:progress;color:var(--muted)}
+@media (max-width:600px){.print-btn{display:none}}
+@media (max-width:1360px){:root{--side:290px}main{padding:48px 44px 100px}.topbar{padding:0 44px}h1.doc-title{font-size:44px}}
+@media (max-width:960px){:root{--side:0px;--bar:60px}
+.side{width:min(320px,86vw);transform:translateX(-101%);visibility:hidden;transition:transform .2s,visibility .2s}
+body.nav-open .side{transform:none;visibility:visible;box-shadow:0 0 0 100vmax rgba(15,23,32,.45)}
+.menu{display:block}.topbar{padding:0 18px;gap:10px}.print-btn{padding:0 11px;font-size:13px}main{padding:32px 18px 80px}
+h1.doc-title{font-size:36px}h1{font-size:30px}h2{font-size:24px}body{font-size:16px}.parts{grid-template-columns:1fr 1fr}
+table.meta th,table.outcome th,table.terms tbody th{width:32%}table th,table td{padding:11px 12px;overflow-wrap:anywhere}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.hit{animation:none}.side{transition:none}}
+@media print{.side,.topbar{display:none}main{margin:0;padding:0}.wrap{max-width:none}figure.screen,table{break-inside:avoid}h2,h3,.step{break-after:avoid}}
 </style>
 <script>
 /* PLATFORM_NAME from same-origin /api/config (deployment env). Text and attribute swap — no HTML injection. The query string is ignored. */
@@ -152,20 +182,24 @@ main{margin-left:0;padding:24px 18px 80px}}
 })();
 </script>
 </head>
-<body><header class="topbar"><button type="button" class="nav-toggle" aria-controls="guide-nav" aria-expanded="false" aria-label="Open navigation"><span aria-hidden="true">☰</span></button><span class="topbar-title">Adopter Admin Guide</span><button type="button" class="print-btn" id="print-guide">Print guide</button></header><div class="nav-backdrop"></div><nav class="toc" id="guide-nav" aria-label="Guide sections"><div class="toc-title">Adopter Admin Guide</div><a class="sec" href="#s1">1. Introduction</a><a class="part" href="#s2">Part I — Plan &amp; Prepare</a><a class="sec" href="#s3">2. Key Terms</a><a class="sec" href="#s4">3. Before You Begin</a><a class="part" href="#s5">Part II — Set Up &amp; Onboard</a><a class="sec" href="#s6">1. Getting Started</a><a class="sec" href="#s7">2. Register a Model</a><a class="sec" href="#s8">3. Configure a Tier</a><a class="sec" href="#s9">4. Create Service and Configure Pricing</a><a class="sec" href="#s10">5. Onboard an Institution</a><a class="sec" href="#s11">6. Assign Tier &amp; Allocate Budget to an Institution</a><a class="part" href="#s12">Part III — Monitor &amp; Track</a><a class="sec" href="#s13">1. Monitoring Dashboard</a><a class="sec" href="#s14">2. Usage Dashboard</a><a class="part" href="#s15">Part IV — Manage &amp; Maintain</a><a class="sec" href="#s16">1. Manage Institutions</a><a class="sec" href="#s17">2. Create &amp; Manage Applications</a><a class="sec" href="#s18">3. Create &amp; Manage API Keys</a><a class="sec" href="#s19">4. Manage Tiers</a><a class="sec" href="#s20">5. Manage Models</a><a class="sec" href="#s21">6. Manage Services</a><a class="sec" href="#s22">7. Onboard Adopter Users</a><a class="sec" href="#s23">8. Manage Profile and User Roles</a><a class="sec" href="#s24">9. Logs Dashboard</a><a class="sec" href="#s25">10. Try It Now</a></nav>
-<main><div class="logo"><img class="inline-img" alt="AI4 Inclusion logo" src="adopter-admin-guide/001-ai4-inclusion-logo.png" width="1144" height="821"></div>
+<body><aside class="side" id="guide-nav" aria-label="Guide navigation"><div class="logo"><img class="inline-img" alt="AI4 Inclusion logo" src="adopter-admin-guide/001-ai4-inclusion-logo.png" width="1144" height="821" decoding="async"></div><div class="brand">AI4I Orchestrate</div><div class="brand-sub">Adopter Admin Guide</div>
+<div class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M10.8 10.8 15 15"/></svg><input id="q" type="search" placeholder="Search this guide" aria-label="Search this guide" autocomplete="off"></div>
+<nav class="toc" aria-label="Contents"><div class="grp"><a href="#s2">Part I · Plan &amp; Prepare</a></div><a class="sec" href="#s1">Introduction</a><a class="sec" href="#s3">Key Terms</a><a class="sec" href="#s4">Before You Begin</a><div class="grp"><a href="#s5">Part II · Set Up &amp; Onboard</a></div><a class="sec" href="#s6">Getting Started</a><a class="sec" href="#s7">Register a Model</a><a class="sec" href="#s8">Configure a Tier</a><a class="sec" href="#s9">Create Service &amp; Pricing</a><a class="sec" href="#s10">Onboard an Institution</a><a class="sec" href="#s11">Assign Tier &amp; Budget</a><div class="grp"><a href="#s12">Part III · Monitor &amp; Track</a></div><a class="sec" href="#s13">Monitoring Dashboard</a><a class="sec" href="#s14">Usage Dashboard</a><div class="grp"><a href="#s15">Part IV · Manage &amp; Maintain</a></div><a class="sec" href="#s16">Manage Institutions</a><a class="sec" href="#s17">Create &amp; Manage Applications</a><a class="sec" href="#s18">Create &amp; Manage API Keys</a><a class="sec" href="#s19">Manage Tiers</a><a class="sec" href="#s20">Manage Models</a><a class="sec" href="#s21">Manage Services</a><a class="sec" href="#s22">Onboard Adopter Users</a><a class="sec" href="#s23">Manage Profile and User Roles</a><a class="sec" href="#s24">Logs Dashboard</a><a class="sec" href="#s25">Try It Now</a></nav><div class="results" aria-live="polite" hidden></div></aside>
+<header class="topbar"><button class="menu" type="button" aria-controls="guide-nav" aria-expanded="false">Menu</button><a class="root" href="#top">Adopter Admin</a><span class="sep">/</span><span class="here" id="here">Introduction</span><button type="button" class="print-btn" id="print-guide">Print guide</button></header>
+<main id="top"><div class="wrap">
 <div class="kicker">AI4I Orchestrate</div>
 <h1 class="doc-title">Adopter Admin Guide</h1>
 <p class="sub">Set up, onboard and operate AI4I Orchestrate · Version 1.0</p>
+<nav class="parts" aria-label="Parts of this guide"><a href="#s2"><span>01</span>Plan &amp; Prepare</a><a href="#s5"><span>02</span>Set Up &amp; Onboard</a><a href="#s12"><span>03</span>Monitor &amp; Track</a><a href="#s15"><span>04</span>Manage &amp; Maintain</a></nav>
+<section class="part" id="s2"><div class="kicker">PART I</div><h1>Plan &amp; Prepare</h1><p class="sub">Understand the roles and key terms, and gather everything you need before setup</p></section>
 <h2 id="s1"><span class="num">1.</span> Introduction</h2>
 <h3>About AI4I Orchestrate</h3>
 <p>AI4I Orchestrate is the control layer that allows a Nation/ State/ Organization to run AI as reliable and governed infrastructure. This sits between AI models and AIpowered applications, enabling the AI infrastructure to be consumed in a controlled and accountable manner while maintaining centralized governance, operational visibility, and consumption oversight across multiple institutions and applications.</p>
 <h3>Purpose of this Guide</h3>
 <p>Follow Part II for initial setup. Use Parts III and IV to monitor the platform and carry out day-to-day tasks:</p>
-<ul class="bullets"><li><strong>Part I – Plan &amp; Prepare</strong>: Understand the roles and key terms, and gather everything you need before setup</li><li><strong>Part II — Set Up &amp; Onboard:</strong> Register models and publish Services, configure Tiers and Services, onboard Institutions</li><li><strong>Part III — Monitor &amp; Track:</strong> monitor platform performance and track budget and usage.</li><li><strong>Part IV — Manage &amp; Maintain:</strong> manage access, update configurations, and maintain the platform after setup.</li></ul>
+<ul class="bullets"><li><strong><a href="#s2">Part I – Plan &amp; Prepare</a></strong>: Understand the roles and key terms, and gather everything you need before setup</li><li><strong><a href="#s5">Part II — Set Up &amp; Onboard</a>:</strong> Register models and publish Services, configure Tiers and Services, onboard Institutions</li><li><strong><a href="#s12">Part III — Monitor &amp; Track</a>:</strong> monitor platform performance and track budget and usage.</li><li><strong><a href="#s15">Part IV — Manage &amp; Maintain</a>:</strong> manage access, update configurations, and maintain the platform after setup.</li></ul>
 <h3>Intended Audience</h3>
 <p>This guide is for the Adopter Admin, who owns the AI4I Orchestrate platform in your organization, from setup through day-to-day operations.</p>
-<section class="part" id="s2"><div class="kicker">PART I</div><h1>Plan &amp; Prepare</h1><p class="sub">Understand the roles and key terms, and gather everything you need before setup</p></section>
 <h2 id="s3"><span class="num">2.</span> Key Terms</h2>
 <p>The following terms are used throughout this guide.</p>
 <table class="terms"><thead><tr><th>Term</th><th>Definition</th></tr></thead><tbody><tr><th scope="row">Adopter</th><td><p>The organization that deploys and governs an AI4I Orchestrate instance. It hosts models and onboards institutions that use them.</p></td></tr><tr><th scope="row">Institution</th><td><p>An organization onboarded by the adopter to use its hosted models. It receives a tier and budget and registers applications that operate within those limits.</p></td></tr><tr><th scope="row">Application</th><td><p>A solution built by an institution to use models through an API key. An institution can register one or more applications.</p></td></tr><tr><th scope="row">API Key</th><td><p>A credential an institution creates for an application to authenticate its requests to models.</p></td></tr><tr><th scope="row">Service</th><td><p>A registered model hosted on a specific machine and made available through that machine&#x27;s endpoint, with its own pricing and the Tiers allowed to use it. A model can have more than one service.</p></td></tr><tr><th scope="row">Tier</th><td><p>A named set of usage limits assigned to an institution, with quotas for the model task types it covers and a configurable request rate limit. Tiers let you share your infrastructure fairly, giving each institution capacity matched to its use case, criticality and scale, so that no institution can use so much that others lose access.</p></td></tr><tr><th scope="row">Budget</th><td><p>A monetary spending limit assigned to an institution along with its tier. The Effective From and Effective To dates define when it applies.</p><p>The budget limits spend independently of the institution’s remaining quota.</p></td></tr><tr><th scope="row">Quota</th><td><p>The maximum usage allowed each month for a model task type, set on the tier and measured in that task type&#x27;s unit (for example, tokens for LLMs). Quotas reset automatically at the start of each month. When one task type&#x27;s Quota is used up, that task type is blocked for the rest of the month while other task types keep working.</p><p>Quota is an infrastructure protection mechanism: it ensures no single Institution exhausts platform capacity.</p></td></tr><tr><th scope="row">Rate Limit</th><td><p>The maximum number of requests allowed per minute, set on the tier and applied to each API key. Each API key has its own counter, which resets every minute, so one key&#x27;s traffic never uses another key&#x27;s allowance. It protects the platform from bursts and is enforced at the API gateway, so no database lookup is needed on every request and latency stays low.</p></td></tr><tr><th scope="row">Key Rotation</th><td><p>Replacing an API key with a new one while keeping its application, budget, permissions, and expiry. The old key keeps working for a grace period you choose, so applications can switch over without downtime.</p></td></tr><tr><th scope="row">Service Fallback</th><td><p>A backup service set for an application. If the primary service is unavailable, requests from every API key of that application are sent to the fallback service.</p></td></tr><tr><th scope="row">Metering</th><td><p>The recording of model usage across institutions, including the combined usage of each institution’s applications. Usage is tracked against the institution’s assigned budget.</p></td></tr><tr><th scope="row">Pricing</th><td><p>The price of a Service per unit size, set when you create the Service. The unit is filled in automatically based on the model task type. LLM Services are priced in tokens, with three prices (input, cached input and output), and other task types in their own unit, for example characters for translation.</p><p>A Service must be priced, mapped to a Tier and published before Institutions can use it. Its spend counts against the Institution’s Budget. A price change applies from the moment you save it: earlier requests keep the old price, later ones get the new price, and past charges are never recalculated. AI4I Orchestrate calculates charges only. Invoicing and payment collection happen outside AI4I Orchestrate.</p></td></tr><tr><th scope="row">Monitoring</th><td><p>The ongoing tracking of platform and application performance, including response time, error rates, request and response sizes, and CPU, memory, and disk usage.</p><p>Monitoring is part of the Adopter Admin’s responsibilities.</p></td></tr></tbody></table>
@@ -671,7 +705,7 @@ main{margin-left:0;padding:24px 18px 80px}}
 <div class="step">STEP 5</div>
 <p>Review the translated text under <strong>Output</strong>. Use the copy icon to copy it. The screen also shows the request word count, response word count, and response time. Click <strong>Clear Results</strong> to clear the result.</p>
 <figure class="screen"><img class="shot" alt="The translation output, copy action, word counts, and response time." src="adopter-admin-guide/122-the-translation-output-copy-action-word-counts-and-response.jpg" width="1376" height="767" loading="lazy" decoding="async"><figcaption><span class="lbl">SCREEN</span>The translation output, copy action, word counts, and response time.</figcaption></figure>
-<table class="outcome"><tbody><tr><th scope="row">Outcome</th><td>You can test a model through its available service directly in the portal. This example uses an LLM service that translates text from English to Hindi.</td></tr></tbody></table></main><script>(function(){
+<table class="outcome"><tbody><tr><th scope="row">Outcome</th><td>You can test a model through its available service directly in the portal. This example uses an LLM service that translates text from English to Hindi.</td></tr></tbody></table></div></main><script>(function(){
   // Readiness progress lives under the key earlier versions used, keyed by checkbox id.
   // The Institution Admin guide shares this key, so writes merge rather than replace.
   var boxes=Array.prototype.slice.call(document.querySelectorAll('input[type=checkbox][data-group]'));
@@ -696,21 +730,47 @@ main{margin-left:0;padding:24px 18px 80px}}
   function openLb(img){opener=img;li.src=img.currentSrc||img.src;li.alt=img.alt;lb.classList.add('open');lb.focus()}
   function closeLb(){lb.classList.remove('open');li.removeAttribute('src');if(opener){opener.focus({preventScroll:true});opener=null}}
   document.addEventListener('click',function(e){if(e.target.matches('figure.screen img'))openLb(e.target);else if(lb.contains(e.target))closeLb()});
-  var nav=document.getElementById('guide-nav'),tog=document.querySelector('.nav-toggle'),bd=document.querySelector('.nav-backdrop');
-  function setNav(open,refocus){nav.classList.toggle('open',open);bd.classList.toggle('open',open);document.body.classList.toggle('nav-open',open);
-    tog.setAttribute('aria-expanded',String(open));tog.setAttribute('aria-label',open?'Close navigation':'Open navigation');
-    if(open){var a=nav.querySelector('a.active')||nav.querySelector('a');if(a)a.focus({preventScroll:true})}else if(refocus)tog.focus()}
-  tog.addEventListener('click',function(){setNav(!nav.classList.contains('open'))});
-  bd.addEventListener('click',function(){setNav(false)});
-  nav.addEventListener('click',function(e){if(e.target.closest('a'))setNav(false)});
-  window.matchMedia('(min-width:901px)').addEventListener('change',function(m){if(m.matches)setNav(false)});
+  var links=[].slice.call(document.querySelectorAll('.toc a.sec')),here=document.getElementById('here'),side=document.querySelector('.side'),menu=document.querySelector('.menu');
+  var marks=[].slice.call(document.querySelectorAll('section.part,main h2[id]')),cur=null;
+  function secFor(el){while(el&&el.tagName!=='H2')el=marks[marks.indexOf(el)+1];return el}
+  function track(){var line=parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)+60,m=marks[0];
+    for(var i=0;i<marks.length&&marks[i].getBoundingClientRect().top<=line;i++)m=marks[i];
+    if(innerHeight+scrollY>=document.documentElement.scrollHeight-2)m=marks[marks.length-1];
+    var h=secFor(m);if(h===cur)return;cur=h;
+    links.forEach(function(a){var on=a.getAttribute('href')==='#'+h.id;a.classList.toggle('active',on);
+      if(on){a.setAttribute('aria-current','true');here.textContent=a.textContent;var r=a.getBoundingClientRect(),s=side.getBoundingClientRect();
+        if(r.top<s.top+40||r.bottom>s.bottom-40)side.scrollTop+=r.top-s.top-s.height/3}else a.removeAttribute('aria-current')})}
+  var tick=false;function onScroll(){if(!tick){tick=true;requestAnimationFrame(function(){tick=false;track()})}}
+  addEventListener('scroll',onScroll,{passive:true});addEventListener('resize',onScroll);addEventListener('load',track);track();
+  function navOpen(){return document.body.classList.contains('nav-open')}
+  function nav(open,refocus){document.body.classList.toggle('nav-open',open);menu.setAttribute('aria-expanded',String(open));
+    if(open){focusNav();setTimeout(focusNav,250)}else if(refocus)menu.focus()}
+  // The drawer is hidden until its slide-in starts, so focus is retried once it has finished.
+  function focusNav(){if(!navOpen()||side.contains(document.activeElement))return;
+    var a=side.querySelector('.toc:not([hidden]) a.sec.active')||document.getElementById('q');if(a)a.focus({preventScroll:true})}
+  menu.addEventListener('click',function(e){e.stopPropagation();nav(!navOpen())});
+  document.addEventListener('click',function(e){if(navOpen()&&(!side.contains(e.target)||e.target.closest('a')))nav(false)});
+  window.matchMedia('(min-width:961px)').addEventListener('change',function(m){if(m.matches&&navOpen())nav(false)});
   document.addEventListener('keydown',function(e){
     if(lb.classList.contains('open')){if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();if(e.key==='Escape')closeLb()}return}
     if((e.key==='Enter'||e.key===' ')&&e.target.matches&&e.target.matches('figure.screen img')){e.preventDefault();openLb(e.target);return}
-    if(e.key==='Escape'&&nav.classList.contains('open'))setNav(false,true)});
-  var links=Array.prototype.slice.call(document.querySelectorAll('.toc a')),map={};links.forEach(function(a){map[a.getAttribute('href').slice(1)]=a});
-  if('IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(en){if(en.isIntersecting){links.forEach(function(a){a.classList.remove('active')});var a=map[en.target.id];if(a){a.classList.add('active');var n=a.parentNode,t=a.offsetTop;if(t<n.scrollTop+40||t>n.scrollTop+n.clientHeight-60)n.scrollTop=t-n.clientHeight/3}}})},{rootMargin:'0px 0px -75% 0px'});
-    Object.keys(map).forEach(function(id){var el=document.getElementById(id);if(el)io.observe(el)})}
+    if(e.key==='Escape'&&navOpen())nav(false,true)});
+  var q=document.getElementById('q'),toc=document.querySelector('.toc'),res=document.querySelector('.results'),index=[],sec='';
+  [].forEach.call(document.querySelectorAll('main h2[id],main h3,main h4,main p,main li,main tr,main figcaption'),function(el){
+    if(el.matches('h2'))sec=el.lastChild.textContent.trim();
+    if(!sec||el.closest('section.part')||(el.tagName==='P'&&el.closest('tr')))return;
+    var t=(el.tagName==='TR'?[].map.call(el.children,function(c){return c.textContent}).join(': '):el.textContent).replace(/\s+/g,' ').trim();
+    if(el.tagName==='FIGCAPTION')t=t.replace(/^SCREEN/,'');
+    if(el.matches('h2'))t=sec;index.push({el:el,sec:sec,t:t,l:t.toLowerCase(),head:/^H/.test(el.tagName)})});
+  function search(){var s=q.value.trim().toLowerCase().replace(/\s+/g,' ');res.textContent='';var on=s.length>1;toc.hidden=on;res.hidden=!on;if(!on)return;
+    var hits=index.filter(function(x){return x.l.indexOf(s)>-1});hits=hits.filter(function(x){return x.head}).concat(hits.filter(function(x){return !x.head}));
+    var c=document.createElement('p');c.className='count';c.textContent=hits.length?(hits.length>40?'First 40 of '+hits.length+' matches':hits.length+(hits.length===1?' match':' matches')):'No matches. Try another word.';res.appendChild(c);
+    hits.slice(0,40).forEach(function(x){var a=document.createElement('a'),b=document.createElement('b'),i=x.l.indexOf(s),from=Math.max(0,i-40);
+      if(from)from=x.t.indexOf(' ',from)+1||from;if(from>i)from=i;var m=document.createElement('mark'),end=i+s.length;
+      a.href='#';b.textContent=x.sec;a.appendChild(b);a.appendChild(document.createTextNode((from?'… ':'')+x.t.slice(from,i)));m.textContent=x.t.slice(i,end);a.appendChild(m);
+      a.appendChild(document.createTextNode((x.t.length>end+60?x.t.slice(end,end+60).replace(/\s\S*$/,'')+' …':x.t.slice(end))));
+      a.addEventListener('click',function(e){e.preventDefault();x.el.scrollIntoView();x.el.classList.remove('hit');void x.el.offsetWidth;x.el.classList.add('hit')});res.appendChild(a)})}
+  q.addEventListener('input',search);q.addEventListener('keydown',function(e){if(e.key==='Escape'){q.value='';search()}});
   // Print guide: screenshots load lazily, so fetch them all before opening the print dialog.
   var printBtn=document.getElementById('print-guide'),printLeft=0,printTimer=null;
   function printNow(){
