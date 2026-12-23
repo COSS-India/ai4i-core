@@ -15,6 +15,7 @@ from ai4i_core.exceptions import AppError
 from pydantic import ValidationError
 
 from app.gateway.services.python_tools.client import PythonRunnerClient, PythonRunnerUnavailable
+from app.gateway.services.python_tools.wire import Credential
 from app.python_runner.app import create_app
 from app.python_runner.config import RunnerSettings
 from app.registry.services import discovery
@@ -67,7 +68,7 @@ async def test_runner_runs_a_call_and_a_check_with_its_token(runner):
     headers = {"Authorization": f"Bearer {RUNNER_TOKEN}"}
     call = await runner.post("/v1/call", json=_call_body(), headers=headers)
     assert call.status_code == 200
-    assert call.json() == {"ok": True, "output": "HI", "logs": "", "timed_out": False, "too_large": False}
+    assert call.json() == {"ok": True, "output": "HI", "timed_out": False}
     check = await runner.post("/v1/check", json={"code": SCRIPT, "timeout_s": 10}, headers=headers)
     assert check.status_code == 200 and check.json()["ok"] is True
 
@@ -185,7 +186,7 @@ async def test_client_sends_the_token_and_the_key_only_as_data():
 
     client = _client(handler)
     result = await client.call(
-        SCRIPT, "shout", {"text": "hi"}, 5, credential=("https://api.tools.test", {"X-Api-Key": "k"})
+        SCRIPT, "shout", {"text": "hi"}, 5, credential=Credential(endpoint_url="https://api.tools.test", headers={"X-Api-Key": "k"})
     )
     await client.aclose()
     assert result.ok and result.output == "HI"

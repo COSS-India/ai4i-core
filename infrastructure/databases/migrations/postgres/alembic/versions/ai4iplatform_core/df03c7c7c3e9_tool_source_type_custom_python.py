@@ -1,14 +1,4 @@
-"""tool_source_type: custom_python, a tool server whose tools are a Python script
-
-A custom_python server keeps its script in tool_servers.config (python_code)
-and its tools run in the Python tool runner. config is JSONB, so only the
-enum changes.
-
-ADD VALUE runs outside the migration's transaction (autocommit_block, which
-needs env.py's transaction_per_migration=True). Postgres cannot drop an enum
-value, so the downgrade leaves custom_python in the type. It refuses to run
-while custom_python servers exist: the older service could not read them.
-Delete those servers first.
+"""tool_source_type: add custom_python
 
 Revision ID: df03c7c7c3e9
 Revises: b82434c5a8f1

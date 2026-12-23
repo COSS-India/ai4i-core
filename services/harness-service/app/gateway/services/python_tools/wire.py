@@ -41,8 +41,4 @@ class RunResult(_Body):
     ok: bool
     # The method's result (ok) or the error with the script's traceback (not ok).
     output: str
-    # The script's print() output, capped.
-    logs: str = ""
     timed_out: bool = False
-    # The result is over the runner's output cap.
-    too_large: bool = False

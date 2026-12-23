@@ -191,6 +191,9 @@ MONTY_MODULES = frozenset(
 )  # fmt: skip
 
 
+_HTTP_PACKAGES = frozenset({"httpx", "requests", "aiohttp", "urllib", "urllib3", "http"})
+
+
 def check_imports(tree: ast.Module) -> None:
     for module, line in _imports(tree):
         if module.startswith("."):
@@ -202,9 +205,6 @@ def check_imports(tree: ast.Module) -> None:
                 f"line {line}: module '{top}' is not available in the tool sandbox.{hint}"
                 f" Available: {', '.join(sorted(MONTY_MODULES))}"
             )
-
-
-_HTTP_PACKAGES = frozenset({"httpx", "requests", "aiohttp", "urllib", "urllib3", "http"})
 
 
 def _calls_http_request(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:

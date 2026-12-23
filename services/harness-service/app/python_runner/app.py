@@ -71,8 +71,7 @@ def create_app(
 
     @app.post("/v1/call", dependencies=[Depends(authorized)])
     async def call(body: CallRequest) -> RunResult:
-        credential = (body.credential.endpoint_url, body.credential.headers) if body.credential else None
-        return await sandbox.call(body.code, body.method, body.arguments, body.timeout_s, credential=credential)
+        return await sandbox.call(body.code, body.method, body.arguments, body.timeout_s, credential=body.credential)
 
     @app.post("/v1/check", dependencies=[Depends(authorized)])
     async def check(body: CheckRequest) -> RunResult:

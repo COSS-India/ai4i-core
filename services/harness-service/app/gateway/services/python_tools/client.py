@@ -49,14 +49,11 @@ class PythonRunnerClient:
         arguments: dict[str, Any],
         timeout_s: float,
         *,
-        credential: Optional[tuple[Optional[str], dict[str, str]]] = None,
+        credential: Optional[Credential] = None,
     ) -> RunResult:
-        """Call ``method``. ``credential`` is (endpoint_url, headers): the runner
-        adds the headers to http_request calls to endpoint_url's origin only."""
-        key = None
-        if credential is not None and credential[0] and credential[1]:
-            key = Credential(endpoint_url=credential[0], headers=credential[1])
-        body = CallRequest(code=code, method=method, arguments=arguments, timeout_s=timeout_s, credential=key)
+        """Call ``method``. The runner adds ``credential``'s headers to
+        http_request calls to its endpoint_url's origin only."""
+        body = CallRequest(code=code, method=method, arguments=arguments, timeout_s=timeout_s, credential=credential)
         return await self._post("/v1/call", body, timeout_s)
 
     async def check(self, code: str, timeout_s: float) -> RunResult:

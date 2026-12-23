@@ -23,6 +23,7 @@ from app.gateway.services.openapi_adapter import OpenApiBindingError, call_opera
 from app.gateway.services.output import truncate_utf8
 from app.gateway.services.output_check import output_errors
 from app.gateway.services.python_tools.client import PythonRunnerClient, PythonRunnerUnavailable
+from app.gateway.services.python_tools.wire import Credential as RunnerCredential
 from app.gateway.services.registry_client import BindingNotShared, BindingResolver
 
 logger = logging.getLogger(__name__)
@@ -144,8 +145,10 @@ class ToolExecutor:
             return CallOutcome(_error(ec.TOOL_MISCONFIGURED, "The tool server has no Python code."))
         if self._python is None:
             return CallOutcome(_error(ec.TOOL_MISCONFIGURED, "Custom Python tools are not enabled here."))
-        # The key, if any, goes only to requests to the server's endpoint_url host.
-        key = (target.server.endpoint_url, credential_headers(target.credential)) if target.credential else None
+        # The key, if any, goes only to requests to the server's endpoint_url origin.
+        key = None
+        if target.credential and target.server.endpoint_url:
+            key = RunnerCredential(endpoint_url=target.server.endpoint_url, headers=credential_headers(target.credential))
         try:
             run = await self._python.call(
                 target.server.python_code, target.upstream_name, arguments, target.timeout_ms / 1000, credential=key

@@ -9,11 +9,12 @@ from ai4i_core.exceptions import AppError
 from pydantic import ValidationError
 
 from app.core.limits import PYTHON_CODE_MAX_BYTES
+from app.gateway.services.egress import build_egress
 from app.gateway.services.python_tools.parser import ScriptError, parse_tools
 from app.python_runner.sandbox import MontySandbox
 from app.registry.schemas.tool import ToolServerCreate, server_config
 from app.registry.services import discovery
-from tests.gateway.conftest import make_binding
+from tests.gateway.conftest import make_binding, runner_settings
 
 SCRIPT = textwrap.dedent(
     '''
@@ -165,7 +166,10 @@ def test_injected_argument_with_a_default_is_left_out_of_the_schema():
 
 @pytest.fixture
 async def sandbox():
-    sandbox = MontySandbox(memory_mb=64, max_output_bytes=64 * 1024, max_workers=2)
+    _, egress_factory = build_egress(runner_settings())
+    sandbox = MontySandbox(
+        egress_factory=egress_factory, memory_mb=64, max_output_bytes=64 * 1024, max_workers=2, max_http_calls=20
+    )
     yield sandbox
     await sandbox.aclose()
 
@@ -176,11 +180,12 @@ def one_tool(body: str, name: str = "f", header: str = "") -> str:
     return f"{header}class Tools:\n    def {name}(self):\n        '''Doc.'''\n{lines}\n"
 
 
-async def test_call_returns_json_result_and_captures_prints(sandbox):
+async def test_call_returns_json_result_without_prints(sandbox, capfd):
     result = await sandbox.call(SCRIPT, "to_inr", {"amount": 2}, 10)
     assert result.ok, result.output
     assert result.output == '{"inr": 166.0, "currency": "USD"}'
-    assert result.logs == "converting 2\n"
+    # print() output is neither part of the result nor written to the runner's own output.
+    assert "converting" not in capfd.readouterr().out
 
 
 async def test_async_method_and_str_result(sandbox):
@@ -228,7 +233,8 @@ async def test_memory_limit(sandbox):
 
 async def test_output_over_the_cap_is_refused(sandbox):
     result = await sandbox.call(one_tool("return 'x' * (200 * 1024)"), "f", {}, 10)
-    assert result.too_large and not result.ok
+    assert not result.ok
+    assert result.output == f"The tool's output exceeds {64 * 1024} bytes."
 
 
 async def test_each_call_starts_from_a_fresh_script(sandbox):
@@ -247,12 +253,6 @@ async def test_check_reports_what_monty_cannot_run(sandbox):
     result = await sandbox.check("class Base:\n    pass\n\n\nclass Tools(Base):\n    pass\n", 10)
     assert not result.ok
     assert "inheritance" in result.output
-
-
-async def test_http_request_without_egress_is_refused(sandbox):
-    result = await sandbox.call(SCRIPT, "fetch", {"item": "7"}, 10)
-    assert not result.ok
-    assert "http_request is not available" in result.output
 
 
 # ── discovery, as the registry runs it ──
