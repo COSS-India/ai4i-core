@@ -3,7 +3,7 @@
 Attach this file in AI Switch under Tools > Register tool server > Python script
 (or send it as "python_code" to POST /api/v1/tool-servers with source_type
 "custom_python"). It becomes three draft tools: count_words, days_between and
-split_text. It uses only the standard library, so it runs anywhere.
+split_text. Tools run in the platform's Python sandbox (Monty).
 
 The rules:
   - The file has a top-level `class Tools`.
@@ -15,8 +15,17 @@ The rules:
   - Return a str or anything JSON can encode (dict, list, number ...).
   - Raise an exception to report a failure: the caller sees its message.
   - print() goes to the logs, not to the result.
-  - Imports: the standard library, plus the packages the platform allows
-    (by default httpx and pydantic).
+  - Imports: the modules the sandbox has (asyncio, base64, collections, csv,
+    dataclasses, datetime, decimal, hashlib, itertools, json, math, random, re,
+    time, typing ...). No pip packages, no files, no environment variables.
+  - Network: `await http_request(method, url, params=None, headers=None,
+    json=None, data=None)` in an `async def` method; it returns a dict with
+    status, headers, text and json. It does not raise on 4xx/5xx, so check
+    status. See weather_tools.py, and failing_tools.py for errors.
+  - API keys: never put them in the script. Register the server with
+    endpoint_url and an API key; the platform adds it to requests to that
+    host. See api_key_tools.py.
+  - Not supported in the sandbox: class inheritance, `async with`.
 """
 
 import asyncio
@@ -28,7 +37,7 @@ from typing import Literal, Optional
 class Tools:
     def __init__(self):
         # Runs before every call. Keep it cheap and don't store secrets here.
-        self.word_pattern = re.compile(r"\w+", re.UNICODE)
+        self.word_pattern = re.compile(r"\w+")
 
     def count_words(self, text: str, top: int = 5) -> dict:
         """Count the words in a text and list the most frequent ones.
@@ -72,7 +81,7 @@ class Tools:
         """
         if max_chars < 1:
             raise ValueError("max_chars must be at least 1")
-        await asyncio.sleep(0)  # async tools work the same way; await I/O here (e.g. httpx.AsyncClient)
+        await asyncio.sleep(0)  # async tools work the same way; await http_request(...) here
         chunks: list[str] = []
         rest = text.strip()
         while len(rest) > max_chars:
