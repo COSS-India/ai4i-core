@@ -64,7 +64,7 @@ aiohappyeyeballs==2.7.1  # via aiohttp
 aiohttp==3.14.5  # via tritonclient
 aiokafka==0.15.0  # via ai4i-core
 aiosignal==1.4.0  # via aiohttp
-aiosmtplib==3.0.2  # via ai4i-core
+aiosmtplib==5.1.2  # via ai4i-core
 annotated-doc==0.0.7  # via fastapi, typer
 annotated-types==0.8.0  # via pydantic
 anyio==4.16.0  # via fastapi, httpx, starlette, watchfiles
@@ -80,7 +80,7 @@ charset-normalizer==3.5.3  # via requests
 click==8.5.1  # via presidio-analyzer, uvicorn
 cloudpathlib==0.26.0  # via weasel
 confection==0.1.5  # via thinc, weasel
-cryptography==48.0.1  # via presidio-anonymizer
+cryptography==50.0.0  # via presidio-anonymizer
 cymem==2.0.16  # via preshed, spacy, thinc
 deprecated==1.3.1  # via limits
 filelock==4.3.2  # via tldextract
