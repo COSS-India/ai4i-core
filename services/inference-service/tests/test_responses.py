@@ -90,7 +90,12 @@ class _Upstream:
 
 # Hosts the stubbed DNS knows; any other host goes to the real lookup (IP
 # literals and localhost resolve offline, *.invalid never does).
-_DNS = {"files": ["93.184.216.34"], "internal.svc": ["10.1.2.3"], "mixed.example": ["93.184.216.34", "127.0.0.1"]}
+_DNS = {
+    "files": ["93.184.216.34"], "cdn.example": ["93.184.216.35"],
+    "internal.svc": ["10.1.2.3"], "mixed.example": ["93.184.216.34", "127.0.0.1"],
+}
+# url -> Location it redirects to (stubbed; no real request is made).
+_REDIRECTS: Dict[str, str] = {}
 _real_host_addresses = responses_url_guard._host_addresses
 
 
@@ -98,6 +103,14 @@ async def _fake_host_addresses(host: str) -> List[str]:
     if host in _DNS:
         return _DNS[host]
     return await _real_host_addresses(host)
+
+
+async def _fake_redirect_location(url: str, transport: Any = None) -> Optional[str]:
+    if url == "http://files/unreachable.wav":
+        raise httpx.ConnectError("refused")
+    if url == "http://files/forbidden.wav":
+        raise responses_url_guard._NotFetchable(403)
+    return _REDIRECTS.get(url)
 
 
 def _json(body: Any, status: int = 200):
@@ -136,6 +149,7 @@ def harness():
             patch.object(llm_service, "get_fallbacks", new=AsyncMock(return_value=fallbacks or [])),
             patch.object(llm_service, "traced_inference", new=recording_traced_inference),
             patch.object(responses_url_guard, "_host_addresses", new=_fake_host_addresses),
+            patch.object(responses_url_guard, "_redirect_location", new=_fake_redirect_location),
         ])
         for p in patches:
             p.start()
@@ -513,3 +527,96 @@ def test_public_or_data_input_url_forwarded(harness, url):
     assert resp.status_code == 200, resp.text
     assert len(upstream.requests) == 1
 
+
+
+# ── input URL redirects (the model server follows them) ──────────────────────
+
+@pytest.fixture
+def redirects():
+    _REDIRECTS.clear()
+    yield _REDIRECTS
+    _REDIRECTS.clear()
+
+
+@pytest.mark.parametrize("target", [
+    "http://169.254.169.254/latest/meta-data/",
+    "http://internal.svc/a.wav",
+    "http://127.0.0.1/a.wav",
+    "file:///etc/passwd",
+])
+def test_redirect_to_a_non_public_url_rejected_before_any_call(harness, redirects, target):
+    redirects["http://files/a.wav"] = "https://cdn.example/b.wav"
+    redirects["https://cdn.example/b.wav"] = target
+    client, upstream, spans = harness(_SERVICES, _json(_asr_reply()))
+    resp = client.post("/api/v1/responses", json=_asr_request_for("http://files/a.wav"))
+
+    assert resp.status_code == 400
+    assert resp.json()["error"]["param"] == "input"
+    assert upstream.requests == []
+    assert spans == []
+
+
+def test_redirecting_url_is_replaced_by_its_final_one(harness, redirects):
+    redirects["http://files/a.wav"] = "https://cdn.example/b.wav"
+    redirects["https://cdn.example/b.wav"] = "/c.wav"  # relative Location
+    client, upstream, _ = harness(_SERVICES, _json(_asr_reply()))
+    resp = client.post("/api/v1/responses", json=_asr_request_for("http://files/a.wav"))
+
+    assert resp.status_code == 200, resp.text
+    (sent,) = upstream.requests
+    assert json.loads(sent.content)["input"][0]["content"][0]["audio_url"] == "https://cdn.example/c.wav"
+
+
+def test_url_without_redirect_is_forwarded_unchanged(harness, redirects):
+    client, upstream, _ = harness(_SERVICES, _json(_asr_reply()))
+    client.post("/api/v1/responses", json=_ASR_REQUEST)
+
+    (sent,) = upstream.requests
+    assert json.loads(sent.content) == {**_ASR_REQUEST, "model": "upstream-asr"}
+
+
+def test_redirect_loop_rejected(harness, redirects):
+    redirects["http://files/a.wav"] = "http://files/b.wav"
+    redirects["http://files/b.wav"] = "http://files/a.wav"
+    client, upstream, _ = harness(_SERVICES, _json(_asr_reply()))
+    resp = client.post("/api/v1/responses", json=_asr_request_for("http://files/a.wav"))
+
+    assert resp.status_code == 400
+    assert "redirects more than" in resp.json()["error"]["message"]
+    assert upstream.requests == []
+
+
+def test_unreachable_url_rejected(harness, redirects):
+    client, upstream, _ = harness(_SERVICES, _json(_asr_reply()))
+    resp = client.post("/api/v1/responses", json=_asr_request_for("http://files/unreachable.wav"))
+
+    assert resp.status_code == 400
+    assert upstream.requests == []
+
+
+def test_url_answering_an_error_rejected(harness, redirects):
+    client, upstream, _ = harness(_SERVICES, _json(_asr_reply()))
+    resp = client.post("/api/v1/responses", json=_asr_request_for("http://files/forbidden.wav"))
+
+    assert resp.status_code == 400
+    assert "HTTP 403" in resp.json()["error"]["message"]
+    assert upstream.requests == []
+
+
+@pytest.mark.asyncio
+async def test_redirect_location_reads_only_status_and_headers():
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/moved":
+            return httpx.Response(302, headers={"location": "https://cdn.example/x.wav"})
+        if req.url.path == "/gone":
+            return httpx.Response(404)
+        if req.url.path == "/no-location":
+            return httpx.Response(302)
+        return httpx.Response(200, content=b"RIFF....")
+
+    transport = httpx.MockTransport(handler)
+    assert await responses_url_guard._redirect_location("http://files/moved", transport) == "https://cdn.example/x.wav"
+    assert await responses_url_guard._redirect_location("http://files/audio.wav", transport) is None
+    for path in ("/gone", "/no-location"):
+        with pytest.raises(responses_url_guard._NotFetchable):
+            await responses_url_guard._redirect_location(f"http://files{path}", transport)

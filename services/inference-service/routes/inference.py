@@ -26,7 +26,7 @@ from config import settings
 from models.common import ChatCompletionResponse, GenericInferenceResponse
 from orchestrator import Orchestrator
 from services.llm_service import OpenAIProxyService, SpeechAudio, openai_error_body
-from services.responses_url_guard import responses_input_url_error
+from services.responses_url_guard import check_responses_input_urls
 from services.service_fallback import fallback_span_attrs
 from trace.request_span import traced_span, get_context_attributes
 from utils.failover import AllServicesUnavailableError
@@ -1140,7 +1140,8 @@ async def audio_speech(
 # comes back unchanged. asr bills the reply's metadata.audio_seconds as
 # minutes (the request has only an audio URL); tts bills input characters.
 # URLs in `input` are fetched by the model server, so they must point at
-# public hosts (services/responses_url_guard.py).
+# public hosts, redirects included; a redirecting URL is replaced by its final
+# one (services/responses_url_guard.py).
 # auth-service maps quotas by path and cannot tell which task this is, so the
 # task's permission and quota are checked here once the service is resolved.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1208,7 +1209,10 @@ async def responses(
         # Task type unknown until the service resolves; set below.
         _seed_llm_request_attrs(req_attrs, request, task_type="")
 
-        invalid = _responses_request_error(payload) or await responses_input_url_error(payload)
+        invalid = _responses_request_error(payload)
+        if invalid is None:
+            # Redirects are followed and checked here; the model gets the final URL.
+            invalid, payload = await check_responses_input_urls(payload)
         if invalid is not None:
             # Never proxied, so never billed; still traced like /audio/speech.
             param, message = invalid
