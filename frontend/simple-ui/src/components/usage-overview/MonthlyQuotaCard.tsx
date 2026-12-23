@@ -108,13 +108,19 @@ const QuotaLegend: React.FC = () => (
   </HStack>
 );
 
-/** A dropdown of the Tiers held this month when there are several; the Tier's name otherwise. */
-const TierPicker: React.FC<{ tiers: QuotaTier[]; selected: QuotaTier; onSelect: (tierId: string) => void }> = ({
+/**
+ * The current Tier's name when it is the only Tier this month; otherwise a
+ * dropdown of the Tiers held this month. Without a current Tier, the dropdown
+ * opens on "No current Tier" (the No Tier message), with earlier Tiers to pick.
+ */
+const TierPicker: React.FC<{ tiers: QuotaTier[]; selected: QuotaTier | null; onSelect: (tierId: string) => void }> = ({
   tiers,
   selected,
   onSelect,
 }) => {
-  if (tiers.length < 2) {
+  const hasCurrent = tiers.some((t) => t.isCurrent);
+  if (tiers.length === 0) return null;
+  if (tiers.length === 1 && hasCurrent && selected) {
     return (
       <Tooltip label={QUOTA.TIER_TIP} hasArrow openDelay={150}>
         <Badge colorScheme="blue" variant="subtle" textTransform="none" fontWeight="semibold">
@@ -130,9 +136,10 @@ const TierPicker: React.FC<{ tiers: QuotaTier[]; selected: QuotaTier; onSelect: 
       maxW="280px"
       borderRadius="md"
       aria-label={QUOTA.TIER_SELECT_LABEL}
-      value={selected.tierId}
+      value={selected?.tierId ?? ""}
       onChange={(e) => onSelect(e.target.value)}
     >
+      {hasCurrent ? null : <option value="">{QUOTA.NO_CURRENT_TIER}</option>}
       {tiers.map((tier) => (
         <option key={tier.tierId} value={tier.tierId}>
           {tier.tierName}
@@ -156,8 +163,9 @@ interface MonthlyQuotaCardProps {
 const MonthlyQuotaCard: React.FC<MonthlyQuotaCardProps> = ({ quota, isLoading, isError }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const tiers = quota?.tiers ?? [];
-  // The current Tier unless the user picked another that is still in the data.
-  const selected = tiers.find((t) => t.tierId === selectedId) ?? tiers.find((t) => t.isCurrent) ?? tiers[0];
+  // The current Tier unless the user picked another that is still in the data;
+  // none without a current Tier, so the No Tier message shows first.
+  const selected = tiers.find((t) => t.tierId === selectedId) ?? tiers.find((t) => t.isCurrent) ?? null;
   const month = quota ? formatBillingMonthLong(quota.billingMonth) : null;
   const resets = quota ? formatQuotaResetDate(quota.billingMonth) : null;
 
@@ -189,7 +197,7 @@ const MonthlyQuotaCard: React.FC<MonthlyQuotaCardProps> = ({ quota, isLoading, i
           <Box>
             <HStack spacing={3} flexWrap="wrap">
               <Text fontSize="sm" fontWeight="semibold" color="gray.600">{QUOTA.TITLE}</Text>
-              {selected ? <TierPicker tiers={tiers} selected={selected} onSelect={setSelectedId} /> : null}
+              <TierPicker tiers={tiers} selected={selected} onSelect={setSelectedId} />
             </HStack>
             {month && resets && selected ? (
               <Text fontSize="xs" color="gray.500" mt={1}>{QUOTA.META(month, resets)}</Text>

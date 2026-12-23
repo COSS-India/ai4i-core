@@ -42,6 +42,7 @@ export const USAGE_OVERVIEW = {
     TIER_TIP: `Quotas come from the ${INSTITUTION.toLowerCase()}'s current Tier.`,
     TIER_SELECT_LABEL: "Tier",
     CURRENT_SUFFIX: " (current)",
+    NO_CURRENT_TIER: "No current Tier",
     EARLIER_TIER_NOTE:
       "An earlier Tier this month. Its quota no longer applies: new requests count against the current Tier. Only task types used under it are shown.",
     META: (month: string, resetDate: string) =>

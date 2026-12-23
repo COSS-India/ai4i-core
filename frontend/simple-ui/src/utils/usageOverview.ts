@@ -88,10 +88,19 @@ export function quotaPercentUsed(item: QuotaFigures): number {
   return item.used > 0 ? 100 : 0;
 }
 
+/**
+ * Exhausted as billing enforces it: used >= quota (the kafka consumer's
+ * monthly_quota_used >= monthly_quota_snap). Decided from the raw figures, not
+ * percentageUsed, which the API rounds to 2 dp: 99.996 of 100 arrives as 100.0
+ * though requests are still served. Any use of a 0 quota is exhausted.
+ */
+export function quotaExhausted(item: Pick<QuotaFigures, "quota" | "used">): boolean {
+  return item.quota > 0 ? item.used >= item.quota : item.used > 0;
+}
+
 export function quotaStatus(item: QuotaFigures, nearingPct: number): QuotaStatus {
-  const pct = quotaPercentUsed(item);
-  if (pct >= 100) return "exhausted";
-  if (pct >= nearingPct) return "nearing";
+  if (quotaExhausted(item)) return "exhausted";
+  if (quotaPercentUsed(item) >= nearingPct) return "nearing";
   if (item.used <= 0) return "unused";
   return "within";
 }
@@ -109,13 +118,14 @@ const toTenths = (pct: number) => Math.round(Number((pct * 10).toPrecision(15)))
  * read 100.0% / 0.0% (the API sends e.g. 125 / −25). Rounding each to one
  * decimal on its own can make them add up to 100.1%, so % remaining is taken
  * as 100.0% less the rounded % used, matching the API's percentageRemaining
- * (100 − percentageUsed) to one decimal. Below 100% used never reads 100.0%.
+ * (100 − percentageUsed) to one decimal. Never reads 100.0% unless exhausted
+ * (quotaExhausted), even when the API's rounded percentageUsed is 100.
  */
 export function formatQuotaPercents(item: QuotaFigures): { used: string; remaining: string } {
   const pctUsed = quotaPercentUsed(item);
   const pctRemaining = isNum(item.percentageRemaining) ? item.percentageRemaining : 100 - pctUsed;
   let usedTenths = 1000 - toTenths(Math.min(100, Math.max(0, pctRemaining)));
-  if (pctUsed < 100) usedTenths = Math.min(usedTenths, 999);
+  if (!quotaExhausted(item)) usedTenths = Math.min(usedTenths, 999);
   return { used: `${(usedTenths / 10).toFixed(1)}%`, remaining: `${((1000 - usedTenths) / 10).toFixed(1)}%` };
 }
 
@@ -194,6 +204,23 @@ const tierKey = (id: string | null | undefined) => id?.trim().toLowerCase() || n
 
 type BreakdownTier = TenantQuotaUsage["tierBreakdown"][number];
 
+/** usage-tenant's tierId for an institution without a Tier (the backend's _tier_key). */
+const UNASSIGNED_TIER = "unassigned";
+
+/**
+ * The current Tier's id. When the institution could be read, its tier_id —
+ * null there means no Tier. Only when that read failed, usage-tenant's tierId
+ * (the Tier of the latest usage in the period), never its "unassigned".
+ */
+function currentTierId(
+  tenant: Pick<TenantView, "tier_id"> | null,
+  usage: Pick<TenantQuotaUsage, "tierId"> | null,
+): string | null {
+  if (tenant) return tierKey(tenant.tier_id);
+  const fromUsage = tierKey(usage?.tierId);
+  return fromUsage === UNASSIGNED_TIER ? null : fromUsage;
+}
+
 /** A Tier's task types that have a quota row this month. */
 function quotaRows(tier: BreakdownTier | undefined): InstitutionQuotaItem[] {
   return (tier?.taskTypes ?? []).flatMap((row) =>
@@ -216,8 +243,8 @@ function quotaRows(tier: BreakdownTier | undefined): InstitutionQuotaItem[] {
  * (usage-tenant's tierBreakdown), the current Tier first. A Tier change starts
  * a fresh quota, so each Tier's use counts only against its own quota.
  *
- * The current Tier is the institution's tier_id; the response's tierId (the
- * Tier of the latest usage in the period) only when that is missing. It lists
+ * The current Tier is the institution's tier_id (see currentTierId); without
+ * one there is no current Tier, and earlier Tiers are still listed. It lists
  * every task type it sets a quota for (tier_limits), so unused ones show as
  * Not used yet — tierBreakdown only has the ones used this month. Its limit
  * wins over the Tier's, since enforcement counts against it.
@@ -228,8 +255,9 @@ export function buildInstitutionQuota(
   fallbackMonth: string,
 ): InstitutionQuota {
   const breakdown = usage?.tierBreakdown ?? [];
-  const assignedId = tierKey(tenant?.tier_id);
-  const currentId = assignedId ?? tierKey(usage?.tierId);
+  const currentId = currentTierId(tenant, usage);
+  // Set only when the current Tier came from the institution, not the usage-tenant fallback.
+  const assignedId = tenant ? currentId : null;
   const tiers: QuotaTier[] = [];
 
   if (currentId) {

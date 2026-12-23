@@ -88,6 +88,14 @@ describe('quotaStatus', () => {
     expect(quotaStatus({ quota: 100, used }, 80)).toBe(expected);
   });
 
+  it("decides Exhausted from used >= quota, not the API's rounded percentage", () => {
+    // 99.996 of 100: the API rounds percentageUsed to 100.0, but 0.004 units are left.
+    const almost = { quota: 100, used: 99.996, remaining: 0.004, percentageUsed: 100, percentageRemaining: 0 };
+    expect(quotaStatus(almost, 80)).toBe('nearing');
+    expect(formatQuotaPercents(almost)).toEqual({ used: '99.9%', remaining: '0.1%' });
+    expect(quotaStatus({ quota: 100, used: 100, remaining: 0, percentageUsed: 100, percentageRemaining: 0 }, 80)).toBe('exhausted');
+  });
+
   it('treats any use of a 0 quota as exhausted', () => {
     expect(quotaStatus({ quota: 0, used: 1 }, 80)).toBe('exhausted');
     expect(quotaStatus({ quota: 0, used: 0 }, 80)).toBe('unused');
@@ -224,9 +232,25 @@ describe('buildInstitutionQuota', () => {
     expect(result.tiers[0].items).toEqual([masterLlm]);
   });
 
-  it('has no Tiers without any', () => {
-    expect(buildInstitutionQuota({ tier_id: null as unknown as string, tier_name: null as unknown as string, tier_limits: null }, null, '2026-12'))
-      .toEqual({ billingMonth: '2026-12', tiers: [] });
+  // An institution read with no Tier assigned.
+  const noTier = { tier_id: null as unknown as string, tier_name: null as unknown as string, tier_limits: null };
+
+  it('has no current Tier when the institution has none, even though usage-tenant sends "unassigned"', () => {
+    // usage-tenant for an institution with no Tier and no usage.
+    const result = buildInstitutionQuota(noTier, { tier: 'Unassigned', tierId: 'unassigned', tierBreakdown: [] }, '2026-12');
+    expect(result).toEqual({ billingMonth: '2026-12', tiers: [] });
+  });
+
+  it("doesn't mark an earlier Tier current when the institution has none now", () => {
+    // Its Tier was removed after usage under Master Tier, so usage-tenant's tierId is still Master Tier.
+    const result = buildInstitutionQuota(noTier, usage, '2026-11');
+    expect(result.tiers.some((t) => t.isCurrent)).toBe(false);
+    expect(result.tiers.map((t) => t.tierName)).toEqual(['Automation Tier Basic', 'Master Tier', 'ASR Basic', 'Avatar Basic']);
+  });
+
+  it('ignores "unassigned" when falling back after a failed institution read', () => {
+    const result = buildInstitutionQuota(null, { tier: 'Unassigned', tierId: 'unassigned', tierBreakdown: [] }, '2026-12');
+    expect(result.tiers).toEqual([]);
   });
 });
 

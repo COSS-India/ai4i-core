@@ -8,7 +8,8 @@ import MonthlyQuotaCard, { QuotaAlert } from "./MonthlyQuotaCard";
 import OverviewKpiPanels from "./OverviewKpiPanels";
 
 interface InstitutionOverviewTabProps {
-  overview: OverviewResponse;
+  /** The period's overview; undefined while it loads or after it failed (the dashboard shows that error). */
+  overview: OverviewResponse | undefined;
   /** The existing Request Volume & Health card, unchanged. */
   requestVolumeSection: React.ReactNode;
   tenantId: string | null;
@@ -18,6 +19,7 @@ interface InstitutionOverviewTabProps {
 /**
  * Institution Admin's Overview tab: quota alert, request KPIs for the period,
  * Request Volume & Health, and the monthly quota (which ignores the period).
+ * The quota alert and card render whether or not the period's overview loaded.
  */
 const InstitutionOverviewTab: React.FC<InstitutionOverviewTabProps> = ({
   overview,
@@ -39,8 +41,12 @@ const InstitutionOverviewTab: React.FC<InstitutionOverviewTabProps> = ({
   return (
     <VStack align="stretch" spacing={6}>
       <QuotaAlert quota={quota} />
-      <OverviewKpiPanels kpis={overview.kpis} />
-      {requestVolumeSection}
+      {overview ? (
+        <>
+          <OverviewKpiPanels kpis={overview.kpis} />
+          {requestVolumeSection}
+        </>
+      ) : null}
       <MonthlyQuotaCard quota={quota} isLoading={quotaQuery.isLoading} isError={quotaQuery.isError} />
     </VStack>
   );

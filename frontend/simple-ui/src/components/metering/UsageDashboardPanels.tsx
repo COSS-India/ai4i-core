@@ -52,7 +52,8 @@ export const TenantDashboardPanels: React.FC<TenantPanelsProps> = ({
   refreshNonce,
 }) => (
   <Box pt={2}>
-    {subTab === METERING.SUB_TAB.OVERVIEW && overview ? (
+    {/* Not gated on the overview: the monthly quota doesn't depend on the period. */}
+    {subTab === METERING.SUB_TAB.OVERVIEW ? (
       <InstitutionOverviewTab
         overview={overview}
         requestVolumeSection={requestVolumeSection}
