@@ -47,6 +47,7 @@ from app.registry.models.tool import (
     ToolCredential,
     ToolServer,
     ToolServerStatus,
+    ToolSourceType,
     ToolTest,
     ToolVersion,
     Visibility,
@@ -139,7 +140,7 @@ def _server_item(scope: CallerScope, server: ToolServer) -> ToolServerItem:
         name=server.name,
         source_type=enum_value(server.source_type),
         version=server.version,
-        endpoint_url=shown_url(config.endpoint_url, owned),
+        endpoint_url=shown_url(config.endpoint_url, owned) if config.endpoint_url else None,
         protocol_version=config.protocol_version,
         auth_header=config.auth_header,
         auth_scheme=config.auth_scheme,
@@ -158,7 +159,9 @@ def _server_ref(scope: CallerScope, server: ToolServer) -> ToolServerRef:
         id=server.id,
         name=server.name,
         source_type=enum_value(server.source_type),
-        endpoint_url=shown_url(config.endpoint_url, is_owned(scope, server.tenant_id)),
+        endpoint_url=(
+            shown_url(config.endpoint_url, is_owned(scope, server.tenant_id)) if config.endpoint_url else None
+        ),
         auth_header=config.auth_header,
         auth_scheme=config.auth_scheme,
         visibility=enum_value(server.visibility),
@@ -279,10 +282,12 @@ async def _server_detail(repo: ToolRepository, scope: CallerScope, server: ToolS
         shown = versions[tool.id] if every else [v for v in versions[tool.id] if enum_value(v.status) == _PUBLISHED]
         if shown:
             items.append(_tool_item(tool, shown))
+    config = server_config_of(server)
     return ToolServerDetail(
         **_server_item(scope, server).model_dump(),
-        # The document may carry the upstream's own URLs and keys: owner and ADMIN only.
-        openapi_doc=server_config_of(server).openapi_doc if owned or scope.is_admin else None,
+        # The document (or script) may carry the upstream's own URLs and keys: owner and ADMIN only.
+        openapi_doc=config.openapi_doc if owned or scope.is_admin else None,
+        python_code=config.python_code if owned or scope.is_admin else None,
         credential=await _credential_state(repo, scope, server),
         tools=items,
     )
@@ -488,6 +493,7 @@ async def create_server(
         endpoint_url=config.endpoint_url,
         openapi_doc=config.openapi_doc,
         credential=credential,
+        python_code=config.python_code,
     )
     discovered = index_discovered(result.tools)
     config.protocol_version = result.protocol_version
@@ -557,6 +563,12 @@ async def update_server(
         server.updated_by = actor
     if "auth_header" in body.model_fields_set:
         config = server_config_of(server)
+        if body.auth_header and enum_value(server.source_type) == ToolSourceType.CUSTOM_PYTHON.value:
+            raise AppError(
+                f"Tool server '{server.name}' runs a Python script and takes no API key.",
+                code="INVALID_PARAMETER",
+                status_code=422,
+            )
         scheme = body.auth_scheme if body.auth_header else None
         if (body.auth_header, scheme) != (config.auth_header, config.auth_scheme):
             if body.auth_header and not config.auth_header and not is_public(server.visibility):
@@ -736,6 +748,7 @@ async def refresh_server(
         endpoint_url=config.endpoint_url,
         openapi_doc=config.openapi_doc,
         credential=credential,
+        python_code=config.python_code,
     )
     discovered = index_discovered(result.tools)
 
