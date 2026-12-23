@@ -18,9 +18,12 @@ _HTTP_METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "tr
 _READ_METHODS = {"GET", "HEAD"}
 _PARAM_LOCATIONS = {"path", "query", "header"}
 _MAX_REF_DEPTH = 64
-# Caps the inlined size of a whole document: refs that fan out (A refs B twice, B refs C twice, ...)
-# grow exponentially while staying far under the depth limit.
+# Nodes walked while inlining a document's refs. A resolved ref is reused, so a shared
+# schema is walked once; refs inside a recursive cycle can't be reused, and this bounds them.
 _MAX_DEREF_NODES = 200_000
+# Nodes of one tool's input or output schema, expanded: refs that fan out (A refs B twice,
+# B refs C twice, ...) share objects while inlining but would serialize exponentially.
+_MAX_TOOL_SCHEMA_NODES = 20_000
 
 
 class DiscoveryFailed(Exception):
@@ -120,28 +123,63 @@ def _pointer(doc: dict[str, Any], ref: str) -> Any:
     return node
 
 
-def _deref(node: Any, doc: dict[str, Any], budget: list[int], stack: tuple[str, ...] = ()) -> Any:
-    """Inline local ``#/`` refs. A recursive ref becomes ``{}`` (accept anything).
+class _RefInliner:
+    """Inlines a document's local ``#/`` refs. A recursive ref becomes ``{}`` (accept anything).
 
-    ``budget`` is a one-item counter of nodes left for the whole document; running out raises.
+    A ref whose expansion is the same wherever it appears is resolved once and the result
+    object shared; the result must not be mutated.
     """
-    budget[0] -= 1
-    if budget[0] < 0:
-        raise DiscoveryFailed("openapi_doc expands to too large a schema")
-    if isinstance(node, list):
-        return [_deref(item, doc, budget, stack) for item in node]
-    if not isinstance(node, dict):
-        return node
-    ref = node.get("$ref")
-    if isinstance(ref, str):
+
+    def __init__(self, doc: dict[str, Any]):
+        self._doc = doc
+        self._budget = _MAX_DEREF_NODES
+        self._resolved: dict[str, Any] = {}
+
+    def inline(self, node: Any) -> Any:
+        return self._walk(node, ())[0]
+
+    def _walk(self, node: Any, stack: tuple[str, ...]) -> tuple[Any, frozenset[str]]:
+        """The inlined node, and the refs of ``stack`` its expansion cut as recursive."""
+        self._budget -= 1
+        if self._budget < 0:
+            raise DiscoveryFailed("openapi_doc expands to too large a schema")
+        if isinstance(node, list):
+            items = [self._walk(item, stack) for item in node]
+            return [value for value, _ in items], frozenset().union(*(cut for _, cut in items))
+        if not isinstance(node, dict):
+            return node, frozenset()
+        ref = node.get("$ref")
+        if not isinstance(ref, str):
+            members = {k: self._walk(v, stack) for k, v in node.items()}
+            return {k: value for k, (value, _) in members.items()}, frozenset().union(*(c for _, c in members.values()))
         if not ref.startswith("#/"):
             raise DiscoveryFailed(f"External $ref '{ref}' is not supported")
         if ref in stack or len(stack) >= _MAX_REF_DEPTH:
-            return {}
-        resolved = _deref(_pointer(doc, ref), doc, budget, stack + (ref,))
-        siblings = {k: _deref(v, doc, budget, stack) for k, v in node.items() if k != "$ref"}
-        return {**resolved, **siblings} if isinstance(resolved, dict) else resolved
-    return {k: _deref(v, doc, budget, stack) for k, v in node.items()}
+            return {}, frozenset({ref})
+        if ref in self._resolved:
+            resolved, cut = self._resolved[ref], frozenset()
+        else:
+            resolved, cut = self._walk(_pointer(self._doc, ref), stack + (ref,))
+            cut = cut - {ref}
+            if not cut:
+                self._resolved[ref] = resolved
+        siblings = {k: self._walk(v, stack) for k, v in node.items() if k != "$ref"}
+        cut = cut.union(*(c for _, c in siblings.values()))
+        if not isinstance(resolved, dict):
+            return resolved, cut
+        return {**resolved, **{k: value for k, (value, _) in siblings.items()}}, cut
+
+
+def _expanded_nodes(node: Any, seen: dict[int, int]) -> int:
+    """Nodes of ``node`` as serialized, counting a shared object at each place it appears."""
+    if not isinstance(node, (dict, list)):
+        return 1
+    known = seen.get(id(node))
+    if known is None:
+        children = node.values() if isinstance(node, dict) else node
+        known = 1 + sum(_expanded_nodes(child, seen) for child in children)
+        seen[id(node)] = known
+    return known
 
 
 def _json_schema(content: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
@@ -166,9 +204,10 @@ def parse_openapi(doc: dict[str, Any], base_url: str) -> list[DiscoveredTool]:
     if not isinstance(doc.get("paths"), dict):
         raise DiscoveryFailed("openapi_doc has no paths")
     tools: list[DiscoveredTool] = []
-    budget = [_MAX_DEREF_NODES]
+    inliner = _RefInliner(doc)
+    sizes: dict[int, int] = {}
     for path, raw_item in doc["paths"].items():
-        item = _deref(raw_item, doc, budget)
+        item = inliner.inline(raw_item)
         if not isinstance(item, dict):
             continue
         shared = item.get("parameters") or []
@@ -177,8 +216,12 @@ def parse_openapi(doc: dict[str, Any], base_url: str) -> list[DiscoveredTool]:
             if not isinstance(op, dict) or not op.get("operationId"):
                 continue
             tool = _operation_tool(op, method.upper(), path, shared, base_url)
-            if tool is not None:
-                tools.append(tool)
+            if tool is None:
+                continue
+            for schema in (tool.input_schema, tool.output_schema):
+                if _expanded_nodes(schema, sizes) > _MAX_TOOL_SCHEMA_NODES:
+                    raise DiscoveryFailed(f"Operation '{op['operationId']}' has too large a schema")
+            tools.append(tool)
     return tools
 
 

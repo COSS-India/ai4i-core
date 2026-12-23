@@ -14,7 +14,7 @@ from opentelemetry import trace
 from opentelemetry.trace import NonRecordingSpan, SpanContext, Status, StatusCode, TraceFlags
 from referencing import Registry
 from referencing.exceptions import Unresolvable
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
 from app.agent.context import RunContext
 from app.agent.graph import build_graph
@@ -160,9 +160,14 @@ class RunExecutor:
             return
         try:
             await self._process(run_id, owner, on_beat)
-        except (SQLAlchemyError, OSError) as exc:
-            # Escaped before the run recorded an outcome: ack'ing would strand it in queued.
+        except (OperationalError, InterfaceError, OSError) as exc:
+            # The store was unreachable before the run recorded an outcome: ack'ing would
+            # strand it in queued. Other database errors would fail the same way again.
             raise TransientError(f"run store unavailable: {type(exc).__name__}") from exc
+        except DBAPIError as exc:
+            if not exc.connection_invalidated:
+                raise
+            raise TransientError(f"run store connection lost: {type(exc).__name__}") from exc
         finally:
             await self._release(run_id, owner)
 

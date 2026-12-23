@@ -226,7 +226,7 @@ All routes are under `/api/v1`, served by harness-service. Tenant scope comes fr
 
 | Method | Path | Permission | Behaviour |
 |---|---|---|---|
-| POST | `/tool-servers` | `tools.write` | create with `endpoint_url`, `openapi_doc` (at most 1 MB; its local `$ref`s are inlined up to 200,000 nodes, beyond which discovery fails), `auth_header` + `api_key` (stored as the caller's key), `visibility`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a tool with a `draft` version 1; a server with more than 500 tools is refused (422 `TOO_MANY_TOOLS`) |
+| POST | `/tool-servers` | `tools.write` | create with `endpoint_url`, `openapi_doc` (at most 1 MB; its local `$ref`s are inlined, each shared schema once, and a tool whose input or output schema expands past 20,000 nodes fails discovery), `auth_header` + `api_key` (stored as the caller's key), `visibility`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a tool with a `draft` version 1; a server with more than 500 tools is refused (422 `TOO_MANY_TOOLS`) |
 | POST | `/tool-servers/{id}/refresh` | `tools.write` | re-discover (§5.4) |
 | PATCH | `/tool-servers/{id}` | `tools.write` | `status`, `auth_header`; clearing `auth_header` also clears `share_key` |
 | PATCH | `/tool-servers/{id}/share-key` | `tools.publish` | `share_key`: needs the owner's key stored (422 `SHARE_KEY_NOT_ALLOWED`); turning it off, or removing the owner's key while shared, is refused (409 `TOOL_KEY_NOT_SHAREABLE`) on a private server the owner's public agents use. Removing the owner's key turns it off |
@@ -344,7 +344,7 @@ Checkpointer tables (`langgraph-checkpoint-postgres`) live in the same schema. T
 
 | Method | Path | Behaviour |
 |---|---|---|
-| POST | `/api/v1/runs` | body `{agent_id, version?, thread_id?, input: {messages:[...]}, idempotency_key?, stream?: bool}`. `version` omitted = latest published. Returns `202 {run_id, thread_id, status}`. With `stream=true` it returns an SSE response instead |
+| POST | `/api/v1/runs` | body `{agent_id, version?, thread_id?, input: {messages:[...]}, idempotency_key?, stream?: bool}`. `version` omitted = latest published. Returns `202 {run_id, thread_id, status}`. With `stream=true` it returns an SSE response instead. The caller must be a user or an API key (`X-User-ID` or `X-API-Key-ID`), else 401: the run token is minted for one of them. The same holds for every A2A JSON-RPC call |
 | GET | `/api/v1/runs` | the tenant's runs, newest first, keyset-paged; filters `agent_id`, `thread_id`, `status`; summaries without input or output |
 | GET | `/api/v1/runs/{id}` | status, totals, final output, error |
 | GET | `/api/v1/runs/{id}/events` | SSE; `Last-Event-ID` resumes from `seq` |

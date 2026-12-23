@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from app.core import errors
 from app.core.cursor import decode_cursor, encode_cursor
 from app.core.errors import Conflict, NotFound
-from app.core.identity import get_identity
+from app.core.identity import get_identity, get_run_identity
 from app.dependencies import Runtime, get_runtime
 from app.repositories.runs import Identity
 from app.runtime import run_ops
@@ -63,7 +63,7 @@ async def list_runs(
 @router.post("", status_code=202, response_model=RunCreated)
 async def create_run(
     body: CreateRunRequest,
-    identity: Identity = Depends(get_identity),
+    identity: Identity = Depends(get_run_identity),
     rt: Runtime = Depends(get_runtime),
 ):
     if body.idempotency_key:

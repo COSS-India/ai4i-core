@@ -52,3 +52,12 @@ def get_identity(request: Request) -> Identity:
         tier_id=h.get("x-tier-id") or None,
         tenant_wide=bool(_permission_ids(h.get("x-permission-ids")) & _TENANT_WIDE_PERMISSION_IDS),
     )
+
+
+def get_run_identity(request: Request) -> Identity:
+    """The identity of a caller that starts runs: a user or an API key, as the
+    run's token is minted for one of them (and billed or revoked through it)."""
+    identity = get_identity(request)
+    if identity.user_id is None and identity.api_key_id is None:
+        raise AuthenticationRequiredError("Starting a run needs X-User-ID or X-API-Key-ID.")
+    return identity

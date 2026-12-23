@@ -17,6 +17,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from app.clients import Clients
 from app.core import crypto
+from app.core.body_limit import BodySizeLimitMiddleware
 from app.core.config import Settings, settings
 from app.core.tracing import setup_tracing, shutdown_tracing
 from app.dependencies import Runtime
@@ -136,6 +137,7 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     app.state.settings = cfg
     register_exception_handlers(app)
     app.add_middleware(RequestMiddleware)
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=cfg.max_request_bytes)
     app.include_router(health.router)
     app.include_router(api_router)
     app.include_router(gateway_tool_calls.router)

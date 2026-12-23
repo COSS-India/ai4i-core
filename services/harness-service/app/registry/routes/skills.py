@@ -86,16 +86,6 @@ _UPLOAD_BODY = {
 }
 
 
-async def _read_body(request: Request, limit: int) -> bytes:
-    """The request body, refused (413) past ``limit`` bytes whether or not Content-Length is sent."""
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > limit:
-            raise AppError(f"The request is larger than {limit} bytes.", code="PAYLOAD_TOO_LARGE", status_code=413)
-    return bytes(body)
-
-
 async def _read_skill_request(request: Request) -> Tuple[ParsedSkill, bool, str]:
     """The skill in the request body, its ``global`` flag and its visibility.
     Multipart takes one .md file; JSON takes name, description and content."""
@@ -111,7 +101,9 @@ async def _read_skill_request(request: Request) -> Tuple[ParsedSkill, bool, str]
             )
         try:
             form = await request.form(max_files=1, max_fields=_MAX_FORM_FIELDS)
-        except StarletteHTTPException:
+        except StarletteHTTPException as exc:
+            if isinstance(exc, AppError):  # the request body cap (core/body_limit.py)
+                raise
             # More parts than a skill upload has, or a malformed body.
             raise ValidationError(message="Upload exactly one .md file in the 'file' field.", code="SKILL_FILE_INVALID")
         try:
@@ -136,9 +128,8 @@ async def _read_skill_request(request: Request) -> Tuple[ParsedSkill, bool, str]
         return parse_skill_markdown(raw, max_content_bytes=max_bytes), is_global, visibility
 
     if content_type == "application/json":
-        raw_body = await _read_body(request, upload_limit + _UPLOAD_ENVELOPE_BYTES)
         try:
-            body = SkillJSONBody.model_validate_json(raw_body)
+            body = SkillJSONBody.model_validate_json(await request.body())
         except ValueError:
             raise ValidationError(
                 message="The body must be a JSON object with name, description and content.",

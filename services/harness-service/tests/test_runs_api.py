@@ -361,3 +361,28 @@ async def test_a_store_error_before_the_run_starts_leaves_it_for_redelivery(harn
         with pytest.raises(TransientError):
             await harness.executor.process(run_id)
     assert (await harness.executor.store.get_run(run_id)).status == "queued"
+
+
+async def test_a_run_needs_a_user_or_an_api_key(harness):
+    agent = harness.up.add_agent()
+    headers = {k: v for k, v in harness.headers().items() if k not in ("X-User-ID", "X-API-Key-ID")}
+    payload = {"agent_id": agent["agent_id"], "input": {"messages": [{"role": "user", "content": "hi"}]}}
+    r = await harness.api.post("/api/v1/runs", json=payload, headers=headers)
+    assert r.status_code == 401
+    r = await harness.api.post(f"/api/v1/a2a/{agent['agent_id']}", json={"jsonrpc": "2.0", "id": 1, "method": "message/send",
+                                                                  "params": {}}, headers=headers)
+    assert r.status_code == 401
+
+
+async def test_a_permanent_store_error_is_not_retried(harness, monkeypatch):
+    from sqlalchemy.exc import DataError
+
+    agent = harness.up.add_agent()
+    run_id = uuid.UUID((await harness.start_run(agent))["run_id"])
+
+    async def broken(_run_id):
+        raise DataError("SELECT", {}, ValueError("bad value"))
+
+    monkeypatch.setattr(harness.executor.store, "get_run", broken)
+    with pytest.raises(DataError):
+        await harness.executor.process(run_id)

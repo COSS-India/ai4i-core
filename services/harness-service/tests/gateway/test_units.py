@@ -221,3 +221,32 @@ def test_openapi_refs_that_fan_out_are_refused():
     }
     with pytest.raises(DiscoveryFailed, match="too large"):
         parse_openapi(doc, "http://tool.example.test")
+
+
+def test_a_large_spec_sharing_schemas_is_inlined_once_per_schema():
+    from app.gateway.services.discovery import parse_openapi
+
+    # A 300-node shared schema referenced by 4 responses of each of 300 operations: inlined
+    # copy by copy that is over 360,000 nodes; each schema is walked once.
+    shared = {"type": "object", "properties": {f"f{i}": {"type": "string", "description": "d"} for i in range(100)}}
+    responses = {code: {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Shared"}}}}
+                 for code in ("200", "400", "404", "500")}
+    paths = {f"/r{i}": {"get": {"operationId": f"op{i}", "responses": responses}} for i in range(300)}
+    doc = {"openapi": "3.1.0", "components": {"schemas": {"Shared": shared}}, "paths": paths}
+    tools = parse_openapi(doc, "http://tool.example.test")
+    assert len(tools) == 300
+    assert tools[0].output_schema["properties"]["f0"] == {"type": "string", "description": "d"}
+
+
+def test_a_recursive_schema_is_cut_at_its_first_repeat():
+    from app.gateway.services.discovery import parse_openapi
+
+    node = {"type": "object", "properties": {"child": {"$ref": "#/components/schemas/Node"}}}
+    body = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Node"}}}}
+    doc = {"openapi": "3.1.0", "components": {"schemas": {"Node": node}},
+           "paths": {"/a": {"post": {"operationId": "a", "requestBody": body}},
+                     "/b": {"post": {"operationId": "b", "requestBody": body}}}}
+    a, b = parse_openapi(doc, "http://tool.example.test")
+    expected = {"type": "object", "properties": {"child": {}}}
+    assert a.input_schema["properties"]["body"] == expected
+    assert b.input_schema["properties"]["body"] == expected

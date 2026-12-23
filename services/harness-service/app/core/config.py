@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8096
     workers: int = 1
+    # Largest request body any route reads (an openapi_doc is up to 1 MB as compact JSON).
+    max_request_bytes: int = Field(default=4 * 1024 * 1024, ge=1024)
 
     # ── PostgreSQL (ai4iplatform_core: registry in schema public, runtime in agent_runtime) ──
     database_url: Optional[str] = None

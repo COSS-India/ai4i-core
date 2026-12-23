@@ -256,16 +256,26 @@ class TestCreateRequestParsing:
         assert r.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
         create.assert_not_called()
 
-    def test_a_json_body_far_beyond_the_limit_is_413_without_content_length(self, create, monkeypatch):
-        monkeypatch.setattr(_skill_routes.settings, "skill_content_max_bytes", 100)
-        body = json.dumps({"name": "ok", "description": "d", "content": "x" * 100_000}).encode()
+    @pytest.mark.parametrize("multipart", [False, True])
+    def test_a_chunked_body_past_the_request_cap_is_413_before_it_is_buffered(self, create, multipart):
+        from app.core.body_limit import BodySizeLimitMiddleware
+
+        client = _client()
+        client.app.add_middleware(BodySizeLimitMiddleware, max_bytes=64 * 1024)
+        if multipart:
+            boundary = "b0undary"
+            body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"s.md\"\r\n"
+                    f"Content-Type: text/markdown\r\n\r\n{FILE}{'x' * 1_000_000}\r\n--{boundary}--\r\n").encode()
+            content_type = f"multipart/form-data; boundary={boundary}"
+        else:
+            body = json.dumps({"name": "ok", "description": "d", "content": "x" * 1_000_000}).encode()
+            content_type = "application/json"
 
         def chunks():
             for i in range(0, len(body), 4096):
                 yield body[i:i + 4096]
 
-        headers = {**_headers(), "content-type": "application/json"}
-        r = _client().post("/skills", headers=headers, content=chunks())
+        r = client.post("/skills", headers={**_headers(), "content-type": content_type}, content=chunks())
         assert r.status_code == 413
         assert r.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
         create.assert_not_called()

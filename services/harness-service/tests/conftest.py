@@ -52,6 +52,7 @@ sys.path.insert(0, str(SERVICE_ROOT))
 os.chdir(SERVICE_ROOT)
 os.environ.setdefault("INTERNAL_SERVICE_TOKEN", "test-internal-token")
 os.environ.setdefault("LLM_BASE_URL", "http://gateway.test/api/v1")
+os.environ.setdefault("ENVIRONMENT", "test")
 
 import httpx  # noqa: E402
 import pytest_asyncio  # noqa: E402

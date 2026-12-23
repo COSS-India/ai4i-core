@@ -39,3 +39,16 @@ def test_a_version_beyond_int4_is_422(method, suffix, body):
     assert r.status_code == 422
     assert ["path", "version"] in [e["loc"] for e in r.json()["detail"]]
     assert not session.method_calls
+
+
+def test_a_tool_server_body_past_the_request_cap_is_413_before_it_is_parsed():
+    from app.core.body_limit import BodySizeLimitMiddleware
+
+    session = MagicMock()
+    client = _client(session)
+    client.app.add_middleware(BodySizeLimitMiddleware, max_bytes=1024)
+    body = {"name": "in.acme.crm", "source_type": "openapi", "endpoint_url": "https://x.example",
+            "openapi_doc": {"openapi": "3.1.0", "paths": {}, "x-pad": "x" * 4096}}
+    r = client.post("/tool-servers", json=body)
+    assert r.status_code == 413
+    assert not session.method_calls
