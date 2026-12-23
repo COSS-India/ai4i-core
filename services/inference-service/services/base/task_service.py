@@ -284,9 +284,7 @@ class BaseTaskService:
 
         model_name = serviceInfo.get('name', '')
         triton_endpoint = serviceInfo.get('endpoint', '')
-        # The service's auth token (inferenceEndPoint.authenticationToken),
-        # else the deprecated plaintext api_key. Never log it.
-        api_key = serviceInfo.get('llm_auth_token') or serviceInfo.get('api_key')
+        api_key = serviceInfo.get('api_key')
         service_id = serviceInfo.get('serviceId', '')
         is_fallback = serviceInfo.get('is_fallback', False)
         self._adapter_config = serviceInfo.get('adapter_config')
