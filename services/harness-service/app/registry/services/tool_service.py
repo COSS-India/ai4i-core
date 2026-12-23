@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import errors as ec
 from app.core.config import settings
+from app.core.limits import TEST_LIST_LIMIT
 from app.gateway.schemas import CallTarget
 from app.registry.services.call_targets import call_target, server_config_of
 from app.gateway.services.discovery import Discoverer
@@ -101,7 +102,6 @@ logger = logging.getLogger(__name__)
 _PUBLISHED = RegistryVersionStatus.PUBLISHED.value
 _DEPRECATED = RegistryVersionStatus.DEPRECATED.value
 _RETIRED = RegistryVersionStatus.RETIRED.value
-TEST_LIST_LIMIT = 50
 
 
 def _now() -> datetime:

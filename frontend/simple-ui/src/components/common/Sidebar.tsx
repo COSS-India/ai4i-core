@@ -287,8 +287,8 @@ const Sidebar: React.FC<SidebarProps> = ({ pinned, onTogglePin }) => {
   const tenantId = getTenantIdFromToken();
 
   const allNavSections = useMemo(
-    () => getNavSections({ isAuthenticated, tenantId, roles: user?.roles }),
-    [isAuthenticated, tenantId, user?.roles],
+    () => getNavSections({ isAuthenticated, tenantId, roles: user?.roles, permissions: user?.permissions }),
+    [isAuthenticated, tenantId, user?.roles, user?.permissions],
   );
   // The switch is offered only to users who can see the Harness section; for
   // anyone else the menu is unchanged.

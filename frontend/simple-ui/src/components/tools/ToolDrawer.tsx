@@ -45,12 +45,14 @@ import {
   setToolVersionStatus,
   testToolVersion,
   updateToolVersion,
+  type LimitRange,
   type ReviewBody,
   type TestCallResult,
   type ToolDetail,
   type ToolTestItem,
   type ToolVersionDetail,
 } from "../../services/agentRegistryService";
+import { useRegistryLimits } from "../../hooks/useAgentRegistry";
 import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
 import { exampleFromSchema, parseJsonObject } from "../../utils/jsonSchemaExample";
 import { showToast } from "../../utils/toast";
@@ -88,14 +90,19 @@ function pretty(value: unknown): string {
 
 type ToolDrawerProps = {
   toolId: string | null;
-  /** The caller may change the tool: its institution owns it, or it is platform-wide and the caller is the adopter admin. */
+  /**
+   * tools.write on a tool the caller may change (its institution owns it, or it is
+   * platform-wide and the caller is the adopter admin): edit, test, copy versions.
+   */
   canEdit: boolean;
+  /** tools.publish on such a tool: review, deprecate and retire versions. */
+  canPublish: boolean;
   onClose: () => void;
   onChanged: () => Promise<void>;
 };
 
 /** One tool and its versions: each version's definition, output schema and limits, review tests and review. */
-export default function ToolDrawer({ toolId, canEdit, onClose, onChanged }: Readonly<ToolDrawerProps>) {
+export default function ToolDrawer({ toolId, canEdit, canPublish, onClose, onChanged }: Readonly<ToolDrawerProps>) {
   const toolQuery = useQuery({
     queryKey: agentRegistryKeys.tool(toolId ?? ""),
     queryFn: () => getTool(toolId ?? ""),
@@ -119,7 +126,7 @@ export default function ToolDrawer({ toolId, canEdit, onClose, onChanged }: Read
       {toolQuery.isError ? (
         <ApiErrorAlert error={parseAgenticError(toolQuery.error, "Could not load this tool.")} title="Could not load the tool" />
       ) : null}
-      {tool ? <ToolBody key={tool.id} tool={tool} canEdit={canEdit} onChanged={onChanged} /> : null}
+      {tool ? <ToolBody key={tool.id} tool={tool} canEdit={canEdit} canPublish={canPublish} onChanged={onChanged} /> : null}
     </FormDrawer>
   );
 }
@@ -127,8 +134,9 @@ export default function ToolDrawer({ toolId, canEdit, onClose, onChanged }: Read
 function ToolBody({
   tool,
   canEdit,
+  canPublish,
   onChanged,
-}: Readonly<{ tool: ToolDetail; canEdit: boolean; onChanged: () => Promise<void> }>) {
+}: Readonly<{ tool: ToolDetail; canEdit: boolean; canPublish: boolean; onChanged: () => Promise<void> }>) {
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<number | null>(null);
   const version = tool.versions.find((v) => v.version === selected) ?? tool.versions[0];
@@ -171,6 +179,7 @@ function ToolBody({
         tool={tool}
         version={version}
         canEdit={canEdit}
+        canPublish={canPublish}
         onChanged={refresh}
         onCreated={async (updated) => {
           setSelected(updated.versions[0].version);
@@ -185,19 +194,21 @@ function VersionBody({
   tool,
   version,
   canEdit,
+  canPublish,
   onChanged,
   onCreated,
 }: Readonly<{
   tool: ToolDetail;
   version: ToolVersionDetail;
   canEdit: boolean;
+  canPublish: boolean;
   onChanged: (t?: ToolDetail) => Promise<void>;
   onCreated: (t: ToolDetail) => Promise<void>;
 }>) {
   const testsQuery = useQuery({
     queryKey: agentRegistryKeys.toolVersionTests(tool.id, version.version),
     queryFn: () => listToolVersionTests(tool.id, version.version),
-    enabled: canEdit,
+    enabled: canEdit || canPublish,
   });
   const tests = testsQuery.data ?? [];
   const open = isInReview(version.status);
@@ -268,13 +279,21 @@ function VersionBody({
       {canEdit && version.status !== "retired" ? (
         <ToolTester tool={tool} version={version} tests={tests} isLoading={testsQuery.isLoading} onTested={() => onChanged()} />
       ) : null}
-      {canEdit && open ? (
+      {canPublish && open ? (
         <FormSection title="Review">
           <ToolReview tool={tool} version={version} tests={tests} onReviewed={onChanged} />
         </FormSection>
       ) : null}
-      {canEdit && !open ? (
-        <VersionActions tool={tool} version={version} inReview={inReview} onChanged={onChanged} onCreated={onCreated} />
+      {(canEdit || canPublish) && !open ? (
+        <VersionActions
+          tool={tool}
+          version={version}
+          inReview={inReview}
+          canCopy={canEdit}
+          canStep={canPublish}
+          onChanged={onChanged}
+          onCreated={onCreated}
+        />
       ) : null}
     </VStack>
   );
@@ -341,6 +360,13 @@ function OutputSchemaEditor({
   );
 }
 
+/** "1 to 120,000 ms." when ``value`` is outside the platform's range; null when inside or the range isn't loaded. */
+function rangeError(value: number, range: LimitRange | undefined, unit: string): string | null {
+  if (!range) return null;
+  if (Number.isInteger(value) && value >= range.min && value <= range.max) return null;
+  return `${range.min.toLocaleString("en-US")} to ${range.max.toLocaleString("en-US")} ${unit}.`;
+}
+
 function LimitsEditor({
   tool,
   version,
@@ -350,10 +376,11 @@ function LimitsEditor({
   const [maxBytes, setMaxBytes] = useState(String(version.max_output_bytes));
   const [isSaving, setSaving] = useState(false);
   const [error, setError] = useState<AgenticApiError | null>(null);
+  const limits = useRegistryLimits().data?.tool;
   const timeout = Number(timeoutMs);
   const bytes = Number(maxBytes);
-  const timeoutError = Number.isInteger(timeout) && timeout >= 1 && timeout <= 120000 ? null : "1 to 120000 ms.";
-  const bytesError = Number.isInteger(bytes) && bytes >= 1 && bytes <= 262144 ? null : "1 to 262144 bytes.";
+  const timeoutError = rangeError(timeout, limits?.timeout_ms, "ms");
+  const bytesError = rangeError(bytes, limits?.max_output_bytes, "bytes");
   const unchanged = timeout === version.timeout_ms && bytes === version.max_output_bytes;
 
   const save = async () => {
@@ -375,14 +402,19 @@ function LimitsEditor({
       <SimpleGrid columns={{ base: 1, md: 2 }} spacing={3}>
         <FormControl isInvalid={!!timeoutError}>
           <FieldLabel>Timeout (ms)</FieldLabel>
-          <NumberInput value={timeoutMs} onChange={setTimeoutMs} min={1} max={120000}>
+          <NumberInput value={timeoutMs} onChange={setTimeoutMs} min={limits?.timeout_ms.min} max={limits?.timeout_ms.max}>
             <NumberInputField />
           </NumberInput>
           {timeoutError ? <FormErrorMessage>{timeoutError}</FormErrorMessage> : null}
         </FormControl>
         <FormControl isInvalid={!!bytesError}>
           <FieldLabel>Max output (bytes)</FieldLabel>
-          <NumberInput value={maxBytes} onChange={setMaxBytes} min={1} max={262144}>
+          <NumberInput
+            value={maxBytes}
+            onChange={setMaxBytes}
+            min={limits?.max_output_bytes.min}
+            max={limits?.max_output_bytes.max}
+          >
             <NumberInputField />
           </NumberInput>
           {bytesError ? <FormErrorMessage>{bytesError}</FormErrorMessage> : null}
@@ -393,7 +425,7 @@ function LimitsEditor({
         <Button
           size="sm"
           variant="outline"
-          isDisabled={!!timeoutError || !!bytesError || unchanged}
+          isDisabled={!limits || !!timeoutError || !!bytesError || unchanged}
           isLoading={isSaving}
           onClick={() => void save()}
         >
@@ -560,18 +592,25 @@ function VersionActions({
   tool,
   version,
   inReview,
+  canCopy,
+  canStep,
   onChanged,
   onCreated,
 }: Readonly<{
   tool: ToolDetail;
   version: ToolVersionDetail;
   inReview: ToolVersionDetail | undefined;
+  /** tools.write: copy into a new draft. */
+  canCopy: boolean;
+  /** tools.publish: deprecate or retire. */
+  canStep: boolean;
   onChanged: (t: ToolDetail) => Promise<void>;
   onCreated: (t: ToolDetail) => Promise<void>;
 }>) {
   const [confirming, setConfirming] = useState(false);
   const [isSaving, setSaving] = useState(false);
-  const next = version.status === "published" ? "deprecated" : version.status === "deprecated" ? "retired" : null;
+  const nextStatus = version.status === "published" ? "deprecated" : version.status === "deprecated" ? "retired" : null;
+  const next = canStep ? nextStatus : null;
 
   const copy = async () => {
     setSaving(true);
@@ -604,16 +643,18 @@ function VersionActions({
   return (
     <VStack align="stretch" spacing={2}>
       <HStack justify="flex-end" spacing={2}>
-        <Button size="sm" variant="outline" isDisabled={!!inReview} isLoading={isSaving && !confirming} onClick={() => void copy()}>
-          {`New version from v${version.version}`}
-        </Button>
+        {canCopy ? (
+          <Button size="sm" variant="outline" isDisabled={!!inReview} isLoading={isSaving && !confirming} onClick={() => void copy()}>
+            {`New version from v${version.version}`}
+          </Button>
+        ) : null}
         {next ? (
           <Button size="sm" variant="outline" colorScheme={next === "retired" ? "red" : "orange"} onClick={() => setConfirming(true)}>
             {next === "deprecated" ? "Deprecate" : "Retire"}
           </Button>
         ) : null}
       </HStack>
-      {inReview ? (
+      {canCopy && inReview ? (
         <Text fontSize="xs" color="ink.500" textAlign="right">
           {`Version ${inReview.version} is in review; finish it before starting another.`}
         </Text>

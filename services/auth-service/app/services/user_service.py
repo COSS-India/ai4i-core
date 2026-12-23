@@ -8,6 +8,7 @@ from app.core.constants import RoleName
 from app.models.user import User
 from app.repositories.role_repository import RoleRepository
 from app.repositories.user_repository import UserRepository
+from app.services.role_permission_cache import role_permission_cache
 from app.utils.masking import drop_masked_pii, mask_email, mask_phone
 
 
@@ -18,6 +19,8 @@ class UserService:
 
     async def get_user_profile(self, user: User) -> dict:
         roles = await self._roles.get_user_roles(user.id)
+        role_ids = [record.role_id for record in await self._roles.get_user_role_records(user.id)]
+        names = await self._roles.get_permission_names_by_ids(role_permission_cache.get_user_permission_ids(role_ids))
         return {
             "user_id": str(user.id),
             # PII masked for the response; never expose the decrypted value.
@@ -36,6 +39,8 @@ class UserService:
             "phone_number": mask_phone(user.phone_number),
             "timezone": user.timezone,
             "roles": roles,
+            # What the user may do, so clients gate on permissions instead of role names.
+            "permissions": sorted(names.values()),
             "created_at": user.created_at,
             "updated_at": user.updated_at,
         }

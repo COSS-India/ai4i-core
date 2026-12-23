@@ -95,9 +95,14 @@ const OWNER_LABELS = {
   shared: "Platform and shared",
 };
 
-type SkillsManagementProps = { canManage: boolean };
+type SkillsManagementProps = {
+  /** tools.write: upload skills and versions, retire. */
+  canManage: boolean;
+  /** tools.publish: publish and deprecate versions, change visibility. */
+  canPublish: boolean;
+};
 
-export default function SkillsManagement({ canManage }: Readonly<SkillsManagementProps>) {
+export default function SkillsManagement({ canManage, canPublish }: Readonly<SkillsManagementProps>) {
   const [search, setSearch] = useState("");
   const [isUploadOpen, setUploadOpen] = useState(false);
   const filters = useRegistryFilters(OWNER_LABELS);
@@ -111,10 +116,7 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
   const skills = useMemo(() => skillsQuery.data?.items ?? [], [skillsQuery.data]);
   const selected = useMemo(() => skills.find((s) => s.id === selectedId) ?? null, [skills, selectedId]);
   // The institution's own skills; a global skill only by a platform admin; never another institution's.
-  const canManageSelected =
-    canManage &&
-    selected !== null &&
-    (selected.owned || (selected.tenant_id === null && filters.isAdmin));
+  const mayChangeSelected = selected !== null && (selected.owned || (selected.tenant_id === null && filters.isAdmin));
   const institutionName = filters.isAdmin ? filters.institutionName : undefined;
   const columns = useMemo(() => buildColumns(institutionName), [institutionName]);
   const loadError = skillsQuery.isError ? parseAgenticError(skillsQuery.error, "Could not load skills.") : null;
@@ -183,7 +185,12 @@ export default function SkillsManagement({ canManage }: Readonly<SkillsManagemen
       {canManage ? (
         <UploadSkillDrawer isOpen={isUploadOpen} onClose={() => setUploadOpen(false)} />
       ) : null}
-      <SkillViewDrawer skill={selected} onClose={() => setSelectedId(null)} canManage={canManageSelected} />
+      <SkillViewDrawer
+        skill={selected}
+        onClose={() => setSelectedId(null)}
+        canManage={canManage && mayChangeSelected}
+        canPublish={canPublish && mayChangeSelected}
+      />
     </Box>
   );
 }

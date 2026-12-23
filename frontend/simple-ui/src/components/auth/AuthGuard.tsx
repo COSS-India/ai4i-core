@@ -53,24 +53,27 @@ const tryItRoutes = new Set(['/llm', '/nmt']);
 // else (including '/') redirects to the Usage Dashboard.
 const usageViewerAllowedRoutes = new Set(['/usage-dashboard', '/profile']);
 
-// Role-gated routes: an authenticated user lacking the permission is sent to redirectTo.
+type Access = { roles?: string[]; permissions?: string[] };
+
+// Gated routes: an authenticated user lacking the role or permission is sent to redirectTo.
 // The route sets are disjoint, so at most one rule applies to a given path.
-type RoleRule = {
+type AccessRule = {
   routes: Set<string>;
-  allowed: (roles?: string[]) => boolean;
+  allowed: (access: Access) => boolean;
   redirectTo: string;
 };
 
-const roleRules: RoleRule[] = [
-  { routes: adminOnlyRoutes, allowed: isPlatformAdminUser, redirectTo: '/' },
-  { routes: notificationsAlertsRoutes, allowed: canAccessNotificationsAlerts, redirectTo: '/' },
-  { routes: agenticRoutes, allowed: canReadAgentRegistry, redirectTo: '/' },
-  { routes: usageDashboardRoutes, allowed: canAccessUsageDashboard, redirectTo: '/' },
-  { routes: apiKeyManagementRoutes, allowed: userMayManageApiKeys, redirectTo: '/profile' },
+const accessRules: AccessRule[] = [
+  { routes: adminOnlyRoutes, allowed: ({ roles }) => isPlatformAdminUser(roles), redirectTo: '/' },
+  { routes: notificationsAlertsRoutes, allowed: ({ roles }) => canAccessNotificationsAlerts(roles), redirectTo: '/' },
+  { routes: agenticRoutes, allowed: ({ permissions }) => canReadAgentRegistry(permissions), redirectTo: '/' },
+  { routes: usageDashboardRoutes, allowed: ({ roles }) => canAccessUsageDashboard(roles), redirectTo: '/' },
+  { routes: apiKeyManagementRoutes, allowed: ({ roles }) => userMayManageApiKeys(roles), redirectTo: '/profile' },
 ];
 
 /** Where the guard must send the user for this path, or null when the page may render. */
-function resolveRedirect(pathname: string, isAuthenticated: boolean, roles?: string[]): string | null {
+function resolveRedirect(pathname: string, isAuthenticated: boolean, access: Access): string | null {
+  const { roles } = access;
   if (!isAuthenticated) {
     // Try-it routes (like /llm, /nmt) stay reachable for anonymous users.
     if (matchesRouteSet(pathname, protectedRoutes) && !matchesRouteSet(pathname, tryItRoutes)) return '/auth';
@@ -79,7 +82,7 @@ function resolveRedirect(pathname: string, isAuthenticated: boolean, roles?: str
   // USAGE VIEWER is restricted to Usage Dashboard (and Profile) — redirect away from
   // any other route, including '/', which is otherwise unguarded.
   if (isUsageViewerUser(roles) && !matchesRouteSet(pathname, usageViewerAllowedRoutes)) return '/usage-dashboard';
-  const deniedBy = roleRules.find((rule) => matchesRouteSet(pathname, rule.routes) && !rule.allowed(roles));
+  const deniedBy = accessRules.find((rule) => matchesRouteSet(pathname, rule.routes) && !rule.allowed(access));
   return deniedBy ? deniedBy.redirectTo : null;
 }
 
@@ -91,7 +94,9 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const router = useRouter();
   const { isAuthenticated, isLoading, user } = useAuth();
 
-  const redirectTo = isLoading ? null : resolveRedirect(router.pathname, isAuthenticated, user?.roles);
+  const redirectTo = isLoading
+    ? null
+    : resolveRedirect(router.pathname, isAuthenticated, { roles: user?.roles, permissions: user?.permissions });
 
   useEffect(() => {
     if (redirectTo) {

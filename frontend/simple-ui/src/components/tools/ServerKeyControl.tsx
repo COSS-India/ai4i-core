@@ -35,6 +35,8 @@ type ServerKeyControlProps = {
   server: ToolServerDetail;
   /** The caller may store keys (tools.write). */
   canManage: boolean;
+  /** The caller may lend the owner's key to other institutions (tools.publish). */
+  canShare: boolean;
   /** The adopter admin, who sets a platform-wide server's default key. */
   isPlatformAdmin: boolean;
   onChanged: () => Promise<void>;
@@ -46,7 +48,13 @@ type ServerKeyControlProps = {
  * adopter admin), else the owner's key when the owner shares it ("Other
  * institutions use my key"); never another institution's otherwise.
  */
-export default function ServerKeyControl({ server, canManage, isPlatformAdmin, onChanged }: Readonly<ServerKeyControlProps>) {
+export default function ServerKeyControl({
+  server,
+  canManage,
+  canShare: mayShare,
+  isPlatformAdmin,
+  onChanged,
+}: Readonly<ServerKeyControlProps>) {
   const [editing, setEditing] = useState<KeyTarget | null>(null);
   const [removing, setRemoving] = useState<KeyTarget | null>(null);
   const [value, setValue] = useState("");
@@ -59,7 +67,7 @@ export default function ServerKeyControl({ server, canManage, isPlatformAdmin, o
   const { own, default: hasDefault, owner: ownerShares } = server.credential;
   const canSetDefault = canManage && isPlatformAdmin && server.tenant_id === null;
   // An institution's own keyed server can lend its key to other institutions.
-  const canShare = canManage && server.owned && server.tenant_id !== null;
+  const canShare = mayShare && server.owned && server.tenant_id !== null;
 
   const setShared = async (share: boolean) => {
     setSaving(true);

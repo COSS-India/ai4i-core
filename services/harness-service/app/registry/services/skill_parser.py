@@ -23,7 +23,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from ai4i_core.exceptions import ValidationError
-from app.registry.models.skill import SKILL_DESCRIPTION_MAX_CHARS, SKILL_NAME_PATTERN
+from app.core.limits import SKILL_DESCRIPTION_MAX_CHARS
+from app.registry.models.skill import SKILL_NAME_PATTERN
 
 _NAME_RE = re.compile(SKILL_NAME_PATTERN)
 _TICKS = re.compile(r"`+")

@@ -12,12 +12,13 @@
  *   ...
  */
 
+import type { RegistryLimits } from "../services/agentRegistryService";
+
 const SKILL_FILE_EXTENSION = ".md";
-export const SKILL_MAX_BYTES = 32 * 1024;
 const SKILL_NAME_PATTERN = /^[a-z0-9-]{1,64}$/;
-/** Largest instructions text the platform accepts (harness-service `skill_content_max_bytes`). */
-export const SKILL_CONTENT_MAX_BYTES = 20 * 1024;
-export const SKILL_DESCRIPTION_MAX_CHARS = 1024;
+
+/** The skill part of GET /agents/limits. */
+export type SkillLimits = RegistryLimits["skill"];
 
 export interface ParsedSkill {
   name: string;
@@ -54,19 +55,19 @@ export function utf8ByteLength(text: string): number {
 }
 
 /** File-level checks that need no reading: extension and size. */
-export function checkSkillFile(file: File): string | null {
+export function checkSkillFile(file: File, limits: SkillLimits): string | null {
   if (!file.name.toLowerCase().endsWith(SKILL_FILE_EXTENSION)) {
     return "Please upload a Markdown (.md) file.";
   }
   if (file.size === 0) return "The file is empty.";
-  if (file.size > SKILL_MAX_BYTES) {
-    return `The file is larger than ${SKILL_MAX_BYTES / 1024} KB.`;
+  if (file.size > limits.file_max_bytes) {
+    return `The file is larger than ${formatSkillSize(limits.file_max_bytes)}.`;
   }
   return null;
 }
 
 /** Parses the text of a skill file and lists every problem found. */
-export function parseSkillMarkdown(content: string): SkillParseResult {
+export function parseSkillMarkdown(content: string, limits: SkillLimits): SkillParseResult {
   const text = content.replace(/^﻿/, "");
   const match = FRONT_MATTER.exec(text);
   if (!match) {
@@ -93,13 +94,13 @@ export function parseSkillMarkdown(content: string): SkillParseResult {
   }
   if (!description) {
     errors.push("description is missing from the front matter.");
-  } else if (description.length > SKILL_DESCRIPTION_MAX_CHARS) {
-    errors.push(`description must be at most ${SKILL_DESCRIPTION_MAX_CHARS} characters.`);
+  } else if (description.length > limits.description_max_chars) {
+    errors.push(`description must be at most ${limits.description_max_chars} characters.`);
   }
   if (!body) {
     errors.push("The file has no instructions after the front matter.");
-  } else if (utf8ByteLength(body) > SKILL_CONTENT_MAX_BYTES) {
-    errors.push(`The instructions are larger than ${SKILL_CONTENT_MAX_BYTES / 1024} KB.`);
+  } else if (utf8ByteLength(body) > limits.content_max_bytes) {
+    errors.push(`The instructions are larger than ${formatSkillSize(limits.content_max_bytes)}.`);
   }
 
   return errors.length ? { ok: false, errors } : { ok: true, skill: { name, description, body } };

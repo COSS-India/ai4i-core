@@ -136,9 +136,16 @@ const TOOL_COLUMNS: DataTableColumn<ToolItem>[] = [
   },
 ];
 
-type ToolServerDetailProps = { serverId: string; canManage: boolean; isPlatformAdmin: boolean };
+type ToolServerDetailProps = {
+  serverId: string;
+  /** tools.write: change the server, store keys, edit and test its tools. */
+  canManage: boolean;
+  /** tools.publish: share the server and its key, review its tools. */
+  canPublish: boolean;
+  isPlatformAdmin: boolean;
+};
 
-export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin }: Readonly<ToolServerDetailProps>) {
+export default function ToolServerDetail({ serverId, canManage, canPublish, isPlatformAdmin }: Readonly<ToolServerDetailProps>) {
   const queryClient = useQueryClient();
   const [selectedTool, setSelectedTool] = useState<string | null>(null);
   const [refreshResult, setRefreshResult] = useState<RefreshData | null>(null);
@@ -224,7 +231,9 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
   const isRetired = server.status === "retired";
   // Only the owning institution changes a server (even the adopter admin can't change
   // another institution's); a platform-wide one only the adopter admin.
-  const canEdit = canManage && !isRetired && (server.owned || (server.tenant_id === null && isPlatformAdmin));
+  const mayChange = !isRetired && (server.owned || (server.tenant_id === null && isPlatformAdmin));
+  const canEdit = canManage && mayChange;
+  const canShare = canPublish && mayChange;
 
   return (
     <Box>
@@ -276,7 +285,7 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
                 id={server.id}
                 name={server.name}
                 visibility={server.visibility}
-                canChange={canEdit}
+                canChange={canShare}
                 onChanged={invalidateServer}
               />
             )}
@@ -285,6 +294,7 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
             <ServerKeyControl
               server={server}
               canManage={canManage && !isRetired}
+              canShare={canPublish && !isRetired}
               isPlatformAdmin={isPlatformAdmin}
               onChanged={invalidateServer}
             />
@@ -324,6 +334,7 @@ export default function ToolServerDetail({ serverId, canManage, isPlatformAdmin 
       <ToolDrawer
         toolId={selectedTool}
         canEdit={canEdit}
+        canPublish={canShare}
         onClose={() => setSelectedTool(null)}
         onChanged={invalidateServer}
       />

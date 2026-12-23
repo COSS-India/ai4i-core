@@ -1,9 +1,11 @@
-import { VStack } from "@chakra-ui/react";
+import { Center, VStack } from "@chakra-ui/react";
 import { useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import FormActions from "../common/FormActions";
 import FormDrawer from "../common/FormDrawer";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
+import LoadErrorAlert from "../agentic/LoadErrorAlert";
+import LoadingSpinner from "../common/LoadingSpinner";
 import AgentVersionFields from "./AgentVersionFields";
 import AgentVersionView from "./AgentVersionView";
 import {
@@ -13,7 +15,7 @@ import {
   type AgentItem,
   type AgentVersionItem,
 } from "../../services/agentRegistryService";
-import { useLlmServices, useToolCatalog } from "../../hooks/useAgentRegistry";
+import { useLlmServices, useRegistryLimits, useToolCatalog } from "../../hooks/useAgentRegistry";
 import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
 import { showToast } from "../../utils/toast";
 import {
@@ -23,6 +25,7 @@ import {
   validateAgentForm,
   type AgentFormErrors,
   type AgentFormState,
+  type AgentRegistryLimits,
 } from "./agentForm";
 
 export type AgentVersionDrawerTarget =
@@ -36,9 +39,9 @@ type AgentVersionDrawerProps = {
   onCreated?: (agent: AgentItem) => void;
 };
 
-function initialForm(target: AgentVersionDrawerTarget | null): AgentFormState {
-  if (!target || target.mode === "create") return emptyAgentForm();
-  return formFromVersion(target.version);
+function initialForm(target: AgentVersionDrawerTarget | null, limits: AgentRegistryLimits | undefined): AgentFormState {
+  if (target && target.mode !== "create") return formFromVersion(target.version);
+  return emptyAgentForm(limits);
 }
 
 type EditableTarget = Exclude<AgentVersionDrawerTarget, { mode: "view" }>;
@@ -99,6 +102,7 @@ function DrawerFooter({ isView, isCreate, isSaving, onClose, onSave }: Readonly<
 
 type AgentVersionEditorProps = {
   form: AgentFormState;
+  limits: AgentRegistryLimits;
   onChange: (form: AgentFormState) => void;
   errors: AgentFormErrors;
   isCreate: boolean;
@@ -107,7 +111,16 @@ type AgentVersionEditorProps = {
   catalog: ToolCatalog;
 };
 
-function AgentVersionEditor({ form, onChange, errors, isCreate, apiError, llm, catalog }: Readonly<AgentVersionEditorProps>) {
+function AgentVersionEditor({
+  form,
+  limits,
+  onChange,
+  errors,
+  isCreate,
+  apiError,
+  llm,
+  catalog,
+}: Readonly<AgentVersionEditorProps>) {
   const errorTitle = isCreate ? "Could not create the agent" : "Could not save";
   const servicesError = llm.query.isError ? "Could not load LLM services." : null;
   const catalogError = catalog.query.isError
@@ -119,6 +132,7 @@ function AgentVersionEditor({ form, onChange, errors, isCreate, apiError, llm, c
       {apiError ? <ApiErrorAlert error={apiError} title={errorTitle} /> : null}
       <AgentVersionFields
         form={form}
+        limits={limits}
         onChange={onChange}
         errors={errors}
         showName={isCreate}
@@ -138,16 +152,20 @@ function AgentVersionEditor({ form, onChange, errors, isCreate, apiError, llm, c
 /** Create an agent (version 1 draft), edit a draft version, or view any version. */
 export default function AgentVersionDrawer({ target, onClose, onCreated }: Readonly<AgentVersionDrawerProps>) {
   const queryClient = useQueryClient();
-  const [form, setForm] = useState<AgentFormState>(() => initialForm(target));
-  const [formFor, setFormFor] = useState<AgentVersionDrawerTarget | null>(target);
+  const limitsQuery = useRegistryLimits();
+  const limits = limitsQuery.data?.agent;
+  // The form is built once the platform's limits are known: a new agent starts at their defaults.
+  const formTarget = limits ? target : null;
+  const [form, setForm] = useState<AgentFormState>(() => initialForm(formTarget, limits));
+  const [formFor, setFormFor] = useState<AgentVersionDrawerTarget | null>(formTarget);
   const [submitted, setSubmitted] = useState(false);
   const [isSaving, setSaving] = useState(false);
   const [apiError, setApiError] = useState<AgenticApiError | null>(null);
 
   // Reset the form when a different target opens (state derived from props).
-  if (formFor !== target) {
-    setFormFor(target);
-    setForm(initialForm(target));
+  if (formFor !== formTarget) {
+    setFormFor(formTarget);
+    setForm(initialForm(formTarget, limits));
     setSubmitted(false);
     setApiError(null);
   }
@@ -157,13 +175,13 @@ export default function AgentVersionDrawer({ target, onClose, onCreated }: Reado
 
   const isCreate = target?.mode === "create";
   const isView = target?.mode === "view";
-  const errors = submitted ? validateAgentForm(form, { requireName: isCreate }) : {};
+  const errors = submitted && limits ? validateAgentForm(form, { requireName: isCreate, limits }) : {};
 
   const handleSave = async () => {
-    if (!target || target.mode === "view") return;
+    if (!target || target.mode === "view" || !limits) return;
     setSubmitted(true);
     setApiError(null);
-    if (Object.keys(validateAgentForm(form, { requireName: isCreate })).length > 0) return;
+    if (Object.keys(validateAgentForm(form, { requireName: isCreate, limits })).length > 0) return;
     setSaving(true);
     try {
       const createdAgent = await saveTarget(target, form, queryClient);
@@ -201,9 +219,21 @@ export default function AgentVersionDrawer({ target, onClose, onCreated }: Reado
           byToolId={catalog.byToolId}
         />
       ) : null}
-      {target && target.mode !== "view" ? (
+      {target && target.mode !== "view" && limitsQuery.isError ? (
+        <LoadErrorAlert
+          error={parseAgenticError(limitsQuery.error, "Could not load the platform limits.")}
+          onRetry={() => void limitsQuery.refetch()}
+        />
+      ) : null}
+      {target && target.mode !== "view" && !limits && !limitsQuery.isError ? (
+        <Center py={10}>
+          <LoadingSpinner size="lg" label="Loading..." />
+        </Center>
+      ) : null}
+      {target && target.mode !== "view" && limits ? (
         <AgentVersionEditor
           form={form}
+          limits={limits}
           onChange={setForm}
           errors={errors}
           isCreate={isCreate}

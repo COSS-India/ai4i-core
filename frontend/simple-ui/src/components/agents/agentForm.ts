@@ -3,9 +3,15 @@ import type {
   AgentSpec,
   AgentVersionBody,
   AgentVersionItem,
+  LimitRange,
+  RegistryLimits,
   ToolCatalogItem,
   Visibility,
 } from "../../services/agentRegistryService";
+import { formatFileSize } from "../../utils/helpers";
+
+/** The agent part of GET /agents/limits. */
+export type AgentRegistryLimits = RegistryLimits["agent"];
 
 /** Tools an agent can be given: with a published version, on an active server. */
 export function bindableTools(catalog: ToolCatalogItem[]): ToolCatalogItem[] {
@@ -28,28 +34,22 @@ export function bindingProblem(entry: ToolCatalogItem): string | null {
 
 export const AGENT_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 export const EXPOSED_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
-export const INSTRUCTIONS_MAX_BYTES = 32 * 1024;
-
 export type LimitKey = keyof AgentLimits;
 
-/** Platform maxima (harness-service PLATFORM_LIMIT_MAXIMA); publish rejects values above them. */
-export const PLATFORM_LIMIT_MAXIMA: Partial<Record<LimitKey, number>> = {
-  max_steps: 50,
-  max_tool_calls: 100,
-  max_input_tokens: 1_000_000,
-  max_output_tokens: 1_000_000,
-  max_wall_clock_s: 600,
-  max_same_call_repeats: 100,
-};
-
-export const LIMIT_FIELDS: { key: LimitKey; label: string; min: number; hintKey: string }[] = [
-  { key: "max_steps", label: "Max steps", min: 1, hintKey: "maxSteps" },
-  { key: "max_tool_calls", label: "Max tool calls", min: 0, hintKey: "maxToolCalls" },
-  { key: "max_input_tokens", label: "Max input tokens", min: 1, hintKey: "maxInputTokens" },
-  { key: "max_output_tokens", label: "Max output tokens", min: 1, hintKey: "maxOutputTokens" },
-  { key: "max_wall_clock_s", label: "Wall clock (s)", min: 1, hintKey: "maxWallClock" },
-  { key: "max_same_call_repeats", label: "Same-call repeats", min: 0, hintKey: "maxRepeats" },
+/** The spec limits the form edits. Their minima, maxima and defaults come from GET /agents/limits. */
+export const LIMIT_FIELDS: { key: LimitKey; label: string; hintKey: string }[] = [
+  { key: "max_steps", label: "Max steps", hintKey: "maxSteps" },
+  { key: "max_tool_calls", label: "Max tool calls", hintKey: "maxToolCalls" },
+  { key: "max_input_tokens", label: "Max input tokens", hintKey: "maxInputTokens" },
+  { key: "max_output_tokens", label: "Max output tokens", hintKey: "maxOutputTokens" },
+  { key: "max_wall_clock_s", label: "Wall clock (s)", hintKey: "maxWallClock" },
+  { key: "max_same_call_repeats", label: "Same-call repeats", hintKey: "maxRepeats" },
 ];
+
+/** A limit's platform range, or undefined when the platform didn't send it. */
+export function limitRange(limits: AgentRegistryLimits, key: LimitKey): LimitRange | undefined {
+  return limits.spec_limits[key];
+}
 
 export interface BindingDraft {
   /** Client-side row key. */
@@ -97,8 +97,12 @@ export function newSkillKey(): string {
   return `skill-${skillSeq}`;
 }
 
-/** Starting values for a new agent: the example spec in the design (§5.5). */
-export function emptyAgentForm(): AgentFormState {
+/** Starting values for a new agent; the limits start at the platform's defaults (empty until they are known). */
+export function emptyAgentForm(limits?: AgentRegistryLimits): AgentFormState {
+  const limitDefault = (key: LimitKey) => {
+    const range = limits ? limitRange(limits, key) : undefined;
+    return range ? String(range.default) : "";
+  };
   return {
     name: "",
     visibility: "public",
@@ -107,14 +111,7 @@ export function emptyAgentForm(): AgentFormState {
     temperature: "0.2",
     maxTokens: "2048",
     parallelToolCalls: false,
-    limits: {
-      max_steps: "20",
-      max_tool_calls: "30",
-      max_input_tokens: "200000",
-      max_output_tokens: "20000",
-      max_wall_clock_s: "300",
-      max_same_call_repeats: "2",
-    },
+    limits: Object.fromEntries(LIMIT_FIELDS.map((f) => [f.key, limitDefault(f.key)])) as Record<LimitKey, string>,
     bindings: [],
     skills: [],
     output: { json_schema: null },
@@ -178,30 +175,33 @@ function intValue(raw: string): number | null {
 
 export function validateAgentForm(
   form: AgentFormState,
-  options: { requireName: boolean },
+  options: { requireName: boolean; limits: AgentRegistryLimits },
 ): AgentFormErrors {
+  const { limits } = options;
   const errors: AgentFormErrors = {};
   if (options.requireName && !AGENT_NAME_RE.test(form.name)) {
     errors.name = "Start with a letter or digit; letters, digits, - and _ only; up to 64 characters.";
   }
   if (!form.modelServiceId) errors.modelServiceId = "Select a model.";
   if (!form.instructions.trim()) errors.instructions = "Enter the instructions.";
-  else if (new TextEncoder().encode(form.instructions).length > INSTRUCTIONS_MAX_BYTES) {
-    errors.instructions = "Instructions exceed 32 KB.";
+  else if (new TextEncoder().encode(form.instructions).length > limits.instructions_max_bytes) {
+    errors.instructions = `Instructions exceed ${formatFileSize(limits.instructions_max_bytes)}.`;
   }
   const temperature = Number(form.temperature);
-  if (form.temperature.trim() === "" || Number.isNaN(temperature) || temperature < 0 || temperature > 2) {
-    errors.temperature = "Enter a value from 0 to 2.";
+  const { min: tMin, max: tMax } = limits.temperature;
+  if (form.temperature.trim() === "" || Number.isNaN(temperature) || temperature < tMin || temperature > tMax) {
+    errors.temperature = `Enter a value from ${tMin} to ${tMax}.`;
   }
   const maxTokens = intValue(form.maxTokens);
   if (maxTokens === null || maxTokens < 1) errors.maxTokens = "Enter a whole number above 0.";
   for (const field of LIMIT_FIELDS) {
     const value = intValue(form.limits[field.key]);
-    const maximum = PLATFORM_LIMIT_MAXIMA[field.key];
-    if (value === null || value < field.min) {
-      errors[`limits.${field.key}`] = field.min === 0 ? "Enter a whole number." : "Enter a whole number above 0.";
-    } else if (maximum !== undefined && value > maximum) {
-      errors[`limits.${field.key}`] = `Platform maximum is ${maximum.toLocaleString("en-US")}.`;
+    const range = limitRange(limits, field.key);
+    const minimum = range?.min ?? 0;
+    if (value === null || value < minimum) {
+      errors[`limits.${field.key}`] = minimum === 0 ? "Enter a whole number." : `Enter a whole number from ${minimum}.`;
+    } else if (range && value > range.max) {
+      errors[`limits.${field.key}`] = `Platform maximum is ${range.max.toLocaleString("en-US")}.`;
     }
   }
   const names = form.bindings.map((b) => b.exposedName);

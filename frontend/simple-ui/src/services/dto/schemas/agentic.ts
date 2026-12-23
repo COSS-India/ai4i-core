@@ -560,3 +560,32 @@ export type RunSummary = z.infer<typeof runSummarySchema>;
 export type RunList = z.infer<typeof runListSchema>;
 /** A registry list; `truncated` when the server stopped at its row limit (REGISTRY_LIST_LIMIT). */
 export type CappedList<T> = { items: T[]; truncated: boolean };
+
+// ── GET /agents/limits ──
+const limitRangeSchema = z.object({ min: z.number(), max: z.number(), default: z.number() });
+export const registryLimitsSchema = z.object({
+  agent: z.object({
+    instructions_max_bytes: z.number().int(),
+    temperature: z.object({ min: z.number(), max: z.number() }),
+    spec_limits: z.record(z.string(), limitRangeSchema),
+    max_tools: z.number().int(),
+    max_skills: z.number().int(),
+  }),
+  tool: z.object({
+    description_max_bytes: z.number().int(),
+    openapi_doc_max_bytes: z.number().int(),
+    test_arguments_max_bytes: z.number().int(),
+    timeout_ms: limitRangeSchema,
+    max_output_bytes: limitRangeSchema,
+  }),
+  skill: z.object({
+    file_max_bytes: z.number().int(),
+    content_max_bytes: z.number().int(),
+    description_max_chars: z.number().int(),
+  }),
+  review_comment_max_chars: z.number().int(),
+  request_max_bytes: z.number().int(),
+});
+export const registryLimitsResponseSchema = z.object({ success: z.boolean(), data: registryLimitsSchema });
+export type RegistryLimits = z.infer<typeof registryLimitsSchema>;
+export type LimitRange = z.infer<typeof limitRangeSchema>;

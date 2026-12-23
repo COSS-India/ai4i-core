@@ -29,6 +29,14 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.sql import func
 
+from app.core.limits import (
+    TOOL_MAX_OUTPUT_BYTES_DEFAULT,
+    TOOL_MAX_OUTPUT_BYTES_MAX,
+    TOOL_MAX_OUTPUT_BYTES_MIN,
+    TOOL_TIMEOUT_MS_DEFAULT,
+    TOOL_TIMEOUT_MS_MAX,
+    TOOL_TIMEOUT_MS_MIN,
+)
 from app.registry.models.base import Base
 
 
@@ -202,8 +210,13 @@ class ToolVersion(_Audited, _Reviewed, Base):
     __tablename__ = "tool_versions"
     __table_args__ = (
         UniqueConstraint("tool_id", "version", name="uq_tool_versions_tool_version"),
-        CheckConstraint("timeout_ms BETWEEN 1 AND 120000", name="ck_tool_versions_timeout_ms"),
-        CheckConstraint("max_output_bytes BETWEEN 1 AND 262144", name="ck_tool_versions_max_output_bytes"),
+        CheckConstraint(
+            f"timeout_ms BETWEEN {TOOL_TIMEOUT_MS_MIN} AND {TOOL_TIMEOUT_MS_MAX}", name="ck_tool_versions_timeout_ms"
+        ),
+        CheckConstraint(
+            f"max_output_bytes BETWEEN {TOOL_MAX_OUTPUT_BYTES_MIN} AND {TOOL_MAX_OUTPUT_BYTES_MAX}",
+            name="ck_tool_versions_max_output_bytes",
+        ),
         Index("ix_tool_versions_tool_id_status", "tool_id", "status"),
         Index(
             "uq_tool_versions_one_open",
@@ -233,8 +246,8 @@ class ToolVersion(_Audited, _Reviewed, Base):
         server_default=ToolSideEffect.WRITE.value,
     )
     definition_hash = Column(String(64), nullable=False)
-    timeout_ms = Column(Integer, nullable=False, server_default=text("30000"))
-    max_output_bytes = Column(Integer, nullable=False, server_default=text("32768"))
+    timeout_ms = Column(Integer, nullable=False, server_default=text(str(TOOL_TIMEOUT_MS_DEFAULT)))
+    max_output_bytes = Column(Integer, nullable=False, server_default=text(str(TOOL_MAX_OUTPUT_BYTES_DEFAULT)))
     status = Column(
         _enum(RegistryVersionStatus, "registry_version_status"),
         nullable=False,

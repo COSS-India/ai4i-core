@@ -10,16 +10,22 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.limits import (
+    DESCRIPTION_MAX_BYTES,
+    OPENAPI_DOC_MAX_BYTES,
+    REVIEW_COMMENT_MAX_CHARS,
+    TEST_ARGUMENTS_MAX_BYTES,
+    TOOL_MAX_OUTPUT_BYTES_MAX,
+    TOOL_MAX_OUTPUT_BYTES_MIN,
+    TOOL_TIMEOUT_MS_MAX,
+    TOOL_TIMEOUT_MS_MIN,
+)
 from app.registry.schemas.common import MessageMeta, SuccessResponse, SuccessResponseWithMeta
 from app.registry.schemas.sharing import CappedList, VisibilityValue
 
 # Reverse-DNS, e.g. in.acme.crm: at least two dot-separated lowercase labels.
 _SERVER_NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 _HEADER_NAME = r"^[A-Za-z0-9-]{1,100}$"
-DESCRIPTION_MAX_BYTES = 4096
-REVIEW_COMMENT_MAX_CHARS = 2000
-# Test arguments are stored with the test record; keep them small.
-TEST_ARGUMENTS_MAX_BYTES = 64 * 1024
 
 SourceType = Literal["mcp_remote", "openapi"]
 ServerStatus = Literal["active", "suspended", "retired"]
@@ -38,8 +44,6 @@ def _http_url(v: str) -> str:
         raise ValueError("endpoint_url must be an http(s) URL")
     return v
 
-
-OPENAPI_DOC_MAX_BYTES = 1024 * 1024
 
 
 def _json_size(value: Any) -> int:
@@ -352,8 +356,8 @@ class ToolVersionUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     output_schema: Optional[Dict[str, Any]] = None
-    timeout_ms: Optional[int] = Field(None, ge=1, le=120000)
-    max_output_bytes: Optional[int] = Field(None, ge=1, le=262144)
+    timeout_ms: Optional[int] = Field(None, ge=TOOL_TIMEOUT_MS_MIN, le=TOOL_TIMEOUT_MS_MAX)
+    max_output_bytes: Optional[int] = Field(None, ge=TOOL_MAX_OUTPUT_BYTES_MIN, le=TOOL_MAX_OUTPUT_BYTES_MAX)
 
     @model_validator(mode="after")
     def require_a_field(self):

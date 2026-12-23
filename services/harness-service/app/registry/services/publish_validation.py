@@ -25,7 +25,8 @@ from uuid import UUID
 from pydantic import ValidationError as PydanticValidationError
 
 from app.registry.repositories.agent_repository import ModelServiceInfo
-from app.registry.schemas.agent import PLATFORM_LIMIT_MAXIMA, AgentSpec
+from app.core.limits import SPEC_LIMIT_MAXIMA
+from app.registry.schemas.agent import AgentSpec
 
 
 @dataclass(frozen=True)
@@ -198,7 +199,7 @@ def _spec_problems(
         return [_schema_problem(err) for err in exc.errors(include_url=False)]
     problems: List[Problem] = []
     limits = parsed.limits.model_dump()
-    for key, maximum in PLATFORM_LIMIT_MAXIMA.items():
+    for key, maximum in SPEC_LIMIT_MAXIMA.items():
         if limits[key] > maximum:
             problems.append(
                 Problem(

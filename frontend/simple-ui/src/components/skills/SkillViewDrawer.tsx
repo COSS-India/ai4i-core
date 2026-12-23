@@ -30,7 +30,10 @@ import { fmtDate } from "../../utils/valueFormatters";
 type SkillViewDrawerProps = {
   skill: SkillListItem | null;
   onClose: () => void;
+  /** tools.write on a skill the caller may change: upload versions, retire. */
   canManage: boolean;
+  /** tools.publish on such a skill: publish, deprecate, change visibility. */
+  canPublish: boolean;
 };
 
 type VersionStep = "publish" | "deprecate";
@@ -38,6 +41,7 @@ type VersionStep = "publish" | "deprecate";
 type DrawerFooterProps = {
   current: SkillVersionSummary | undefined;
   canManage: boolean;
+  canPublish: boolean;
   busyStep: VersionStep | null;
   onClose: () => void;
   onStep: (step: VersionStep) => void;
@@ -48,6 +52,7 @@ type DrawerFooterProps = {
 function DrawerFooter({
   current,
   canManage,
+  canPublish,
   busyStep,
   onClose,
   onStep,
@@ -59,9 +64,9 @@ function DrawerFooter({
       <Button variant="outline" onClick={onClose}>
         Close
       </Button>
-      {canManage ? (
+      {canManage || canPublish ? (
         <HStack spacing={2} flexWrap="wrap">
-          {current?.status === "draft" ? (
+          {canPublish && current?.status === "draft" ? (
             <Button
               colorScheme="blue"
               onClick={() => onStep("publish")}
@@ -71,7 +76,7 @@ function DrawerFooter({
               Publish v{current.version}
             </Button>
           ) : null}
-          {current?.status === "published" ? (
+          {canPublish && current?.status === "published" ? (
             <Button
               variant="outline"
               onClick={() => onStep("deprecate")}
@@ -81,12 +86,16 @@ function DrawerFooter({
               Deprecate v{current.version}
             </Button>
           ) : null}
-          <Button variant="outline" onClick={onUpload}>
-            Upload new version
-          </Button>
-          <Button colorScheme="red" variant="outline" onClick={onRetire}>
-            Retire
-          </Button>
+          {canManage ? (
+            <>
+              <Button variant="outline" onClick={onUpload}>
+                Upload new version
+              </Button>
+              <Button colorScheme="red" variant="outline" onClick={onRetire}>
+                Retire
+              </Button>
+            </>
+          ) : null}
         </HStack>
       ) : null}
     </HStack>
@@ -96,7 +105,7 @@ function DrawerFooter({
 type VersionFieldsProps = {
   skill: SkillDetail;
   version: SkillVersionSummary;
-  canManage: boolean;
+  canPublish: boolean;
   onVisibilityChanged: () => Promise<void>;
 };
 
@@ -105,7 +114,7 @@ function scopeLabel(skill: SkillDetail): string {
   return skill.owned ? "Your institution" : "Another institution";
 }
 
-function VersionFields({ skill, version, canManage, onVisibilityChanged }: Readonly<VersionFieldsProps>) {
+function VersionFields({ skill, version, canPublish, onVisibilityChanged }: Readonly<VersionFieldsProps>) {
   return (
     <>
       <ReadOnlyField label="Status">
@@ -119,7 +128,7 @@ function VersionFields({ skill, version, canManage, onVisibilityChanged }: Reado
             id={skill.id}
             name={skill.name}
             visibility={skill.visibility}
-            canChange={canManage && skill.owned}
+            canChange={canPublish && skill.owned}
             onChanged={onVisibilityChanged}
           />
         </ReadOnlyField>
@@ -132,7 +141,7 @@ function VersionFields({ skill, version, canManage, onVisibilityChanged }: Reado
   );
 }
 
-export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<SkillViewDrawerProps>) {
+export default function SkillViewDrawer({ skill, onClose, canManage, canPublish }: Readonly<SkillViewDrawerProps>) {
   const queryClient = useQueryClient();
   const skillId = skill?.id ?? "";
   // Keyed by skill so that opening another skill starts on its newest version.
@@ -220,6 +229,7 @@ export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<
           <DrawerFooter
             current={current}
             canManage={canManage}
+            canPublish={canPublish}
             busyStep={busyStep}
             onClose={onClose}
             onStep={(step) => void handleStep(step)}
@@ -259,7 +269,7 @@ export default function SkillViewDrawer({ skill, onClose, canManage }: Readonly<
                 )
               }
               extraFields={
-                <VersionFields skill={detail} version={current} canManage={canManage} onVisibilityChanged={refresh} />
+                <VersionFields skill={detail} version={current} canPublish={canPublish} onVisibilityChanged={refresh} />
               }
             />
           </VStack>

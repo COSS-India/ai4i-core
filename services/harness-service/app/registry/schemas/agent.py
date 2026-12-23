@@ -10,23 +10,19 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.registry.schemas.common import MessageMeta, SuccessResponse, SuccessResponseWithMeta
 from app.registry.schemas.sharing import CappedList, VisibilityValue
-from app.registry.schemas.tool import TEST_ARGUMENTS_MAX_BYTES, TestCallResult, _json_size, check_json_schema
+from app.core.limits import (
+    INSTRUCTIONS_MAX_BYTES,
+    SPEC_LIMIT_MINIMA,
+    TEMPERATURE_MAX,
+    TEMPERATURE_MIN,
+    TEST_ARGUMENTS_MAX_BYTES,
+)
+from app.registry.schemas.tool import TestCallResult, _json_size, check_json_schema
 
-INSTRUCTIONS_MAX_BYTES = 32 * 1024
 _NAME_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"
 _EXPOSED_NAME_PATTERN = r"^[a-zA-Z0-9_-]{1,64}$"
 
 AgentStatusValue = Literal["active", "suspended", "retired"]
-
-# Platform maxima; publish rejects a spec above any of them.
-PLATFORM_LIMIT_MAXIMA = {
-    "max_steps": 50,
-    "max_tool_calls": 100,
-    "max_input_tokens": 1_000_000,
-    "max_output_tokens": 1_000_000,
-    "max_wall_clock_s": 600,
-    "max_same_call_repeats": 100,
-}
 
 
 # ── Agent spec ──────────────────────────────────────────────────────────────
@@ -37,18 +33,18 @@ class _Strict(BaseModel):
 
 
 class AgentLLMConfig(_Strict):
-    temperature: float = Field(..., ge=0, le=2)
+    temperature: float = Field(..., ge=TEMPERATURE_MIN, le=TEMPERATURE_MAX)
     max_tokens: int = Field(..., gt=0)
     parallel_tool_calls: bool = Field(..., strict=True)
 
 
 class AgentLimits(_Strict):
-    max_steps: int = Field(..., gt=0)
-    max_tool_calls: int = Field(..., ge=0)
-    max_input_tokens: int = Field(..., gt=0)
-    max_output_tokens: int = Field(..., gt=0)
-    max_wall_clock_s: int = Field(..., gt=0)
-    max_same_call_repeats: int = Field(..., ge=0)
+    max_steps: int = Field(..., ge=SPEC_LIMIT_MINIMA["max_steps"])
+    max_tool_calls: int = Field(..., ge=SPEC_LIMIT_MINIMA["max_tool_calls"])
+    max_input_tokens: int = Field(..., ge=SPEC_LIMIT_MINIMA["max_input_tokens"])
+    max_output_tokens: int = Field(..., ge=SPEC_LIMIT_MINIMA["max_output_tokens"])
+    max_wall_clock_s: int = Field(..., ge=SPEC_LIMIT_MINIMA["max_wall_clock_s"])
+    max_same_call_repeats: int = Field(..., ge=SPEC_LIMIT_MINIMA["max_same_call_repeats"])
 
 
 class AgentOutputConfig(_Strict):

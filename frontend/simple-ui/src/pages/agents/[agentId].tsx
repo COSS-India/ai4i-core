@@ -3,7 +3,7 @@ import { useRouter } from "next/router";
 import AgenticPageShell from "../../components/agentic/AgenticPageShell";
 import AgentDetail from "../../components/agents/AgentDetail";
 import { useAuth } from "../../hooks/useAuth";
-import { canManageAgentRegistry, canRunAgents } from "../../utils/rbac";
+import { AgenticPermission, hasPermission } from "../../utils/rbac";
 
 const AgentPage: React.FC = () => {
   const router = useRouter();
@@ -15,8 +15,9 @@ const AgentPage: React.FC = () => {
         <AgentDetail
           key={agentId}
           agentId={agentId}
-          canManage={canManageAgentRegistry(user?.roles)}
-          canRun={canRunAgents(user?.roles)}
+          canManage={hasPermission(user?.permissions, AgenticPermission.agentsWrite)}
+          canPublish={hasPermission(user?.permissions, AgenticPermission.agentsPublish)}
+          canRun={hasPermission(user?.permissions, AgenticPermission.agentsRun)}
         />
       ) : null}
     </AgenticPageShell>

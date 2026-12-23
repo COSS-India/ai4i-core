@@ -8,6 +8,7 @@ import {
   agentVersionResponseSchema,
   agentVersionTestListResponseSchema,
   agentVersionTestResponseSchema,
+  registryLimitsResponseSchema,
   credentialStateResponseSchema,
   refreshResponseSchema,
   toolCapabilityResponseSchema,
@@ -29,6 +30,7 @@ import {
   type CappedList,
   type CredentialState,
   type OwnerFilter,
+  type RegistryLimits,
   type RefreshData,
   type ToolCapabilityData,
   type ToolCatalogItem,
@@ -55,7 +57,9 @@ export type {
   CappedList,
   CredentialState,
   OwnerFilter,
+  LimitRange,
   RefreshData,
+  RegistryLimits,
   TestCallResult,
   ToolCapabilityData,
   ToolCatalogItem,
@@ -86,6 +90,7 @@ export const agentRegistryKeys = {
   agent: (id: string) => ["agents", id] as const,
   agentVersion: (id: string, version: number) => ["agents", id, "versions", version] as const,
   agentVersionTests: (id: string, version: number) => ["agents", id, "versions", version, "tests"] as const,
+  limits: ["registry-limits"] as const,
 };
 
 /** A review: `approve` publishes (after a passing test); `reject` needs a comment. */
@@ -304,6 +309,12 @@ export interface AgentVersionBody {
 export async function listAgents(owner: OwnerFilter, tenantId?: number): Promise<CappedList<AgentListItem>> {
   const response = await apiClient.get(ep.agents, { params: { owner, tenant_id: tenantId } });
   return agentListResponseSchema.parse(response.data).data;
+}
+
+/** The limits the registry and runtime enforce; the UI checks input against these, never its own copies. */
+export async function getRegistryLimits(): Promise<RegistryLimits> {
+  const response = await apiClient.get(ep.limits);
+  return registryLimitsResponseSchema.parse(response.data).data;
 }
 
 export async function getAgent(agentId: string): Promise<AgentDetail> {

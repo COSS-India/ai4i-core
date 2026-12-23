@@ -25,8 +25,13 @@ function outline(sections: NavSection[]): string[] {
   });
 }
 
-const signedIn = (roles: string[], tenantId: string | null = "tenant-1") =>
-  getNavSections({ isAuthenticated: true, tenantId, roles });
+/** The Harness pages are gated on permissions; USAGE VIEWER holds none of them. */
+const AGENTIC_READ = ["tools.read", "agents.read"];
+const signedIn = (
+  roles: string[],
+  tenantId: string | null = "tenant-1",
+  permissions: string[] = roles.includes("USAGE_VIEWER") ? [] : AGENTIC_READ,
+) => getNavSections({ isAuthenticated: true, tenantId, roles, permissions });
 
 describe("Institution Admin menu", () => {
   const sections = signedIn(["TENANT_ADMIN"]);
@@ -129,5 +134,13 @@ describe("other roles keep the existing menu", () => {
 
   it("USAGE VIEWER: Usage only, labelled like the admin menus", () => {
     expect(outline(signedIn(["USAGE_VIEWER"]))).toEqual(["Monitor: Usage"]);
+  });
+});
+
+describe("Harness menu follows permissions, not roles", () => {
+  it("hides Agents without agents.read and Tools/Skills without tools.read", () => {
+    expect(outline(signedIn(["USER"], "tenant-1", ["agents.read"]))).toEqual(["Try: Explore", "Harness: Agents"]);
+    expect(outline(signedIn(["USER"], "tenant-1", ["tools.read"]))).toEqual(["Try: Explore", "Harness: Tools, Skills"]);
+    expect(outline(signedIn(["USER"], "tenant-1", []))).toEqual(["Try: Explore"]);
   });
 });

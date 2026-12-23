@@ -30,6 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.limits import TEST_LIST_LIMIT
 from app.gateway.services.executor import ToolExecutor
 from app.registry.models.agent import Agent, AgentStatus, AgentTool, AgentVersion, AgentVersionTest
 from app.registry.models.tool import RegistryVersionStatus, Tool, ToolServer, ToolVersion, enum_value
@@ -78,7 +79,6 @@ from app.registry.services.scope import (
 )
 from app.registry.services.tool_service import run_test_call, test_error_code, test_passed
 
-TEST_LIST_LIMIT = 50
 
 
 def _status(row) -> str:

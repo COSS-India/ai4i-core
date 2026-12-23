@@ -51,6 +51,14 @@ def h(tok):
     return {"Authorization": f"Bearer {tok}"}
 
 
+def profile(tok):
+    """GET /auth/me as the gateway calls it: the token validated, then the identity headers."""
+    v = c.get(f"{AUTH}/api/v1/auth/validate",
+              headers={**h(tok), "X-Original-URI": "/api/v1/agents", "X-Original-Method": "GET"})
+    ids = {k: val for k, val in v.headers.items() if k.lower() in ("x-user-id", "x-tenant-id")}
+    return data(c.get(f"{AUTH}/api/v1/auth/me", headers=ids))
+
+
 def check(name, cond, detail=""):
     RESULTS.append((name, bool(cond), detail))
     print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail and not cond else ""))
@@ -603,6 +611,10 @@ def scenario_billing_tracing(service_id):
     tenant, key, key_id = int(env["E2E_TENANT_ID"]), env["E2E_API_KEY"], int(env["E2E_API_KEY_ID"])
     r = c.post(f"{AUTH}/api/v1/auth/login", json={"email": env["E2E_UI_EMAIL"], "password": env["E2E_UI_PASSWORD"]})
     tok = r.json()["access_token"]
+    me = profile(tok)
+    check("the profile lists the user's permissions (the UI gates on them)",
+          {"tools.read", "tools.write", "agents.read", "agents.run"} <= set(me.get("permissions") or []),
+          str(me.get("permissions")))
     r = register(f"in.e2e.bill{SUFFIX}", MCP_URL, tok=tok, key="e2e-tool-secret", visibility="private")
     tv = publish_all(data(r), tok, only={"find_tenant", "get_tenant_usage"})
     agent = make_agent(f"bill-{SUFFIX}", service_id, bound(tv, "find_tenant", "get_tenant_usage"), tok=tok)
@@ -999,6 +1011,10 @@ def main():
     # ── permissions (edge) ──
     check("USER can start a run", c.post(f"{EDGE}/runs", headers=h(TUSER), json={"agent_id": agent["id"], "input": {"messages": [{"role": "user", "content": "Hello"}]}}).status_code == 202)
     check("USER can list agents", c.get(f"{EDGE}/agents", headers=h(TUSER)).status_code == 200)
+    limits = c.get(f"{EDGE}/agents/limits", headers=h(TUSER))
+    check("registry limits are published to any reader", limits.status_code == 200
+          and data(limits)["agent"]["spec_limits"]["max_steps"]["max"] >= data(limits)["agent"]["spec_limits"]["max_steps"]["default"],
+          f"{limits.status_code} {limits.text[:200]}")
     check("USER cannot create agents", c.post(f"{EDGE}/agents", headers=h(TUSER), json={}).status_code == 403)
     check("USER cannot register tool servers", c.post(f"{EDGE}/tool-servers", headers=h(TUSER), json={}).status_code == 403)
     check("USAGE VIEWER (admin sentinel only) cannot set tool capability",

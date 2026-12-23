@@ -165,28 +165,39 @@ export function getMeteringRoleViewConfig(roles?: string[]): MeteringRoleViewCon
 }
 
 /**
- * Agentic framework grants (auth-service role → permission seed):
- * ADMIN and TENANT ADMIN hold tools/agents read, write, publish and agents.run;
- * MODERATOR and USER hold tools.read, agents.read and agents.run; GUEST and
- * USAGE VIEWER hold none.
+ * Agentic framework permissions (auth-service). The UI gates on the user's
+ * permission names from GET /auth/me, never on role names, so a change to
+ * which roles hold them needs no UI change.
  */
-export function canReadAgentRegistry(roles?: string[]): boolean {
-  return (
-    isPlatformAdminUser(roles) ||
-    isTenantAdminUser(roles) ||
-    userHasRole(roles, "MODERATOR") ||
-    userHasRole(roles, "USER")
-  );
+export const AgenticPermission = {
+  toolsRead: "tools.read",
+  toolsWrite: "tools.write",
+  toolsPublish: "tools.publish",
+  agentsRead: "agents.read",
+  agentsWrite: "agents.write",
+  agentsPublish: "agents.publish",
+  agentsRun: "agents.run",
+} as const;
+
+export type AgenticPermissionName = (typeof AgenticPermission)[keyof typeof AgenticPermission];
+
+export function hasPermission(permissions: readonly string[] | undefined, name: AgenticPermissionName): boolean {
+  return Boolean(permissions?.includes(name));
 }
 
-/** tools.write / tools.publish / agents.write / agents.publish. */
-export function canManageAgentRegistry(roles?: string[]): boolean {
-  return isPlatformAdminUser(roles) || isTenantAdminUser(roles);
+/** Tools and skills pages (tools.read). */
+export function canReadTools(permissions?: readonly string[]): boolean {
+  return hasPermission(permissions, AgenticPermission.toolsRead);
 }
 
-/** agents.run — same roles as read. */
-export function canRunAgents(roles?: string[]): boolean {
-  return canReadAgentRegistry(roles);
+/** Agents pages (agents.read). */
+export function canReadAgents(permissions?: readonly string[]): boolean {
+  return hasPermission(permissions, AgenticPermission.agentsRead);
+}
+
+/** Any agentic page. */
+export function canReadAgentRegistry(permissions?: readonly string[]): boolean {
+  return canReadTools(permissions) || canReadAgents(permissions);
 }
 
 /** PATCH /models/{id}/tool-capability: model.update at the edge and ADMIN in platform-core. */

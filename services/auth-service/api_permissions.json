@@ -214,6 +214,7 @@
     { "endpoint": "PATCH:/api/v1/models/{model_id}/tool-capability",      "permissionRequired": 56,  "description": "Set model tool-calling flags (model.update; platform-core also requires ADMIN)" },
 
     { "endpoint": "GET:/api/v1/agents",                                   "permissionRequired": 153, "description": "List agents (agents.read)" },
+    { "endpoint": "GET:/api/v1/agents/limits",                            "permissionRequired": 153, "description": "Registry and run limits the platform enforces (agents.read)" },
     { "endpoint": "POST:/api/v1/agents",                                  "permissionRequired": 154, "description": "Create agent (agents.write)" },
     { "endpoint": "GET:/api/v1/agents/{agent_id}",                        "permissionRequired": 153, "description": "Get agent (agents.read)" },
     { "endpoint": "PATCH:/api/v1/agents/{agent_id}",                      "permissionRequired": 154, "description": "Update agent status (agents.write)" },

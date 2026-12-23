@@ -247,6 +247,7 @@ All routes are under `/api/v1`, served by harness-service. Tenant scope comes fr
 | POST | `/agents/{id}/versions/{v}/deprecate`, `/retire` | `agents.publish` | `published → deprecated → retired`, one step per call; a retired version does not run |
 | PATCH | `/agents/{id}`, `/agents/{id}/visibility` | `agents.write`, `agents.publish` | `status`; sharing |
 | GET | `/agents`, `/agents/{id}`, `/agents/{id}/versions/{v}` | `agents.read` | |
+| GET | `/agents/limits` | `agents.read` | the limits tool, agent and skill requests are checked against, with this environment's settings (`SKILL_CONTENT_MAX_BYTES`, `AGENT_MAX_TOOLS`, `AGENT_MAX_SKILLS`, `MAX_REQUEST_BYTES`) applied. Defined once in `app/core/limits.py`; the UI reads them here and keeps no copy |
 | POST | `/skills` | `tools.write` | create a skill and its version 1 `draft` from one uploaded `.md` file (multipart, part `file`) or JSON `{name, description, content}`; `visibility`; `"global": true` (ADMIN) creates a platform-global skill. 409 if the name is taken in the tenant |
 | GET | `/skills?status=`, `/skills/{id}` | `tools.read` | own tenant + platform-global + other tenants' public ones. The list carries no content |
 | PUT | `/skills/{id}` | `tools.write` | upload again: a new `draft` version. The name must stay the same (422 `SKILL_NAME_MISMATCH`); 409 `SKILL_RETIRED` for a retired skill |
@@ -286,7 +287,7 @@ A server whose discovery fails is logged and skipped; nothing of it changes. The
 ```
 
 - Phase 1 has only `graph: "react"`. `supervisor` is Phase 2; the POC's supervisor graph is its reference.
-- Limits have platform maxima: 50 steps, 100 tool calls, 1,000,000 input tokens, 1,000,000 output tokens, 600 s, 100 same-call repeats. Publishing rejects values above them. `output.json_schema` must be a valid Draft 2020-12 schema of at most 64 KB; saving a draft checks it.
+- Limits have platform maxima: 50 steps, 100 tool calls, 1,000,000 input tokens, 1,000,000 output tokens, 600 s, 100 same-call repeats. Publishing rejects values above them, and the runtime caps every limit at them. A limit the spec leaves out takes its default (20 steps, 30 tool calls, 200,000 input tokens, 20,000 output tokens, 300 s, 2 same-call repeats). `GET /agents/limits` returns each limit's minimum, maximum and default. `output.json_schema` must be a valid Draft 2020-12 schema of at most 64 KB; saving a draft checks it.
 - `parallel_tool_calls: true` requires `mm_models.supports_parallel_tool_calls`.
 
 ### 5.6 Agent publish validation

@@ -2,13 +2,16 @@ import React from "react";
 import AgenticPageShell from "../../components/agentic/AgenticPageShell";
 import SkillsManagement from "../../components/skills/SkillsManagement";
 import { useAuth } from "../../hooks/useAuth";
-import { canManageAgentRegistry } from "../../utils/rbac";
+import { AgenticPermission, hasPermission } from "../../utils/rbac";
 
 const SkillsPage: React.FC = () => {
   const { user } = useAuth();
   return (
     <AgenticPageShell title="Skills" description="Skills agents can use" fillHeight>
-      <SkillsManagement canManage={canManageAgentRegistry(user?.roles)} />
+      <SkillsManagement
+        canManage={hasPermission(user?.permissions, AgenticPermission.toolsWrite)}
+        canPublish={hasPermission(user?.permissions, AgenticPermission.toolsPublish)}
+      />
     </AgenticPageShell>
   );
 };

@@ -21,6 +21,8 @@ Shared secret for service-to-service internal calls: header `X-Internal-Service-
 
 Role checks parse `X-Permission-IDS` (`ROLE_ADMIN=1`, `ROLE_MODERATOR=2`, `ROLE_TENANT_ADMIN=5`): platform-core `app/core/permissions.py`, harness `app/core/identity.py`.
 
+The UI gates the Tools, Skills and Agents pages on the permission names in `GET /api/v1/auth/me` (`data.permissions`: `tools.read`, `tools.write`, `tools.publish`, `agents.read`, `agents.write`, `agents.publish`, `agents.run`), never on role names, so changing which roles hold them needs no UI change.
+
 ## 1. Registry (harness-service)
 
 Public routes, under `/api/v1`. Writes need ADMIN or TENANT_ADMIN; reads any caller with `X-Tenant-ID`, or ADMIN.
@@ -43,6 +45,7 @@ Public routes, under `/api/v1`. Writes need ADMIN or TENANT_ADMIN; reads any cal
 | POST/GET | `/skills` | write / read |
 | GET/PUT/DELETE | `/skills/{id}` | read / write / write. PUT adds a draft version; DELETE is a soft delete (`?force=true`, ADMIN only, overrides 409 `SKILL_IN_USE`) |
 | POST | `/skills/{id}/versions/{version}/publish`, `/deprecate` | write; permission `tools.publish` |
+| GET | `/agents/limits` | read (`agents.read`): the registry limits with this environment's settings; matched before `/agents/{id}` |
 | POST/GET | `/agents` | write / read |
 | GET/PATCH | `/agents/{id}` | read / write (`status` only) |
 | GET/PUT | `/agents/{id}/versions/{version}` | read / write (draft or review_failed) |

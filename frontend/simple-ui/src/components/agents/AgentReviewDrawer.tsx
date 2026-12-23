@@ -95,14 +95,23 @@ function TestRun({ test }: Readonly<{ test: AgentVersionTestItem }>) {
 type AgentReviewDrawerProps = {
   agentId: string;
   version: number | null;
-  /** The caller's institution owns the agent and may change it. */
+  /** The caller may test the version (agents.write on an agent its institution owns). */
   canEdit: boolean;
+  /** The caller may approve or reject it (agents.publish on an agent its institution owns). */
+  canReview: boolean;
   onClose: () => void;
   onChanged: (version: AgentVersionItem) => Promise<void>;
 };
 
 /** Test an agent version (every bound tool called once) and review it. */
-export default function AgentReviewDrawer({ agentId, version, canEdit, onClose, onChanged }: Readonly<AgentReviewDrawerProps>) {
+export default function AgentReviewDrawer({
+  agentId,
+  version,
+  canEdit,
+  canReview,
+  onClose,
+  onChanged,
+}: Readonly<AgentReviewDrawerProps>) {
   const queryClient = useQueryClient();
   const open = version !== null;
   const versionQuery = useQuery({
@@ -113,7 +122,7 @@ export default function AgentReviewDrawer({ agentId, version, canEdit, onClose, 
   const testsQuery = useQuery({
     queryKey: agentRegistryKeys.agentVersionTests(agentId, version ?? 0),
     queryFn: () => listAgentVersionTests(agentId, version ?? 0),
-    enabled: open && canEdit,
+    enabled: open && (canEdit || canReview),
   });
   const [argsText, setArgsText] = useState("");
   const [isTesting, setTesting] = useState(false);
@@ -257,7 +266,7 @@ export default function AgentReviewDrawer({ agentId, version, canEdit, onClose, 
               {tests[0] ? <TestRun test={tests[0]} /> : null}
             </FormSection>
           ) : null}
-          {canEdit && inReview ? (
+          {canReview && inReview ? (
             <FormSection title="Review">
               <ReviewPanel approveBlockedReason={agentApproveBlockedReason(tests)} isSaving={isReviewing || isTesting} onReview={review} />
             </FormSection>

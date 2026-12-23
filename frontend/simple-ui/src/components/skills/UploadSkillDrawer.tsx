@@ -23,15 +23,14 @@ import FormSection from "../common/FormSection";
 import SkillPreview from "./SkillPreview";
 import VisibilityChoice from "../agentic/VisibilityChoice";
 import type { Visibility } from "../../services/agentRegistryService";
+import { useRegistryLimits } from "../../hooks/useAgentRegistry";
 import { addSkillVersion, createSkill, skillsKeys } from "../../services/skillsService";
 import {
   checkSkillFile,
   parseSkillMarkdown,
   SAMPLE_SKILL_FILE_NAME,
   SAMPLE_SKILL_MD,
-  SKILL_DESCRIPTION_MAX_CHARS,
-  SKILL_CONTENT_MAX_BYTES,
-  SKILL_MAX_BYTES,
+  formatSkillSize,
   utf8ByteLength,
   type ParsedSkill,
 } from "../../utils/skillMarkdown";
@@ -68,6 +67,8 @@ export default function UploadSkillDrawer({
   existing = null,
 }: Readonly<UploadSkillDrawerProps>) {
   const queryClient = useQueryClient();
+  const limitsQuery = useRegistryLimits();
+  const limits = limitsQuery.data?.skill;
   const fileInputRef = useRef<HTMLInputElement>(null);
   // The file picked last; a read of an earlier pick that finishes late is dropped.
   const currentFile = useRef<File | null>(null);
@@ -99,8 +100,12 @@ export default function UploadSkillDrawer({
     setErrors([]);
     setFileName(file?.name ?? "");
     if (!file) return;
+    if (!limits) {
+      setErrors(["The platform limits haven't loaded yet. Try again in a moment."]);
+      return;
+    }
 
-    const fileError = checkSkillFile(file);
+    const fileError = checkSkillFile(file, limits);
     if (fileError) {
       setErrors([fileError]);
       return;
@@ -115,7 +120,7 @@ export default function UploadSkillDrawer({
     }
     if (currentFile.current !== file) return;
 
-    const result = parseSkillMarkdown(content);
+    const result = parseSkillMarkdown(content, limits);
     if (!result.ok) {
       setErrors(result.errors);
       return;
@@ -264,7 +269,9 @@ export default function UploadSkillDrawer({
               </HStack>
             </Box>
             <FieldHint mt={2}>
-              {`Markdown (.md) only · file up to ${SKILL_MAX_BYTES / 1024} KB · instructions up to ${SKILL_CONTENT_MAX_BYTES / 1024} KB`}
+              {limits
+                ? `Markdown (.md) only · file up to ${formatSkillSize(limits.file_max_bytes)} · instructions up to ${formatSkillSize(limits.content_max_bytes)}`
+                : "Markdown (.md) only"}
             </FieldHint>
 
             <Box mt={4} bg="ink.50" borderRadius="md">
@@ -315,8 +322,8 @@ export default function UploadSkillDrawer({
                   </Text>
                   <Text>
                     <Text as="span" fontWeight="600" color="ink.700">description:</Text> required.
-                    What the skill does and when to use it, up to {SKILL_DESCRIPTION_MAX_CHARS}{" "}
-                    characters.
+                    What the skill does and when to use it
+                    {limits ? `, up to ${limits.description_max_chars} characters` : ""}.
                   </Text>
                   <Text>
                     <Text as="span" fontWeight="600" color="ink.700">Instructions:</Text> required.
