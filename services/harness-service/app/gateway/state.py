@@ -34,10 +34,13 @@ class GatewayState:
     executor: ToolExecutor
     discoverer: Discoverer
     usage: UsageEmitter
+    python_runner: Optional[PythonRunner] = None
 
     async def aclose(self) -> None:
         await self.usage.flush()
         await self.internal_client.aclose()
+        if self.python_runner is not None:
+            await self.python_runner.aclose()
 
 
 def build_state(
@@ -68,9 +71,11 @@ def build_state(
         binding_lookup or lookup_binding, settings.binding_cache_ttl_s, settings.cache_max_entries
     )
     python_runner = PythonRunner(
+        egress_factory=egress_factory,
         memory_mb=settings.python_tool_memory_mb,
         max_output_bytes=settings.upstream_max_response_bytes,
-        proxy_url=settings.egress_proxy_url,
+        max_workers=settings.python_tool_max_workers,
+        max_http_calls=settings.python_tool_max_http_calls,
     )
     return GatewayState(
         settings=settings,
@@ -85,9 +90,9 @@ def build_state(
             settings.upstream_max_response_bytes,
             settings.discovery_timeout_ms,
             python_runner,
-            settings.python_tool_allowed_package_set,
         ),
         usage=_usage_emitter(settings, usage_producer),
+        python_runner=python_runner,
     )
 
 

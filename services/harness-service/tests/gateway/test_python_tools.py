@@ -1,6 +1,6 @@
 """Custom Python tools (source_type custom_python): the AST parser, the
-isolated runner, discovery as the registry runs it, and calls through the
-gateway route. The runner tests start real child processes."""
+Monty sandbox runner, discovery as the registry runs it, and calls through
+the gateway route. The runner tests start real Monty workers."""
 
 import textwrap
 
@@ -52,14 +52,27 @@ SCRIPT = textwrap.dedent(
             import os
             return dict(os.environ)
 
+        async def fetch(self, item: str) -> dict:
+            """Fetch an item over HTTP."""
+            response = await http_request("GET", f"https://api.tools.test/items/{item}", params={"q": "x"})
+            return {"status": response["status"], "body": response["json"]}
+
+        async def fetch_blocked(self) -> str:
+            """Try an address the egress guard blocks."""
+            try:
+                await http_request("GET", "https://loopback.tools.test/items/1")
+            except Exception as exc:
+                return f"refused: {exc}"
+            return "sent"
+
         def _helper(self):
             return "hidden"
     '''
 )
 
 
-def parse(source: str, allowed=frozenset()):
-    return {s.method: s for s in parse_tools(textwrap.dedent(source), allowed)}
+def parse(source: str):
+    return {s.method: s for s in parse_tools(textwrap.dedent(source))}
 
 
 # ── parser ──
@@ -67,7 +80,7 @@ def parse(source: str, allowed=frozenset()):
 
 def test_public_methods_become_tools_with_schema_from_hints_and_docstring():
     specs = parse(SCRIPT)
-    assert set(specs) == {"to_inr", "shout", "divide", "spin", "environment"}
+    assert set(specs) == {"to_inr", "shout", "divide", "spin", "environment", "fetch", "fetch_blocked"}
     to_inr = specs["to_inr"]
     assert to_inr.description == "Convert an amount to Indian Rupees."
     assert to_inr.parameters == {
@@ -121,7 +134,12 @@ def test_type_hints_map_to_json_schema():
         ("class Tools:\n    def f(self):\n        ''':param x: only fields'''", "description before"),
         ("class Tools:\n    @staticmethod\n    def f(x):\n        '''Doc.'''", "instance method"),
         ("class Tools:\n    def f(self, __user__):\n        '''Doc.'''", "__user__"),
-        ("import numpy\nclass Tools:\n    def f(self):\n        '''Doc.'''", "package 'numpy' is not available"),
+        ("import numpy\nclass Tools:\n    def f(self):\n        '''Doc.'''", "module 'numpy' is not available"),
+        ("import httpx\nclass Tools:\n    def f(self):\n        '''Doc.'''", "await http_request"),
+        (
+            "class Tools:\n    def f(self):\n        '''Doc.'''\n        return http_request('GET', 'https://x.test')",
+            "must be `async def`",
+        ),
         ("from . import x\nclass Tools:\n    def f(self):\n        '''Doc.'''", "relative imports"),
     ],
 )
@@ -130,11 +148,11 @@ def test_invalid_scripts_are_rejected(source, message):
         parse_tools(source)
 
 
-def test_allowed_packages_and_the_standard_library_may_be_imported():
-    source = "import json, httpx\nfrom datetime import date\nclass Tools:\n    def f(self):\n        '''Doc.'''"
-    assert [s.method for s in parse_tools(source, frozenset({"httpx"}))] == ["f"]
-    with pytest.raises(ScriptError, match="httpx"):
-        parse_tools(source)
+def test_modules_monty_has_may_be_imported_others_may_not():
+    source = "import json, re, hashlib\nfrom datetime import date\nclass Tools:\n    def f(self):\n        '''Doc.'''"
+    assert [s.method for s in parse_tools(source)] == ["f"]
+    with pytest.raises(ScriptError, match="module 'subprocess' is not available"):
+        parse_tools("import subprocess\n" + source)
 
 
 def test_injected_argument_with_a_default_is_left_out_of_the_schema():
@@ -142,12 +160,20 @@ def test_injected_argument_with_a_default_is_left_out_of_the_schema():
     assert list(specs["f"].parameters["properties"]) == ["q"]
 
 
-# ── runner (real child processes) ──
+# ── runner (real Monty workers) ──
 
 
 @pytest.fixture
-def runner():
-    return PythonRunner(memory_mb=256, max_output_bytes=64 * 1024)
+async def runner():
+    runner = PythonRunner(memory_mb=64, max_output_bytes=64 * 1024, max_workers=2)
+    yield runner
+    await runner.aclose()
+
+
+def one_tool(body: str, name: str = "f", header: str = "") -> str:
+    """A script with one sync tool method whose body is ``body`` (one line or more)."""
+    lines = "\n".join("        " + line for line in body.splitlines())
+    return f"{header}class Tools:\n    def {name}(self):\n        '''Doc.'''\n{lines}\n"
 
 
 async def test_call_returns_json_result_and_captures_prints(runner):
@@ -165,42 +191,68 @@ async def test_async_method_and_str_result(runner):
 async def test_exception_returns_the_scripts_traceback(runner):
     result = await runner.call(SCRIPT, "divide", {"a": 1, "b": 0}, 10)
     assert not result.ok
-    assert 'File "tool.py"' in result.output
+    assert 'File "tool.py", line 25, in divide' in result.output
+    assert "return a / b" in result.output
+    assert "__tool__" not in result.output  # the call the runner adds is not shown
     assert result.output.endswith("ZeroDivisionError: division by zero")
-    assert "child.py" not in result.output
 
 
-async def test_timeout_kills_the_child(runner):
+async def test_timeout_stops_the_call(runner):
     result = await runner.call(SCRIPT, "spin", {}, 1)
     assert result.timed_out and not result.ok
 
 
-async def test_child_gets_no_service_environment(runner, monkeypatch):
-    monkeypatch.setenv("SERVICE_CREDENTIALS_ENCRYPTION_KEY", "secret")
-    result = await runner.call(SCRIPT, "environment", {}, 10)
-    assert result.ok
-    assert "secret" not in result.output
-    assert "SERVICE_CREDENTIALS_ENCRYPTION_KEY" not in result.output
+@pytest.mark.parametrize(
+    "body",
+    [
+        "import os\nreturn dict(os.environ)",
+        "return open('/proc/1/environ').read()",
+        "return open('/proc/self/environ').read()",
+        "import subprocess\nreturn subprocess.run(['id']).stdout",
+        "import socket\nreturn socket.create_connection(('127.0.0.1', 5432))",
+        "return __import__('os').system('id')",
+    ],
+)
+async def test_script_reaches_no_secrets_files_processes_or_sockets(runner, monkeypatch, body):
+    monkeypatch.setenv("SERVICE_CREDENTIALS_ENCRYPTION_KEY", "secret-value")
+    result = await runner.call(one_tool(body), "f", {}, 10)
+    assert not result.ok, result.output
+    assert "secret-value" not in result.output
 
 
 async def test_memory_limit(runner):
-    source = "class Tools:\n    def hog(self):\n        '''Doc.'''\n        return len(bytearray(1024 ** 3))"
-    result = await runner.call(source, "hog", {}, 10)
+    result = await runner.call(one_tool("return len('a' * (512 * 1024 * 1024))"), "f", {}, 10)
     assert not result.ok
     assert "MemoryError" in result.output
 
 
 async def test_output_over_the_cap_is_refused(runner):
-    source = "class Tools:\n    def big(self):\n        '''Doc.'''\n        return 'x' * (200 * 1024)"
-    result = await runner.call(source, "big", {}, 10)
+    result = await runner.call(one_tool("return 'x' * (200 * 1024)"), "f", {}, 10)
     assert result.too_large and not result.ok
+
+
+async def test_each_call_starts_from_a_fresh_script(runner):
+    source = one_tool("COUNT[0] += 1\nreturn COUNT[0]", header="COUNT = [0]\n")
+    assert [(await runner.call(source, "f", {}, 10)).output for _ in range(3)] == ["1", "1", "1"]
 
 
 async def test_check_reports_a_failing_init(runner):
     source = "class Tools:\n    def __init__(self):\n        raise RuntimeError('no config')\n    def f(self):\n        '''Doc.'''"
-    result = await runner.check(source, ["f"], 10)
+    result = await runner.check(source, 10)
     assert not result.ok
     assert "RuntimeError: no config" in result.output
+
+
+async def test_check_reports_what_monty_cannot_run(runner):
+    result = await runner.check("class Base:\n    pass\n\n\nclass Tools(Base):\n    pass\n", 10)
+    assert not result.ok
+    assert "inheritance" in result.output
+
+
+async def test_http_request_without_egress_is_refused(runner):
+    result = await runner.call(SCRIPT, "fetch", {"item": "7"}, 10)
+    assert not result.ok
+    assert "http_request is not available" in result.output
 
 
 # ── discovery, as the registry runs it ──
@@ -220,7 +272,7 @@ async def _discover(env, code):
 async def test_discover_maps_methods_to_draft_tool_definitions(env):
     result = await _discover(env, SCRIPT)
     tools = {t.upstream_name: t for t in result.tools}
-    assert set(tools) == {"to_inr", "shout", "divide", "spin", "environment"}
+    assert set(tools) == {"to_inr", "shout", "divide", "spin", "environment", "fetch", "fetch_blocked"}
     assert tools["to_inr"].description == "Convert an amount to Indian Rupees."
     assert tools["to_inr"].input_schema["required"] == ["amount"]
     assert tools["to_inr"].side_effect == "write"
@@ -234,6 +286,7 @@ async def test_discover_maps_methods_to_draft_tool_definitions(env):
         ("print('no class')", "class Tools"),
         ("import missing_pkg_xyz\nclass Tools:\n    def f(self):\n        '''Doc.'''", "missing_pkg_xyz"),
         ("class Tools:\n    def __init__(self):\n        1 / 0\n    def f(self):\n        '''Doc.'''", "failed to load"),
+        ("class A:\n    pass\nclass Tools(A):\n    def f(self):\n        '''Doc.'''", "inheritance"),
     ],
 )
 async def test_discover_rejects_a_bad_script_with_invalid_python_tool(env, code, message):
@@ -298,6 +351,125 @@ async def test_call_output_is_checked_against_the_output_schema(env):
     assert body["error_code"] == "OUTPUT_SCHEMA_MISMATCH"
 
 
+async def test_http_request_goes_through_the_egress_guard(env):
+    env.internal.bindings["fetch"] = python_binding("fetch", parse(SCRIPT)["fetch"].parameters)
+    body = (await env.call("fetch", {"item": "7"})).json()
+    assert body["status"] == "ok", body
+    assert body["content"] == '{"status": 200, "body": {"id": "7", "q": "x"}}'
+    # The guard connects to the pinned address of api.tools.test.
+    assert [(r["host"], r["url"].split("/", 3)[3]) for r in env.upstream_log] == [("api.tools.test", "items/7?q=x")]
+
+
+async def test_http_request_to_a_blocked_address_is_refused(env):
+    env.internal.bindings["fetch_blocked"] = python_binding("fetch_blocked", {"type": "object"})
+    body = (await env.call("fetch_blocked", {})).json()
+    assert body["status"] == "ok", body
+    assert body["content"].startswith("refused:")
+    assert env.upstream_log == []
+
+
+@pytest.mark.parametrize("settings_overrides", [{"python_tool_max_http_calls": 2}])
+async def test_http_request_calls_are_capped(env):
+    source = (
+        "class Tools:\n    async def many(self) -> int:\n        '''Doc.'''\n"
+        "        for i in range(5):\n            await http_request('GET', 'https://api.tools.test/items/1')\n"
+        "        return 5"
+    )
+    binding = python_binding("many", {"type": "object"})
+    binding["server"]["python_code"] = source
+    env.internal.bindings["many"] = binding
+    body = (await env.call("many", {})).json()
+    assert body["error_code"] == "UPSTREAM_ERROR"
+    assert len(env.upstream_log) == 2
+
+
+KEYED = """
+class Tools:
+    async def own_api(self) -> dict:
+        '''Own API.'''
+        r = await http_request("GET", "https://api.tools.test/items/1", headers={"X-Api-Key": "forged"})
+        return r["json"]
+
+    async def other_host(self) -> dict:
+        '''Another host.'''
+        r = await http_request("GET", "https://other.tools.test/items/2")
+        return r["json"]
+
+    async def redirect_away(self) -> dict:
+        '''A redirect from the API to another host.'''
+        r = await http_request("GET", "https://api.tools.test/redirect/other")
+        return r["json"]
+
+    def peek(self) -> str:
+        '''What the script can see of the key.'''
+        return str(__arguments__)  # the only value the runner puts into the sandbox
+"""
+
+
+def keyed_binding(method: str, credential=None, endpoint_url="https://api.tools.test"):
+    return make_binding(
+        upstream_name=method,
+        input_schema={"type": "object"},
+        server={"source_type": "custom_python", "endpoint_url": endpoint_url, "protocol_version": None,
+                "python_code": KEYED.replace("'''", '"' * 3), "auth_header": "X-Api-Key"},
+        credential=credential or {"header_name": "X-Api-Key", "secret": "tenant-key"},
+    )
+
+
+def sent_keys(env) -> dict:
+    return {r["host"]: r["headers"].get("x-api-key") for r in env.upstream_log}
+
+
+async def test_api_key_is_added_to_requests_to_the_endpoint_host(env):
+    env.internal.bindings["own_api"] = keyed_binding("own_api")
+    body = (await env.call("own_api", {})).json()
+    assert body["status"] == "ok", body
+    # The stored key replaces the header the script set.
+    assert sent_keys(env) == {"api.tools.test": "tenant-key"}
+
+
+async def test_api_key_is_not_sent_to_another_host(env):
+    env.internal.bindings["other_host"] = keyed_binding("other_host")
+    body = (await env.call("other_host", {})).json()
+    assert body["status"] == "ok", body
+    assert sent_keys(env) == {"other.tools.test": None}
+
+
+async def test_api_key_is_dropped_when_a_redirect_leaves_the_host(env):
+    env.internal.bindings["redirect_away"] = keyed_binding("redirect_away")
+    body = (await env.call("redirect_away", {})).json()
+    assert body["status"] == "ok", body
+    assert [(r["host"], r["headers"].get("x-api-key")) for r in env.upstream_log] == [
+        ("api.tools.test", "tenant-key"),
+        ("other.tools.test", None),
+    ]
+
+
+async def test_script_cannot_see_the_api_key(env):
+    env.internal.bindings["peek"] = keyed_binding("peek")
+    body = (await env.call("peek", {})).json()
+    assert body["status"] == "ok", body
+    assert "tenant-key" not in body["content"]
+    assert body["content"] == "{}"
+
+
+@pytest.mark.parametrize("scheme, expected", [("Bearer", "Bearer tenant-key"), (None, "tenant-key")])
+async def test_api_key_scheme_is_applied(env, scheme, expected):
+    binding = keyed_binding("own_api", credential={"header_name": "X-Api-Key", "scheme": scheme, "secret": "tenant-key"})
+    env.internal.bindings["own_api"] = binding
+    assert (await env.call("own_api", {})).json()["status"] == "ok"
+    assert sent_keys(env) == {"api.tools.test": expected}
+
+
+async def test_missing_api_key_is_credential_missing(env):
+    binding = keyed_binding("own_api")
+    binding["credential"] = None
+    env.internal.bindings["own_api"] = binding
+    body = (await env.call("own_api", {})).json()
+    assert body["error_code"] == "TOOL_CREDENTIAL_MISSING"
+    assert env.upstream_log == []
+
+
 async def test_call_without_code_is_misconfigured(env):
     binding = python_binding("shout", {"type": "object"})
     binding["server"]["python_code"] = None
@@ -307,6 +479,16 @@ async def test_call_without_code_is_misconfigured(env):
 
 
 # ── registry schemas ──
+
+
+def test_create_body_for_custom_python_with_an_api_key():
+    body = ToolServerCreate(
+        name="in.acme.fx", source_type="custom_python", python_code=SCRIPT,
+        endpoint_url="https://api.acme.test", auth_header="X-Api-Key", auth_scheme="Bearer", api_key="sk-live-9f3a",
+    )
+    config = body.config()
+    assert (config.endpoint_url, config.auth_header, config.auth_scheme) == ("https://api.acme.test", "X-Api-Key", "Bearer")
+    assert "sk-live-9f3a" not in config.model_dump_json()  # the key is stored per tenant, not in the config
 
 
 def test_create_body_for_custom_python():
@@ -320,8 +502,8 @@ def test_create_body_for_custom_python():
     ("extra", "message"),
     [
         ({}, "python_code is required"),
-        ({"python_code": SCRIPT, "endpoint_url": "https://x.test"}, "not allowed"),
-        ({"python_code": SCRIPT, "auth_header": "X-Key"}, "takes no API key"),
+        ({"python_code": SCRIPT, "openapi_doc": {"openapi": "3.1.0"}}, "openapi_doc is not allowed"),
+        ({"python_code": SCRIPT, "auth_header": "X-Key", "api_key": "k"}, "needs endpoint_url"),
         ({"python_code": "#" * (PYTHON_CODE_MAX_BYTES + 1)}, "the limit is 262144 bytes"),
     ],
 )

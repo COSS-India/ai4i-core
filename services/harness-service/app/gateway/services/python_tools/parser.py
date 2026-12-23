@@ -18,15 +18,14 @@ the method. Its description is the docstring up to the first ``:param``; each
 type hints and defaults; an argument without a hint is a string, as in Open
 WebUI. Everything is read from the AST, so this step runs no code.
 
-Imports are limited to the standard library and an allowlist of packages
-installed in the image (``PYTHON_TOOL_ALLOWED_PACKAGES``): there is no pip
-install at runtime. This is dependency control, not a security boundary; the
-isolation is the child process the tool runs in (runner.py).
+The script runs in Monty (runner.py), which has a subset of the standard
+library and no installed packages: imports are checked against
+``MONTY_MODULES`` here so the author gets a clear message. A method that calls
+the network uses ``await http_request(...)``, so it must be ``async def``.
 """
 
 import ast
 import re
-import sys
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
 
@@ -179,17 +178,36 @@ def _imports(tree: ast.Module) -> Iterable[tuple[str, int]]:
                 yield node.module or "", node.lineno
 
 
-def check_imports(tree: ast.Module, allowed_packages: frozenset[str]) -> None:
+# Modules a script can import in Monty (pydantic-monty 1.6). ``os`` is there but
+# restricted: no environment, no files outside the sandbox, no processes.
+MONTY_MODULES = frozenset(
+    {
+        "asyncio", "base64", "binascii", "bisect", "collections", "copy", "csv", "dataclasses",
+        "datetime", "decimal", "fnmatch", "functools", "hashlib", "itertools", "json", "math", "os",
+        "pathlib", "posixpath", "random", "re", "sys", "time", "tomllib", "typing",
+        "unicodedata",
+    }
+)  # fmt: skip
+
+
+def check_imports(tree: ast.Module) -> None:
     for module, line in _imports(tree):
         if module.startswith("."):
             raise ScriptError(f"line {line}: relative imports are not supported")
         top = module.split(".")[0]
-        if top not in sys.stdlib_module_names and top not in allowed_packages:
-            allowed = ", ".join(sorted(allowed_packages)) or "none"
+        if top not in MONTY_MODULES:
+            hint = " For HTTP calls use `await http_request(...)`." if top in _HTTP_PACKAGES else ""
             raise ScriptError(
-                f"line {line}: package '{top}' is not available. Use the standard library"
-                f" or one of the allowed packages ({allowed})"
+                f"line {line}: module '{top}' is not available in the tool sandbox.{hint}"
+                f" Available: {', '.join(sorted(MONTY_MODULES))}"
             )
+
+
+_HTTP_PACKAGES = frozenset({"httpx", "requests", "aiohttp", "urllib", "urllib3", "http"})
+
+
+def _calls_http_request(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return any(isinstance(n, ast.Name) and n.id == "http_request" for n in ast.walk(fn))
 
 
 def _method_spec(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> MethodSpec:
@@ -201,6 +219,9 @@ def _method_spec(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> MethodSpec:
     description, param_docs = split_docstring(doc)
     if not description:
         raise ScriptError(f"{fn.name}: the docstring needs a description before its :param lines")
+
+    if isinstance(fn, ast.FunctionDef) and _calls_http_request(fn):
+        raise ScriptError(f"{fn.name}: a method that calls http_request must be `async def` and `await` it")
 
     a = fn.args
     if a.posonlyargs:
@@ -241,13 +262,13 @@ def _method_spec(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> MethodSpec:
     return MethodSpec(fn.name, description, parameters)
 
 
-def parse_tools(source: str, allowed_packages: frozenset[str] = frozenset()) -> list[MethodSpec]:
+def parse_tools(source: str) -> list[MethodSpec]:
     """The script's tools. Raises ScriptError."""
     try:
         tree = ast.parse(source)
     except SyntaxError as exc:
         raise ScriptError(f"syntax error on line {exc.lineno}: {exc.msg}") from exc
-    check_imports(tree, allowed_packages)
+    check_imports(tree)
 
     cls = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Tools"), None)
     if cls is None:

@@ -92,7 +92,9 @@ class ToolExecutor:
         self._resolver = resolver
         self._egress_factory = egress_factory
         self._max_response_bytes = max_response_bytes
-        self._python = python_runner or PythonRunner(max_output_bytes=max_response_bytes)
+        self._python = python_runner or PythonRunner(
+            egress_factory=egress_factory, max_output_bytes=max_response_bytes
+        )
 
     async def execute(self, identity: RunIdentity, request: ToolCallRequest) -> ExecutionResult:
         # RegistryUnavailable propagates: the route answers 503 so the runtime can tell
@@ -139,10 +141,14 @@ class ToolExecutor:
             return CallOutcome(_error(ec.UPSTREAM_ERROR, "The tool call failed."))
 
     async def _call_python(self, target: CallTarget, arguments: dict) -> CallOutcome:
-        """A custom_python tool: the method runs in an isolated child process (python_tools/runner.py)."""
+        """A custom_python tool: the method runs in the Monty sandbox (python_tools/runner.py)."""
         if not target.server.python_code:
             return CallOutcome(_error(ec.TOOL_MISCONFIGURED, "The tool server has no Python code."))
-        run = await self._python.call(target.server.python_code, target.upstream_name, arguments, target.timeout_ms / 1000)
+        # The key, if any, goes only to requests to the server's endpoint_url host.
+        key = (target.server.endpoint_url, credential_headers(target.credential)) if target.credential else None
+        run = await self._python.call(
+            target.server.python_code, target.upstream_name, arguments, target.timeout_ms / 1000, credential=key
+        )
         if run.timed_out:
             return CallOutcome(
                 _error(ec.UPSTREAM_TIMEOUT, f"The tool did not respond within {target.timeout_ms} ms.")

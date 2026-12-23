@@ -45,14 +45,12 @@ class Discoverer:
         max_response_bytes: int,
         timeout_ms: int,
         python_runner: Optional[PythonRunner] = None,
-        python_allowed_packages: frozenset[str] = frozenset(),
     ):
         self._policy = policy
         self._egress_factory = egress_factory
         self._max_response_bytes = max_response_bytes
         self._timeout_s = timeout_ms / 1000
         self._python = python_runner or PythonRunner(max_output_bytes=max_response_bytes)
-        self._python_allowed_packages = python_allowed_packages
 
     async def discover(self, request: DiscoverRequest) -> DiscoverResponse:
         """Raises EgressDenied, DiscoveryFailed or PythonToolInvalid."""
@@ -73,16 +71,17 @@ class Discoverer:
 
     async def _discover_python(self, request: DiscoverRequest) -> DiscoverResponse:
         """The tools are read from the script's AST; then the script is loaded
-        once in the isolated child (runner.py) so that a missing package or a
-        failing ``Tools()`` is reported now, not at the first call."""
+        once in the Monty sandbox (runner.py), so what Monty can't run or a
+        failing ``Tools()`` is reported now, not at the first call. Nothing of
+        the script runs in this service."""
         code = request.python_code
         if not code or not code.strip():
             raise PythonToolInvalid("python_code is required for source_type 'custom_python'")
         try:
-            specs = parse_tools(code, self._python_allowed_packages)
+            specs = parse_tools(code)
         except ScriptError as exc:
             raise PythonToolInvalid(str(exc)) from exc
-        check = await self._python.check(code, [s.method for s in specs], self._timeout_s)
+        check = await self._python.check(code, self._timeout_s)
         if not check.ok:
             raise PythonToolInvalid(f"The script failed to load: {check.output}")
         return DiscoverResponse(
