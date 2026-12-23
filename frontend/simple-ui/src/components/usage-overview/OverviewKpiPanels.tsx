@@ -5,7 +5,7 @@ import { USAGE_OVERVIEW } from "../../config/usageOverviewConstants";
 import type { MeteringCell } from "../../types/metering";
 import { formatPercent } from "../../utils/meteringFormatters";
 import { formatCount } from "../../utils/usageBudgetFormat";
-import { findKpi, formatAvgRps, kpiCount, shareOf, splitRequestsServed } from "../../utils/usageOverview";
+import { findKpi, formatAvgRps, kpiCount, outcomeShares, splitRequestsServed } from "../../utils/usageOverview";
 import { KpiMetric } from "../metering/MeteringSectionCard";
 import RequestsServedRow from "./RequestsServedRow";
 
@@ -115,11 +115,8 @@ function countValue(cell: MeteringCell | undefined): string {
 const OverviewKpiPanels: React.FC<{ kpis: MeteringCell[] }> = ({ kpis }) => {
   const { activity, outcomes, served } = useMemo(() => {
     const total = findKpi(kpis, KEYS.TOTAL_REQUESTS);
-    const totalCount = kpiCount(total) ?? 0;
-    const rate = (cell: MeteringCell | undefined) => {
-      const pct = shareOf(kpiCount(cell) ?? 0, totalCount);
-      return pct == null ? DASH : `${formatPercent(pct)} ${KPI.OF_TOTAL}`;
-    };
+    const shares = outcomeShares(kpis);
+    const rate = (pct: number | null) => (pct == null ? DASH : `${formatPercent(pct)} ${KPI.OF_TOTAL}`);
     const avgRps = findKpi(kpis, KEYS.AVG_RPS);
     const successful = findKpi(kpis, KEYS.SUCCESSFUL);
     const failed = findKpi(kpis, KEYS.FAILED);
@@ -130,16 +127,17 @@ const OverviewKpiPanels: React.FC<{ kpis: MeteringCell[] }> = ({ kpis }) => {
       { key: KEYS.AVG_RPS, label: KPI.AVG_RPS, value: formatAvgRps(avgRps?.value), tooltip: TOOLTIPS.AVG_RPS, pctChange: avgRps?.pct_change, previous: previousRpsText(avgRps) },
     ];
     const outcomeMetrics: Metric[] = [
-      { key: KEYS.SUCCESSFUL, label: KPI.SUCCESSFUL, value: countValue(successful), tooltip: TOOLTIPS.SUCCESSFUL, pctChange: successful?.pct_change, previous: previousText(successful), helper: rate(successful), valueColor: "green.500" },
-      { key: KEYS.FAILED, label: KPI.FAILED, value: countValue(failed), tooltip: TOOLTIPS.FAILED, pctChange: failed?.pct_change, previous: previousText(failed), helper: rate(failed), valueColor: "red.500", invertTrend: true },
+      { key: KEYS.SUCCESSFUL, label: KPI.SUCCESSFUL, value: countValue(successful), tooltip: TOOLTIPS.SUCCESSFUL, pctChange: successful?.pct_change, previous: previousText(successful), helper: rate(shares.successful), valueColor: "green.500" },
+      { key: KEYS.FAILED, label: KPI.FAILED, value: countValue(failed), tooltip: TOOLTIPS.FAILED, pctChange: failed?.pct_change, previous: previousText(failed), helper: rate(shares.failed), valueColor: "red.500", invertTrend: true },
     ];
     // Only a source that records fallbacks sends this KPI.
     if (fallback) {
       outcomeMetrics.push({
         key: KEYS.FALLBACK_REQUESTS, label: KPI.FALLBACK_REQUESTS, value: countValue(fallback), tooltip: TOOLTIPS.FALLBACK_REQUESTS,
-        pctChange: fallback.pct_change, previous: previousText(fallback), helper: rate(fallback), valueColor: "orange.500", invertTrend: true,
+        pctChange: fallback.pct_change, previous: previousText(fallback), helper: rate(shares.fallback), valueColor: "orange.500", invertTrend: true,
       });
     }
+    // Hidden unless every count behind the split is exact (see kpiCount).
     return { activity: activityMetrics, outcomes: outcomeMetrics, served: splitRequestsServed(kpis) };
   }, [kpis]);
 

@@ -8,6 +8,7 @@ import {
   formatQuotaResetDate,
   joinNames,
   kpiCount,
+  outcomeShares,
   quotaRemaining,
   quotaStatus,
   splitRequestsServed,
@@ -20,9 +21,13 @@ describe('kpiCount', () => {
   it('prefers the exact count over the compact value', () => {
     expect(kpiCount(cell('total_requests', '1.2K', 1234))).toBe(1234);
   });
-  it('falls back to the compact value', () => {
+  it('uses a plain value, which is exact', () => {
     expect(kpiCount(cell('total_requests', '75'))).toBe(75);
-    expect(kpiCount(cell('total_requests', '1.5K'))).toBe(1500);
+    expect(kpiCount(cell('total_requests', 0))).toBe(0);
+  });
+  it("is null for a compact value without a count: it's rounded", () => {
+    expect(kpiCount(cell('total_requests', '1.5K'))).toBeNull();
+    expect(kpiCount(cell('total_requests', '1.25M'))).toBeNull();
   });
   it('is null when the KPI is absent', () => {
     expect(kpiCount(undefined)).toBeNull();
@@ -55,6 +60,57 @@ describe('splitRequestsServed', () => {
 
   it('is null without the fallback outcomes', () => {
     expect(splitRequestsServed(kpis.slice(0, 3))).toBeNull();
+  });
+
+  it('is null when a count is compact without an exact count', () => {
+    const compact = [...kpis.slice(0, 1), cell('successful', '1.2K'), ...kpis.slice(2)];
+    expect(splitRequestsServed(compact)).toBeNull();
+  });
+});
+
+describe('outcomeShares', () => {
+  const withHelper = (c: MeteringCell, helper: string): MeteringCell => ({ ...c, helper });
+
+  it("uses the API's rates when the counts are compact (1,180 of 1,234 succeeded)", () => {
+    // The API sends "1.2K" for both 1,234 and 1,180; parsing them would read 100.0% / 4.5%.
+    const kpis = [
+      cell('total_requests', '1.2K'),
+      withHelper(cell('successful', '1.2K'), '95.62% success rate'),
+      withHelper(cell('failed', '54'), '4.38% failure rate'),
+      cell('fallback_requests', '1.1K'),
+    ];
+    expect(outcomeShares(kpis)).toEqual({ successful: 95.6, failed: 4.4, fallback: null });
+  });
+
+  it('adds Successful and Failed up to 100.0%', () => {
+    const kpis = [
+      cell('total_requests', '2K'),
+      withHelper(cell('successful', '1.9K'), '95.65% success rate'),
+      withHelper(cell('failed', '87'), '4.35% failure rate'),
+    ];
+    const s = outcomeShares(kpis);
+    expect([s.successful, s.failed]).toEqual([95.7, 4.3]);
+    expect((s.successful! * 10 + s.failed! * 10) / 10).toBe(100);
+  });
+
+  it('works Fallback out from exact counts', () => {
+    const kpis = [
+      cell('total_requests', '1.2K', 1234),
+      withHelper(cell('successful', '1.2K', 1180), '95.62% success rate'),
+      withHelper(cell('failed', '54', 54), '4.38% failure rate'),
+      cell('fallback_requests', '62', 62),
+    ];
+    expect(outcomeShares(kpis).fallback).toBeCloseTo((62 / 1234) * 100, 10);
+  });
+
+  it('falls back to exact counts without the API rates', () => {
+    expect(outcomeShares([cell('total_requests', '200'), cell('successful', '150'), cell('failed', '50')]))
+      .toEqual({ successful: 75, failed: 25, fallback: null });
+  });
+
+  it('shows no shares without traffic', () => {
+    const kpis = [cell('total_requests', '0'), withHelper(cell('successful', '0'), '0.00% success rate'), cell('failed', '0')];
+    expect(outcomeShares(kpis)).toEqual({ successful: null, failed: null, fallback: null });
   });
 });
 

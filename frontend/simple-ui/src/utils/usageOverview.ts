@@ -19,14 +19,25 @@ export function findKpi(cells: readonly MeteringCell[], key: string): MeteringCe
   return cells.find((cell) => cell.key === key);
 }
 
+/** Tenths of a percent, rounding a half up even when stored as 0.0499…. */
+const toTenths = (pct: number) => Math.round(Number((pct * 10).toPrecision(15)));
+
+/** A value the API sent unabbreviated: _format_count sends counts below 1,000 as plain digits. */
+const PLAIN_COUNT = /^\d+(\.\d+)?$/;
+
 /**
- * A request-count KPI as a number: its exact `count`, or its compact value
- * ("1.2K") from an API that doesn't send one yet. Null when absent.
+ * A request-count KPI as an exact number: its `count`, or its value when that
+ * is a plain number. Null for a compact value ("1.2K", "1.5M") with no
+ * `count`: it is rounded, and calculating from it gives wrong shares and
+ * splits. Null when absent.
  */
 export function kpiCount(cell: MeteringCell | undefined): number | null {
   if (!cell) return null;
   if (cell.count != null) return cell.count;
-  return cell.value == null ? null : parseCompactTotal(cell.value);
+  if (typeof cell.value === "number") return cell.value;
+  if (typeof cell.value !== "string") return null;
+  const value = cell.value.trim();
+  return PLAIN_COUNT.test(value) ? Number(value) : null;
 }
 
 /** `part` as a % of `total`; null without a total, so the share reads "—". */
@@ -34,9 +45,59 @@ export function shareOf(part: number, total: number): number | null {
   return total > 0 ? (part / total) * 100 : null;
 }
 
+/** The leading percentage of a KPI helper: "95.62% success rate" → 95.62. */
+function helperPercent(cell: MeteringCell | undefined): number | null {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*%/.exec(cell?.helper ?? "");
+  return match ? Number(match[1]) : null;
+}
+
+/** `cell` as a % of `total`, only from exact counts. */
+function exactShare(cell: MeteringCell | undefined, totalCount: number | null): number | null {
+  const count = kpiCount(cell);
+  return count == null || totalCount == null ? null : shareOf(count, totalCount);
+}
+
+/** Successful's % of total: the API's success rate (from exact counts), else worked out from exact counts. */
+function successShare(cells: readonly MeteringCell[], totalCount: number | null): number | null {
+  const successful = findKpi(cells, KEYS.SUCCESSFUL);
+  const pct = helperPercent(successful) ?? exactShare(successful, totalCount);
+  if (pct != null) return pct;
+  const failed = findKpi(cells, KEYS.FAILED);
+  const failedPct = helperPercent(failed) ?? exactShare(failed, totalCount);
+  return failedPct == null ? null : 100 - failedPct;
+}
+
+export interface OutcomeShares {
+  successful: number | null;
+  failed: number | null;
+  fallback: number | null;
+}
+
+/**
+ * Successful, Failed and Fallback Requests as a % of Total Requests, one
+ * decimal, null ("—") when not known exactly. Successful and Failed use the
+ * API's rates, worked out from exact counts; Failed is 100.0% less Successful,
+ * so the two add up to 100.0%. Fallback has no API rate: it needs exact counts.
+ */
+export function outcomeShares(cells: readonly MeteringCell[]): OutcomeShares {
+  const total = findKpi(cells, KEYS.TOTAL_REQUESTS);
+  const totalCount = kpiCount(total);
+  // A compact total ("1.2K") is still known to be above zero.
+  const hasTraffic = (totalCount ?? parseCompactTotal(total?.value ?? "") ?? 0) > 0;
+  if (!hasTraffic) return { successful: null, failed: null, fallback: null };
+  const success = successShare(cells, totalCount);
+  const successTenths = success == null ? null : toTenths(Math.min(100, Math.max(0, success)));
+  return {
+    successful: successTenths == null ? null : successTenths / 10,
+    failed: successTenths == null ? null : (1000 - successTenths) / 10,
+    fallback: exactShare(findKpi(cells, KEYS.FALLBACK_REQUESTS), totalCount),
+  };
+}
+
 /**
  * Successful and Failed split into served by the primary model and served
- * after fallback. Null when the API doesn't report the fallback outcomes.
+ * after fallback. Null when the API doesn't report the fallback outcomes, or
+ * when any of the four counts isn't exact (a compact "1.2K" with no `count`).
  */
 export function splitRequestsServed(cells: readonly MeteringCell[]): RequestsServed | null {
   const successful = kpiCount(findKpi(cells, KEYS.SUCCESSFUL));
@@ -109,9 +170,6 @@ export function quotaStatus(item: QuotaFigures, nearingPct: number): QuotaStatus
 export function quotaRemaining(item: QuotaFigures): number {
   return Math.max(0, isNum(item.remaining) ? item.remaining : item.quota - item.used);
 }
-
-/** Tenths of a percent, rounding a half up even when stored as 0.0499…. */
-const toTenths = (pct: number) => Math.round(Number((pct * 10).toPrecision(15)));
 
 /**
  * The API's % used and % remaining, one decimal each. Over the quota they
