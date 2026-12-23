@@ -99,6 +99,66 @@ interface KpiCardProps {
   variant?: "card" | "panel";
 }
 
+/** Trend colour: green for a good change, red for a bad one, grey for none. */
+function trendColor(pctChange: number | null | undefined, invertTrend: boolean): string {
+  if (pctChange == null || pctChange === 0) return "gray.500";
+  return (pctChange > 0) === invertTrend ? "red.500" : "green.500";
+}
+
+/**
+ * A KPI's label with its info icon. A card's label takes at least two lines,
+ * so values line up across a row when one wraps; a panel's KPIs sit in one card
+ * with room for one line. Never clamped: a longer label pushes the value down
+ * rather than hiding text or the icon. The icon sits right after the last word
+ * and wraps with it, so it never wraps alone.
+ */
+const KpiLabel: React.FC<{ label: string; tooltip?: string; isPanel: boolean }> = ({ label, tooltip, isPanel }) => {
+  const lastSpace = label.lastIndexOf(" ");
+  return (
+    <Text fontSize="sm" fontWeight="semibold" color="gray.600" lineHeight="1.25" minH={isPanel ? undefined : "2.5em"}>
+      {label.slice(0, lastSpace + 1)}
+      <Box as="span" whiteSpace="nowrap">
+        {label.slice(lastSpace + 1)}
+        {tooltip ? (
+          <Box as="span" display="inline-flex" ml={1.5} verticalAlign="-1px">
+            <InfoTip message={tooltip} />
+          </Box>
+        ) : null}
+      </Box>
+    </Text>
+  );
+};
+
+/**
+ * "↑ 12.5% vs previous  Prev 1,234" — in a panel with a previous value, just
+ * "↑ 12.5%  Prev 1,234". Without a change, only the previous value, if any.
+ */
+const KpiTrend: React.FC<{
+  pctChange?: number | null;
+  previous?: string | null;
+  invertTrend: boolean;
+  isPanel: boolean;
+}> = ({ pctChange, previous, invertTrend, isPanel }) => {
+  if (pctChange == null) {
+    return previous ? (
+      <Text fontSize="sm" color="gray.500">
+        {previous}
+      </Text>
+    ) : null;
+  }
+  const suffix = isPanel && previous ? "" : " vs previous";
+  return (
+    <Text fontSize="sm" fontWeight="medium" color={trendColor(pctChange, invertTrend)}>
+      {trendArrow(pctChange)} {Math.abs(pctChange).toFixed(1)}%{suffix}
+      {previous ? (
+        <Text as="span" fontWeight="normal" color="gray.500" ml={2}>
+          {previous}
+        </Text>
+      ) : null}
+    </Text>
+  );
+};
+
 /** A KPI's label, value, trend and helper, without a card around it. */
 export const KpiMetric: React.FC<KpiCardProps> = ({
   label,
@@ -113,70 +173,22 @@ export const KpiMetric: React.FC<KpiCardProps> = ({
   variant = "card",
 }) => {
   const isPanel = variant === "panel";
-  const trendColor =
-    pctChange == null || pctChange === 0
-      ? "gray.500"
-      : (pctChange > 0) !== invertTrend
-        ? "green.500"
-        : "red.500";
-  // The last word and the info icon are kept together so the icon never wraps alone.
-  const lastSpace = label.lastIndexOf(" ");
-  const labelHead = label.slice(0, lastSpace + 1);
-  const labelTail = label.slice(lastSpace + 1);
-
   const helperLine = helper ? (
     <Text fontSize="xs" color="gray.500" lineHeight="short">
       {helper}
     </Text>
   ) : null;
-  const previousLine = previous ? (
-    <Text as="span" fontWeight="normal" color="gray.500" ml={2}>
-      {previous}
-    </Text>
-  ) : null;
+  const defaultValueSize = isPanel ? "2xl" : "3xl";
 
+  // A panel puts the helper right under the value; a card puts it last.
   return (
     <VStack align="stretch" spacing={isPanel ? 2 : 3}>
-      {/*
-        A card's label takes at least two lines, so values line up across a row when one wraps;
-        a panel's KPIs sit in one card with room for one line. Never clamped: a longer label
-        pushes the value down rather than hiding text or the icon. The info icon sits in the
-        text, right after the last word, and wraps with it.
-      */}
-      <Text fontSize="sm" fontWeight="semibold" color="gray.600" lineHeight="1.25" minH={isPanel ? undefined : "2.5em"}>
-        {labelHead}
-        <Box as="span" whiteSpace="nowrap">
-          {labelTail}
-          {tooltip ? (
-            <Box as="span" display="inline-flex" ml={1.5} verticalAlign="-1px">
-              <InfoTip message={tooltip} />
-            </Box>
-          ) : null}
-        </Box>
-      </Text>
-      <Text
-        as="div"
-        fontSize={valueFontSize ?? (isPanel ? "2xl" : "3xl")}
-        fontWeight="bold"
-        color={valueColor}
-        lineHeight="1.1"
-        minW={0}
-      >
+      <KpiLabel label={label} tooltip={tooltip} isPanel={isPanel} />
+      <Text as="div" fontSize={valueFontSize ?? defaultValueSize} fontWeight="bold" color={valueColor} lineHeight="1.1" minW={0}>
         {value ?? "—"}
       </Text>
       {isPanel ? helperLine : null}
-      {pctChange == null ? null : (
-        <Text fontSize="sm" fontWeight="medium" color={trendColor}>
-          {trendArrow(pctChange)}{" "}
-          {Math.abs(pctChange).toFixed(1)}%{isPanel && previous ? "" : " vs previous"}
-          {previousLine}
-        </Text>
-      )}
-      {pctChange == null && previous ? (
-        <Text fontSize="sm" color="gray.500">
-          {previous}
-        </Text>
-      ) : null}
+      <KpiTrend pctChange={pctChange} previous={previous} invertTrend={invertTrend} isPanel={isPanel} />
       {isPanel ? null : helperLine}
     </VStack>
   );

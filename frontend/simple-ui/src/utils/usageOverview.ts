@@ -139,7 +139,7 @@ export function sortQuotaItems(items: readonly InstitutionQuotaItem[]): Institut
 /** "LLM", "LLM and ASR", "LLM, ASR and NMT". */
 export function joinNames(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 /** The billing month in IST, "YYYY-MM" — the month quota enforcement counts against. */
