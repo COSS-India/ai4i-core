@@ -157,9 +157,10 @@ describe('months and reset date', () => {
     expect(formatQuotaResetDate('2026-12')).toBe('1 Jan 2027');
     expect(formatQuotaResetDate('2026-06')).toBe('1 Jul 2026');
   });
-  it('reads the billing month in IST', () => {
-    // 31 Dec 2026 20:00 UTC is already 1 Jan 2027 in IST.
-    expect(currentBillingMonth(new Date('2026-12-31T20:00:00Z'))).toBe('2027-01');
+  it('reads the billing month in UTC, as billing does', () => {
+    // 31 Dec 2026 20:00 UTC is already 1 Jan 2027 in IST, but usage still counts against December.
+    expect(currentBillingMonth(new Date('2026-12-31T20:00:00Z'))).toBe('2026-12');
+    expect(currentBillingMonth(new Date('2027-01-01T00:00:00Z'))).toBe('2027-01');
   });
 });
 

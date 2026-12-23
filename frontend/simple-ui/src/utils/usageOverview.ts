@@ -152,16 +152,13 @@ export function joinNames(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
-/** The billing month in IST, "YYYY-MM" — the month quota enforcement counts against. */
+/**
+ * The billing month in UTC, "YYYY-MM" — the month quota enforcement counts
+ * against: the kafka consumer takes billing_month from the span end time in
+ * UTC, and the backend's current_billing_month() is UTC too.
+ */
 export function currentBillingMonth(now: Date = new Date()): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: METERING.IST_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-  }).formatToParts(now);
-  const year = parts.find((p) => p.type === "year")?.value;
-  const month = parts.find((p) => p.type === "month")?.value;
-  return `${year}-${month}`;
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
 function parseMonth(billingMonth: string): { year: number; month: number } | null {

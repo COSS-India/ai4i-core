@@ -203,7 +203,9 @@ const MonthlyQuotaCard: React.FC<MonthlyQuotaCardProps> = ({ quota, isLoading, i
               <Text fontSize="xs" color="gray.500" mt={1}>{QUOTA.META(month, resets)}</Text>
             ) : null}
             {selected && !selected.isCurrent ? (
-              <Text fontSize="xs" color="orange.600" mt={1} maxW="560px">{QUOTA.EARLIER_TIER_NOTE}</Text>
+              <Text fontSize="xs" color="orange.600" mt={1} maxW="560px">
+                {tiers.some((t) => t.isCurrent) ? QUOTA.EARLIER_TIER_NOTE : QUOTA.EARLIER_TIER_NOTE_NO_CURRENT}
+              </Text>
             ) : null}
           </Box>
           {selected && selected.items.length > 0 ? <QuotaLegend /> : null}

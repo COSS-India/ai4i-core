@@ -45,6 +45,8 @@ export const USAGE_OVERVIEW = {
     NO_CURRENT_TIER: "No current Tier",
     EARLIER_TIER_NOTE:
       "An earlier Tier this month. Its quota no longer applies: new requests count against the current Tier. Only task types used under it are shown.",
+    /** The same note when the institution has no Tier now. */
+    EARLIER_TIER_NOTE_NO_CURRENT: `An earlier Tier this month. Its quota no longer applies: no Tier is assigned to this ${INSTITUTION.toLowerCase()} now. Only task types used under it are shown.`,
     META: (month: string, resetDate: string) =>
       `${month} · Resets ${resetDate} · Not affected by the selected period`,
     QUOTA: "Quota",

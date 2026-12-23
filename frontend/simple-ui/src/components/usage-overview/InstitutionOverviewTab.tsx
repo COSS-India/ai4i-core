@@ -47,7 +47,10 @@ const InstitutionOverviewTab: React.FC<InstitutionOverviewTabProps> = ({
           {requestVolumeSection}
         </>
       ) : null}
-      <MonthlyQuotaCard quota={quota} isLoading={quotaQuery.isLoading} isError={quotaQuery.isError} />
+      {/* No institution yet means the quota query is disabled, not failed: show no card. */}
+      {tenantId?.trim() ? (
+        <MonthlyQuotaCard quota={quota} isLoading={quotaQuery.isLoading} isError={quotaQuery.isError} />
+      ) : null}
     </VStack>
   );
 };
