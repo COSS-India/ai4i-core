@@ -14,14 +14,14 @@ The rules:
   - Type hints become the input schema. An argument with a default is optional.
   - Return a str or anything JSON can encode (dict, list, number ...).
   - Raise an exception to report a failure: the caller sees its message.
-  - print() goes to the logs, not to the result.
+  - print() output is discarded; it is not part of the result.
   - Imports: the modules the sandbox has (asyncio, base64, collections, csv,
     dataclasses, datetime, decimal, hashlib, itertools, json, math, random, re,
     time, typing ...). No pip packages, no files, no environment variables.
   - Network: `await http_request(method, url, params=None, headers=None,
     json=None, data=None)` in an `async def` method; it returns a dict with
     status, headers, text and json. It does not raise on 4xx/5xx, so check
-    status. See weather_tools.py, and failing_tools.py for errors.
+    status.
   - API keys: never put them in the script. Register the server with
     endpoint_url and an API key; the platform adds it to requests to that
     host. See api_key_tools.py.

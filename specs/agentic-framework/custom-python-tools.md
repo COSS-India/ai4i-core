@@ -31,7 +31,7 @@ class Tools:
 | API keys | Never in the script. Register the server with `endpoint_url` and a key (§2); the platform adds it to the script's requests to that host. |
 | Not supported | Class inheritance, `async with`, files, environment variables, subprocesses, sockets. Arguments injected by Open WebUI (`__user__`, `__event_emitter__` …) unless they have a default, Valves, and positional-only arguments. |
 
-The script is at most 256 KB. Samples: [examples/python-tools](examples/python-tools/); [sample_tool.py](examples/python-tools/sample_tool.py) is a template that uses every rule above, [weather_tools.py](examples/python-tools/weather_tools.py) calls a public API, [api_key_tools.py](examples/python-tools/api_key_tools.py) an API that needs a key, [ai4i_inference_tools.py](examples/python-tools/ai4i_inference_tools.py) the AI4I inference API with an AI4I API key, and [failing_tools.py](examples/python-tools/failing_tools.py) shows each way a call fails.
+The script is at most 256 KB. Samples: [sample_tool.py](examples/python-tools/sample_tool.py) is a template that uses every rule above; [api_key_tools.py](examples/python-tools/api_key_tools.py) calls an API that needs a key.
 
 ## 2. Registering
 
