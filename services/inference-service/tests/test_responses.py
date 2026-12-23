@@ -209,7 +209,8 @@ def test_non_speech_service_rejected_before_any_call(harness, task_type):
 
     assert resp.status_code == 400
     assert resp.json()["error"]["param"] == "model"
-    assert upstream.requests == [] and spans == []
+    assert upstream.requests == []
+    assert spans == []
 
 
 def test_triton_endpoint_rejected(harness):
@@ -256,7 +257,8 @@ def test_quota_exhausted_for_the_task_is_429_and_not_forwarded(harness):
 
     assert resp.status_code == 429
     assert resp.json()["error"]["code"] == "QUOTA_EXCEEDED"
-    assert upstream.requests == [] and spans == []
+    assert upstream.requests == []
+    assert spans == []
 
 
 def test_quota_of_another_task_does_not_block(harness):

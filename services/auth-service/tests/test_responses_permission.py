@@ -47,8 +47,9 @@ def test_responses_requires_asr_or_tts_inference():
 
 
 def test_anonymous_responses_is_401_not_public():
+    request = _request("/api/v1/responses")
     with pytest.raises(AuthenticationRequiredError):
-        _validate_anonymous(_request("/api/v1/responses"))
+        _validate_anonymous(request)
 
 
 @pytest.mark.parametrize("ids, allowed", [
@@ -63,8 +64,9 @@ def test_either_permission_passes_the_gateway(ids, allowed):
 
 
 def test_query_string_is_ignored():
+    request = _request("/api/v1/responses?x=1")
     with pytest.raises(AuthenticationRequiredError):
-        _validate_anonymous(_request("/api/v1/responses?x=1"))
+        _validate_anonymous(request)
 
 
 @pytest.mark.parametrize("uri, ids, allowed", [
