@@ -269,6 +269,8 @@ def parse_tools(source: str) -> list[MethodSpec]:
         tree = ast.parse(source)
     except SyntaxError as exc:
         raise ScriptError(f"syntax error on line {exc.lineno}: {exc.msg}") from exc
+    except RecursionError as exc:
+        raise ScriptError("the script is nested too deeply to read") from exc
     check_imports(tree)
 
     cls = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Tools"), None)

@@ -142,6 +142,7 @@ def test_type_hints_map_to_json_schema():
             "must be `async def`",
         ),
         ("from . import x\nclass Tools:\n    def f(self):\n        '''Doc.'''", "relative imports"),
+        ("x = " + "1 + " * 60000 + "1", "nested too deeply"),
     ],
 )
 def test_invalid_scripts_are_rejected(source, message):

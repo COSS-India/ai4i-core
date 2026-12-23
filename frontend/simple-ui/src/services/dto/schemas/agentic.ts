@@ -13,7 +13,7 @@ const messageMetaSchema = z.object({ message: z.string() }).passthrough().option
 
 // ── Tool registry ───────────────────────────────────────────────────────────
 
-export const toolSourceTypeSchema = z.enum(["mcp_remote", "openapi"]);
+export const toolSourceTypeSchema = z.enum(["mcp_remote", "openapi", "custom_python"]);
 export const toolServerStatusSchema = z.enum(["active", "suspended", "retired"]);
 /** draft → (test, review) → published or review_failed; published ⇄ disabled. */
 export const toolStatusSchema = z.enum(["draft", "review_failed", "published", "disabled"]);
@@ -55,7 +55,8 @@ export const toolServerItemSchema = z.object({
   source_type: toolSourceTypeSchema,
   /** Goes up whenever the server's settings or a tool's definition change. */
   version: z.number().int(),
-  endpoint_url: z.string(),
+  /** Null for a custom_python server registered without an API to call. */
+  endpoint_url: z.string().nullable(),
   protocol_version: z.string().nullable(),
   /** Header that carries the API key; null when the server takes none. */
   auth_header: z.string().nullable(),
@@ -87,7 +88,8 @@ export const toolServerRefSchema = z.object({
   id: z.string(),
   name: z.string(),
   source_type: toolSourceTypeSchema,
-  endpoint_url: z.string(),
+  /** Null for a custom_python server registered without an API to call. */
+  endpoint_url: z.string().nullable(),
   auth_header: z.string().nullable(),
   auth_scheme: authSchemeSchema.nullable(),
   visibility: visibilitySchema,
