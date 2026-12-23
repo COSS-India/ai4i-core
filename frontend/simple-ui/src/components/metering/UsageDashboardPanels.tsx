@@ -6,6 +6,7 @@ import { OverviewKpiCards, ConsumptionOverviewSection } from "./OverviewSections
 import ModelConsumptionTab from "./ModelConsumptionTab";
 import ApplicationsTab from "../usage-applications/ApplicationsTab";
 import BudgetTab from "../usage-budget/BudgetTab";
+import InstitutionOverviewTab from "../usage-overview/InstitutionOverviewTab";
 
 type MeteringDashboardState = ReturnType<typeof useMeteringDashboard>;
 
@@ -52,10 +53,12 @@ export const TenantDashboardPanels: React.FC<TenantPanelsProps> = ({
 }) => (
   <Box pt={2}>
     {subTab === METERING.SUB_TAB.OVERVIEW && overview ? (
-      <VStack align="stretch" spacing={6}>
-        <OverviewKpiCards data={overview} isPlatformWide={false} showFallbackRequests />
-        {requestVolumeSection}
-      </VStack>
+      <InstitutionOverviewTab
+        overview={overview}
+        requestVolumeSection={requestVolumeSection}
+        tenantId={tenantId ?? null}
+        refreshNonce={refreshNonce}
+      />
     ) : null}
     {subTab === METERING.SUB_TAB.MODEL && (
       <ModelConsumptionTab

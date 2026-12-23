@@ -144,6 +144,13 @@ export const METERING = {
     { id: "usage-spend", label: "Budget" },
     { id: "applications", label: "Applications" },
   ] as const,
+  /** Institution Admin: the same tabs, with the first one named Overview. */
+  TENANT_SUB_TABS: [
+    { id: "overview", label: "Overview" },
+    { id: "model", label: "Model" },
+    { id: "usage-spend", label: "Budget" },
+    { id: "applications", label: "Applications" },
+  ] as const,
   ROLE_VIEWS: {
     adopter: "Adopter Admin",
     tenant: `${INSTITUTION} Admin`,
