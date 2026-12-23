@@ -15,6 +15,7 @@ from app.registry.models.tool import (
     ToolCredential,
     ToolServer,
     ToolServerStatus,
+    ToolSourceType,
     ToolStatus,
     ToolTest,
     Visibility,
@@ -125,7 +126,16 @@ class ToolRepository:
         return [tuple(row) for row in (await self._db.execute(stmt)).all()]
 
     async def list_active_servers(self) -> List[ToolServer]:
-        stmt = select(ToolServer).where(ToolServer.status == ToolServerStatus.ACTIVE.value).order_by(ToolServer.id)
+        """Active servers the drift check re-discovers. A custom_python server's
+        script is stored with it, so it has no upstream to drift and is left out."""
+        stmt = (
+            select(ToolServer)
+            .where(
+                ToolServer.status == ToolServerStatus.ACTIVE.value,
+                ToolServer.source_type != ToolSourceType.CUSTOM_PYTHON.value,
+            )
+            .order_by(ToolServer.id)
+        )
         return list((await self._db.execute(stmt)).scalars().all())
 
     async def has_published_tool(self, server_id: UUID) -> bool:

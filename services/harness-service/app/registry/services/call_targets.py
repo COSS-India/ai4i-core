@@ -33,6 +33,7 @@ def call_target(tool: Tool, server: ToolServer, credential: Optional[ToolCredent
                 "status": enum_value(server.status),
                 "source_type": enum_value(server.source_type),
                 "endpoint_url": config.endpoint_url,
+                "python_code": config.python_code,
                 "protocol_version": config.protocol_version,
                 "auth_header": config.auth_header,
             },

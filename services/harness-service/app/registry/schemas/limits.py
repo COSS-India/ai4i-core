@@ -31,6 +31,7 @@ class AgentLimitsData(BaseModel):
 class ToolLimitsData(BaseModel):
     description_max_bytes: int
     openapi_doc_max_bytes: int
+    python_code_max_bytes: int
     test_arguments_max_bytes: int
     timeout_ms: Range
     max_output_bytes: Range

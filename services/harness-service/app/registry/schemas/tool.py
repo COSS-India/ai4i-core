@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.limits import (
     DESCRIPTION_MAX_BYTES,
     OPENAPI_DOC_MAX_BYTES,
+    PYTHON_CODE_MAX_BYTES,
     REVIEW_COMMENT_MAX_CHARS,
     TEST_ARGUMENTS_MAX_BYTES,
     TOOL_MAX_OUTPUT_BYTES_MAX,
@@ -27,7 +28,7 @@ from app.registry.schemas.sharing import CappedList, VisibilityValue
 _SERVER_NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 _HEADER_NAME = r"^[A-Za-z0-9-]{1,100}$"
 
-SourceType = Literal["mcp_remote", "openapi"]
+SourceType = Literal["mcp_remote", "openapi", "custom_python"]
 ServerStatus = Literal["active", "suspended", "retired"]
 ToolStatusValue = Literal["draft", "review_failed", "published", "disabled"]
 SideEffect = Literal["read", "write"]
@@ -50,17 +51,54 @@ def _json_size(value: Any) -> int:
     return len(json.dumps(value, separators=(",", ":")).encode("utf-8"))
 
 
+def _bounded_code(v: Optional[str]) -> Optional[str]:
+    if v is not None and len(v.encode("utf-8")) > PYTHON_CODE_MAX_BYTES:
+        raise ValueError(
+            f"python_code is {len(v.encode('utf-8'))} bytes; the limit is {PYTHON_CODE_MAX_BYTES} bytes"
+        )
+    return v
+
+
+def _check_source(
+    source_type: str,
+    endpoint_url: Optional[str],
+    openapi_doc: Optional[Dict[str, Any]],
+    python_code: Optional[str],
+    auth_header: Optional[str],
+) -> None:
+    """Which connection settings each source_type takes."""
+    if source_type == "custom_python":
+        if not python_code or not python_code.strip():
+            raise ValueError("python_code is required for source_type 'custom_python'")
+        if openapi_doc is not None:
+            raise ValueError("openapi_doc is not allowed for source_type 'custom_python'")
+        if auth_header is not None and endpoint_url is None:
+            # The key is only ever added to the script's requests to this URL's host.
+            raise ValueError("a custom_python server with an API key needs endpoint_url: the API the key is sent to")
+        return
+    if python_code is not None:
+        raise ValueError("python_code is only allowed for source_type 'custom_python'")
+    if not endpoint_url:
+        raise ValueError(f"endpoint_url is required for source_type '{source_type}'")
+    if source_type == "openapi" and not openapi_doc:
+        raise ValueError("openapi_doc is required for source_type 'openapi'")
+    if source_type == "mcp_remote" and openapi_doc is not None:
+        raise ValueError("openapi_doc is only allowed for source_type 'openapi'")
+
+
 # ── Server config (tool_servers.config), one shape per source_type ──────────
 
 
 class ServerConfig(BaseModel):
-    """What the gateway needs to reach the server. No secrets: the API key is
-    stored per tenant in tool_credentials and sent in ``auth_header``."""
+    """What the gateway needs to reach the server, or for custom_python the
+    script it runs. No secrets: the API key is stored per tenant in
+    tool_credentials and sent in ``auth_header``."""
 
     model_config = ConfigDict(extra="forbid")
 
-    endpoint_url: str = Field(..., max_length=500)
+    endpoint_url: Optional[str] = Field(None, max_length=500)
     openapi_doc: Optional[Dict[str, Any]] = None
+    python_code: Optional[str] = None
     # From the MCP initialize handshake.
     protocol_version: Optional[str] = Field(None, max_length=16)
     # Header that carries the API key; absent = the server needs no key.
@@ -69,8 +107,8 @@ class ServerConfig(BaseModel):
 
     @field_validator("endpoint_url")
     @classmethod
-    def http_url(cls, v: str) -> str:
-        return _http_url(v)
+    def http_url(cls, v: Optional[str]) -> Optional[str]:
+        return None if v is None else _http_url(v)
 
 
 def server_config(source_type: str, raw: Dict[str, Any]) -> ServerConfig:
@@ -78,10 +116,7 @@ def server_config(source_type: str, raw: Dict[str, Any]) -> ServerConfig:
     config = ServerConfig.model_validate(raw)
     if config.auth_scheme and not config.auth_header:
         raise ValueError("auth_scheme needs auth_header")
-    if source_type == "openapi" and not config.openapi_doc:
-        raise ValueError("openapi_doc is required for source_type 'openapi'")
-    if source_type == "mcp_remote" and config.openapi_doc is not None:
-        raise ValueError("openapi_doc is only allowed for source_type 'openapi'")
+    _check_source(source_type, config.endpoint_url, config.openapi_doc, config.python_code, config.auth_header)
     return config
 
 
@@ -99,12 +134,16 @@ class _GlobalFlag(BaseModel):
 class ToolServerCreate(_GlobalFlag):
     """Register a server and discover its tools; each becomes a draft tool.
     ``api_key`` is stored encrypted as the owner's key (for a global server,
-    the default key) and never returned."""
+    the default key) and never returned. For ``custom_python``,
+    ``python_code`` is a script whose ``class Tools`` public methods are its
+    tools; ``endpoint_url`` is optional and names the API the script calls: the
+    key, when there is one, is added only to the script's requests to that host."""
 
     name: str = Field(..., max_length=128)
     source_type: SourceType
-    endpoint_url: str = Field(..., max_length=500)
+    endpoint_url: Optional[str] = Field(None, max_length=500)
     openapi_doc: Optional[Dict[str, Any]] = None
+    python_code: Optional[str] = None
     auth_header: Optional[str] = Field(None, pattern=_HEADER_NAME)
     auth_scheme: Optional[AuthScheme] = None
     api_key: Optional[str] = Field(None, min_length=1, max_length=8192)
@@ -119,8 +158,13 @@ class ToolServerCreate(_GlobalFlag):
 
     @field_validator("endpoint_url")
     @classmethod
-    def http_url(cls, v: str) -> str:
-        return _http_url(v)
+    def http_url(cls, v: Optional[str]) -> Optional[str]:
+        return None if v is None else _http_url(v)
+
+    @field_validator("python_code")
+    @classmethod
+    def bounded_code(cls, v: Optional[str]) -> Optional[str]:
+        return _bounded_code(v)
 
     @field_validator("openapi_doc")
     @classmethod
@@ -131,10 +175,7 @@ class ToolServerCreate(_GlobalFlag):
 
     @model_validator(mode="after")
     def consistent(self):
-        if self.source_type == "openapi" and not self.openapi_doc:
-            raise ValueError("openapi_doc is required for source_type 'openapi'")
-        if self.source_type == "mcp_remote" and self.openapi_doc is not None:
-            raise ValueError("openapi_doc is only allowed for source_type 'openapi'")
+        _check_source(self.source_type, self.endpoint_url, self.openapi_doc, self.python_code, self.auth_header)
         if self.api_key is not None and not self.auth_header:
             raise ValueError("auth_header is required with api_key")
         if self.auth_scheme is not None and not self.auth_header:
@@ -145,6 +186,7 @@ class ToolServerCreate(_GlobalFlag):
         return ServerConfig(
             endpoint_url=self.endpoint_url,
             openapi_doc=self.openapi_doc,
+            python_code=self.python_code,
             auth_header=self.auth_header,
             auth_scheme=self.auth_scheme,
         )
@@ -208,7 +250,8 @@ class ToolServerItem(BaseModel):
     name: str
     source_type: SourceType
     version: int
-    endpoint_url: str
+    # None for custom_python: its tools run in the platform, not at a URL.
+    endpoint_url: Optional[str] = None
     protocol_version: Optional[str] = None
     auth_header: Optional[str] = None
     auth_scheme: Optional[AuthScheme] = None
@@ -248,6 +291,8 @@ class ToolItem(BaseModel):
 
 class ToolServerDetail(ToolServerItem):
     openapi_doc: Optional[Dict[str, Any]] = None
+    # The script of a custom_python server; for its owner (and ADMIN) only.
+    python_code: Optional[str] = None
     credential: CredentialState
     tools: List[ToolItem]
 
@@ -258,7 +303,7 @@ class ToolServerRef(BaseModel):
     id: UUID
     name: str
     source_type: SourceType
-    endpoint_url: str
+    endpoint_url: Optional[str] = None
     auth_header: Optional[str] = None
     auth_scheme: Optional[AuthScheme] = None
     visibility: VisibilityValue

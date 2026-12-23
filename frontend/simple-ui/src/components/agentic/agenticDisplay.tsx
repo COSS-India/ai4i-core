@@ -80,6 +80,7 @@ export function SideEffectBadge({ sideEffect }: Readonly<{ sideEffect: string }>
 export const SOURCE_TYPE_LABELS: Record<string, string> = {
   mcp_remote: "MCP",
   openapi: "OpenAPI",
+  custom_python: "Python",
 };
 
 /** First 12 hex characters, full value on hover. */

@@ -43,6 +43,7 @@ client ──► APISIX ──forward-auth──► auth-service /api/v1/auth/va
              │                                            │  run token
              │                                            ├──► inference-service /chat/completions (via APISIX)
              │                                            └──► tool gateway (in-process, app/gateway/) ──► egress proxy ──► tool upstreams
+             │                                                   └─ custom_python ──► python-tool-runner (Monty) ──► egress proxy
              └─ /mcp/{agent_id}/{version}           ──► harness-service (external MCP clients, Phase 2)
 ```
 
@@ -54,6 +55,7 @@ client ──► APISIX ──forward-auth──► auth-service /api/v1/auth/va
 
 The registry and runtime tables are in `ai4iplatform_core` (registry in schema `public`, runtime in `agent_runtime`); their migrations are revisions of that database. The harness reads model management's `mm_services` and `mm_models` there for model capability; no registry table has a foreign key to them.
 | inference-service | `/chat/completions`; reads run headers into spans and usage events | existing |
+| python-tool-runner | runs `custom_python` tool methods in Monty for the gateway; the harness-service image as its own deployment, with none of harness's secrets ([custom-python-tools.md](custom-python-tools.md) §4) | new |
 
 The tool gateway runs inside the harness-service process, so there is no separate gateway pod to network-isolate. Calls to tenant-registered URLs leave from the pod that holds the Postgres credentials and the internal service token. Containing that egress therefore rests on the in-process egress check plus a mandatory egress proxy in deployed environments (§8).
 
@@ -77,9 +79,9 @@ The tool gateway runs inside the harness-service process, so there is no separat
 | `id` | UUID PK | |
 | `tenant_id` | int NULL | |
 | `name` | varchar(128) | reverse-DNS, e.g. `in.acme.crm`. Unique (`tenant_id`, `name`, NULLs equal) |
-| `source_type` | enum `mcp_remote`, `openapi` | |
+| `source_type` | enum `mcp_remote`, `openapi`, `custom_python` | `custom_python`: tools from an uploaded Python script ([custom-python-tools.md](custom-python-tools.md)) |
 | `version` | int | starts at 1; +1 when the server's settings or one of its tools' definitions change |
-| `config` | jsonb | one shape per `source_type`, checked in the service: `endpoint_url` (https; resolved IPs must be public, §8), `openapi_doc` (`openapi` only; shown to the owner and ADMIN only), `protocol_version` (from the MCP handshake), `auth_header` (header that carries the API key; absent = no key), `auth_scheme` (`Bearer`: sent as `Bearer <key>`; `Basic`: the key is `user:password`, sent base64-encoded; absent: as stored). No secrets |
+| `config` | jsonb | one shape per `source_type`, checked in the service: `endpoint_url` (https; resolved IPs must be public, §8), `openapi_doc` (`openapi` only; shown to the owner and ADMIN only), `python_code` (`custom_python` only; shown to the owner and ADMIN only; its optional `endpoint_url` is the API the script calls, and its key is added only to the script's requests to that host), `protocol_version` (from the MCP handshake), `auth_header` (header that carries the API key; absent = no key), `auth_scheme` (`Bearer`: sent as `Bearer <key>`; `Basic`: the key is `user:password`, sent base64-encoded; absent: as stored). No secrets |
 | `visibility` | enum `private`, `public` | sharing is per server: other tenants see and bind its published tools |
 | `status` | enum `active`, `suspended`, `retired` | `suspended` blocks every call immediately |
 | `share_key` | bool | default false; a tenant's keyed server only: other tenants' calls use the owner's key when they have none of their own |
@@ -216,7 +218,7 @@ All routes are under `/api/v1`, served by harness-service. Tenant scope comes fr
 
 | Method | Path | Permission | Behaviour |
 |---|---|---|---|
-| POST | `/tool-servers` | `tools.write` | create with `endpoint_url`, `openapi_doc` (at most 1 MB; its local `$ref`s are inlined, each shared schema once, and a tool whose input or output schema expands past 20,000 nodes fails discovery), `auth_header` + `api_key` (stored as the caller's key), `visibility`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a `draft` tool; a server with more than 500 tools is refused (422 `TOO_MANY_TOOLS`) |
+| POST | `/tool-servers` | `tools.write` | create with `python_code` for `custom_python` (tools read from the script's AST, which must load in the Monty sandbox, else 422 `INVALID_PYTHON_TOOL`; optional `endpoint_url` + `auth_header` + `api_key` for the API the script calls; see [custom-python-tools.md](custom-python-tools.md)), otherwise with `endpoint_url`, `openapi_doc` (at most 1 MB; its local `$ref`s are inlined, each shared schema once, and a tool whose input or output schema expands past 20,000 nodes fails discovery), `auth_header` + `api_key` (stored as the caller's key), `visibility`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a `draft` tool; a server with more than 500 tools is refused (422 `TOO_MANY_TOOLS`) |
 | POST | `/tool-servers/{id}/refresh` | `tools.write` | re-discover (§5.4) |
 | PATCH | `/tool-servers/{id}` | `tools.write` | `status`, `auth_header`; clearing `auth_header` also clears `share_key` |
 | PATCH | `/tool-servers/{id}/share-key` | `tools.publish` | `share_key`: needs the owner's key stored (422 `SHARE_KEY_NOT_ALLOWED`); turning it off, or removing the owner's key while shared, is refused (409 `TOOL_KEY_NOT_SHAREABLE`) on a private server the owner's public agents use. Removing the owner's key turns it off |

@@ -239,7 +239,7 @@ export default function ToolServerDetail({ serverId, canManage, canPublish, isPl
     <Box>
       <ManagementPageHeader
         title={server.name}
-        description={server.endpoint_url}
+        description={server.endpoint_url ?? undefined}
         crumbs={crumbs}
         actions={
           canEdit ? (

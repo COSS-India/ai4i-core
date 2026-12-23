@@ -37,8 +37,8 @@ const COLUMNS: DataTableColumn<ToolServerListItem>[] = [
     header: "Endpoint",
     grow: 4,
     cell: (s) => (
-      <Text fontSize="sm" fontFamily="mono" isTruncated title={s.endpoint_url}>
-        {s.endpoint_url}
+      <Text fontSize="sm" fontFamily="mono" isTruncated title={s.endpoint_url ?? undefined}>
+        {s.endpoint_url ?? EMPTY_VALUE}
       </Text>
     ),
   },

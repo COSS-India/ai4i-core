@@ -48,6 +48,7 @@ MIGRATIONS = (
     _VERSIONS / "cd32564e1034_tool_versions.py",
     _VERSIONS / "8d61e2530c8c_tools_removed_at.py",
     _VERSIONS / "b82434c5a8f1_tools_carry_their_definition.py",
+    _VERSIONS / "df03c7c7c3e9_tool_source_type_custom_python.py",
 )
 sys.path.insert(0, str(SERVICE_ROOT))
 os.chdir(SERVICE_ROOT)

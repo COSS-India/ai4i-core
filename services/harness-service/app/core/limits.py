@@ -40,6 +40,8 @@ SPEC_LIMIT_MAXIMA = {
 # ── Tools ──
 DESCRIPTION_MAX_BYTES = 4096
 OPENAPI_DOC_MAX_BYTES = 1024 * 1024
+# A custom_python tool server's script.
+PYTHON_CODE_MAX_BYTES = 256 * 1024
 # Test arguments are stored with the test record; keep them small.
 TEST_ARGUMENTS_MAX_BYTES = 64 * 1024
 TOOL_TIMEOUT_MS_MIN = 1

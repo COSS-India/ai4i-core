@@ -42,8 +42,11 @@ class BindingServer(BaseModel):
 
     id: str
     status: str
-    source_type: Literal["mcp_remote", "openapi"]
-    endpoint_url: str
+    source_type: Literal["mcp_remote", "openapi", "custom_python"]
+    # None for custom_python: its tools run in the platform, not at a URL.
+    endpoint_url: Optional[str] = None
+    # The script, for custom_python only.
+    python_code: Optional[str] = None
     protocol_version: Optional[str] = None
     # Header the server takes its API key in; None = no key.
     auth_header: Optional[str] = None
@@ -82,9 +85,10 @@ class Binding(CallTarget):
 
 
 class DiscoverRequest(BaseModel):
-    source_type: Literal["mcp_remote", "openapi"]
-    endpoint_url: str = Field(min_length=1, max_length=500)
+    source_type: Literal["mcp_remote", "openapi", "custom_python"]
+    endpoint_url: Optional[str] = Field(None, min_length=1, max_length=500)
     openapi_doc: Optional[dict[str, Any]] = None
+    python_code: Optional[str] = None
     credential: Optional[Credential] = None
 
 

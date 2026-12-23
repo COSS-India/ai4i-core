@@ -45,6 +45,7 @@ def _enum(enum_cls, name: str) -> Enum:
 class ToolSourceType(str, enum.Enum):
     MCP_REMOTE = "mcp_remote"
     OPENAPI = "openapi"
+    CUSTOM_PYTHON = "custom_python"
 
 
 class ToolServerStatus(str, enum.Enum):
@@ -149,7 +150,7 @@ class ToolServer(_Audited, Base):
     # +1 whenever the server's settings or any of its tools' definitions change.
     version = Column(Integer, nullable=False, server_default=text("1"))
     # Connection settings, one shape per source_type (schemas/tool.py ServerConfig):
-    # endpoint_url, openapi_doc, protocol_version, auth_header, auth_scheme. No secrets.
+    # endpoint_url, openapi_doc, python_code, protocol_version, auth_header, auth_scheme. No secrets.
     config = Column(JSONB, nullable=False)
     visibility = visibility_column()
     status = Column(

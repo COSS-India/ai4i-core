@@ -90,9 +90,9 @@ function buildColumns(
           fontSize="sm"
           fontFamily="mono"
           isTruncated
-          title={t.tool_server.endpoint_url}
+          title={t.tool_server.endpoint_url ?? undefined}
         >
-          {t.tool_server.endpoint_url}
+          {t.tool_server.endpoint_url ?? EMPTY_VALUE}
         </Text>
       ),
     },
@@ -182,7 +182,7 @@ export default function ToolCatalog({ canManage, canPublish }: Readonly<ToolCata
           (t) =>
             t.name.toLowerCase().includes(q) ||
             t.tool_server.name.toLowerCase().includes(q) ||
-            t.tool_server.endpoint_url.toLowerCase().includes(q),
+            (t.tool_server.endpoint_url ?? "").toLowerCase().includes(q),
         )
       : tools;
   }, [tools, search]);

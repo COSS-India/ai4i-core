@@ -16,6 +16,8 @@ redis==8.2.1
 
 # ── HTTP client (auth-service, LLM, tool upstreams) ──
 httpx==0.29.0
+# Sandbox for custom Python tools (MIT); bundles the `monty` worker binary.
+pydantic-monty==1.6.0
 
 # ── Agent registry: skill file uploads, tool credential encryption ──
 python-multipart==0.0.37

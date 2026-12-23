@@ -4,13 +4,12 @@ from typing import Optional
 from urllib.parse import quote_plus
 
 from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
+
+from app.core.egress_config import EgressSettings
 
 
-LOCAL_ENVIRONMENTS = frozenset({"development", "local", "test"})
-
-
-class Settings(BaseSettings):
+class Settings(EgressSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -21,8 +20,6 @@ class Settings(BaseSettings):
     # ── Service identity ──
     service_name: str = "harness-service"
     service_version: str = "0.1.0"
-    # Required: a missing ENVIRONMENT must not count as local and skip the egress checks.
-    environment: str
     log_level: str = "INFO"
 
     # ── Server ──
@@ -71,20 +68,16 @@ class Settings(BaseSettings):
     internal_http_timeout_s: float = 5.0
     binding_cache_ttl_s: int = 30
     cache_max_entries: int = 10000
-    # Comma list of `host` or `host:port` that skip the egress IP check and may
-    # use http. Outside a local environment each entry needs a port.
-    egress_allow_hosts: str = ""
-    # Extra comma list of CIDRs to deny (cluster pod/service ranges).
-    egress_deny_cidrs: str = ""
-    # Forward proxy for all upstream tool traffic. Required unless ENVIRONMENT is local.
-    egress_proxy_url: Optional[str] = None
-    # false lets a non-local ENVIRONMENT start without EGRESS_PROXY_URL; tool traffic
-    # is then guarded only by the in-process egress check, and EGRESS_DENY_CIDRS must
-    # be set. Use until a proxy exists.
-    egress_proxy_required: bool = True
-    # Hard cap on bytes read from an upstream tool response.
-    upstream_max_response_bytes: int = 2 * 1024 * 1024
+    # EGRESS_* and UPSTREAM_MAX_RESPONSE_BYTES: app/core/egress_config.py.
     discovery_timeout_ms: int = 30000
+
+    # ── Custom Python tools (source_type custom_python) ──
+    # They run in the Python tool runner (app/python_runner/), a separate
+    # deployment that holds none of this service's secrets. Unset: custom_python
+    # tool servers can't be registered and their tools are not called.
+    python_runner_url: Optional[str] = None
+    # Bearer token the runner requires (its PYTHON_RUNNER_TOKEN).
+    python_runner_token: Optional[str] = None
 
     # ── Worker ──
     worker_concurrency: int = 4
@@ -135,22 +128,6 @@ class Settings(BaseSettings):
     def get_redis_url(self) -> str:
         auth = f":{quote_plus(self.redis_password)}@" if self.redis_password else ""
         return f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
-
-    @property
-    def is_local_environment(self) -> bool:
-        return self.environment.strip().lower() in LOCAL_ENVIRONMENTS
-
-    @property
-    def requires_egress_proxy(self) -> bool:
-        return self.egress_proxy_required and not self.is_local_environment
-
-    @property
-    def egress_allow_host_set(self) -> frozenset[str]:
-        return frozenset(h.strip().lower() for h in self.egress_allow_hosts.split(",") if h.strip())
-
-    @property
-    def egress_deny_cidr_list(self) -> list[str]:
-        return [c.strip() for c in self.egress_deny_cidrs.split(",") if c.strip()]
 
 
 settings = Settings()

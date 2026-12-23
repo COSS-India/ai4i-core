@@ -42,6 +42,7 @@ def registry_limits() -> RegistryLimitsData:
         tool=ToolLimitsData(
             description_max_bytes=limits.DESCRIPTION_MAX_BYTES,
             openapi_doc_max_bytes=limits.OPENAPI_DOC_MAX_BYTES,
+            python_code_max_bytes=limits.PYTHON_CODE_MAX_BYTES,
             test_arguments_max_bytes=limits.TEST_ARGUMENTS_MAX_BYTES,
             timeout_ms=Range(
                 min=limits.TOOL_TIMEOUT_MS_MIN, max=limits.TOOL_TIMEOUT_MS_MAX, default=limits.TOOL_TIMEOUT_MS_DEFAULT
