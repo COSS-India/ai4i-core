@@ -6,6 +6,14 @@ type MeteringPresetPeriodKey = Exclude<MeteringPeriodKey, "custom">;
 /** Earliest year the custom range picker offers. */
 const CUSTOM_RANGE_MIN_YEAR = 2000;
 
+/** Dashboard sub-tabs; the first is named for the Adopter view's Institution overview. */
+const SUB_TABS = [
+  { id: "overview", label: INSTITUTION },
+  { id: "model", label: "Model" },
+  { id: "usage-spend", label: "Budget" },
+  { id: "applications", label: "Applications" },
+] as const;
+
 /** Metering & usage dashboard — copy, defaults, and configuration. */
 export const METERING = {
   ERRORS: {
@@ -138,12 +146,9 @@ export const METERING = {
     { id: "10", label: "Top 10" },
   ] as const,
   MODEL_TOP_N_DEFAULT: 10 as const,
-  SUB_TABS: [
-    { id: "overview", label: INSTITUTION },
-    { id: "model", label: "Model" },
-    { id: "usage-spend", label: "Budget" },
-    { id: "applications", label: "Applications" },
-  ] as const,
+  SUB_TABS,
+  /** Institution Admin: the same tabs, derived from SUB_TABS, with the first one named Overview. */
+  TENANT_SUB_TABS: SUB_TABS.map((tab) => (tab.id === "overview" ? { ...tab, label: "Overview" } : tab)),
   ROLE_VIEWS: {
     adopter: "Adopter Admin",
     tenant: `${INSTITUTION} Admin`,
