@@ -10,6 +10,7 @@ from app.core import errors as ec
 from app.gateway.schemas import DiscoverRequest
 from app.gateway.services.discovery import Discoverer, DiscoveryFailed, PythonToolInvalid
 from app.gateway.services.egress import EgressDenied
+from app.gateway.services.python_tools.client import PythonRunnerUnavailable
 from app.registry.schemas.tool import DiscoverResult
 
 
@@ -23,7 +24,8 @@ async def discover(
     python_code: Optional[str] = None,
 ) -> DiscoverResult:
     """The discovered tool definitions; a refused or failed discovery is 422
-    EGRESS_DENIED / DISCOVERY_FAILED, a rejected Python script 422 INVALID_PYTHON_TOOL."""
+    EGRESS_DENIED / DISCOVERY_FAILED, a rejected Python script 422 INVALID_PYTHON_TOOL,
+    and 503 SERVICE_UNAVAILABLE when the Python tool runner can't check the script."""
     request = DiscoverRequest(
         source_type=source_type,
         endpoint_url=endpoint_url,
@@ -39,6 +41,8 @@ async def discover(
         raise AppError(str(exc), code=ec.DISCOVERY_FAILED, status_code=422) from exc
     except PythonToolInvalid as exc:
         raise AppError(str(exc), code=ec.INVALID_PYTHON_TOOL, status_code=422) from exc
+    except PythonRunnerUnavailable as exc:
+        raise ec.UpstreamUnavailable(str(exc)) from exc
     try:
         return DiscoverResult.model_validate(found.model_dump(mode="json"))
     except PydanticValidationError as exc:

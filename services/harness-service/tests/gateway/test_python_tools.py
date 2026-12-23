@@ -1,6 +1,6 @@
 """Custom Python tools (source_type custom_python): the AST parser, the
-Monty sandbox runner, discovery as the registry runs it, and calls through
-the gateway route. The runner tests start real Monty workers."""
+Monty sandbox, discovery as the registry runs it, and calls through the
+gateway route to the Python tool runner. The sandbox tests start real Monty workers."""
 
 import textwrap
 
@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from app.core.limits import PYTHON_CODE_MAX_BYTES
 from app.gateway.services.python_tools.parser import ScriptError, parse_tools
-from app.gateway.services.python_tools.runner import PythonRunner
+from app.python_runner.sandbox import MontySandbox
 from app.registry.schemas.tool import ToolServerCreate, server_config
 from app.registry.services import discovery
 from tests.gateway.conftest import make_binding
@@ -160,14 +160,14 @@ def test_injected_argument_with_a_default_is_left_out_of_the_schema():
     assert list(specs["f"].parameters["properties"]) == ["q"]
 
 
-# ── runner (real Monty workers) ──
+# ── sandbox (real Monty workers) ──
 
 
 @pytest.fixture
-async def runner():
-    runner = PythonRunner(memory_mb=64, max_output_bytes=64 * 1024, max_workers=2)
-    yield runner
-    await runner.aclose()
+async def sandbox():
+    sandbox = MontySandbox(memory_mb=64, max_output_bytes=64 * 1024, max_workers=2)
+    yield sandbox
+    await sandbox.aclose()
 
 
 def one_tool(body: str, name: str = "f", header: str = "") -> str:
@@ -176,20 +176,20 @@ def one_tool(body: str, name: str = "f", header: str = "") -> str:
     return f"{header}class Tools:\n    def {name}(self):\n        '''Doc.'''\n{lines}\n"
 
 
-async def test_call_returns_json_result_and_captures_prints(runner):
-    result = await runner.call(SCRIPT, "to_inr", {"amount": 2}, 10)
+async def test_call_returns_json_result_and_captures_prints(sandbox):
+    result = await sandbox.call(SCRIPT, "to_inr", {"amount": 2}, 10)
     assert result.ok, result.output
     assert result.output == '{"inr": 166.0, "currency": "USD"}'
     assert result.logs == "converting 2\n"
 
 
-async def test_async_method_and_str_result(runner):
-    result = await runner.call(SCRIPT, "shout", {"text": "hi"}, 10)
+async def test_async_method_and_str_result(sandbox):
+    result = await sandbox.call(SCRIPT, "shout", {"text": "hi"}, 10)
     assert (result.ok, result.output) == (True, "HI")
 
 
-async def test_exception_returns_the_scripts_traceback(runner):
-    result = await runner.call(SCRIPT, "divide", {"a": 1, "b": 0}, 10)
+async def test_exception_returns_the_scripts_traceback(sandbox):
+    result = await sandbox.call(SCRIPT, "divide", {"a": 1, "b": 0}, 10)
     assert not result.ok
     assert 'File "tool.py", line 25, in divide' in result.output
     assert "return a / b" in result.output
@@ -197,8 +197,8 @@ async def test_exception_returns_the_scripts_traceback(runner):
     assert result.output.endswith("ZeroDivisionError: division by zero")
 
 
-async def test_timeout_stops_the_call(runner):
-    result = await runner.call(SCRIPT, "spin", {}, 1)
+async def test_timeout_stops_the_call(sandbox):
+    result = await sandbox.call(SCRIPT, "spin", {}, 1)
     assert result.timed_out and not result.ok
 
 
@@ -213,44 +213,44 @@ async def test_timeout_stops_the_call(runner):
         "return __import__('os').system('id')",
     ],
 )
-async def test_script_reaches_no_secrets_files_processes_or_sockets(runner, monkeypatch, body):
+async def test_script_reaches_no_secrets_files_processes_or_sockets(sandbox, monkeypatch, body):
     monkeypatch.setenv("SERVICE_CREDENTIALS_ENCRYPTION_KEY", "secret-value")
-    result = await runner.call(one_tool(body), "f", {}, 10)
+    result = await sandbox.call(one_tool(body), "f", {}, 10)
     assert not result.ok, result.output
     assert "secret-value" not in result.output
 
 
-async def test_memory_limit(runner):
-    result = await runner.call(one_tool("return len('a' * (512 * 1024 * 1024))"), "f", {}, 10)
+async def test_memory_limit(sandbox):
+    result = await sandbox.call(one_tool("return len('a' * (512 * 1024 * 1024))"), "f", {}, 10)
     assert not result.ok
     assert "MemoryError" in result.output
 
 
-async def test_output_over_the_cap_is_refused(runner):
-    result = await runner.call(one_tool("return 'x' * (200 * 1024)"), "f", {}, 10)
+async def test_output_over_the_cap_is_refused(sandbox):
+    result = await sandbox.call(one_tool("return 'x' * (200 * 1024)"), "f", {}, 10)
     assert result.too_large and not result.ok
 
 
-async def test_each_call_starts_from_a_fresh_script(runner):
+async def test_each_call_starts_from_a_fresh_script(sandbox):
     source = one_tool("COUNT[0] += 1\nreturn COUNT[0]", header="COUNT = [0]\n")
-    assert [(await runner.call(source, "f", {}, 10)).output for _ in range(3)] == ["1", "1", "1"]
+    assert [(await sandbox.call(source, "f", {}, 10)).output for _ in range(3)] == ["1", "1", "1"]
 
 
-async def test_check_reports_a_failing_init(runner):
+async def test_check_reports_a_failing_init(sandbox):
     source = "class Tools:\n    def __init__(self):\n        raise RuntimeError('no config')\n    def f(self):\n        '''Doc.'''"
-    result = await runner.check(source, 10)
+    result = await sandbox.check(source, 10)
     assert not result.ok
     assert "RuntimeError: no config" in result.output
 
 
-async def test_check_reports_what_monty_cannot_run(runner):
-    result = await runner.check("class Base:\n    pass\n\n\nclass Tools(Base):\n    pass\n", 10)
+async def test_check_reports_what_monty_cannot_run(sandbox):
+    result = await sandbox.check("class Base:\n    pass\n\n\nclass Tools(Base):\n    pass\n", 10)
     assert not result.ok
     assert "inheritance" in result.output
 
 
-async def test_http_request_without_egress_is_refused(runner):
-    result = await runner.call(SCRIPT, "fetch", {"item": "7"}, 10)
+async def test_http_request_without_egress_is_refused(sandbox):
+    result = await sandbox.call(SCRIPT, "fetch", {"item": "7"}, 10)
     assert not result.ok
     assert "http_request is not available" in result.output
 
@@ -368,7 +368,7 @@ async def test_http_request_to_a_blocked_address_is_refused(env):
     assert env.upstream_log == []
 
 
-@pytest.mark.parametrize("settings_overrides", [{"python_tool_max_http_calls": 2}])
+@pytest.mark.parametrize("runner_overrides", [{"python_tool_max_http_calls": 2}])
 async def test_http_request_calls_are_capped(env):
     source = (
         "class Tools:\n    async def many(self) -> int:\n        '''Doc.'''\n"
@@ -527,4 +527,3 @@ def test_python_code_only_for_custom_python(source_type):
 def test_endpoint_url_still_required_for_remote_servers():
     with pytest.raises(ValidationError, match="endpoint_url is required"):
         ToolServerCreate(name="in.acme.crm", source_type="mcp_remote")
-

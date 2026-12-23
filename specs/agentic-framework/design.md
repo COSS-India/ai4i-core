@@ -43,6 +43,7 @@ client ──► APISIX ──forward-auth──► auth-service /api/v1/auth/va
              │                                            │  run token
              │                                            ├──► inference-service /chat/completions (via APISIX)
              │                                            └──► tool gateway (in-process, app/gateway/) ──► egress proxy ──► tool upstreams
+             │                                                   └─ custom_python ──► python-tool-runner (Monty) ──► egress proxy
              └─ /mcp/{agent_id}/{version}           ──► harness-service (external MCP clients, Phase 2)
 ```
 
@@ -54,6 +55,7 @@ client ──► APISIX ──forward-auth──► auth-service /api/v1/auth/va
 
 The registry and runtime tables are in `ai4iplatform_core` (registry in schema `public`, runtime in `agent_runtime`); their migrations are revisions of that database. The harness reads model management's `mm_services` and `mm_models` there for model capability; no registry table has a foreign key to them.
 | inference-service | `/chat/completions`; reads run headers into spans and usage events | existing |
+| python-tool-runner | runs `custom_python` tool methods in Monty for the gateway; the harness-service image as its own deployment, with none of harness's secrets ([custom-python-tools.md](custom-python-tools.md) §4) | new |
 
 The tool gateway runs inside the harness-service process, so there is no separate gateway pod to network-isolate. Calls to tenant-registered URLs leave from the pod that holds the Postgres credentials and the internal service token. Containing that egress therefore rests on the in-process egress check plus a mandatory egress proxy in deployed environments (§8).
 

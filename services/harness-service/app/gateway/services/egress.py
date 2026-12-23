@@ -21,7 +21,11 @@ from urllib.parse import urljoin
 
 import httpx
 
+from app.core.egress_config import EgressSettings
+
 MAX_REDIRECTS = 3
+# design.md §8: request body to an upstream is capped at 1 MB.
+MAX_UPSTREAM_REQUEST_BYTES = 1024 * 1024
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -228,3 +232,21 @@ def default_transport_factory(proxy: Optional[str]) -> TransportFactory:
         return httpx.AsyncHTTPTransport(proxy=proxy or None, retries=0)
 
     return factory
+
+
+EgressSessionFactory = Callable[[float], EgressSession]
+
+
+def build_egress(
+    cfg: EgressSettings,
+    transport_factory: Optional[TransportFactory] = None,
+    resolver: Resolver = system_resolver,
+) -> tuple[EgressPolicy, EgressSessionFactory]:
+    """The egress policy from EGRESS_* and a factory for one call's session (timeout in seconds)."""
+    policy = EgressPolicy(allow_hosts=cfg.egress_allow_host_set, deny_cidrs=cfg.egress_deny_cidr_list, resolver=resolver)
+    transports = transport_factory or default_transport_factory(cfg.egress_proxy_url)
+
+    def session(timeout_s: float) -> EgressSession:
+        return EgressSession(policy, transports, timeout_s, MAX_UPSTREAM_REQUEST_BYTES)
+
+    return policy, session

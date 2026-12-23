@@ -64,13 +64,18 @@ A script that calls an API needing a key is registered like an MCP or OpenAPI se
 
 ## 3. Running
 
-Every call (a review test or an agent's call) goes through the tool gateway like any other tool: arguments are checked against the input schema, the output against the output schema, and the content is cut to `max_output_bytes`. The gateway runs the method in [Monty](https://github.com/pydantic/monty) (`pydantic-monty`, MIT), a Python interpreter written in Rust, as Open WebUI's Tool Sandbox does (`app/gateway/services/python_tools/runner.py`):
+Every call (a review test or an agent's call) goes through the tool gateway like any other tool: arguments are checked against the input schema, the output against the output schema, and the content is cut to `max_output_bytes`. The gateway sends the call to the **Python tool runner**, which runs the method in [Monty](https://github.com/pydantic/monty) (`pydantic-monty`, MIT), a Python interpreter written in Rust, as Open WebUI's Tool Sandbox does.
 
-- The script never runs in the service's interpreter. It runs in a `monty` worker process, a fresh one for every call, which doesn't inherit the service's environment.
-- It has no file system, environment variables, subprocesses or sockets: `open('/proc/1/environ')` is refused, `os.environ` isn't available, and `subprocess`, `socket` and `__import__` don't exist.
-- Its only network access is `http_request`, which the service sends through the egress guard (allow list, private-address block, pinned DNS, redirect checks), with each response capped at `UPSTREAM_MAX_RESPONSE_BYTES`.
+Two layers keep a script away from the platform:
+
+1. **Monty** (`app/python_runner/sandbox.py`). The script runs in a `monty` worker process, a fresh one for every call, which starts with an empty environment. It has no file system, environment variables, subprocesses or sockets: `open('/proc/1/environ')` is refused, `os.environ` isn't available, and `subprocess`, `socket` and `__import__` don't exist. Its only network access is `http_request`.
+2. **The runner** (`app/python_runner/`), a separate deployment that holds none of harness's secrets and is reached only by harness. A script that escaped Monty would find no database password, internal token, encryption key or route to platform services.
+
+Harness never runs a script: its process doesn't import Monty, and when the runner is unset or unreachable nothing falls back to running locally.
+
+- `http_request` is sent by the runner through the same egress guard as harness's tool calls (allow list, private-address block, pinned DNS, redirect checks), with each response capped at `UPSTREAM_MAX_RESPONSE_BYTES`.
 - Limits: heap `PYTHON_TOOL_MEMORY_MB` (default 256), recursion depth, and the tool's `timeout_ms`; past the timeout the call is `UPSTREAM_TIMEOUT`.
-- At most `PYTHON_TOOL_MAX_WORKERS` (default 4) calls run at once; more wait for a worker.
+- At most `PYTHON_TOOL_MAX_WORKERS` (default 4) calls run at once per runner pod; more wait for a worker.
 
 | Outcome | Response |
 |---|---|
@@ -81,5 +86,22 @@ Every call (a review test or an agent's call) goes through the tool gateway like
 | `http_request` refused by the egress guard | a `PermissionError` in the script; unhandled, `UPSTREAM_ERROR` |
 | More `http_request` calls than allowed | `UPSTREAM_ERROR` |
 | Output over `UPSTREAM_MAX_RESPONSE_BYTES` | `UPSTREAM_ERROR` |
+| The runner is unreachable or answers with an error | `UPSTREAM_ERROR`, "The Python tool runner is unavailable." |
+| `PYTHON_RUNNER_URL` is unset | `TOOL_MISCONFIGURED`; registering a `custom_python` server is 503 |
 
-The sandbox is the interpreter: what the script can do is what Monty implements, with the network only through the service. A bug in Monty that let a script out would land in a worker process without the service's environment, but in the same container; running the workers in a separate pod (no secrets, NetworkPolicy, gVisor) is the next step if that risk needs to go. The price of the sandbox is that scripts get a subset of Python: no packages, and the gaps in the Not supported row above.
+What a script can do is what Monty implements, with the network only through `http_request`. The price is a subset of Python: no packages, and the gaps in the Not supported row above.
+
+## 4. Deploying the runner
+
+The runner is the harness-service image started with `python runner_main.py` (port 8097), as its own deployment: in Kubernetes `command: ["python", "runner_main.py"]`, which replaces the image's `python main.py` entrypoint. Its settings are in `services/harness-service/runner.env.template`; it reads the environment only, never a `.env` file.
+
+| | Harness | Runner |
+|---|---|---|
+| Settings | `PYTHON_RUNNER_URL` (the runner's service URL), `PYTHON_RUNNER_TOKEN` | `PYTHON_RUNNER_TOKEN` (the same value, at least 32 characters), `PYTHON_TOOL_*`, `EGRESS_*`, `UPSTREAM_MAX_RESPONSE_BYTES` |
+| Secrets | as today | only `PYTHON_RUNNER_TOKEN`: none of `POSTGRES_*`, `REDIS_*`, `INTERNAL_SERVICE_TOKEN`, `SERVICE_CREDENTIALS_ENCRYPTION_KEY` |
+| Network | | ingress from harness pods only (port 8097); egress to DNS and the egress proxy only |
+| Kubernetes | | `automountServiceAccountToken: false`, non-root |
+
+`EGRESS_*` follow harness's startup rules: outside a local environment the runner refuses to start without `EGRESS_PROXY_URL` (or `EGRESS_PROXY_REQUIRED=false` with `EGRESS_DENY_CIDRS`), and `EGRESS_ALLOW_HOSTS` entries need a port.
+
+API (`Authorization: Bearer <PYTHON_RUNNER_TOKEN>` on `/v1`): `POST /v1/call` runs one method, `POST /v1/check` loads the script and creates `Tools()` (registration and refresh), `GET /health`. A script's own failure is a 200 with `ok: false`; any other status means the runner didn't run it.

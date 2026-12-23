@@ -26,6 +26,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.core import crypto
 from app.core.config import Settings
 from app.gateway.state import build_state
+from app.python_runner.app import create_app as create_runner_app
+from app.python_runner.config import RunnerSettings
 from app.registry.schemas.agent import AgentCreate, AgentTestBody
 from app.registry.schemas.tool import ReviewBody, ToolServerCreate, ToolServerShareKey, ToolTestBody, ToolUpdate
 from app.registry.services import agent_service, tool_service
@@ -136,17 +138,32 @@ class Gateway:
     executor: Any
 
 
-@pytest.fixture
-def gateway() -> Gateway:
+RUNNER_TOKEN = "runner-token-" + "r" * 32
+
+
+@pytest_asyncio.fixture()
+async def gateway():
     upstream = McpUpstream()
+    # The Python tool runner (custom_python tools), in-process with the same upstream.
+    runner = create_runner_app(
+        RunnerSettings(environment="test", python_runner_token=RUNNER_TOKEN, egress_allow_hosts="", egress_proxy_url=None),
+        transport_factory=lambda: _Transport(upstream.app()),
+        resolver=_resolver,
+    )
     state = build_state(
-        Settings(_env_file=None, environment="test", llm_base_url="http://llm.invalid", egress_allow_hosts="", egress_proxy_url=None),
+        Settings(
+            _env_file=None, environment="test", llm_base_url="http://llm.invalid", egress_allow_hosts="",
+            egress_proxy_url=None, python_runner_url="http://python-runner.test", python_runner_token=RUNNER_TOKEN,
+        ),
         internal_transport=httpx.MockTransport(lambda request: httpx.Response(500)),
         upstream_transport_factory=lambda: _Transport(upstream.app()),
         resolver=_resolver,
         usage_producer=object(),
+        python_runner_transport=httpx.ASGITransport(app=runner),
     )
-    return Gateway(upstream, state.discoverer, state.executor)
+    yield Gateway(upstream, state.discoverer, state.executor)
+    await state.python_runner.aclose()
+    await runner.state.sandbox.aclose()
 
 
 @pytest.fixture(autouse=True)

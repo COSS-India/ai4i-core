@@ -1,8 +1,8 @@
 """tool_source_type: custom_python, a tool server whose tools are a Python script
 
 A custom_python server keeps its script in tool_servers.config (python_code)
-and has no endpoint_url; harness-service runs its tools in an isolated child
-process. config is JSONB, so only the enum changes.
+and its tools run in the Python tool runner. config is JSONB, so only the
+enum changes.
 
 ADD VALUE runs outside the migration's transaction (autocommit_block, which
 needs env.py's transaction_per_migration=True). Postgres cannot drop an enum

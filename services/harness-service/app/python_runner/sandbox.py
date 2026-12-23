@@ -1,7 +1,11 @@
 """Run a custom Python tool in the Monty sandbox (pydantic-monty).
 
+This module runs only in the Python tool runner (app/python_runner/), a
+separate deployment that holds none of harness's secrets and reaches no
+platform service: if a script ever escaped Monty, that is all it would find.
+
 Monty is a Python interpreter written in Rust that runs a subset of Python in
-``monty`` worker subprocesses. The script never runs in this service's
+``monty`` worker subprocesses. The script never runs in the runner's
 interpreter, and Monty gives it:
   * no file system, environment variables, subprocesses or sockets: ``os``
     is restricted, ``open('/proc/1/environ')`` is refused, and ``subprocess``,
@@ -22,20 +26,26 @@ interpreter, and Monty gives it:
 
 The registration check (``check``) also runs in Monty: it loads the script and
 creates ``Tools()`` there, so a script that Monty can't run is rejected when it
-is registered, and nothing of it runs in this service.
+is registered.
 """
 
 import ast
 import asyncio
 import json
 import logging
-from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 import httpx
 from pydantic_monty import AsyncMonty, MontyCrashedError, MontyError, MontyRuntimeError
 
-from app.gateway.services.egress import EgressDenied, EgressSession, RequestTooLarge, read_capped
+from app.gateway.services.egress import (
+    EgressDenied,
+    EgressSession,
+    EgressSessionFactory,
+    RequestTooLarge,
+    read_capped,
+)
+from app.gateway.services.python_tools.wire import RunResult
 
 logger = logging.getLogger(__name__)
 
@@ -44,19 +54,6 @@ LOGS_MAX_CHARS = 8192
 TRACEBACK_MAX_CHARS = 4000
 # Methods an http_request accepts; anything else is refused before it is sent.
 _HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
-
-EgressFactory = Callable[[float], EgressSession]
-
-
-@dataclass
-class RunResult:
-    ok: bool
-    # The method's result (ok) or the error with the script's traceback (not ok).
-    output: str
-    logs: str = ""
-    timed_out: bool = False
-    # The result is over max_output_bytes.
-    too_large: bool = False
 
 
 class _Logs:
@@ -114,11 +111,11 @@ def _script_traceback(exc: MontyRuntimeError, script_lines: int) -> str:
     return "\n".join([*head, _display(exc, "type-msg")])[-TRACEBACK_MAX_CHARS:]
 
 
-class PythonRunner:
+class MontySandbox:
     def __init__(
         self,
         *,
-        egress_factory: Optional[EgressFactory] = None,
+        egress_factory: Optional[EgressSessionFactory] = None,
         memory_mb: int = 256,
         max_output_bytes: int = 2 * 1024 * 1024,
         max_workers: int = 4,
@@ -215,25 +212,27 @@ class PythonRunner:
                                 program, inputs=inputs, external_lookup=external, print_callback=logs
                             )
         except TimeoutError:
-            return RunResult(False, too_slow, logs.text(), timed_out=True)
+            return RunResult(ok=False, output=too_slow, logs=logs.text(), timed_out=True)
         except MontyRuntimeError as exc:
             if _display(exc, "type-msg").startswith("TimeoutError"):
-                return RunResult(False, too_slow, logs.text(), timed_out=True)
-            return RunResult(False, _script_traceback(exc, script_lines), logs.text())
+                return RunResult(ok=False, output=too_slow, logs=logs.text(), timed_out=True)
+            return RunResult(ok=False, output=_script_traceback(exc, script_lines), logs=logs.text())
         except MontyCrashedError as exc:
             if exc.timed_out:
-                return RunResult(False, too_slow, logs.text(), timed_out=True)
+                return RunResult(ok=False, output=too_slow, logs=logs.text(), timed_out=True)
             logger.warning("Python tool worker crashed: %s", exc)
-            return RunResult(False, "The tool's sandbox stopped unexpectedly.", logs.text())
+            return RunResult(ok=False, output="The tool's sandbox stopped unexpectedly.", logs=logs.text())
         except MontyError as exc:
-            return RunResult(False, str(exc)[-TRACEBACK_MAX_CHARS:], logs.text())
+            return RunResult(ok=False, output=str(exc)[-TRACEBACK_MAX_CHARS:], logs=logs.text())
         return self._result(result, logs.text())
 
     def _result(self, result: Any, logs: str) -> RunResult:
         output = result if isinstance(result, str) else _json_dumps(result)
         if len(output.encode("utf-8")) > self._max_output_bytes:
-            return RunResult(False, f"The tool's output exceeds {self._max_output_bytes} bytes.", logs, too_large=True)
-        return RunResult(True, output, logs)
+            return RunResult(
+                ok=False, output=f"The tool's output exceeds {self._max_output_bytes} bytes.", logs=logs, too_large=True
+            )
+        return RunResult(ok=True, output=output, logs=logs)
 
     def _http_request(
         self, egress: Optional[EgressSession], credential: Optional[tuple[Optional[str], dict[str, str]]] = None

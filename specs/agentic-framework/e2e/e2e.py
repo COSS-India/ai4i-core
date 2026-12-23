@@ -2,7 +2,8 @@
 
 Needs: edge on :8088, auth, platform-core, inference, tool-gateway, agent-runtime,
 mcp_server.py on :8098, openapi_server.py on :8100, the billing consumer, OpenSearch,
-and an OpenAI-compatible model service.
+an OpenAI-compatible model service, and the Python tool runner (runner_main.py on :8097,
+EGRESS_ALLOW_HOSTS=localhost:8100; harness with PYTHON_RUNNER_URL and PYTHON_RUNNER_TOKEN).
 Env: TOKEN_A, TOKEN_B (tenant admins of two tenants), TOKEN_ADMIN, TOKEN_USER_A, TOKEN_VIEWER,
      INTERNAL_TOKEN, MODEL_ID, SERVICE_ID,
      MCP_URL (default http://localhost:8098/mcp), SCRIPTED=1 when the model is mock_llm.py.
@@ -547,6 +548,93 @@ def scenario_openapi(service_id):
     check("answer uses the OpenAPI results", ("7731" in out or "7,731" in out) and "BASIC" in out, out[:300])
 
 
+# ── custom Python tools (custom-python-tools.md): the script runs in the Python tool runner ──
+
+PYTHON_SCRIPT = f'''
+class Tools:
+    async def active_plans(self, limit: int = 2) -> dict:
+        """Active plans from the plans API.
+
+        :param limit: How many plans at most.
+        """
+        r = await http_request("GET", "{OPENAPI_URL}/plans", params={{"active": "true", "limit": limit}})
+        plans = r["json"] or []
+        return {{"status": r["status"], "count": len(plans), "names": [p["plan"] for p in plans]}}
+
+    def environment(self) -> str:
+        """What the script can read of its process."""
+        out = []
+        try:
+            import os
+            out.append("env:" + str(len(os.environ)))
+        except Exception as e:
+            out.append("env:" + type(e).__name__)
+        for path in ("/proc/self/environ", "/proc/1/environ", "/etc/passwd"):
+            try:
+                out.append(path + ":" + open(path).read()[:20])
+            except Exception as e:
+                out.append(path + ":" + type(e).__name__)
+        return ";".join(out)
+
+    async def internal(self) -> str:
+        """Tries the database, the cloud metadata address and auth-service."""
+        out = []
+        for url in ("http://127.0.0.1:5432/", "http://169.254.169.254/latest/meta-data/", "http://localhost:8081/health"):
+            try:
+                await http_request("GET", url)
+                out.append("reached " + url)
+            except Exception as e:
+                out.append(type(e).__name__)
+        return ",".join(out)
+'''
+
+
+def _tool_test(tool_id, arguments=None, tok=TA):
+    r = c.post(f"{EDGE}/tools/{tool_id}/tests", headers=h(tok), json={"arguments": arguments or {}})
+    return (data(r).get("result") or {}) if r.status_code == 201 else {"status": r.status_code, "content": r.text}
+
+
+def scenario_python(service_id):
+    r = register(f"in.e2e.python{SUFFIX}", OPENAPI_URL, key="e2e-openapi-secret", visibility="private",
+                 source_type="custom_python", python_code=PYTHON_SCRIPT)
+    check("register a custom_python tool server (the runner loads the script)", r.status_code == 201, r.text[:300])
+    server = data(r)
+    tools = {t["name"]: t for t in server["tools"]}
+    check("custom_python: each public method is a draft tool",
+          sorted(tools) == ["active_plans", "environment", "internal"]
+          and all(t["status"] == "draft" for t in tools.values()), str(sorted(tools)))
+
+    env_out = _tool_test(tools["environment"]["id"])
+    content = env_out.get("content", "")
+    check("custom_python: the script reads no environment, /proc or files",
+          env_out.get("status") == "ok" and "env:0" not in content and "env:" in content
+          and content.count("PermissionError") == 3 and "e2e-openapi-secret" not in content, content[:300])
+    internal_out = _tool_test(tools["internal"]["id"])
+    check("custom_python: http_request to Postgres, cloud metadata and auth-service is refused",
+          internal_out.get("status") == "ok" and internal_out.get("content") == "PermissionError,PermissionError,PermissionError",
+          json.dumps(internal_out)[:300])
+
+    before = len(c.get(f"{OPENAPI_URL}/_seen").json())
+    tv = publish_all(server, only=["active_plans"], args={"active_plans": {"limit": 1}})
+    seen = c.get(f"{OPENAPI_URL}/_seen").json()[before:]
+    check("custom_python: the review test calls the API with the stored key, which the script never sees",
+          len(seen) == 1 and seen[0]["headers"].get("x-api-key") == "e2e-openapi-secret", json.dumps(seen)[:300])
+
+    agent = make_agent(f"python-{SUFFIX}", service_id, bound(tv, "active_plans"))
+    before = len(c.get(f"{OPENAPI_URL}/_seen").json())
+    q = ("python tools" if SCRIPTED else
+         "Use the active_plans tool to list at most 2 active plans. Report how many there are and their names.")
+    res = run(agent["id"], q)
+    seen = c.get(f"{OPENAPI_URL}/_seen").json()[before:]
+    check("custom_python: an agent run calls the Python tool through the runner",
+          res["status"] == "completed" and res["totals"]["tool_calls"] == 1 and len(seen) == 1,
+          f"{res['status']} {res['totals']} seen={len(seen)} {json.dumps(res.get('error'))}")
+    bad = [k for x in seen for k in leaked_identity(x["headers"], [TA[-24:]])]
+    check("custom_python: no caller/run token or identity header reached the API", not bad, str(bad))
+    out = json.dumps(res.get("output"))
+    check("custom_python: the answer uses the tool's result", "BASIC" in out, out[:300])
+
+
 # ── 2. cancel ──
 
 def scenario_cancel(slow_agent):
@@ -1061,6 +1149,7 @@ def main():
 
     # ── OpenAPI tools, billing + tracing ──
     scenario_openapi(service_id)
+    scenario_python(service_id)
     scenario_billing_tracing(service_id)
 
     # ── process scenarios (scripted model: they need the slow test tools) ──
