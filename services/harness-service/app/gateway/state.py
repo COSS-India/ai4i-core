@@ -18,6 +18,7 @@ from app.gateway.services.egress import (
     system_resolver,
 )
 from app.gateway.services.executor import ToolExecutor
+from app.gateway.services.python_tools.runner import PythonRunner
 from app.gateway.services.registry_client import BindingLookup, BindingResolver, lookup_binding
 from app.gateway.services.usage import UsageEmitter
 
@@ -66,13 +67,25 @@ def build_state(
     binding_resolver = BindingResolver(
         binding_lookup or lookup_binding, settings.binding_cache_ttl_s, settings.cache_max_entries
     )
+    python_runner = PythonRunner(
+        memory_mb=settings.python_tool_memory_mb,
+        max_output_bytes=settings.upstream_max_response_bytes,
+        proxy_url=settings.egress_proxy_url,
+    )
     return GatewayState(
         settings=settings,
         internal_client=internal_client,
         validator=RunTokenValidator(internal_client, settings.auth_service_url),
-        executor=ToolExecutor(binding_resolver, egress_factory, settings.upstream_max_response_bytes),
+        executor=ToolExecutor(
+            binding_resolver, egress_factory, settings.upstream_max_response_bytes, python_runner
+        ),
         discoverer=Discoverer(
-            policy, egress_factory, settings.upstream_max_response_bytes, settings.discovery_timeout_ms
+            policy,
+            egress_factory,
+            settings.upstream_max_response_bytes,
+            settings.discovery_timeout_ms,
+            python_runner,
+            settings.python_tool_allowed_package_set,
         ),
         usage=_usage_emitter(settings, usage_producer),
     )

@@ -22,6 +22,7 @@ from app.gateway.services.mcp_client import McpError, McpSession
 from app.gateway.services.openapi_adapter import OpenApiBindingError, call_operation
 from app.gateway.services.output import truncate_utf8
 from app.gateway.services.output_check import output_errors
+from app.gateway.services.python_tools.runner import PythonRunner
 from app.gateway.services.registry_client import BindingNotShared, BindingResolver
 
 logger = logging.getLogger(__name__)
@@ -86,10 +87,12 @@ class ToolExecutor:
         resolver: BindingResolver,
         egress_factory: EgressSessionFactory,
         max_response_bytes: int,
+        python_runner: Optional[PythonRunner] = None,
     ):
         self._resolver = resolver
         self._egress_factory = egress_factory
         self._max_response_bytes = max_response_bytes
+        self._python = python_runner or PythonRunner(max_output_bytes=max_response_bytes)
 
     async def execute(self, identity: RunIdentity, request: ToolCallRequest) -> ExecutionResult:
         # RegistryUnavailable propagates: the route answers 503 so the runtime can tell
@@ -135,7 +138,23 @@ class ToolExecutor:
             logger.exception("Unexpected tool-call failure")
             return CallOutcome(_error(ec.UPSTREAM_ERROR, "The tool call failed."))
 
+    async def _call_python(self, target: CallTarget, arguments: dict) -> CallOutcome:
+        """A custom_python tool: the method runs in an isolated child process (python_tools/runner.py)."""
+        if not target.server.python_code:
+            return CallOutcome(_error(ec.TOOL_MISCONFIGURED, "The tool server has no Python code."))
+        run = await self._python.call(target.server.python_code, target.upstream_name, arguments, target.timeout_ms / 1000)
+        if run.timed_out:
+            return CallOutcome(
+                _error(ec.UPSTREAM_TIMEOUT, f"The tool did not respond within {target.timeout_ms} ms.")
+            )
+        if not run.ok:
+            content, _ = truncate_utf8(run.output, target.max_output_bytes)
+            return CallOutcome(_error(ec.UPSTREAM_ERROR, content))
+        return self._outcome(target, "ok", None, run.output, capped=False)
+
     async def _call_upstream(self, target: CallTarget, arguments: dict) -> CallOutcome:
+        if target.server.source_type == "custom_python":
+            return await self._call_python(target, arguments)
         timeout_s = target.timeout_ms / 1000
         creds = credential_headers(target.credential)
         capped = False
@@ -175,6 +194,14 @@ class ToolExecutor:
             return CallOutcome(_error(ec.UPSTREAM_ERROR, str(exc)))
         except httpx.HTTPError as exc:
             return CallOutcome(_error(ec.UPSTREAM_ERROR, f"The upstream request failed ({type(exc).__name__})."))
+        return self._outcome(target, status, error_code, text, capped)
+
+    @staticmethod
+    def _outcome(
+        target: CallTarget, status: str, error_code: Optional[str], text: str, capped: bool
+    ) -> CallOutcome:
+        """The response for an upstream answer: an ok output is checked against
+        the output schema, and cut to the tool's max_output_bytes."""
         problems: list[str] = []
         if status == "ok" and not capped:
             problems = output_errors(target.output_schema, text)

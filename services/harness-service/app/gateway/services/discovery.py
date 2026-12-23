@@ -11,6 +11,8 @@ from app.gateway.services.credentials import credential_headers
 from app.gateway.services.egress import EgressDenied, EgressPolicy
 from app.gateway.services.executor import EgressSessionFactory
 from app.gateway.services.mcp_client import McpError, McpSession
+from app.gateway.services.python_tools.parser import ScriptError, parse_tools
+from app.gateway.services.python_tools.runner import PythonRunner
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,11 @@ class DiscoveryFailed(Exception):
     pass
 
 
+class PythonToolInvalid(Exception):
+    """A custom_python script that can't be registered: not a valid tool
+    script, or it fails to load. The message says why."""
+
+
 class Discoverer:
     def __init__(
         self,
@@ -37,14 +44,22 @@ class Discoverer:
         egress_factory: EgressSessionFactory,
         max_response_bytes: int,
         timeout_ms: int,
+        python_runner: Optional[PythonRunner] = None,
+        python_allowed_packages: frozenset[str] = frozenset(),
     ):
         self._policy = policy
         self._egress_factory = egress_factory
         self._max_response_bytes = max_response_bytes
         self._timeout_s = timeout_ms / 1000
+        self._python = python_runner or PythonRunner(max_output_bytes=max_response_bytes)
+        self._python_allowed_packages = python_allowed_packages
 
     async def discover(self, request: DiscoverRequest) -> DiscoverResponse:
-        """Raises EgressDenied or DiscoveryFailed."""
+        """Raises EgressDenied, DiscoveryFailed or PythonToolInvalid."""
+        if request.source_type == "custom_python":
+            return await self._discover_python(request)
+        if request.endpoint_url is None:
+            raise DiscoveryFailed(f"endpoint_url is required for source_type '{request.source_type}'")
         if request.source_type == "mcp_remote":
             return await self._discover_mcp(request)
         if request.openapi_doc is None:
@@ -54,6 +69,36 @@ class Discoverer:
         return DiscoverResponse(
             protocol_version=None,
             tools=parse_openapi(request.openapi_doc, request.endpoint_url),
+        )
+
+    async def _discover_python(self, request: DiscoverRequest) -> DiscoverResponse:
+        """The tools are read from the script's AST; then the script is loaded
+        once in the isolated child (runner.py) so that a missing package or a
+        failing ``Tools()`` is reported now, not at the first call."""
+        code = request.python_code
+        if not code or not code.strip():
+            raise PythonToolInvalid("python_code is required for source_type 'custom_python'")
+        try:
+            specs = parse_tools(code, self._python_allowed_packages)
+        except ScriptError as exc:
+            raise PythonToolInvalid(str(exc)) from exc
+        check = await self._python.check(code, [s.method for s in specs], self._timeout_s)
+        if not check.ok:
+            raise PythonToolInvalid(f"The script failed to load: {check.output}")
+        return DiscoverResponse(
+            protocol_version=None,
+            tools=[
+                DiscoveredTool(
+                    upstream_name=s.method,
+                    description=s.description,
+                    input_schema=s.parameters,
+                    output_schema=None,
+                    http_binding=None,
+                    # Nothing in the script says it only reads; as for MCP without readOnlyHint.
+                    side_effect="write",
+                )
+                for s in specs
+            ],
         )
 
     async def _discover_mcp(self, request: DiscoverRequest) -> DiscoverResponse:

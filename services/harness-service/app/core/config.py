@@ -86,6 +86,13 @@ class Settings(BaseSettings):
     upstream_max_response_bytes: int = 2 * 1024 * 1024
     discovery_timeout_ms: int = 30000
 
+    # ── Custom Python tools (source_type custom_python, app/gateway/services/python_tools/) ──
+    # Address-space limit of the child process that runs one call.
+    python_tool_memory_mb: int = Field(default=512, ge=64)
+    # Comma list of installed packages a script may import, besides the standard
+    # library. Each must be in requirements.txt: nothing is installed at runtime.
+    python_tool_allowed_packages: str = "httpx,pydantic"
+
     # ── Worker ──
     worker_concurrency: int = 4
     run_stream: str = "agent-runs"
@@ -147,6 +154,10 @@ class Settings(BaseSettings):
     @property
     def egress_allow_host_set(self) -> frozenset[str]:
         return frozenset(h.strip().lower() for h in self.egress_allow_hosts.split(",") if h.strip())
+
+    @property
+    def python_tool_allowed_package_set(self) -> frozenset[str]:
+        return frozenset(p.strip() for p in self.python_tool_allowed_packages.split(",") if p.strip())
 
     @property
     def egress_deny_cidr_list(self) -> list[str]:
