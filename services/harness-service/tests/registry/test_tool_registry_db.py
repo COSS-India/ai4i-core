@@ -218,7 +218,13 @@ class TestReview:
     async def test_tests_are_kept_newest_first(self, session, gateway):
         server = await register(session, gateway)
         tool_id = server.tools[0].id
-        await _run(session, A, tool_id, _test({"month": "2026-01"}), gateway)
+        first = await _run(session, A, tool_id, _test({"month": "2026-01"}), gateway)
+        # tested_at is now(), fixed for the test's one transaction: date the first test back
+        # so the order doesn't depend on where Postgres happens to store the rows.
+        await session.execute(
+            text("UPDATE tool_tests SET tested_at = tested_at - interval '1 second' WHERE id = :id"),
+            {"id": first.id},
+        )
         await _run(session, A, tool_id, _test({"month": "2026-02"}), gateway)
         tests = await _tests(session, A, tool_id)
         assert [t.arguments["month"] for t in tests] == ["2026-02", "2026-01"]
