@@ -173,7 +173,7 @@ def test_asr_billed_in_minutes_from_audio_seconds(harness):
     assert "input_type" not in span
 
 
-@pytest.mark.parametrize("audio_seconds", [None, "", "n/a", "-3", "inf", "nan", "1e999"])
+@pytest.mark.parametrize("audio_seconds", [None, "", "n/a", "0", "0.0", 0, "-3", "inf", "nan", "1e999"])
 def test_asr_without_usable_audio_seconds_is_refused_not_served_free(harness, audio_seconds):
     client, _, spans = harness(_SERVICES, _json(_asr_reply(audio_seconds)))
     resp = client.post("/api/v1/responses", json=_ASR_REQUEST)
@@ -197,14 +197,6 @@ def test_asr_unbillable_reply_falls_back_to_a_billable_one(harness):
 
     assert resp.status_code == 200
     assert spans[-1]["input_tokens"] == pytest.approx(1.0)
-
-
-def test_asr_zero_audio_seconds_is_served_and_billed_zero(harness):
-    client, _, spans = harness(_SERVICES, _json(_asr_reply("0")))
-    resp = client.post("/api/v1/responses", json=_ASR_REQUEST)
-
-    assert resp.status_code == 200
-    assert spans[0]["input_tokens"] == 0
 
 
 def test_incomplete_asr_reply_without_audio_seconds_is_served_unbilled(harness):
@@ -422,9 +414,9 @@ def test_request_span_of_a_rejected_quota_still_carries_the_task_type(harness, r
 
 # ── fail closed behind the gateway ───────────────────────────────────────────
 
-_GATEWAY_API_KEY = {
-    "X-Auth-Type": "api_key", "X-Tenant-ID": "t1", "X-Permission-IDS": "[61,62]", "X-Quota-Exhausted-Services": "",
-}
+# What APISIX delivers for an API-key call with nothing exhausted: auth-service
+# sends X-Quota-Exhausted-Services empty and the gateway drops empty headers.
+_GATEWAY_API_KEY = {"X-Auth-Type": "api_key", "X-Tenant-ID": "t1", "X-Permission-IDS": "[61,62]"}
 
 
 def _without(headers: Dict[str, str], name: str) -> Dict[str, str]:
@@ -433,12 +425,10 @@ def _without(headers: Dict[str, str], name: str) -> Dict[str, str]:
 
 @pytest.mark.parametrize("headers, status", [
     (_GATEWAY_API_KEY, 200),
+    ({**_GATEWAY_API_KEY, "X-Quota-Exhausted-Services": "asr"}, 200),
     (_without(_GATEWAY_API_KEY, "X-Permission-IDS"), 403),
-    (_without(_GATEWAY_API_KEY, "X-Quota-Exhausted-Services"), 403),
-    # Tenant set, auth type not forwarded: can't be told from an API-key call.
-    ({"X-Tenant-ID": "t1", "X-Permission-IDS": "[62]"}, 403),
+    (_without(_GATEWAY_API_KEY, "X-Auth-Type"), 200),
     ({"X-Tenant-ID": "t1"}, 403),
-    # JWT calls get no quota header from auth-service: not required for them.
     ({"X-Auth-Type": "access", "X-Tenant-ID": "t1", "X-Permission-IDS": "[62]"}, 200),
     ({"X-Auth-Type": "access", "X-Tenant-ID": "t1"}, 403),
     # No gateway headers at all: an internal call, checks skipped.
@@ -460,6 +450,15 @@ def test_asr_only_key_cannot_use_tts_through_the_gateway(harness):
     resp = client.post("/api/v1/responses", json=_TTS_REQUEST, headers=headers)
 
     assert resp.status_code == 403
+    assert upstream.requests == []
+
+
+def test_exhausted_quota_through_the_gateway_is_429(harness):
+    client, upstream, _ = harness(_SERVICES, _json(_tts_reply()))
+    headers = {**_GATEWAY_API_KEY, "X-Quota-Exhausted-Services": "tts"}
+    resp = client.post("/api/v1/responses", json=_TTS_REQUEST, headers=headers)
+
+    assert resp.status_code == 429
     assert upstream.requests == []
 
 

@@ -292,13 +292,13 @@ def responses_audio_minutes(body: Any) -> Optional[float]:
     """Billed size of an asr /responses reply: ``metadata.audio_seconds`` in
     minutes. The request carries only an audio URL, which the model fetches
     itself, so the model's own count is the only one there is. None when it
-    is missing, not a number, negative or not finite: such a reply can't be
+    is missing, not a number, zero, negative or not finite: such a reply can't be
     billed and is refused (see _refuse_unbillable_reply), never billed 0."""
     try:
         seconds = float(_reply_audio_seconds(body))
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(seconds) or seconds < 0:
+    if not math.isfinite(seconds) or seconds <= 0:
         return None
     return seconds / 60.0
 
@@ -406,7 +406,6 @@ def _record_usage(
         _record_chat_usage(body, model_attrs, infer_attrs)
 
 
-_AUTH_TYPE_API_KEY = "api_key"
 _PERMISSION_DENIED = "You do not have permission to access this endpoint."
 
 
@@ -416,22 +415,19 @@ def _permission_denied(message: str = _PERMISSION_DENIED) -> Tuple[int, Dict[str
 
 def _missing_gateway_header_error(headers: Any) -> Optional[Tuple[int, Dict[str, Any]]]:
     """403 when the request came through forward-auth (X-Auth-Type or
-    X-Tenant-ID set) without a header the /responses checks read.
-    auth-service sends X-Quota-Exhausted-Services on API-key calls only (JWT
-    calls have no pay-per-use quota), so it is required unless X-Auth-Type
-    says the call is not an API-key one."""
-    auth_type = headers.get("X-Auth-Type")
-    if not (auth_type or headers.get("X-Tenant-ID")):
+    X-Tenant-ID set) without X-Permission-IDS.
+
+    X-Permission-IDS is never empty (``[]`` at least), so it always arrives
+    when the gateway forwards auth headers. X-Quota-Exhausted-Services can't
+    be required: auth-service sends it empty when nothing is exhausted, and
+    APISIX drops a header whose value is empty, so its absence means "nothing
+    exhausted" (JWT calls never get it at all)."""
+    if not (headers.get("X-Auth-Type") or headers.get("X-Tenant-ID")):
         return None
-    missing = None
-    if headers.get("X-Permission-IDS") is None:
-        missing = "X-Permission-IDS"
-    elif auth_type in (None, "", _AUTH_TYPE_API_KEY) and headers.get("X-Quota-Exhausted-Services") is None:
-        missing = "X-Quota-Exhausted-Services"
-    if missing is None:
+    if headers.get("X-Permission-IDS") is not None:
         return None
-    logger.error("/responses request without the gateway's %s header: refused with 403", missing)
-    return _permission_denied(f"Request refused: the gateway did not forward {missing}.")
+    logger.error("/responses request without the gateway's X-Permission-IDS header: refused with 403")
+    return _permission_denied("Request refused: the gateway did not forward X-Permission-IDS.")
 
 
 def _task_permission_error(headers: Any, task_type: str) -> Optional[Tuple[int, Dict[str, Any]]]:
@@ -1085,9 +1081,11 @@ class OpenAIProxyService:
         gateway sets from /auth/validate.
 
         Fails closed: a request that came through forward-auth (X-Auth-Type
-        or X-Tenant-ID set) but lacks a header a check needs is refused with
-        403, not let through unchecked. A request with no gateway headers at
-        all (an internal call) skips both checks, as it skips the tier gate.
+        or X-Tenant-ID set) without X-Permission-IDS is refused with 403, not
+        let through unchecked. A missing X-Quota-Exhausted-Services means
+        nothing is exhausted (APISIX drops it when empty). A request with no
+        gateway headers at all (an internal call) skips both checks, as it
+        skips the tier gate.
 
         403 without the task's permission (asr.inference / tts.inference);
         429 when the task type's quota is exhausted for the tenant."""
