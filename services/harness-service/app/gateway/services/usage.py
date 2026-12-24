@@ -27,7 +27,7 @@ TOOL_CALL_INFERENCE_TYPE = "tool_call"
 # Billed: calls that reached the upstream, whatever it answered. Calls the
 # gateway refused before that (TOOL_NOT_BOUND, TOOL_NOT_SHARED, TOOL_NOT_PUBLISHED,
 # TOOL_CREDENTIAL_MISSING, TOOL_SUSPENDED, AGENT_SUSPENDED,
-# AGENT_VERSION_NOT_PUBLISHED, INVALID_ARGUMENTS, EGRESS_DENIED) cost the tenant
+# AGENT_VERSION_NOT_PUBLISHED, INVALID_ARGUMENTS, EGRESS_DENIED, UPSTREAM_UNREACHABLE) cost the tenant
 # nothing upstream and are not billed, nor are calls that failed in the platform
 # (TOOL_RUNNER_UNAVAILABLE, INTERNAL_ERROR). An output that breaks the output schema
 # came from the upstream, so it is billed.

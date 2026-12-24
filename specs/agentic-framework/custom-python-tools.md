@@ -27,7 +27,7 @@ class Tools:
 | Type hints | Make up the input schema: `str`, `int`, `float`, `bool`, `list[X]`, `dict`, `Literal[...]`, `Optional[X]` / `X \| None`, `Union[...]`. An argument without a hint is a string. A default value makes the argument optional. |
 | Result | A `str` is returned as is; anything else is returned as JSON. `print()` output is not part of the result. |
 | Imports | The modules the sandbox has: `asyncio`, `base64`, `binascii`, `bisect`, `collections`, `copy`, `csv`, `dataclasses`, `datetime`, `decimal`, `fnmatch`, `functools`, `hashlib`, `itertools`, `json`, `math`, `os` (restricted), `pathlib`, `posixpath`, `random`, `re`, `sys`, `time`, `tomllib`, `typing`, `unicodedata`. No pip packages. Any other import, and relative imports, are refused at registration. |
-| Network | `await http_request(method, url, params=None, headers=None, json=None, data=None)` returns `{"status", "headers", "text", "json"}` (`json` is `None` when the body isn't JSON). It does not raise on 4xx/5xx: check `status`. It raises `PermissionError` when the egress guard refuses the address (not https, private or unknown host), `TimeoutError`, `ConnectionError`, or `ValueError` for a response over the cap. A method that calls it must be `async def`. At most `PYTHON_TOOL_MAX_HTTP_CALLS` (default 20) per call. |
+| Network | `await http_request(method, url, params=None, headers=None, json=None, data=None)` returns `{"status", "headers", "text", "json"}` (`json` is `None` when the body isn't JSON). It does not raise on 4xx/5xx: check `status`. It raises `PermissionError` when the egress guard refuses the address (not https, private or unknown host), `TimeoutError`, `ConnectionError` (also for a compressed response: bodies are requested uncompressed), or `ValueError` for a response over the cap. `Host`, `Accept-Encoding` and hop-by-hop headers the script sets are ignored. A method that calls it must be `async def`. At most `PYTHON_TOOL_MAX_HTTP_CALLS` (default 20) per call. |
 | API keys | Never in the script. Register the server with `endpoint_url` and a key (§2); the platform adds it to the script's requests to that host. |
 | Not supported | Class inheritance, `async with`, files, environment variables, subprocesses, sockets. Arguments injected by Open WebUI (`__user__`, `__event_emitter__` …) unless they have a default, Valves, and positional-only arguments. |
 
@@ -75,7 +75,7 @@ Harness never runs a script: its process doesn't import Monty, and when the runn
 
 - `http_request` is sent by the runner through the same egress guard as harness's tool calls (allow list, private-address block, pinned DNS, redirect checks), with each response capped at `UPSTREAM_MAX_RESPONSE_BYTES`.
 - Limits: heap `PYTHON_TOOL_MEMORY_MB` (default 256), recursion depth, and the tool's `timeout_ms`; past the timeout the call is `UPSTREAM_TIMEOUT`.
-- At most `PYTHON_TOOL_MAX_WORKERS` (default 4) calls run at once per runner pod; more wait for a worker.
+- At most `PYTHON_TOOL_MAX_WORKERS` (default 4) calls run at once per runner pod; more wait for a worker. A call still waiting when its timeout ends did not run: it is `TOOL_RUNNER_UNAVAILABLE` and not billed.
 
 | Outcome | Response |
 |---|---|

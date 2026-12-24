@@ -7,12 +7,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Optional
 
-import jsonschema
 import redis.asyncio as aioredis
+from jsonschema.exceptions import best_match
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from opentelemetry import trace
 from opentelemetry.trace import NonRecordingSpan, SpanContext, Status, StatusCode, TraceFlags
-from referencing import Registry
 from referencing.exceptions import Unresolvable
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
@@ -23,6 +22,7 @@ from app.agent.messages import close_dangling_tool_calls, input_to_messages, las
 from app.clients import Clients, HTTPFailure
 from app.core import errors, semconv
 from app.core.config import Settings
+from app.core.json_schema import schema_errors
 from app.core.errors import LeaseLost, RunCancelled, RunTerminated, TransientError
 from app.models import ACTIVE_STATUSES
 from app.repositories.runs import RunStore, Totals
@@ -61,13 +61,12 @@ def build_output(spec: dict, text: str):
         value = json.loads(text)
     except ValueError as exc:
         raise RunTerminated("failed", errors.OUTPUT_SCHEMA, "Final output is not valid JSON.") from exc
-    # Empty registry: jsonschema would otherwise fetch remote $refs itself, bypassing egress policy.
     try:
-        jsonschema.Draft202012Validator(schema, registry=Registry()).validate(value)
-    except jsonschema.ValidationError as exc:
-        raise RunTerminated("failed", errors.OUTPUT_SCHEMA, f"Final output does not match json_schema: {exc.message}") from exc
+        error = best_match(schema_errors(schema, value))
     except Unresolvable as exc:
         raise RunTerminated("failed", errors.OUTPUT_SCHEMA, "json_schema has an unresolvable $ref.") from exc
+    if error is not None:
+        raise RunTerminated("failed", errors.OUTPUT_SCHEMA, f"Final output does not match json_schema: {error.message}")
     return value
 
 
@@ -229,6 +228,8 @@ class RunExecutor:
             state.agent_checked_at = guard.clock()
             heartbeat = asyncio.create_task(self._heartbeat_loop(state, owner, on_beat))
             final_status = await self._execute(row, first_start, agent, state, guard, root_context, trace_id)
+            if final_status not in ("running", "cancelled"):  # cancel_run revokes the token itself
+                await self._revoke_token(run_id)
         finally:
             if heartbeat is not None:
                 heartbeat.cancel()
@@ -237,6 +238,13 @@ class RunExecutor:
             if final_status not in ("completed", "running"):
                 span.set_status(Status(StatusCode.ERROR))
             span.end()
+
+    async def _revoke_token(self, run_id: uuid.UUID) -> None:
+        """The run is over: its token stops working now rather than at its expiry."""
+        try:
+            await self.clients.revoke_run(str(run_id))
+        except Exception as exc:  # noqa: BLE001 - the token still expires on its own
+            logger.warning("Run %s: token revoke failed: %s", run_id, type(exc).__name__)
 
     async def _mint_token(self, row, agent, deadline: datetime) -> str:
         ttl = int((deadline - datetime.now(timezone.utc)).total_seconds()) + self.settings.run_token_ttl_grace_s

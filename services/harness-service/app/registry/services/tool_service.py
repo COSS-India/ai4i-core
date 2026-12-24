@@ -178,6 +178,8 @@ def _tool_item(tool: Tool) -> ToolItem:
 
 def _tool_detail(scope: CallerScope, tool: Tool, server: ToolServer) -> ToolDetail:
     owned = is_owned(scope, tool.tenant_id)
+    # Who reviewed it and what they wrote stay with the owner's institution.
+    reviewer = owned or scope.is_admin
     return ToolDetail(
         id=tool.id,
         tenant_id=tool.tenant_id,
@@ -194,11 +196,11 @@ def _tool_detail(scope: CallerScope, tool: Tool, server: ToolServer) -> ToolDeta
         timeout_ms=tool.timeout_ms,
         max_output_bytes=tool.max_output_bytes,
         status=enum_value(tool.status),
-        review_comment=tool.review_comment,
-        reviewed_by=tool.reviewed_by,
+        review_comment=tool.review_comment if reviewer else None,
+        reviewed_by=tool.reviewed_by if reviewer else None,
         reviewed_at=tool.reviewed_at,
         published_at=tool.published_at,
-        published_by=tool.published_by,
+        published_by=tool.published_by if reviewer else None,
         removed_at=tool.removed_at,
         created_at=tool.created_at,
         updated_at=tool.updated_at,
@@ -846,6 +848,7 @@ async def test_tool(
         tested_by=scope.user_id,
     )
     await repo.add(test)
+    await repo.prune_tests(tool_id, TEST_LIST_LIMIT, tested_hash)
     current = await repo.get_tool(tool_id)
     item = _test_item(test, current.definition_hash, result)
     await session.commit()

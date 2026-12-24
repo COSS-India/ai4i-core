@@ -484,3 +484,19 @@ class TestHardeningBounds:
         with pytest.raises(ValidationError) as exc:
             await agent_service._check_bindings_visible(None, 7, bindings)
         assert exc.value.code == "TOO_MANY_TOOLS"
+
+
+class TestCheckJsonSchema:
+    def test_an_external_ref_is_refused(self):
+        from app.registry.schemas.tool import check_json_schema
+
+        with pytest.raises(ValueError, match="external \\$ref 'https://x.test/s.json'"):
+            check_json_schema({"type": "object", "properties": {"a": {"$ref": "https://x.test/s.json"}}}, "output_schema")
+        check_json_schema({"$defs": {"a": {"type": "string"}}, "$ref": "#/$defs/a"}, "output_schema")
+
+    def test_the_size_cap_is_json_schema_max_bytes(self):
+        from app.core.limits import JSON_SCHEMA_MAX_BYTES
+        from app.registry.schemas.tool import check_json_schema
+
+        with pytest.raises(ValueError, match=f"exceeds {JSON_SCHEMA_MAX_BYTES // 1024} KB"):
+            check_json_schema({"type": "object", "description": "x" * JSON_SCHEMA_MAX_BYTES}, "output_schema")

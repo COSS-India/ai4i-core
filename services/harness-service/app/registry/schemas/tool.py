@@ -10,8 +10,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.json_schema import external_ref
 from app.core.limits import (
     DESCRIPTION_MAX_BYTES,
+    JSON_SCHEMA_MAX_BYTES,
     OPENAPI_DOC_MAX_BYTES,
     PYTHON_CODE_MAX_BYTES,
     REVIEW_COMMENT_MAX_CHARS,
@@ -397,8 +399,10 @@ def check_json_schema(schema: Dict[str, Any], label: str) -> None:
         Draft202012Validator.check_schema(schema)
     except SchemaError as exc:
         raise ValueError(f"{label} is not a valid JSON Schema: {exc.message}") from exc
-    if _json_size(schema) > 64 * 1024:
-        raise ValueError(f"{label} exceeds 64 KB")
+    if ref := external_ref(schema):
+        raise ValueError(f"{label} has an external $ref '{ref}': only local refs (#/...) are supported")
+    if _json_size(schema) > JSON_SCHEMA_MAX_BYTES:
+        raise ValueError(f"{label} exceeds {JSON_SCHEMA_MAX_BYTES // 1024} KB")
 
 
 # ── Review and tests ────────────────────────────────────────────────────────

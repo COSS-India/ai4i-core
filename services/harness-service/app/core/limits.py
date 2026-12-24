@@ -49,6 +49,10 @@ OPENAPI_DOC_MAX_BYTES = 1024 * 1024
 PYTHON_CODE_MAX_BYTES = 256 * 1024
 # Test arguments are stored with the test record; keep them small.
 TEST_ARGUMENTS_MAX_BYTES = 64 * 1024
+# A JSON Schema an institution writes (a tool's output schema, an agent's output json_schema).
+JSON_SCHEMA_MAX_BYTES = 64 * 1024
+# Time one JSON Schema validation may spend on the schema's regular expressions.
+SCHEMA_PATTERN_BUDGET_S = 1.0
 TOOL_TIMEOUT_MS_MIN = 1
 TOOL_TIMEOUT_MS_DEFAULT = 30_000
 TOOL_TIMEOUT_MS_MAX = 120_000
@@ -60,7 +64,7 @@ UPSTREAM_REQUEST_MAX_BYTES = 1024 * 1024
 
 # ── Review ──
 REVIEW_COMMENT_MAX_CHARS = 2000
-# Test records listed per tool or agent version, newest first.
+# Test records kept and listed per tool or agent version, newest first.
 TEST_LIST_LIMIT = 50
 
 # ── Skills ──

@@ -10,10 +10,10 @@ import httpx
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 from jsonschema.exceptions import best_match
-from referencing import Registry
 from referencing.exceptions import Unresolvable
 
 from app.core import errors as ec
+from app.core.json_schema import schema_errors
 from app.gateway.schemas import Binding, CallTarget, ToolCallRequest, ToolCallResponse
 from app.gateway.services.auth_client import RunIdentity
 from app.gateway.services.credentials import credential_headers
@@ -69,9 +69,8 @@ def _validation_error(schema: dict, arguments: dict) -> Optional[str]:
         Draft202012Validator.check_schema(schema)
     except SchemaError:
         return "The tool's input schema is invalid."
-    # Empty registry: jsonschema would otherwise fetch remote $refs itself, bypassing egress policy.
     try:
-        error = best_match(Draft202012Validator(schema, registry=Registry()).iter_errors(arguments))
+        error = best_match(schema_errors(schema, arguments))
     except Unresolvable:
         return "The tool's input schema has an unresolvable $ref."
     if error is None:
@@ -200,7 +199,10 @@ class ToolExecutor:
         except (RequestTooLarge, OpenApiBindingError) as exc:
             return CallOutcome(_error(ec.INVALID_ARGUMENTS, str(exc)))
         except McpError as exc:
-            return CallOutcome(_error(ec.UPSTREAM_ERROR, str(exc)))
+            # The text can come from the upstream: it is cut like any output.
+            return CallOutcome(_error(ec.UPSTREAM_ERROR, truncate_utf8(str(exc), target.max_output_bytes)[0]))
+        except httpx.ConnectError:
+            return CallOutcome(_error(ec.UPSTREAM_UNREACHABLE, "The tool's server could not be reached."))
         except httpx.HTTPError as exc:
             return CallOutcome(_error(ec.UPSTREAM_ERROR, f"The upstream request failed ({type(exc).__name__})."))
         return self._outcome(target, status, error_code, text, capped)

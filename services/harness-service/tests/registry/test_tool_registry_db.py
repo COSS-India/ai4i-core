@@ -492,3 +492,31 @@ class TestReviewFindings:
                 await tool_service.delete_credential(session, B, server_id, default=False)
             messages.add(str(exc.value).replace(str(server_id), "<id>"))
         assert len(messages) == 1
+
+
+class TestHardening:
+    async def test_only_the_newest_tests_are_kept_with_the_pass_review_reads(self, session, gateway, monkeypatch):
+        from app.registry.repositories.tool_repository import ToolRepository
+
+        monkeypatch.setattr(tool_service, "TEST_LIST_LIMIT", 2)
+        server = await register(session, gateway)
+        tool_id = server.tools[0].id
+        await tool_service.update_tool(session, A, tool_id, ToolUpdate(output_schema=USAGE_SCHEMA))
+        assert (await tool_service.test_tool(session, A, tool_id, _test(), gateway.executor)).passed
+        for _ in range(3):
+            failed = await tool_service.test_tool(session, A, tool_id, _test({"month": 5}), gateway.executor)
+            assert not failed.passed
+        kept = await ToolRepository(session).list_tests(tool_id, 100)
+        # The two newest, and the older pass of the current definition.
+        assert [t.passed for t in kept] == [False, False, True]
+
+    async def test_other_tenants_dont_see_who_reviewed_or_published_a_tool(self, session, gateway):
+        server = await register(session, gateway)
+        tool_id = server.tools[0].id
+        await tool_service.update_tool(session, A, tool_id, ToolUpdate(output_schema=USAGE_SCHEMA))
+        assert (await tool_service.test_tool(session, A, tool_id, _test(), gateway.executor)).passed
+        await tool_service.review_tool(session, A, tool_id, ReviewBody(decision="approve", comment="Internal note."))
+        own = await _tool(session, A, tool_id)
+        assert (own.review_comment, own.reviewed_by, own.published_by) == ("Internal note.", "user-a", "user-a")
+        other = await _tool(session, B, tool_id)
+        assert (other.review_comment, other.reviewed_by, other.published_by) == (None, None, None)

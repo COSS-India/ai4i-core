@@ -188,7 +188,10 @@ class EgressSession:
             raise RequestTooLarge(f"Request body exceeds {self.max_body_bytes} bytes")
         current = httpx.URL(url)
         start = origin(current)
-        hop_headers = dict(headers)
+        # Uncompressed bodies only: the size caps count decoded bytes, and a few
+        # compressed bytes can decode to gigabytes before the first check.
+        hop_headers = {k: v for k, v in headers.items() if k.lower() != "accept-encoding"}
+        hop_headers["Accept-Encoding"] = "identity"
         strip = {h.lower() for h in credential_headers}
         for hop in range(MAX_REDIRECTS + 1):
             client = self._client_for(current)
@@ -196,6 +199,10 @@ class EgressSession:
             response = await client.send(request, stream=True)
             location = response.headers.get("location")
             if response.status_code not in _REDIRECT_STATUSES or not location:
+                encoding = response.headers.get("content-encoding", "").strip().lower()
+                if encoding not in ("", "identity"):
+                    await response.aclose()
+                    raise httpx.DecodingError(f"Compressed response refused (Content-Encoding: {encoding})", request=request)
                 try:
                     yield response
                 finally:

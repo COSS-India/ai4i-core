@@ -72,15 +72,20 @@ def from_openai_assistant(message: dict, id_prefix: str) -> AIMessage:
     Tool call ids are prefixed with the LLM step (``s{seq}_``): models may
     reuse ids such as ``call_0`` across turns, and run_steps looks calls up by
     id when a run resumes. A missing or over-long model id becomes ``call{index}``
-    (run_steps.tool_call_id is 128 characters).
+    (run_steps.tool_call_id is 128 characters); an id repeated within the message
+    gets ``#{index}``, so two calls never share one step.
     """
     tool_calls = []
     invalid = []
+    seen: set[str] = set()
     for index, raw in enumerate(message.get("tool_calls") or []):
         fn = raw.get("function") or {}
         raw_id = raw.get("id")
         if not isinstance(raw_id, str) or not raw_id or len(raw_id) > _MAX_MODEL_CALL_ID:
             raw_id = f"call{index}"
+        if raw_id in seen:
+            raw_id = f"{raw_id[: _MAX_MODEL_CALL_ID - 8]}#{index}"
+        seen.add(raw_id)
         call_id = f"{id_prefix}{raw_id}"
         name = fn.get("name") or ""
         arguments = fn.get("arguments")

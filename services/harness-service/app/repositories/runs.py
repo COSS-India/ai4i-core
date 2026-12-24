@@ -338,6 +338,14 @@ class RunStore:
             ).all()
         return [r.id for r in rows]
 
+    async def queued_past_wall_clock(self) -> list[uuid.UUID]:
+        """Queued runs older than their max_wall_clock_s. A worker would expire them on
+        pickup; these were never picked up (their stream entry was lost)."""
+        ends = runs.c.created_at + func.make_interval(0, 0, 0, 0, 0, 0, runs.c.limits["max_wall_clock_s"].as_float())
+        async with self.engine.connect() as conn:
+            rows = (await conn.execute(select(runs.c.id).where(and_(runs.c.status == "queued", ends < func.now())))).all()
+        return [r.id for r in rows]
+
     async def finalize(
         self,
         run_id: uuid.UUID,

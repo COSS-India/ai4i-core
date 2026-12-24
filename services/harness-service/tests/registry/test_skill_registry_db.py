@@ -617,3 +617,15 @@ class TestAgentSkills:
         skill = await published_skill(db)
         assert (await skill_service.delete_skill(db, A, skill.id, False)).status == "retired"
         assert (await skill_service.delete_skill(db, A, skill.id, False)).status == "retired"
+
+
+class TestHardening:
+    async def test_other_institutions_dont_see_who_published_a_skill_version(self, db):
+        created = await skill_service.create_skill(db, A, skill_input(), False)  # public by default
+        await skill_service.publish_skill_version(db, A, created.skill.id, 1)
+        own = await skill_service.get_skill_version(db, A, created.skill.id, 1)
+        assert own.published_by == A.user_id
+        other = await skill_service.get_skill_version(db, B, created.skill.id, 1)
+        assert other.published_by is None
+        (summary,) = (await skill_service.get_skill(db, B, created.skill.id)).versions
+        assert summary.published_by is None

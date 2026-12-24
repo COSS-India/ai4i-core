@@ -10,8 +10,9 @@ from typing import Any, Optional
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
-from referencing import Registry
 from referencing.exceptions import Unresolvable
+
+from app.core.json_schema import schema_errors
 
 _MAX_ERRORS = 5
 
@@ -31,10 +32,8 @@ def output_errors(schema: Optional[dict], text: str) -> list[str]:
         Draft202012Validator.check_schema(schema)
     except SchemaError:
         return ["The tool's output schema is invalid."]
-    # Empty registry: jsonschema would otherwise fetch remote $refs itself, bypassing egress policy.
-    validator = Draft202012Validator(schema, registry=Registry())
     try:
-        errors = sorted(validator.iter_errors(_value(text)), key=lambda e: list(e.absolute_path))
+        errors = sorted(schema_errors(schema, _value(text)), key=lambda e: list(e.absolute_path))
     except Unresolvable:
         return ["The tool's output schema has an unresolvable $ref."]
     out = []

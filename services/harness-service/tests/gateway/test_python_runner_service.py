@@ -194,9 +194,30 @@ async def test_client_sends_the_token_and_the_key_only_as_data():
     assert seen["body"]["credential"] == {"endpoint_url": "https://api.tools.test", "headers": {"X-Api-Key": "k"}}
 
 
+async def test_a_call_still_waiting_for_a_worker_at_its_timeout_is_runner_busy():
+    import asyncio
+
+    app = create_app(runner_settings(python_tool_max_workers=1))
+    headers = {"Authorization": f"Bearer {RUNNER_TOKEN}"}
+    spin = "class Tools:\n    def spin(self) -> int:\n        '''Doc.'''\n        while True:\n            pass\n"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=RUNNER_URL) as client:
+        holder = asyncio.create_task(
+            client.post("/v1/call", json=_call_body(code=spin, method="spin", arguments={}, timeout_s=3), headers=headers)
+        )
+        await asyncio.sleep(0.5)
+        waiter = await client.post("/v1/call", json=_call_body(timeout_s=0.5), headers=headers)
+        assert waiter.status_code == 503
+        assert waiter.json()["detail"]["code"] == "RUNNER_BUSY"
+        held = await holder
+        # The call that had the worker is the one that timed out.
+        assert held.status_code == 200 and held.json()["timed_out"] is True
+    await app.state.sandbox.aclose()
+
+
 @pytest.mark.parametrize(
     "response",
     [
+        httpx.Response(503, json={"error": "RUNNER_BUSY", "message": "busy"}),
         httpx.Response(401, json={"detail": "no"}),
         httpx.Response(500, text="boom"),
         httpx.Response(200, json={"unexpected": True}),

@@ -182,3 +182,57 @@ async def test_reaper_requeues_running_run_with_stale_heartbeat(harness):
     assert await harness.redis.xlen(stream) == 1
     await harness.worker.reap_once()  # heartbeat_at was bumped: not re-enqueued twice
     assert await harness.redis.xlen(stream) == 1
+
+
+async def test_a_stream_entry_without_a_run_id_is_dropped_and_the_worker_goes_on(harness):
+    agent = harness.up.add_agent()
+    stream = harness.settings.run_stream
+    await harness.redis.xadd(stream, {"junk": "x"})
+    await harness.redis.xadd(stream, {"run_id": "not-a-uuid"})
+    run_id = uuid.UUID((await harness.start_run(agent))["run_id"])
+
+    await harness.worker.start()
+    row = await harness.wait_terminal(run_id)
+    assert row.status == "completed"
+    for _ in range(100):
+        if await harness.redis.xlen(stream) == 0:
+            break
+        await asyncio.sleep(0.05)
+    assert await harness.redis.xlen(stream) == 0
+
+
+async def test_reaper_expires_a_queued_run_past_its_wall_clock_that_no_worker_received(harness):
+    agent = harness.up.add_agent()
+    lost = uuid.UUID((await harness.start_run(agent))["run_id"])
+    recent = uuid.UUID((await harness.start_run(agent))["run_id"])
+    await harness.redis.xtrim(harness.settings.run_stream, maxlen=0)  # the stream lost both entries
+    async with harness.engine.begin() as conn:
+        await conn.execute(update(runs).where(runs.c.id == lost).values(
+            created_at=runs.c.created_at - timedelta(hours=1)))
+
+    await harness.worker.reap_once()
+    row = await harness.store.get_run(lost)
+    assert row.status == "expired"
+    assert row.error["code"] == errors.RUN_EXPIRED
+    assert (await harness.events(lost))[-1].type == "run.failed"
+    assert (await harness.store.get_run(recent)).status == "queued"
+
+
+async def test_a_finished_run_revokes_its_token(harness):
+    agent = harness.up.add_agent()
+    harness.up.llm_script = [llm_reply("done")]
+    run_id = uuid.UUID((await harness.start_run(agent))["run_id"])
+    assert (await harness.run_to_end(run_id)).status == "completed"
+    assert harness.up.revoked == [str(run_id)]
+
+
+async def test_a_failed_token_revoke_does_not_change_the_run(harness, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    agent = harness.up.add_agent()
+    harness.up.llm_script = [llm_reply("done")]
+    revoke = AsyncMock(side_effect=RuntimeError("auth down"))
+    monkeypatch.setattr(harness.executor.clients, "revoke_run", revoke)
+    run_id = uuid.UUID((await harness.start_run(agent))["run_id"])
+    assert (await harness.run_to_end(run_id)).status == "completed"
+    revoke.assert_awaited_once_with(str(run_id))

@@ -23,11 +23,19 @@ import redis.asyncio as aioredis
 from redis.exceptions import ResponseError
 
 from app.core.config import Settings
-from app.core.errors import TransientError
+from app.core.errors import RUN_EXPIRED, TransientError
 from app.repositories.runs import RunStore
 from app.runtime.executor import RunExecutor, heartbeat_key
 
 logger = logging.getLogger(__name__)
+
+
+def _entry_run_id(fields: dict) -> str | None:
+    """The run id of a stream entry; None for an entry no producer of ours wrote."""
+    try:
+        return str(uuid.UUID(fields["run_id"]))
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 async def enqueue(redis: aioredis.Redis, stream: str, run_id) -> None:
@@ -95,7 +103,12 @@ class RunWorker:
                 self.slots.release()
                 continue
             msg_id, fields = entries[0]
-            self._spawn(msg_id, fields["run_id"])
+            run_id = _entry_run_id(fields)
+            if run_id is None:
+                await self._drop(msg_id)
+                self.slots.release()
+                continue
+            self._spawn(msg_id, run_id)
 
     async def _handle(self, msg_id: str, run_id: str) -> None:
         try:
@@ -111,6 +124,9 @@ class RunWorker:
         finally:
             self.slots.release()
             self.active_runs.discard(run_id)
+        await self._drop(msg_id)
+
+    async def _drop(self, msg_id: str) -> None:
         await self.redis.xack(self.stream, self.group, msg_id)
         await self.redis.xdel(self.stream, msg_id)
 
@@ -123,12 +139,19 @@ class RunWorker:
             if not claimed:
                 break
             msg_id, fields = claimed[0]
-            if not fields:
-                await self.redis.xack(self.stream, self.group, msg_id)
+            run_id = _entry_run_id(fields)
+            if run_id is None:
+                await self._drop(msg_id)
                 continue
             await self.slots.acquire()
-            logger.info("Reclaimed run %s from a stale consumer", fields["run_id"])
-            self._spawn(msg_id, fields["run_id"])
+            logger.info("Reclaimed run %s from a stale consumer", run_id)
+            self._spawn(msg_id, run_id)
+        for run_id in await self.store.queued_past_wall_clock():
+            error = {"code": RUN_EXPIRED, "message": "Run exceeded max_wall_clock_s before a worker started it."}
+            if await self.store.finalize(
+                run_id, status="expired", error=error, output=None, totals=None, from_statuses=("queued",)
+            ):
+                logger.warning("Expired queued run %s: no worker received it", run_id)
         for run_id in await self.store.claim_stale_running(self.settings.heartbeat_stale_s):
             if str(run_id) not in self.active_runs and not await self.redis.exists(heartbeat_key(run_id)):
                 logger.info("Re-enqueued running run %s with a stale heartbeat", run_id)

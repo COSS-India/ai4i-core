@@ -263,7 +263,8 @@ class TestValidate:
         resp, _ = _mint(client)
         r = _validate(client, resp.json()["token"], ("POST", "/internal/v1/tool-calls"))
         assert r.status_code == 200
-        assert "X-API-Key-ID" not in r.headers
+        # Sent empty, so the gateway overwrites any X-API-Key-ID the client sent.
+        assert r.headers["X-API-Key-ID"] == ""
 
     @pytest.mark.parametrize(
         "route", [("GET", "/api/v1/chat/completions"), ("POST", "/api/v1/auth/api-keys"),

@@ -47,8 +47,9 @@ from app.registry.services.scope import (
 from app.registry.services.skill_parser import ParsedSkill
 
 
-def version_summary(row: SkillVersion, size_bytes: int) -> SkillVersionSummary:
-    """Never reads ``row.content``: the list query leaves it unloaded."""
+def version_summary(row: SkillVersion, size_bytes: int, *, owner_view: bool = True) -> SkillVersionSummary:
+    """Never reads ``row.content``: the list query leaves it unloaded. Another
+    institution (``owner_view`` False) doesn't see who published it."""
     return SkillVersionSummary(
         id=row.id,
         skill_id=row.skill_id,
@@ -58,15 +59,15 @@ def version_summary(row: SkillVersion, size_bytes: int) -> SkillVersionSummary:
         size_bytes=size_bytes,
         status=enum_value(row.status),
         published_at=row.published_at,
-        published_by=row.published_by,
+        published_by=row.published_by if owner_view else None,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
 
 
-def version_item(row: SkillVersion) -> SkillVersionItem:
+def version_item(row: SkillVersion, *, owner_view: bool = True) -> SkillVersionItem:
     size = len(row.content.encode("utf-8"))
-    return SkillVersionItem(**version_summary(row, size).model_dump(), content=row.content)
+    return SkillVersionItem(**version_summary(row, size, owner_view=owner_view).model_dump(), content=row.content)
 
 
 def _sees_all_versions(scope: CallerScope, skill: Skill) -> bool:
@@ -162,7 +163,7 @@ async def get_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID) -
     return SkillDetail(
         **SkillItem.model_validate(skill).model_dump(),
         owned=is_owned(scope, skill.tenant_id),
-        versions=[version_summary(row, size) for row, size in rows],
+        versions=[version_summary(row, size, owner_view=_sees_all_versions(scope, skill)) for row, size in rows],
     )
 
 
@@ -174,9 +175,10 @@ async def get_skill_version(
     repo = SkillRepository(session)
     skill = await _visible_skill(repo, scope, skill_id, shared=True)
     row = await repo.get_version(skill_id, version)
-    if row is None or not (_sees_all_versions(scope, skill) or enum_value(row.status) in RUNNABLE_VERSION_STATUSES):
+    owner_view = _sees_all_versions(scope, skill)
+    if row is None or not (owner_view or enum_value(row.status) in RUNNABLE_VERSION_STATUSES):
         raise EntityNotFoundError(f"Skill {skill_id} version {version}")
-    return version_item(row)
+    return version_item(row, owner_view=owner_view)
 
 
 async def create_skill(

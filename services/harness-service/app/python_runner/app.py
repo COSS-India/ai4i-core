@@ -23,7 +23,7 @@ from app.core.egress_config import check_egress_settings
 from app.gateway.services.egress import Resolver, TransportFactory, build_egress, system_resolver
 from app.gateway.services.python_tools.wire import CallRequest, CheckRequest, RunResult
 from app.python_runner.config import RunnerSettings
-from app.python_runner.sandbox import MontySandbox
+from app.python_runner.sandbox import MontySandbox, RunnerBusy
 
 logger = logging.getLogger(__name__)
 
@@ -69,13 +69,22 @@ def create_app(
     async def health() -> dict:
         return {"status": "healthy", "service": cfg.service_name}
 
+    async def run(coro) -> RunResult:
+        try:
+            return await coro
+        except RunnerBusy as exc:
+            # Not a result: the harness reads a non-200 as "the runner did not run it" (not billed).
+            raise AppError(str(exc), code="RUNNER_BUSY", status_code=503) from exc
+
     @app.post("/v1/call", dependencies=[Depends(authorized)])
     async def call(body: CallRequest) -> RunResult:
-        return await sandbox.call(body.code, body.method, body.arguments, body.timeout_s, credential=body.credential)
+        return await run(
+            sandbox.call(body.code, body.method, body.arguments, body.timeout_s, credential=body.credential)
+        )
 
     @app.post("/v1/check", dependencies=[Depends(authorized)])
     async def check(body: CheckRequest) -> RunResult:
-        return await sandbox.check(body.code, body.timeout_s)
+        return await run(sandbox.check(body.code, body.timeout_s))
 
     app.state.sandbox = sandbox
     return app

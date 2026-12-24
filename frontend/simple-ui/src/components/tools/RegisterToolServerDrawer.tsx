@@ -180,15 +180,34 @@ type SectionProps = {
   update: UpdateField;
 };
 
-function PythonCodeField({ form, errors, update }: Readonly<SectionProps>) {
+type ServerSectionProps = SectionProps & { pythonMaxBytes?: number };
+
+function PythonCodeField({ form, errors, update, pythonMaxBytes }: Readonly<ServerSectionProps>) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [loadError, setLoadError] = useState<string>();
+  // The size is checked before reading: a large file would otherwise be read whole and freeze the tab.
   const loadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (file) update("pythonCode", await file.text());
+    if (!file) return;
+    if (pythonMaxBytes === undefined) {
+      setLoadError("The platform limits haven't loaded yet. Try again in a moment.");
+      return;
+    }
+    if (file.size > pythonMaxBytes) {
+      setLoadError(`The file is larger than ${formatFileSize(pythonMaxBytes)}.`);
+      return;
+    }
+    try {
+      update("pythonCode", await file.text());
+      setLoadError(undefined);
+    } catch {
+      setLoadError("The file could not be read.");
+    }
   };
+  const error = loadError ?? errors.pythonCode;
   return (
-    <FormControl isRequired isInvalid={!!errors.pythonCode}>
+    <FormControl isRequired isInvalid={!!error}>
       <HStack justify="space-between" align="center">
         <FieldLabel hint={HINTS.pythonCode.tip}>Python script</FieldLabel>
         <Button size="xs" variant="outline" onClick={() => fileInputRef.current?.click()}>
@@ -205,19 +224,22 @@ function PythonCodeField({ form, errors, update }: Readonly<SectionProps>) {
       </HStack>
       <Textarea
         value={form.pythonCode}
-        onChange={(e) => update("pythonCode", e.target.value)}
+        onChange={(e) => {
+          update("pythonCode", e.target.value);
+          setLoadError(undefined);
+        }}
         fontFamily="mono"
         fontSize="xs"
         rows={16}
         spellCheck={false}
         placeholder={"class Tools:\n    def lookup(self, query: str) -> dict:\n        \"\"\"What the tool does.\n\n        :param query: What to look up.\n        \"\"\"\n        ..."}
       />
-      <FieldFeedback error={errors.pythonCode} hint={HINTS.pythonCode.helper} />
+      <FieldFeedback error={error} hint={HINTS.pythonCode.helper} />
     </FormControl>
   );
 }
 
-function ServerSection({ form, errors, update }: Readonly<SectionProps>) {
+function ServerSection({ form, errors, update, pythonMaxBytes }: Readonly<ServerSectionProps>) {
   const isPython = form.sourceType === "custom_python";
   const urlHints = isPython ? HINTS.pythonEndpointUrl : HINTS.endpointUrl;
   return (
@@ -244,7 +266,9 @@ function ServerSection({ form, errors, update }: Readonly<SectionProps>) {
           <option value="custom_python">Python script</option>
         </Select>
       </FormControl>
-      {isPython ? <PythonCodeField form={form} errors={errors} update={update} /> : null}
+      {isPython ? (
+        <PythonCodeField form={form} errors={errors} update={update} pythonMaxBytes={pythonMaxBytes} />
+      ) : null}
       <FormControl isRequired={!isPython} isInvalid={!!errors.endpointUrl}>
         <FieldLabel hint={urlHints.tip}>{isPython ? "API URL" : "Endpoint URL"}</FieldLabel>
         <Input
@@ -486,7 +510,7 @@ export default function RegisterToolServerDrawer({
     >
       <VStack align="stretch" spacing={5}>
         {apiError ? <ApiErrorAlert error={apiError} title={discoveryErrorTitle(apiError.code)} /> : null}
-        <ServerSection form={form} errors={errors} update={update} />
+        <ServerSection form={form} errors={errors} update={update} pythonMaxBytes={docLimits.pythonMaxBytes} />
         <CredentialSection
           form={form}
           errors={errors}

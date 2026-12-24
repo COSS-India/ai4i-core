@@ -565,3 +565,30 @@ class TestSharedKey:
         server, _ = await published_server(session, gateway, share_key=True)
         item = await tool_service.update_server(session, A, server.id, ToolServerUpdate(auth_header=None))
         assert item.share_key is False
+
+
+class TestHardening:
+    async def test_other_tenants_dont_see_who_reviewed_or_published_a_version(self, session, gateway):
+        _, tool = await published_server(session, gateway)
+        created = await _agent(session, gateway, tool.id)
+        await _test(session, gateway, created.agent.id)
+        await _approve(session, created.agent.id, comment="Checked by the platform team.")
+        own = await agent_service.get_agent_version(session, A, created.agent.id, 1)
+        assert (own.review_comment, own.reviewed_by, own.published_by) == ("Checked by the platform team.", "user-a", "user-a")
+        other = await agent_service.get_agent_version(session, B, created.agent.id, 1)
+        assert (other.review_comment, other.reviewed_by, other.published_by) == (None, None, None)
+        (summary,) = (await agent_service.get_agent(session, B, created.agent.id)).versions
+        assert (summary.review_comment, summary.reviewed_by) == (None, None)
+        (own_summary,) = (await agent_service.get_agent(session, A, created.agent.id)).versions
+        assert own_summary.reviewed_by == "user-a"
+
+    async def test_only_the_newest_version_tests_are_kept(self, session, gateway, monkeypatch):
+        from app.registry.repositories.agent_repository import AgentRepository
+
+        monkeypatch.setattr(agent_service, "TEST_LIST_LIMIT", 2)
+        _, tool = await published_server(session, gateway)
+        created = await _agent(session, gateway, tool.id)
+        for _ in range(4):
+            await _test(session, gateway, created.agent.id)
+        assert len(await AgentRepository(session).list_tests(created.version.id, 100)) == 2
+        assert (await publish_agent(session, gateway, created.agent.id)).status == "published"

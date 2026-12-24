@@ -22,7 +22,8 @@ interpreter, and Monty gives it:
     state is left from one call, or one tenant, to the next. The worker does
     not inherit this service's environment;
   * a pool of at most ``max_workers`` workers: calls past it wait, which caps
-    concurrent tool runs.
+    concurrent tool runs. A call still waiting when its timeout ends is
+    ``RunnerBusy`` (the runner did not run it), not a tool timeout.
 
 The registration check (``check``) also runs in Monty: it loads the script and
 creates ``Tools()`` there, so a script that Monty can't run is rejected when it
@@ -55,6 +56,16 @@ SCRIPT_NAME = "tool.py"
 TRACEBACK_MAX_CHARS = 4000
 # Methods an http_request accepts; anything else is refused before it is sent.
 _HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
+# Headers the transport sets: a script's value could route the request (and the key
+# added to it) to another virtual host, or break the framing.
+_HOST_SET_HEADERS = frozenset(
+    {"host", "content-length", "transfer-encoding", "connection", "te", "upgrade", "trailer", "keep-alive",
+     "proxy-authorization", "proxy-connection", "accept-encoding"}
+)
+
+
+class RunnerBusy(Exception):
+    """No worker became free before the call's timeout: the script did not run."""
 
 
 def _discard_print(_stream: str, _text: str) -> None:
@@ -106,6 +117,7 @@ class MontySandbox:
         self._max_http_calls = max_http_calls
         self._pool: Optional[AsyncMonty] = None
         self._pool_lock = asyncio.Lock()
+        self._slots = asyncio.Semaphore(max_workers)
 
     async def _get_pool(self) -> AsyncMonty:
         if self._pool is None:
@@ -174,9 +186,15 @@ class MontySandbox:
             "max_memory": self._memory_bytes,
             "max_suspensions": self._max_http_calls,
         }
+        deadline = asyncio.get_running_loop().time() + timeout_s
+        try:
+            async with asyncio.timeout_at(deadline):
+                await self._slots.acquire()
+        except TimeoutError:
+            raise RunnerBusy(f"Every Python worker stayed busy for {timeout_s:g} s.") from None
         try:
             pool = await self._get_pool()
-            async with asyncio.timeout(timeout_s):
+            async with asyncio.timeout_at(deadline):
                 async with (
                     pool.checkout(script_name=SCRIPT_NAME, limits=limits) as session,
                     egress or contextlib.nullcontext(),
@@ -197,6 +215,8 @@ class MontySandbox:
             return RunResult(ok=False, output="The tool's sandbox stopped unexpectedly.")
         except MontyError as exc:
             return RunResult(ok=False, output=str(exc)[-TRACEBACK_MAX_CHARS:])
+        finally:
+            self._slots.release()
         return self._result(result)
 
     def _result(self, result: Any) -> RunResult:
@@ -224,7 +244,7 @@ class MontySandbox:
             if verb not in _HTTP_METHODS:
                 raise ValueError(f"http_request: unsupported method {method!r}")
             target = httpx.URL(str(url), params=params or None)
-            send_headers = {str(k): str(v) for k, v in (headers or {}).items()}
+            send_headers = {str(k): str(v) for k, v in (headers or {}).items() if str(k).lower() not in _HOST_SET_HEADERS}
             content: Optional[bytes] = None
             if json is not None:
                 content = _json_dumps(json).encode("utf-8")

@@ -5,7 +5,7 @@ Writes only flush; the calling service owns the transaction.
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 from uuid import UUID
 
-from sqlalchemy import and_, false, func, or_, select, true
+from sqlalchemy import and_, delete, false, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.registry.models.agent import Agent, AgentTool, AgentVersion
@@ -290,6 +290,22 @@ class ToolRepository:
             .distinct(ToolTest.tool_id)
         )
         return {row.tool_id: row for row in (await self._db.execute(stmt)).scalars().all()}
+
+    async def prune_tests(self, tool_id: UUID, keep: int, definition_hash: str) -> None:
+        """Delete all but the newest ``keep`` test calls, keeping the newest pass of
+        ``definition_hash`` too: review reads it."""
+        newest = select(ToolTest.id).where(ToolTest.tool_id == tool_id).order_by(ToolTest.tested_at.desc()).limit(keep)
+        newest_pass = (
+            select(ToolTest.id)
+            .where(ToolTest.tool_id == tool_id, ToolTest.passed.is_(True), ToolTest.definition_hash == definition_hash)
+            .order_by(ToolTest.tested_at.desc())
+            .limit(1)
+        )
+        await self._db.execute(
+            delete(ToolTest).where(
+                ToolTest.tool_id == tool_id, ToolTest.id.not_in(newest), ToolTest.id.not_in(newest_pass)
+            )
+        )
 
     async def list_tests(self, tool_id: UUID, limit: int) -> List[ToolTest]:
         stmt = select(ToolTest).where(ToolTest.tool_id == tool_id).order_by(ToolTest.tested_at.desc()).limit(limit)

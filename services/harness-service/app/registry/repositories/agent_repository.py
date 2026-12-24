@@ -268,6 +268,20 @@ class AgentRepository:
         )
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
+    async def prune_tests(self, agent_version_id: UUID, keep: int) -> None:
+        """Delete all but the newest ``keep`` tests (publish reads the newest only)."""
+        newest = (
+            select(AgentVersionTest.id)
+            .where(AgentVersionTest.agent_version_id == agent_version_id)
+            .order_by(AgentVersionTest.tested_at.desc())
+            .limit(keep)
+        )
+        await self._db.execute(
+            delete(AgentVersionTest).where(
+                AgentVersionTest.agent_version_id == agent_version_id, AgentVersionTest.id.not_in(newest)
+            )
+        )
+
     async def list_tests(self, agent_version_id: UUID, limit: int) -> List[AgentVersionTest]:
         stmt = (
             select(AgentVersionTest)

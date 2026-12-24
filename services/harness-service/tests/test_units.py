@@ -400,6 +400,73 @@ def test_an_over_long_model_tool_call_id_is_replaced():
     assert [c["id"] for c in ai.tool_calls] == ["s2_call0", "s2_" + "y" * 64]
 
 
+def test_a_repeated_model_tool_call_id_gets_a_distinct_call_id():
+    ai = from_openai_assistant({"tool_calls": [
+        {"id": "call_0", "function": {"name": "lookup", "arguments": "{}"}},
+        {"id": "call_0", "function": {"name": "lookup", "arguments": "{}"}},
+    ]}, "s1_")
+    ids = [c["id"] for c in ai.tool_calls]
+    assert ids[0] == "s1_call_0" and len(set(ids)) == 2
+
+
+# ── Tenant-written JSON Schemas: patterns run within a budget ──
+
+
+def test_jsonschema_regex_calls_go_through_the_budgeted_engine():
+    import jsonschema._keywords
+    import jsonschema._utils
+
+    from app.core import json_schema
+
+    assert jsonschema._keywords.re is json_schema._BudgetedRe
+    assert jsonschema._utils.re is json_schema._BudgetedRe
+
+
+def test_a_backtracking_pattern_is_bounded_and_fails_closed():
+    import time
+
+    from app.core.json_schema import schema_errors
+    from app.core.limits import SCHEMA_PATTERN_BUDGET_S
+
+    schema = {"type": "array", "items": {"type": "string", "pattern": "^(a|aa)+$"}}
+    started = time.monotonic()
+    errors = schema_errors(schema, ["a" * 60 + "b"] * 50)
+    assert time.monotonic() - started < SCHEMA_PATTERN_BUDGET_S + 1
+    assert len(errors) == 50
+
+
+def test_a_backtracking_pattern_property_is_bounded():
+    import time
+
+    from app.core.json_schema import schema_errors
+    from app.core.limits import SCHEMA_PATTERN_BUDGET_S
+
+    schema = {"type": "object", "patternProperties": {"^(a|aa)+$": {"type": "integer"}}, "additionalProperties": False}
+    started = time.monotonic()
+    schema_errors(schema, {"a" * 60 + "b": 1, "a" * 61 + "b": 2})
+    assert time.monotonic() - started < SCHEMA_PATTERN_BUDGET_S + 1
+
+
+def test_unique_items_compares_json_values_in_linear_time():
+    import time
+
+    from app.core.json_schema import schema_errors
+
+    unique = {"type": "array", "uniqueItems": True}
+    assert schema_errors(unique, [{"a": 1, "b": 2}, {"b": 2, "a": 1.0}])
+    assert not schema_errors(unique, [True, 1])
+    started = time.monotonic()
+    assert not schema_errors(unique, [{"i": i} for i in range(200_000)])
+    assert time.monotonic() - started < 5
+
+
+def test_external_ref_finds_remote_refs_only():
+    from app.core.json_schema import external_ref
+
+    assert external_ref({"properties": {"a": {"items": [{"$ref": "https://x/y"}]}}}) == "https://x/y"
+    assert external_ref({"$defs": {"a": {}}, "properties": {"a": {"$ref": "#/$defs/a"}}}) is None
+
+
 def test_startup_refuses_a_portless_egress_allow_host_outside_local():
     from app.main import check_egress_settings
 

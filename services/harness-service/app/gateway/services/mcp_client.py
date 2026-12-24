@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 import httpx
 
+from app.core.limits import TOOL_SERVER_MAX_TOOLS
 from app.gateway.services.egress import EgressSession, read_capped
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18")
@@ -73,7 +74,8 @@ class McpSession:
             result, _ = await self._request("tools/list", params)
             tools.extend(t for t in result.get("tools") or [] if isinstance(t, dict))
             cursor = result.get("nextCursor")
-            if not cursor:
+            # Past the cap the server is refused anyway (TOO_MANY_SERVER_TOOLS): stop reading pages.
+            if not cursor or len(tools) > TOOL_SERVER_MAX_TOOLS:
                 return tools
             if cursor in seen:
                 raise McpError("tools/list returned a repeated cursor")
@@ -146,13 +148,15 @@ class McpSession:
         Bytes are counted as they arrive, so a stream that never sends a newline can't buffer past the cap.
         """
         total = 0
-        pending = b""
+        pending = bytearray()
         data_lines: list[str] = []
         async for chunk in response.aiter_bytes():
             total += len(chunk)
             if total > self._max_response_bytes:
                 raise McpError("MCP response exceeds the size limit")
             pending += chunk
+            if b"\n" not in chunk:
+                continue
             *lines, pending = pending.split(b"\n")
             for raw in lines:
                 line = raw.decode("utf-8", errors="replace").rstrip("\r")

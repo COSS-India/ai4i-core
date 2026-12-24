@@ -37,6 +37,8 @@ class PythonRunnerClient:
             base_url=base_url.rstrip("/"),
             headers={"Authorization": f"Bearer {token}"},
             transport=transport,
+            # The token and the institution's key go to the runner only, never through an env proxy.
+            trust_env=False,
         )
 
     async def aclose(self) -> None:

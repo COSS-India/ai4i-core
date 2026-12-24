@@ -16,7 +16,7 @@ import pytest
 from fastapi import Response
 
 from app.core.jwt_verifier import AuthClaims
-from app.routes.validation import _validate_jwt
+from app.routes.validation import _validate_jwt, validate_token
 
 
 def _access_token_claims(user_id: str, iat: float) -> AuthClaims:
@@ -76,3 +76,26 @@ class TestValidateJwtRevocationGate:
             result = await _validate_jwt("token", _mock_request(), Response(), cache_svc)
 
         assert result.valid is True
+
+
+@pytest.mark.asyncio
+async def test_identity_headers_a_caller_lacks_are_sent_empty():
+    """Forward-auth copies only the headers this response has: a tenantless JWT user's
+    response must still carry X-Tenant-ID and X-API-Key-ID (empty), or a value the
+    client sent itself would reach the upstream service."""
+    claims = _access_token_claims("11111111-1111-1111-1111-111111111111", iat=1000.0)
+    claims.tenant_id = None
+    request = MagicMock()
+    request.headers = {"Authorization": "Bearer token"}
+    response = Response()
+
+    with patch("app.routes.validation.is_jwt_strict", return_value=True), \
+         patch("app.routes.validation.get_jwt_verifier") as mock_get_verifier, \
+         patch("app.routes.validation.check_token_revocation", AsyncMock(return_value=False)):
+        mock_get_verifier.return_value.verify = AsyncMock(return_value=claims)
+        result = await validate_token(request, response, redis=AsyncMock())
+
+    assert result.valid is True
+    for header in ("X-Tenant-ID", "X-Tenant-Name", "X-API-Key-ID", "X-Application-ID"):
+        assert response.headers[header] == ""
+    assert response.headers["X-User-ID"] == "11111111-1111-1111-1111-111111111111"

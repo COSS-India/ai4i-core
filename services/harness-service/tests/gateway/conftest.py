@@ -58,6 +58,8 @@ HOSTS = {
     "loopback.tools.test": ["127.0.0.1"],
     "metadata.tools.test": ["169.254.169.254"],
     "private.tools.test": ["10.1.2.3"],
+    # Resolves to a public address, but nothing listens there.
+    "down.tools.test": ["93.184.216.37"],
     "mixed.tools.test": [PUBLIC_IP, "10.9.9.9"],
 }
 
@@ -126,6 +128,8 @@ def make_mcp_app(state: McpServerState) -> FastAPI:
             args = message["params"]["arguments"]
             if name == "slow":
                 await asyncio.sleep(2)
+            if name == "huge_error":
+                return respond({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32000, "message": "e" * 100_000}})
             if name == "fail":
                 result = {"content": [{"type": "text", "text": "boom"}], "isError": True}
             elif name == "big":
@@ -208,6 +212,8 @@ class RoutingTransport(httpx.AsyncBaseTransport):
             {"url": str(request.url), "host": host, "sni": request.extensions.get("sni_hostname"),
              "headers": dict(request.headers)}
         )
+        if host not in self._apps:
+            raise httpx.ConnectError("Connection refused", request=request)
         return await self._apps[host].handle_async_request(request)
 
 

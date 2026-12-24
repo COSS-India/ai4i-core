@@ -91,6 +91,17 @@ async def test_upstream_failures_are_billed(env, binding, args, error_code):
         (make_binding(server={"auth_header": "X-Api-Key"}), {"text": "x"}, "TOOL_CREDENTIAL_MISSING"),
         (make_binding(server={"status": "suspended"}), {"text": "x"}, "TOOL_SUSPENDED"),
         (make_binding(server={"endpoint_url": "https://10.0.0.8/mcp"}), {"text": "x"}, "EGRESS_DENIED"),
+        (make_binding(server={"endpoint_url": "https://down.tools.test/mcp"}), {"text": "x"}, "UPSTREAM_UNREACHABLE"),
+        (
+            make_binding(
+                upstream_name="op", input_schema={"type": "object"},
+                http_binding={"method": "GET", "base_url": "https://down.tools.test", "path": "/ok", "params": {},
+                              "body": False},
+                server={"source_type": "openapi", "endpoint_url": "https://down.tools.test", "protocol_version": None},
+            ),
+            {},
+            "UPSTREAM_UNREACHABLE",
+        ),
     ],
 )
 async def test_calls_refused_before_the_upstream_are_not_billed(env, binding, args, error_code):
@@ -146,7 +157,9 @@ async def test_no_producer_means_no_event(env):
     assert env.kafka.sent == []
 
 
-@pytest.mark.parametrize("code", ["TOOL_MISCONFIGURED", "TOOL_RUNNER_UNAVAILABLE", "INTERNAL_ERROR"])
+@pytest.mark.parametrize(
+    "code", ["TOOL_MISCONFIGURED", "TOOL_RUNNER_UNAVAILABLE", "INTERNAL_ERROR", "UPSTREAM_UNREACHABLE"]
+)
 def test_calls_that_failed_in_the_platform_are_not_billable(code):
     from app.gateway.schemas import ToolCallResponse
     from app.gateway.services.usage import is_billable

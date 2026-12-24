@@ -6,6 +6,7 @@ from typing import Any, Optional
 
 import httpx
 
+from app.core.json_schema import external_ref
 from app.core.limits import TOOL_TIMEOUT_MS_MAX
 from app.gateway.schemas import DiscoveredTool, DiscoverRequest, DiscoverResponse
 from app.gateway.services.credentials import credential_headers
@@ -127,16 +128,8 @@ class Discoverer:
 
 
 def _reject_external_refs(node: Any, tool_name: str) -> None:
-    if isinstance(node, list):
-        for item in node:
-            _reject_external_refs(item, tool_name)
-    elif isinstance(node, dict):
-        for key in ("$ref", "$dynamicRef"):
-            ref = node.get(key)
-            if isinstance(ref, str) and not ref.startswith("#"):
-                raise DiscoveryFailed(f"Tool '{tool_name}': external {key} '{ref}' is not supported")
-        for value in node.values():
-            _reject_external_refs(value, tool_name)
+    if ref := external_ref(node):
+        raise DiscoveryFailed(f"Tool '{tool_name}': external $ref '{ref}' is not supported")
 
 
 def _map_mcp_tool(tool: dict[str, Any]) -> DiscoveredTool:

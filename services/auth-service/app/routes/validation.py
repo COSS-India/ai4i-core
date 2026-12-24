@@ -169,6 +169,10 @@ def _set_tenant_headers(response: Response, tenant_id: object) -> None:
     response.headers["X-Tenant-Name"] = name
 
 
+# Identity headers the gateway forwards upstream (and the edge strips from clients).
+_IDENTITY_HEADERS = ("X-User-ID", "X-Tenant-ID", "X-Tenant-Name", "X-API-Key-ID", "X-Application-ID", "X-Tier-ID")
+
+
 def _extract_token(request: Request) -> str:
     """Pull the bearer token from the Authorization header, or empty string."""
     raw = request.headers.get("Authorization", "").strip()
@@ -616,6 +620,11 @@ async def validate_token(
     if not token:
         return _validate_anonymous(request)
 
+    # Forward-auth copies a header to the upstream only when this response has it, so a
+    # value the client sent itself would pass through for a caller without one (a JWT
+    # user has no API key; a tenantless user no tenant). Every path below overwrites these.
+    for header in _IDENTITY_HEADERS:
+        response.headers[header] = ""
     cache_svc = CacheService(redis)
 
     if is_jwt_strict(token):

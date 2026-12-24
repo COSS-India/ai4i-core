@@ -384,6 +384,24 @@ async def test_http_request_calls_are_capped(env):
     assert len(env.upstream_log) == 2
 
 
+async def test_a_script_cannot_set_host_or_framing_headers(env):
+    source = (
+        "class Tools:\n    async def spoof(self) -> int:\n        '''Doc.'''\n"
+        "        r = await http_request('GET', 'https://api.tools.test/items/1',\n"
+        "            headers={'Host': 'attacker.example', 'Transfer-Encoding': 'chunked', 'X-Trace': 'kept'})\n"
+        "        return r['status']"
+    )
+    binding = python_binding("spoof", {"type": "object"})
+    binding["server"]["python_code"] = source
+    env.internal.bindings["spoof"] = binding
+    body = (await env.call("spoof", {})).json()
+    assert body["status"] == "ok", body
+    (sent,) = env.upstream_log
+    assert sent["headers"]["host"] == "api.tools.test"
+    assert "transfer-encoding" not in sent["headers"]
+    assert sent["headers"]["x-trace"] == "kept"
+
+
 KEYED = """
 class Tools:
     async def own_api(self) -> dict:

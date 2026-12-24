@@ -250,3 +250,63 @@ def test_a_recursive_schema_is_cut_at_its_first_repeat():
     expected = {"type": "object", "properties": {"child": {}}}
     assert a.input_schema["properties"]["body"] == expected
     assert b.input_schema["properties"]["body"] == expected
+
+
+# ── Compressed responses, MCP list cap, SSE without newlines ──
+
+
+def _mock_egress(handler) -> EgressSession:
+    from tests.gateway.conftest import fake_resolver
+
+    return EgressSession(EgressPolicy(resolver=fake_resolver), lambda: httpx.MockTransport(handler), 5.0, 1024)
+
+
+async def test_egress_asks_for_identity_encoding_whatever_the_caller_sent():
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("accept-encoding"))
+        return httpx.Response(200, text="ok")
+
+    async with _mock_egress(handler) as egress:
+        async with egress.stream("GET", "https://mcp.tools.test/", headers={"accept-encoding": "gzip, br"}) as r:
+            await r.aread()
+    assert seen == ["identity"]
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "br", "zstd"])
+async def test_egress_refuses_a_compressed_response_before_decoding_it(encoding):
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"\x00" * 16, headers={"Content-Encoding": encoding})
+
+    async with _mock_egress(handler) as egress:
+        with pytest.raises(httpx.DecodingError):
+            async with egress.stream("GET", "https://mcp.tools.test/", headers={}):
+                pass
+
+
+async def test_list_tools_stops_reading_pages_past_the_server_tool_cap():
+    from app.core.limits import TOOL_SERVER_MAX_TOOLS
+
+    pages = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal pages
+        pages += 1
+        message = json.loads(request.content)
+        tools = [{"name": f"t{pages}_{i}"} for i in range(200)]
+        body = {"jsonrpc": "2.0", "id": message["id"], "result": {"tools": tools, "nextCursor": f"c{pages}"}}
+        return httpx.Response(200, json=body)
+
+    async with _mock_egress(handler) as egress:
+        tools = await McpSession(egress, "https://mcp.tools.test/mcp", {}, 1 << 20).list_tools()
+    assert len(tools) > TOOL_SERVER_MAX_TOOLS
+    assert pages == TOOL_SERVER_MAX_TOOLS // 200 + 1
+
+
+async def test_sse_event_sent_without_newlines_until_the_last_chunk_is_read():
+    message = {"jsonrpc": "2.0", "id": 1, "result": {"text": "x" * 500}}
+    data = b"data: " + json.dumps(message).encode()
+    chunks = [data[i:i + 7] for i in range(0, len(data), 7)] + [b"\n\n"]
+    session = McpSession(None, "http://tool.example.test/mcp", {}, 1 << 20)
+    assert await session._read_sse(_ChunkedResponse(chunks), 1) == message

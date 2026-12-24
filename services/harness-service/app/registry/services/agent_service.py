@@ -121,11 +121,17 @@ async def _version_or_404(repo: AgentRepository, agent_id: UUID, version: int, *
     return row
 
 
+def _version_summary(row: AgentVersion, full: bool) -> AgentVersionSummary:
+    summary = AgentVersionSummary.model_validate(row)
+    return summary if full else summary.model_copy(update={"review_comment": None, "reviewed_by": None})
+
+
 async def _version_item(
     session: AsyncSession, repo: AgentRepository, row: AgentVersion, *, full: bool = True
 ) -> AgentVersionItem:
-    """``full`` False (another tenant's public agent) leaves out the spec and
-    what identifies or configures the owner's tools and skills: their names only."""
+    """``full`` False (another tenant's public agent) leaves out the spec, the
+    review (who and what), and what identifies or configures the owner's tools
+    and skills: their names only."""
     bindings = await repo.get_bindings(row.id)
     tools = await ToolRepository(session).tools_by_id([b.tool_id for b in bindings]) if full else {}
     skills = []
@@ -136,11 +142,11 @@ async def _version_item(
             sv = await skills_repo.latest_published_version(skill.id) or sv
         skills.append((b, sv, skill))
     return AgentVersionItem(
-        **AgentVersionSummary.model_validate(row).model_dump(),
+        **_version_summary(row, full).model_dump(),
         agent_id=row.agent_id,
         spec=row.spec if full else None,
         model_service_id=row.model_service_id,
-        published_by=row.published_by,
+        published_by=row.published_by if full else None,
         created_at=row.created_at,
         updated_at=row.updated_at,
         bindings=[
@@ -296,13 +302,14 @@ async def get_agent(session: AsyncSession, scope: CallerScope, agent_id: UUID) -
     repo = AgentRepository(session)
     agent = await _visible_agent(repo, scope, agent_id, shared=True)
     owned = is_owned(scope, agent.tenant_id)
+    full = owned or scope.is_admin
     versions = await repo.list_versions(agent_id)
-    if not (owned or scope.is_admin):
+    if not full:
         versions = [v for v in versions if _status(v) in RUNNABLE_VERSION_STATUSES]
     return AgentDetail(
         **AgentItem.model_validate(agent).model_dump(),
         owned=owned,
-        versions=[AgentVersionSummary.model_validate(v) for v in versions],
+        versions=[_version_summary(v, full) for v in versions],
     )
 
 
@@ -522,6 +529,7 @@ async def test_agent_version(
         tested_by=scope.user_id,
     )
     await repo.add(test)
+    await repo.prune_tests(version_id, TEST_LIST_LIMIT)
     current_hash, _b, _t = await _review_hash(session, repo, await repo.get_version_by_id(version_id))
     item = _test_item(test, current_hash)
     item.results = results

@@ -138,6 +138,19 @@ async def test_mcp_is_error_returns_error_status(env):
     assert body == {**body, "status": "error", "content": "boom", "error_code": "UPSTREAM_ERROR"}
 
 
+async def test_a_huge_mcp_error_message_is_cut_to_max_output_bytes(env):
+    env.internal.bindings["huge"] = make_binding(upstream_name="huge_error", max_output_bytes=1024)
+    body = (await env.call("huge", {"text": "x"})).json()
+    assert body["error_code"] == "UPSTREAM_ERROR"
+    assert len(body["content"].encode()) <= 1024
+
+
+async def test_an_unreachable_server_is_upstream_unreachable(env):
+    env.internal.bindings["say"] = make_binding(server={"endpoint_url": "https://down.tools.test/mcp"})
+    body = (await env.call("say", {"text": "hi"})).json()
+    assert body == {**body, "status": "error", "error_code": "UPSTREAM_UNREACHABLE"}
+
+
 async def test_upstream_timeout(env):
     env.internal.bindings["slow"] = make_binding(upstream_name="slow", timeout_ms=200)
     body = (await env.call("slow", {"text": "x"})).json()

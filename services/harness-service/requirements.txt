@@ -39,6 +39,8 @@ a2a-sdk[http-server]==1.4.1
 # ── Output schema validation ──
 jsonschema==4.26.0
 referencing==0.37.0
+# Runs a schema's patterns with a time limit (see app/core/json_schema.py)
+regex==2026.12.23
 
 # ── Tracing ──
 opentelemetry-api==1.46.2

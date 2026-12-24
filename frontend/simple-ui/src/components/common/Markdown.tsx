@@ -26,8 +26,9 @@ const COMPONENTS: Components = {
   ul: ({ children }) => <UnorderedList mb={2} pl={1} spacing={0.5}>{children}</UnorderedList>,
   ol: ({ children }) => <OrderedList mb={2} pl={1} spacing={0.5}>{children}</OrderedList>,
   li: ({ children }) => <ListItem>{children}</ListItem>,
+  // The text of a link in untrusted Markdown can name a different site: the title shows where it goes.
   a: ({ href, children }) => (
-    <Link href={href} color="blue.600" isExternal rel="noopener noreferrer">
+    <Link href={href} title={href} color="blue.600" isExternal rel="noopener noreferrer">
       {children}
     </Link>
   ),
@@ -35,7 +36,7 @@ const COMPONENTS: Components = {
   img: ({ src, alt }) => {
     const href = typeof src === "string" ? src : undefined;
     return (
-      <Link href={href} color="blue.600" isExternal rel="noopener noreferrer">
+      <Link href={href} title={href} color="blue.600" isExternal rel="noopener noreferrer">
         {alt || href}
       </Link>
     );
