@@ -4,6 +4,7 @@ Auth service configuration — self-contained pydantic-settings class.
 Reads its own environment variables; no dependency on a shared env library.
 """
 
+from functools import cached_property
 from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -180,7 +181,9 @@ class AuthSettings(BaseSettings):
     )
     run_rate_limit: int = 120
 
-    def get_run_token_allowed_routes(self) -> frozenset[tuple[str, str]]:
+    @cached_property
+    def run_token_routes(self) -> frozenset[tuple[str, str]]:
+        """RUN_TOKEN_ALLOWED_ROUTES parsed once: (METHOD, path) pairs."""
         routes = set()
         for entry in self.run_token_allowed_routes.split(","):
             parts = entry.split()

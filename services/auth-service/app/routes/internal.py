@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
 from app.core.config import settings
-from app.core.constants import RUN_TOKEN_MAX_TTL_SECONDS, TokenType
+from app.core.constants import TokenType
 from app.dependencies.auth import check_token_revocation
 from app.core.exceptions import EntityNotFoundError
 from app.dependencies.services import (
@@ -196,7 +196,7 @@ async def mint_run_token(
     and belong to tenant_id (and application_id, if given); its value is
     recorded against run_id so /auth/validate can apply that key's
     budget/quota flags."""
-    ttl = min(body.ttl_seconds, RUN_TOKEN_MAX_TTL_SECONDS)
+    ttl = body.ttl_seconds
     # A user-started run whose user logged out (or was demoted/deactivated, which
     # revokes all sessions) at or after the run began gets no new token.
     if body.user_id is not None and body.api_key_id is None and await check_token_revocation(

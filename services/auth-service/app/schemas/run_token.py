@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.core.constants import RUN_TOKEN_MAX_TTL_SECONDS
+
 
 class RunTokenRequest(BaseModel):
     model_config = ConfigDict(
@@ -41,7 +43,12 @@ class RunTokenRequest(BaseModel):
     run_created_at: datetime = Field(
         ..., description="When the run was accepted. A user's logout at or after it ends the run, re-mints included."
     )
-    ttl_seconds: int = Field(..., gt=0, description="Token lifetime; capped at 900 s.")
+    ttl_seconds: int = Field(
+        ...,
+        gt=0,
+        le=RUN_TOKEN_MAX_TTL_SECONDS,
+        description=f"Token lifetime, at most {RUN_TOKEN_MAX_TTL_SECONDS} s.",
+    )
 
     @model_validator(mode="after")
     def has_principal(self) -> "RunTokenRequest":

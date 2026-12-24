@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.core.config import settings
+from app.core.constants import RUN_TOKEN_MAX_TTL_SECONDS
 from app.core.jwt_verifier import JWTVerifier
 from app.core.redis import get_redis
 from app.core.security import RSAKeyPair, key_manager
@@ -203,11 +204,15 @@ class TestMint:
         resp, _ = _mint(client, user_id=None, api_key_id=None)
         assert resp.status_code == 422
 
-    def test_ttl_capped_at_900(self, client):
-        resp, _ = _mint(client, ttl_seconds=3600)
+    def test_a_ttl_over_the_cap_is_refused_not_cut(self, client):
+        # A cut lifetime would expire the token mid-run with nothing pointing at the cause.
+        resp, _ = _mint(client, ttl_seconds=RUN_TOKEN_MAX_TTL_SECONDS + 1)
+        assert resp.status_code == 422
+
+    def test_ttl_up_to_the_cap_is_kept(self, client):
+        resp, _ = _mint(client, ttl_seconds=RUN_TOKEN_MAX_TTL_SECONDS)
         claims = jwt.decode(resp.json()["token"], options={"verify_signature": False})
-        assert claims["exp"] - claims["iat"] <= 900
-        assert claims["exp"] - claims["iat"] >= 899
+        assert RUN_TOKEN_MAX_TTL_SECONDS - 1 <= claims["exp"] - claims["iat"] <= RUN_TOKEN_MAX_TTL_SECONDS
 
     @pytest.mark.parametrize("headers", [{}, {"X-Internal-Service-Token": "wrong"}])
     def test_missing_or_wrong_internal_token_403(self, client, headers):

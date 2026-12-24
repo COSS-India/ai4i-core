@@ -386,7 +386,7 @@ def _run_route_allowed(request: Request) -> bool:
     uri = request.headers.get("X-Original-URI")
     if not (method and uri):
         return False
-    return (method.upper(), uri.split("?", 1)[0]) in settings.get_run_token_allowed_routes()
+    return (method.upper(), uri.split("?", 1)[0]) in settings.run_token_routes
 
 
 async def _validate_run_api_key(
