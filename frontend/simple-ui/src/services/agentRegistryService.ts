@@ -104,8 +104,10 @@ export interface ReviewBody {
 export interface ToolServerCreateBody {
   name: string;
   source_type: ToolSourceType;
-  endpoint_url: string;
+  /** Optional for custom_python: the API its script calls, needed with a key. */
+  endpoint_url?: string;
   openapi_doc?: Record<string, unknown>;
+  python_code?: string;
   /** Header the API key is sent in, e.g. X-Api-Key or Authorization. */
   auth_header?: string;
   /** How the key is written in the header; omitted: as entered. */

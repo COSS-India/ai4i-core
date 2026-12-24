@@ -62,6 +62,9 @@ export const formatDuration = (seconds: number): string => {
   return `${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 };
 
+/** Size of ``text`` in UTF-8 bytes, the way the backend measures text limits. */
+export const utf8ByteLength = (text: string): number => new TextEncoder().encode(text).length;
+
 /**
  * Format file size in bytes to human readable format
  * @param bytes - File size in bytes

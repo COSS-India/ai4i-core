@@ -3,6 +3,8 @@
  * placeholder of their type, so a reviewer edits arguments instead of
  * typing them from scratch. Not a validator; the gateway checks the input.
  */
+import { utf8ByteLength } from "./helpers";
+
 type Schema = Record<string, unknown>;
 
 function isSchema(value: unknown): value is Schema {
@@ -35,12 +37,12 @@ export function exampleFromSchema(schema: unknown, depth = 0): unknown {
   }
 }
 
-/** Parses an editor's JSON text; `error` says why it can't be used. */
 /** Size of ``value`` as compact JSON, the way the registry measures documents and arguments. */
 export function jsonByteSize(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).length;
+  return utf8ByteLength(JSON.stringify(value));
 }
 
+/** Parses an editor's JSON text; `error` says why it can't be used. */
 export function parseJsonObject(text: string): { value: Record<string, unknown> | null; error: string | null } {
   if (!text.trim()) return { value: {}, error: null };
   try {

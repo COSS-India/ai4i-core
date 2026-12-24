@@ -79,6 +79,8 @@ export const toolServerListItemSchema = toolServerItemSchema.extend({
 
 export const toolServerDetailSchema = toolServerItemSchema.extend({
   openapi_doc: jsonObject.nullable(),
+  /** The script of a custom_python server; for its owner and ADMIN only. */
+  python_code: z.string().nullish(),
   credential: credentialStateSchema,
   /** Another institution's server lists its published tools only. */
   tools: z.array(toolItemSchema),
@@ -537,6 +539,7 @@ export const registryLimitsSchema = z.object({
   }),
   tool: z.object({
     openapi_doc_max_bytes: z.number().int(),
+    python_code_max_bytes: z.number().int(),
     test_arguments_max_bytes: z.number().int(),
     timeout_ms: limitRangeSchema,
     max_output_bytes: limitRangeSchema,

@@ -31,6 +31,7 @@ const AUTH = (process.env.AUTH_URL || "http://localhost:8081") + "/api/v1";
 const MCP_URL = process.env.MCP_URL || "http://localhost:8098/mcp";
 const MCP_BASE = MCP_URL.replace(/\/mcp$/, "");
 const OPENAPI_URL = process.env.OPENAPI_URL || "http://localhost:8100";
+const SAMPLE_PYTHON_TOOL = path.join(__dirname, "..", "..", "examples", "python-tools", "sample_tool.py");
 const MOCK_SERVICE_ID = process.env.MOCK_SERVICE_ID || "84b69a06fd1cc63ed2074ddccb380a0a";
 const MOCK_MODEL_ID = process.env.MOCK_MODEL_ID || "912f6a4881d29a9fb0dc5a5d9d8a25d8";
 const MOCK_MODEL_NAME = process.env.MOCK_MODEL_NAME || "gemma-4-e4b-llm";
@@ -277,6 +278,51 @@ test.describe.serial("agentic framework UI: roles, errors, lifecycle", () => {
     await page.getByText("addTenantNote", { exact: true }).first().click();
     await expect(dialog(page).getByText(/^write$/i).first()).toBeVisible();
     await page.keyboard.press("Escape");
+  });
+
+  test("a Python script that imports a package is refused with INVALID_PYTHON_TOOL", async () => {
+    await page.goto("/tools");
+    await page.getByRole("button", { name: "Register server" }).first().click();
+    const d = dialog(page);
+    await d.getByPlaceholder("e.g. in.acme.crm").fill(`in.e2e.uipybad${S}`);
+    await d.locator("select").first().selectOption("custom_python");
+    await d.locator("textarea").first().fill(
+      'import requests\n\n\nclass Tools:\n    def ping(self) -> str:\n        """Ping."""\n        return "ok"\n',
+    );
+    await d.getByRole("button", { name: "Register server" }).click();
+    const alert = d.getByRole("alert");
+    await expect(alert.getByText("INVALID_PYTHON_TOOL")).toBeVisible();
+    await expect(alert.getByText("requests", { exact: false })).toBeVisible();
+    await expect(d).toBeVisible(); // the drawer stays open with the error
+    await d.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByText(`in.e2e.uipybad${S}`)).toHaveCount(0);
+  });
+
+  test("register a Python server by loading its script; the owner sees the script", async () => {
+    await page.goto("/tools");
+    await page.getByRole("button", { name: "Register server" }).first().click();
+    const d = dialog(page);
+    await d.getByPlaceholder("e.g. in.acme.crm").fill(`in.e2e.uipy${S}`);
+    await d.locator("select").first().selectOption("custom_python");
+    // An API URL is optional until the server has a key.
+    await d.getByText("API key in a header", { exact: true }).click();
+    await d.locator("input[type=password]").fill("e2e-python-secret");
+    await d.getByRole("button", { name: "Register server" }).click();
+    await expect(d.getByText("Paste or load the Python script.")).toBeVisible();
+    await expect(d.getByText("Enter the API the key is sent to.")).toBeVisible();
+    await d.getByText("None", { exact: true }).click();
+    await d.locator("input[type=file]").setInputFiles(SAMPLE_PYTHON_TOOL);
+    await expect(d.locator("textarea").first()).toHaveValue(/class Tools:/);
+    await d.getByText("Private", { exact: true }).click();
+    await d.getByRole("button", { name: "Register server" }).click();
+    await expect(page).toHaveURL(/\/tools\/[0-9a-f-]{36}/);
+    for (const tool of ["count_words", "days_between", "split_text"]) {
+      await expect(page.getByText(tool, { exact: true }).first()).toBeVisible();
+    }
+    await expect(page.getByText(/^Draft$/)).toHaveCount(3);
+    await expect(page.getByText("Python", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Python script", { exact: true })).toBeVisible();
+    await expect(page.getByText("def count_words(self, text: str, top: int = 5) -> dict:", { exact: false })).toBeVisible();
   });
 
   test("cancel a running Playground run", async () => {

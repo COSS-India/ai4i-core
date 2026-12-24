@@ -13,7 +13,7 @@
  */
 
 import type { RegistryLimits } from "../services/agentRegistryService";
-import { formatFileSize } from "./helpers";
+import { formatFileSize, utf8ByteLength } from "./helpers";
 
 const SKILL_FILE_EXTENSION = ".md";
 const SKILL_NAME_PATTERN = /^[a-z0-9-]{1,64}$/;
@@ -49,10 +49,6 @@ function readFrontMatter(block: string): Record<string, string> {
     if (match) fields[match[1].toLowerCase()] = unquote(match[2]);
   }
   return fields;
-}
-
-export function utf8ByteLength(text: string): number {
-  return new TextEncoder().encode(text).length;
 }
 
 /** File-level checks that need no reading: extension and size. */

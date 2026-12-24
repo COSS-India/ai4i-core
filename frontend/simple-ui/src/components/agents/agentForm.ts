@@ -8,7 +8,7 @@ import type {
   ToolCatalogItem,
   Visibility,
 } from "../../services/agentRegistryService";
-import { formatFileSize } from "../../utils/helpers";
+import { formatFileSize, utf8ByteLength } from "../../utils/helpers";
 
 /** The agent part of GET /agents/limits. */
 export type AgentRegistryLimits = RegistryLimits["agent"];
@@ -181,7 +181,7 @@ export function validateAgentForm(
   }
   if (!form.modelServiceId) errors.modelServiceId = "Select a model.";
   if (!form.instructions.trim()) errors.instructions = "Enter the instructions.";
-  else if (new TextEncoder().encode(form.instructions).length > limits.instructions_max_bytes) {
+  else if (utf8ByteLength(form.instructions) > limits.instructions_max_bytes) {
     errors.instructions = `Instructions exceed ${formatFileSize(limits.instructions_max_bytes)}.`;
   }
   const temperature = Number(form.temperature);

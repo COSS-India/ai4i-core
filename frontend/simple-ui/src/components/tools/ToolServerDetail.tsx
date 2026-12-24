@@ -301,6 +301,25 @@ export default function ToolServerDetail({ serverId, canManage, canPublish, isPl
           </ReadOnlyField>
           <ReadOnlyField label="Registered">{fmtDate(server.created_at)}</ReadOnlyField>
         </SimpleGrid>
+        {server.python_code ? (
+          <ReadOnlyField label="Python script">
+            <Box
+              as="pre"
+              fontFamily="mono"
+              fontSize="xs"
+              whiteSpace="pre"
+              overflow="auto"
+              maxH="24rem"
+              p={3}
+              borderWidth="1px"
+              borderColor="ink.200"
+              borderRadius="md"
+              bg="ink.50"
+            >
+              {server.python_code}
+            </Box>
+          </ReadOnlyField>
+        ) : null}
         {server.owned ? null : (
           <Text fontSize="sm" color="ink.500">
             {server.tenant_id === null

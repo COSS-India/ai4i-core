@@ -31,11 +31,10 @@ import {
   parseSkillMarkdown,
   SAMPLE_SKILL_FILE_NAME,
   SAMPLE_SKILL_MD,
-  utf8ByteLength,
   type ParsedSkill,
 } from "../../utils/skillMarkdown";
 import { parseAgenticError } from "../../utils/agenticErrors";
-import { formatFileSize } from "../../utils/helpers";
+import { formatFileSize, utf8ByteLength } from "../../utils/helpers";
 import { showToast } from "../../utils/toast";
 
 type UploadSkillDrawerProps = {

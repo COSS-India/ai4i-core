@@ -35,7 +35,7 @@ The script is at most 256 KB. Samples: [sample_tool.py](examples/python-tools/sa
 
 ## 2. Registering
 
-`POST /api/v1/tool-servers`:
+In the UI: Tools > Register server, source type **Python script**; paste the script or load a `.py` file. Through the API, `POST /api/v1/tool-servers`:
 
 ```json
 {"name": "in.acme.fx", "source_type": "custom_python", "python_code": "<script>"}

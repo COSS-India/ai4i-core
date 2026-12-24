@@ -506,6 +506,15 @@ export const FIELD_HINTS = {
       tip: "Each operation with an operationId becomes a tool.",
       helper: "OpenAPI document as JSON",
     },
+    pythonCode: {
+      tip: "Each public method of its class Tools becomes a tool. It runs in the platform's sandbox.",
+      helper: "Open WebUI tool format · standard library only · call APIs with http_request",
+    },
+    pythonEndpointUrl: {
+      placeholder: "https://api.example.com",
+      tip: "The API the script calls. The API key is added only to requests to this host.",
+      helper: "Optional · needed for an API key",
+    },
     credential: {
       tip: `Your ${org}'s key, sent with each of its calls. Stored encrypted. Every ${org} using the server sets its own.`,
     },

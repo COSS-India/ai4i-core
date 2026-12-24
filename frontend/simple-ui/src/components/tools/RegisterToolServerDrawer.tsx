@@ -1,6 +1,8 @@
 import {
+  Button,
   FormControl,
   FormErrorMessage,
+  HStack,
   IconButton,
   Input,
   InputGroup,
@@ -14,7 +16,7 @@ import {
 } from "@chakra-ui/react";
 import { ViewIcon, ViewOffIcon } from "@chakra-ui/icons";
 import { useQueryClient } from "@tanstack/react-query";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import FieldHint from "../common/FieldHint";
 import FieldLabel from "../common/FieldLabel";
 import FormActions from "../common/FormActions";
@@ -33,7 +35,7 @@ import {
 } from "../../services/agentRegistryService";
 import { useRegistryLimits } from "../../hooks/useAgentRegistry";
 import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
-import { formatFileSize } from "../../utils/helpers";
+import { formatFileSize, utf8ByteLength } from "../../utils/helpers";
 import { jsonByteSize } from "../../utils/jsonSchemaExample";
 import { showToast } from "../../utils/toast";
 
@@ -48,6 +50,7 @@ interface FormState {
   sourceType: ToolSourceType;
   endpointUrl: string;
   openapiDoc: string;
+  pythonCode: string;
   credentialMode: CredentialMode;
   headerName: string;
   /** "" = the key is sent as entered. */
@@ -60,13 +63,19 @@ const INITIAL_FORM: FormState = {
   sourceType: "mcp_remote",
   endpointUrl: "",
   openapiDoc: "",
+  pythonCode: "",
   credentialMode: "none",
   headerName: "X-Api-Key",
   authScheme: "",
   visibility: "public",
 };
 
-type FieldErrors = Partial<Record<"name" | "endpointUrl" | "openapiDoc" | "headerName" | "secret", string>>;
+type FieldErrors = Partial<
+  Record<"name" | "endpointUrl" | "openapiDoc" | "pythonCode" | "headerName" | "secret", string>
+>;
+
+/** Byte caps the registry publishes; undefined until the limits load (the backend still checks). */
+type DocLimits = { openapiMaxBytes?: number; pythonMaxBytes?: number };
 
 function parseOpenapiDoc(text: string, maxBytes?: number): { value?: Record<string, unknown>; error?: string } {
   if (!text.trim()) return { error: "Paste the OpenAPI document." };
@@ -90,6 +99,20 @@ function nameError(name: string): string | undefined {
   return undefined;
 }
 
+function pythonCodeError(code: string, maxBytes?: number): string | undefined {
+  if (!code.trim()) return "Paste or load the Python script.";
+  if (maxBytes !== undefined && utf8ByteLength(code) > maxBytes) {
+    return `The script is larger than ${formatFileSize(maxBytes)}.`;
+  }
+  return undefined;
+}
+
+/** A Python server's API URL is optional; it is required once the server has a key. */
+function pythonEndpointUrlError(form: FormState): string | undefined {
+  if (form.endpointUrl) return endpointUrlError(form.endpointUrl);
+  return form.credentialMode === "key" ? "Enter the API the key is sent to." : undefined;
+}
+
 function endpointUrlError(endpointUrl: string): string | undefined {
   if (endpointUrl.length > 500) return "Up to 500 characters.";
   try {
@@ -100,12 +123,15 @@ function endpointUrlError(endpointUrl: string): string | undefined {
   }
 }
 
-function validate(form: FormState, secret: string, openapiMaxBytes?: number): FieldErrors {
+function validate(form: FormState, secret: string, limits: DocLimits): FieldErrors {
   const needsKey = form.credentialMode === "key";
+  const isPython = form.sourceType === "custom_python";
   const checks: FieldErrors = {
     name: nameError(form.name),
-    endpointUrl: endpointUrlError(form.endpointUrl),
-    openapiDoc: form.sourceType === "openapi" ? parseOpenapiDoc(form.openapiDoc, openapiMaxBytes).error : undefined,
+    endpointUrl: isPython ? pythonEndpointUrlError(form) : endpointUrlError(form.endpointUrl),
+    openapiDoc:
+      form.sourceType === "openapi" ? parseOpenapiDoc(form.openapiDoc, limits.openapiMaxBytes).error : undefined,
+    pythonCode: isPython ? pythonCodeError(form.pythonCode, limits.pythonMaxBytes) : undefined,
     headerName: needsKey && !HEADER_NAME_RE.test(form.headerName) ? "Letters, digits and hyphens only." : undefined,
     secret: needsKey && !secret ? "Enter the API key." : undefined,
   };
@@ -116,6 +142,7 @@ function validate(form: FormState, secret: string, openapiMaxBytes?: number): Fi
 function discoveryErrorTitle(code: string | null): string {
   if (code === "EGRESS_DENIED") return "Endpoint not allowed";
   if (code === "DISCOVERY_FAILED") return "Tool discovery failed";
+  if (code === "INVALID_PYTHON_TOOL") return "The script can't be used";
   return "Could not register the server";
 }
 
@@ -125,8 +152,9 @@ function registerServer(form: FormState, secret: string): Promise<ToolServerDeta
   return createToolServer({
     name: form.name,
     source_type: form.sourceType,
-    endpoint_url: form.endpointUrl,
+    endpoint_url: form.endpointUrl || undefined,
     openapi_doc: form.sourceType === "openapi" ? parseOpenapiDoc(form.openapiDoc).value : undefined,
+    python_code: form.sourceType === "custom_python" ? form.pythonCode : undefined,
     ...(withKey
       ? {
           auth_header: form.headerName,
@@ -152,7 +180,46 @@ type SectionProps = {
   update: UpdateField;
 };
 
+function PythonCodeField({ form, errors, update }: Readonly<SectionProps>) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const loadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) update("pythonCode", await file.text());
+  };
+  return (
+    <FormControl isRequired isInvalid={!!errors.pythonCode}>
+      <HStack justify="space-between" align="center">
+        <FieldLabel hint={HINTS.pythonCode.tip}>Python script</FieldLabel>
+        <Button size="xs" variant="outline" onClick={() => fileInputRef.current?.click()}>
+          Load .py file
+        </Button>
+        <Input
+          ref={fileInputRef}
+          type="file"
+          accept=".py,text/x-python"
+          display="none"
+          aria-label="Python script file"
+          onChange={(e) => void loadFile(e)}
+        />
+      </HStack>
+      <Textarea
+        value={form.pythonCode}
+        onChange={(e) => update("pythonCode", e.target.value)}
+        fontFamily="mono"
+        fontSize="xs"
+        rows={16}
+        spellCheck={false}
+        placeholder={"class Tools:\n    def lookup(self, query: str) -> dict:\n        \"\"\"What the tool does.\n\n        :param query: What to look up.\n        \"\"\"\n        ..."}
+      />
+      <FieldFeedback error={errors.pythonCode} hint={HINTS.pythonCode.helper} />
+    </FormControl>
+  );
+}
+
 function ServerSection({ form, errors, update }: Readonly<SectionProps>) {
+  const isPython = form.sourceType === "custom_python";
+  const urlHints = isPython ? HINTS.pythonEndpointUrl : HINTS.endpointUrl;
   return (
     <FormSection title="Server">
       <FormControl isRequired isInvalid={!!errors.name}>
@@ -174,19 +241,21 @@ function ServerSection({ form, errors, update }: Readonly<SectionProps>) {
         >
           <option value="mcp_remote">MCP (remote server)</option>
           <option value="openapi">OpenAPI</option>
+          <option value="custom_python">Python script</option>
         </Select>
       </FormControl>
-      <FormControl isRequired isInvalid={!!errors.endpointUrl}>
-        <FieldLabel hint={HINTS.endpointUrl.tip}>Endpoint URL</FieldLabel>
+      {isPython ? <PythonCodeField form={form} errors={errors} update={update} /> : null}
+      <FormControl isRequired={!isPython} isInvalid={!!errors.endpointUrl}>
+        <FieldLabel hint={urlHints.tip}>{isPython ? "API URL" : "Endpoint URL"}</FieldLabel>
         <Input
           type="url"
           value={form.endpointUrl}
           onChange={(e) => update("endpointUrl", e.target.value.trim())}
-          placeholder={HINTS.endpointUrl.placeholder}
+          placeholder={urlHints.placeholder}
           maxLength={500}
           autoComplete="off"
         />
-        <FieldFeedback error={errors.endpointUrl} hint={HINTS.endpointUrl.helper} />
+        <FieldFeedback error={errors.endpointUrl} hint={urlHints.helper} />
       </FormControl>
       {form.sourceType === "openapi" ? (
         <FormControl isRequired isInvalid={!!errors.openapiDoc}>
@@ -349,8 +418,12 @@ export default function RegisterToolServerDrawer({
   const [isSubmitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState<AgenticApiError | null>(null);
 
-  const openapiMaxBytes = useRegistryLimits("tools").data?.tool.openapi_doc_max_bytes;
-  const errors = submitted ? validate(form, secret, openapiMaxBytes) : {};
+  const toolLimits = useRegistryLimits("tools").data?.tool;
+  const docLimits: DocLimits = {
+    openapiMaxBytes: toolLimits?.openapi_doc_max_bytes,
+    pythonMaxBytes: toolLimits?.python_code_max_bytes,
+  };
+  const errors = submitted ? validate(form, secret, docLimits) : {};
 
   const reset = () => {
     setForm(INITIAL_FORM);
@@ -370,7 +443,7 @@ export default function RegisterToolServerDrawer({
   const handleSubmit = async () => {
     setSubmitted(true);
     setApiError(null);
-    if (Object.keys(validate(form, secret, openapiMaxBytes)).length > 0) return;
+    if (Object.keys(validate(form, secret, docLimits)).length > 0) return;
     setSubmitting(true);
     try {
       const server = await registerServer(form, secret);
@@ -398,7 +471,7 @@ export default function RegisterToolServerDrawer({
       size="wide"
       lockDismiss={isSubmitting}
       title="Register tool server"
-      description="The platform connects to the server and discovers its tools. Each tool starts as a draft: set its output schema, test it and approve it to publish it."
+      description="The platform discovers the server's tools: from the server itself, its OpenAPI document or its Python script. Each tool starts as a draft: set its output schema, test it and approve it to publish it."
       footer={
         <FormActions
           submitLabel="Register server"
