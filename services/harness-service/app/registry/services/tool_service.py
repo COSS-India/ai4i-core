@@ -848,8 +848,8 @@ async def test_tool(
         tested_by=scope.user_id,
     )
     await repo.add(test)
-    await repo.prune_tests(tool_id, TEST_LIST_LIMIT, tested_hash)
     current = await repo.get_tool(tool_id)
+    await repo.prune_tests(tool_id, TEST_LIST_LIMIT, current.definition_hash)
     item = _test_item(test, current.definition_hash, result)
     await session.commit()
     return item

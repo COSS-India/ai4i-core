@@ -191,7 +191,7 @@ def _find_in_event(data_lines: list[str], request_id: int) -> Optional[dict[str,
 def _loads(raw: bytes) -> Any:
     try:
         return json.loads(raw)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # RecursionError: nested too deeply to parse
         raise McpError("MCP response is not valid JSON") from exc
 
 

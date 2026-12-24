@@ -510,6 +510,28 @@ class TestHardening:
         # The two newest, and the older pass of the current definition.
         assert [t.passed for t in kept] == [False, False, True]
 
+    async def test_pruning_keeps_each_tenants_newest_pass(self, session, gateway):
+        # latest_passing_tests reads passes per tenant: another tenant's newer pass must not evict this one.
+        from datetime import datetime, timedelta, timezone
+
+        from app.registry.models.tool import ToolTest
+        from app.registry.repositories.tool_repository import ToolRepository
+
+        server = await register(session, gateway)
+        repo = ToolRepository(session)
+        tool = await repo.get_tool(server.tools[0].id)
+        start = datetime.now(timezone.utc) - timedelta(hours=1)
+        rows = [(TENANT_A, True), (None, True), (TENANT_A, False), (TENANT_A, False), (TENANT_A, False)]
+        for minute, (tenant_id, passed) in enumerate(rows):
+            await repo.add(ToolTest(
+                tool_id=tool.id, tenant_id=tenant_id, definition_hash=tool.definition_hash, arguments={},
+                passed=passed, tested_by="user-a", tested_at=start + timedelta(minutes=minute),
+            ))
+        await repo.prune_tests(tool.id, 2, tool.definition_hash)
+        kept = await repo.list_tests(tool.id, 100)
+        assert len(kept) == 4  # the two newest, and each tenant's newest pass
+        assert {t.tenant_id for t in kept if t.passed} == {TENANT_A, None}
+
     async def test_other_tenants_dont_see_who_reviewed_or_published_a_tool(self, session, gateway):
         server = await register(session, gateway)
         tool_id = server.tools[0].id

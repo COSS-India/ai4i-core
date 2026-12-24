@@ -16,8 +16,9 @@ from app.gateway.services.python_tools.wire import CallRequest, CheckRequest, Cr
 
 logger = logging.getLogger(__name__)
 
-# The runner stops a call at its timeout; this is how much longer harness waits
-# for that answer before it treats the call as timed out itself.
+# The runner waits up to a call's timeout for a free worker, then runs it for up to
+# its timeout; this is how much longer harness waits for the answer before it
+# treats the call as timed out itself.
 RESPONSE_GRACE_S = 5.0
 
 
@@ -66,7 +67,7 @@ class PythonRunnerClient:
         try:
             response = await self._client.post(
                 path, content=body.model_dump_json(), headers={"Content-Type": "application/json"},
-                timeout=timeout_s + RESPONSE_GRACE_S,
+                timeout=2 * timeout_s + RESPONSE_GRACE_S,
             )
         except httpx.TimeoutException:
             return RunResult(ok=False, output=f"The tool did not finish within {timeout_s:g} s.", timed_out=True)

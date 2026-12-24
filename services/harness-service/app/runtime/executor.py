@@ -22,7 +22,7 @@ from app.agent.messages import close_dangling_tool_calls, input_to_messages, las
 from app.clients import Clients, HTTPFailure
 from app.core import errors, semconv
 from app.core.config import Settings
-from app.core.json_schema import schema_errors
+from app.core.json_schema import describe, schema_errors
 from app.core.errors import LeaseLost, RunCancelled, RunTerminated, TransientError
 from app.models import ACTIVE_STATUSES
 from app.repositories.runs import RunStore, Totals
@@ -59,14 +59,14 @@ def build_output(spec: dict, text: str):
         return text
     try:
         value = json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # RecursionError: nested too deeply to parse
         raise RunTerminated("failed", errors.OUTPUT_SCHEMA, "Final output is not valid JSON.") from exc
     try:
         error = best_match(schema_errors(schema, value))
     except Unresolvable as exc:
         raise RunTerminated("failed", errors.OUTPUT_SCHEMA, "json_schema has an unresolvable $ref.") from exc
     if error is not None:
-        raise RunTerminated("failed", errors.OUTPUT_SCHEMA, f"Final output does not match json_schema: {error.message}")
+        raise RunTerminated("failed", errors.OUTPUT_SCHEMA, f"Final output does not match json_schema: {describe(error)}")
     return value
 
 

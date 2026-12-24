@@ -22,8 +22,9 @@ interpreter, and Monty gives it:
     state is left from one call, or one tenant, to the next. The worker does
     not inherit this service's environment;
   * a pool of at most ``max_workers`` workers: calls past it wait, which caps
-    concurrent tool runs. A call still waiting when its timeout ends is
-    ``RunnerBusy`` (the runner did not run it), not a tool timeout.
+    concurrent tool runs. A call waits for a worker for up to its timeout, then
+    is ``RunnerBusy`` (the runner did not run it), not a tool timeout; its run
+    timeout starts once it has a worker.
 
 The registration check (``check``) also runs in Monty: it loads the script and
 creates ``Tools()`` there, so a script that Monty can't run is rejected when it
@@ -186,15 +187,14 @@ class MontySandbox:
             "max_memory": self._memory_bytes,
             "max_suspensions": self._max_http_calls,
         }
-        deadline = asyncio.get_running_loop().time() + timeout_s
         try:
-            async with asyncio.timeout_at(deadline):
+            async with asyncio.timeout(timeout_s):
                 await self._slots.acquire()
         except TimeoutError:
             raise RunnerBusy(f"Every Python worker stayed busy for {timeout_s:g} s.") from None
         try:
             pool = await self._get_pool()
-            async with asyncio.timeout_at(deadline):
+            async with asyncio.timeout(timeout_s):
                 async with (
                     pool.checkout(script_name=SCRIPT_NAME, limits=limits) as session,
                     egress or contextlib.nullcontext(),
@@ -244,7 +244,9 @@ class MontySandbox:
             if verb not in _HTTP_METHODS:
                 raise ValueError(f"http_request: unsupported method {method!r}")
             target = httpx.URL(str(url), params=params or None)
-            send_headers = {str(k): str(v) for k, v in (headers or {}).items() if str(k).lower() not in _HOST_SET_HEADERS}
+            send_headers = {
+                str(k): str(v) for k, v in (headers or {}).items() if str(k).lower() not in _HOST_SET_HEADERS
+            }
             content: Optional[bytes] = None
             if json is not None:
                 content = _json_dumps(json).encode("utf-8")
@@ -301,5 +303,5 @@ def _json_dumps(value: Any) -> str:
 def _json_or_none(text: str) -> Any:
     try:
         return json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nested too deeply to parse
         return None

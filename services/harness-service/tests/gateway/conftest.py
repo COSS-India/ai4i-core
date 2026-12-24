@@ -60,6 +60,8 @@ HOSTS = {
     "private.tools.test": ["10.1.2.3"],
     # Resolves to a public address, but nothing listens there.
     "down.tools.test": ["93.184.216.37"],
+    # The egress proxy answers CONNECT with an error for this one.
+    "proxy-down.tools.test": ["93.184.216.38"],
     "mixed.tools.test": [PUBLIC_IP, "10.9.9.9"],
 }
 
@@ -212,6 +214,8 @@ class RoutingTransport(httpx.AsyncBaseTransport):
             {"url": str(request.url), "host": host, "sni": request.extensions.get("sni_hostname"),
              "headers": dict(request.headers)}
         )
+        if host == "proxy-down.tools.test":
+            raise httpx.ProxyError("502 Bad Gateway", request=request)
         if host not in self._apps:
             raise httpx.ConnectError("Connection refused", request=request)
         return await self._apps[host].handle_async_request(request)

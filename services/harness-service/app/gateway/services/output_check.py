@@ -12,7 +12,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 from referencing.exceptions import Unresolvable
 
-from app.core.json_schema import schema_errors
+from app.core.json_schema import describe, schema_errors
 
 _MAX_ERRORS = 5
 
@@ -20,7 +20,7 @@ _MAX_ERRORS = 5
 def _value(text: str) -> Any:
     try:
         return json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nested too deeply to parse
         return text
 
 
@@ -36,8 +36,4 @@ def output_errors(schema: Optional[dict], text: str) -> list[str]:
         errors = sorted(schema_errors(schema, _value(text)), key=lambda e: list(e.absolute_path))
     except Unresolvable:
         return ["The tool's output schema has an unresolvable $ref."]
-    out = []
-    for error in errors[:_MAX_ERRORS]:
-        location = "/".join(str(p) for p in error.absolute_path)
-        out.append(f"{location}: {error.message}" if location else error.message)
-    return out
+    return [describe(error) for error in errors[:_MAX_ERRORS]]

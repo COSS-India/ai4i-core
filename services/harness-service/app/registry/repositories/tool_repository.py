@@ -292,14 +292,14 @@ class ToolRepository:
         return {row.tool_id: row for row in (await self._db.execute(stmt)).scalars().all()}
 
     async def prune_tests(self, tool_id: UUID, keep: int, definition_hash: str) -> None:
-        """Delete all but the newest ``keep`` test calls, keeping the newest pass of
-        ``definition_hash`` too: review reads it."""
+        """Delete all but the newest ``keep`` test calls, keeping each tenant's newest
+        pass of ``definition_hash`` too: latest_passing_tests reads it per tenant."""
         newest = select(ToolTest.id).where(ToolTest.tool_id == tool_id).order_by(ToolTest.tested_at.desc()).limit(keep)
         newest_pass = (
             select(ToolTest.id)
             .where(ToolTest.tool_id == tool_id, ToolTest.passed.is_(True), ToolTest.definition_hash == definition_hash)
-            .order_by(ToolTest.tested_at.desc())
-            .limit(1)
+            .order_by(ToolTest.tenant_id, ToolTest.tested_at.desc())
+            .distinct(ToolTest.tenant_id)
         )
         await self._db.execute(
             delete(ToolTest).where(

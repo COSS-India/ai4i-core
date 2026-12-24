@@ -96,6 +96,22 @@ async def test_identity_headers_a_caller_lacks_are_sent_empty():
         result = await validate_token(request, response, redis=AsyncMock())
 
     assert result.valid is True
-    for header in ("X-Tenant-ID", "X-Tenant-Name", "X-API-Key-ID", "X-Application-ID"):
+    for header in ("X-Tenant-ID", "X-Tenant-Name", "X-API-Key-ID", "X-Application-ID", "X-Rate-Limit",
+                   "X-User-Plan", "X-Budget-Exhausted", "X-Quota-Exhausted", "X-Quota-Exhausted-Services"):
         assert response.headers[header] == ""
     assert response.headers["X-User-ID"] == "11111111-1111-1111-1111-111111111111"
+    assert response.headers["X-Auth-Type"] == "access_token"
+
+
+def test_anonymous_public_endpoint_sends_every_forwarded_header_empty():
+    """A public endpoint without a token: no header the client sent reaches the upstream."""
+    from app.routes.validation import _FORWARDED_HEADERS, _validate_anonymous
+
+    request = MagicMock()
+    request.headers = {}
+    with patch("app.routes.validation._required_endpoint_permission", return_value=(True, None)):
+        result = _validate_anonymous(request)
+
+    assert result.status_code == 200
+    for header in _FORWARDED_HEADERS:
+        assert result.headers[header] == ""

@@ -75,7 +75,7 @@ Harness never runs a script: its process doesn't import Monty, and when the runn
 
 - `http_request` is sent by the runner through the same egress guard as harness's tool calls (allow list, private-address block, pinned DNS, redirect checks), with each response capped at `UPSTREAM_MAX_RESPONSE_BYTES`.
 - Limits: heap `PYTHON_TOOL_MEMORY_MB` (default 256), recursion depth, and the tool's `timeout_ms`; past the timeout the call is `UPSTREAM_TIMEOUT`.
-- At most `PYTHON_TOOL_MAX_WORKERS` (default 4) calls run at once per runner pod; more wait for a worker. A call still waiting when its timeout ends did not run: it is `TOOL_RUNNER_UNAVAILABLE` and not billed.
+- At most `PYTHON_TOOL_MAX_WORKERS` (default 4) calls run at once per runner pod; more wait for a worker, for up to the tool's timeout; a call still waiting then did not run: it is `TOOL_RUNNER_UNAVAILABLE` and not billed. The tool's timeout for the run itself starts once it has a worker.
 
 | Outcome | Response |
 |---|---|
@@ -93,7 +93,7 @@ What a script can do is what Monty implements, with the network only through `ht
 
 ## 4. Deploying the runner
 
-The runner is the harness-service image started with `python runner_main.py` (port 8097), as its own deployment: in Kubernetes `command: ["python", "runner_main.py"]`, which replaces the image's `python main.py` entrypoint. Its settings are in `services/harness-service/runner.env.template`; it reads the environment only, never a `.env` file.
+The runner is the harness-service image started with `runner_main.py` (port 8097), as its own deployment. The image's entrypoint is `python` with `main.py` as the default argument, so in Kubernetes the runner sets `args: ["runner_main.py"]`. Set `PORT=8097` so the image's health check probes the runner. Its settings are in `services/harness-service/runner.env.template`; it reads the environment only, never a `.env` file.
 
 | | Harness | Runner |
 |---|---|---|

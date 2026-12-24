@@ -76,6 +76,11 @@ def _sees_all_versions(scope: CallerScope, skill: Skill) -> bool:
     return skill.tenant_id is None or is_owned(scope, skill.tenant_id) or scope.is_admin
 
 
+def _owner_view(scope: CallerScope, skill: Skill) -> bool:
+    """Who published a version is the owner's (and ADMIN's) to see, as for tools."""
+    return is_owned(scope, skill.tenant_id) or scope.is_admin
+
+
 async def _visible_skill(
     repo: SkillRepository, scope: CallerScope, skill_id: UUID, *, for_update=False, shared=False
 ) -> Skill:
@@ -163,7 +168,7 @@ async def get_skill(session: AsyncSession, scope: CallerScope, skill_id: UUID) -
     return SkillDetail(
         **SkillItem.model_validate(skill).model_dump(),
         owned=is_owned(scope, skill.tenant_id),
-        versions=[version_summary(row, size, owner_view=_sees_all_versions(scope, skill)) for row, size in rows],
+        versions=[version_summary(row, size, owner_view=_owner_view(scope, skill)) for row, size in rows],
     )
 
 
@@ -175,10 +180,9 @@ async def get_skill_version(
     repo = SkillRepository(session)
     skill = await _visible_skill(repo, scope, skill_id, shared=True)
     row = await repo.get_version(skill_id, version)
-    owner_view = _sees_all_versions(scope, skill)
-    if row is None or not (owner_view or enum_value(row.status) in RUNNABLE_VERSION_STATUSES):
+    if row is None or not (_sees_all_versions(scope, skill) or enum_value(row.status) in RUNNABLE_VERSION_STATUSES):
         raise EntityNotFoundError(f"Skill {skill_id} version {version}")
-    return version_item(row, owner_view=owner_view)
+    return version_item(row, owner_view=_owner_view(scope, skill))
 
 
 async def create_skill(

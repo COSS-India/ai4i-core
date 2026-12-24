@@ -92,6 +92,7 @@ async def test_upstream_failures_are_billed(env, binding, args, error_code):
         (make_binding(server={"status": "suspended"}), {"text": "x"}, "TOOL_SUSPENDED"),
         (make_binding(server={"endpoint_url": "https://10.0.0.8/mcp"}), {"text": "x"}, "EGRESS_DENIED"),
         (make_binding(server={"endpoint_url": "https://down.tools.test/mcp"}), {"text": "x"}, "UPSTREAM_UNREACHABLE"),
+        (make_binding(server={"endpoint_url": "https://proxy-down.tools.test/mcp"}), {"text": "x"}, "UPSTREAM_UNREACHABLE"),
         (
             make_binding(
                 upstream_name="op", input_schema={"type": "object"},

@@ -51,8 +51,13 @@ PYTHON_CODE_MAX_BYTES = 256 * 1024
 TEST_ARGUMENTS_MAX_BYTES = 64 * 1024
 # A JSON Schema an institution writes (a tool's output schema, an agent's output json_schema).
 JSON_SCHEMA_MAX_BYTES = 64 * 1024
-# Time one JSON Schema validation may spend on the schema's regular expressions.
-SCHEMA_PATTERN_BUDGET_S = 1.0
+# Time one JSON Schema validation of a value may take; past it the value fails the check.
+SCHEMA_VALIDATION_BUDGET_S = 1.0
+# Nesting of a schema or value past which it isn't checked (and fails): deeper
+# structures exhaust the recursion of jsonschema and its Rust dependencies.
+SCHEMA_MAX_DEPTH = 100
+# One reported schema error: jsonschema's messages quote the whole failing value.
+SCHEMA_ERROR_MAX_CHARS = 300
 TOOL_TIMEOUT_MS_MIN = 1
 TOOL_TIMEOUT_MS_DEFAULT = 30_000
 TOOL_TIMEOUT_MS_MAX = 120_000

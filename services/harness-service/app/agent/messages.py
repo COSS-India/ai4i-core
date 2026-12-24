@@ -61,7 +61,7 @@ def _parse_arguments(arguments: Any) -> dict | None:
         return arguments
     try:
         parsed = json.loads(arguments) if arguments else {}
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):  # RecursionError: nested too deeply to parse
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -83,8 +83,10 @@ def from_openai_assistant(message: dict, id_prefix: str) -> AIMessage:
         raw_id = raw.get("id")
         if not isinstance(raw_id, str) or not raw_id or len(raw_id) > _MAX_MODEL_CALL_ID:
             raw_id = f"call{index}"
-        if raw_id in seen:
-            raw_id = f"{raw_id[: _MAX_MODEL_CALL_ID - 8]}#{index}"
+        base, suffix = raw_id, index
+        while raw_id in seen:  # the renamed id can be one the model used too
+            raw_id = f"{base[: _MAX_MODEL_CALL_ID - 8]}#{suffix}"
+            suffix += 1
         seen.add(raw_id)
         call_id = f"{id_prefix}{raw_id}"
         name = fn.get("name") or ""

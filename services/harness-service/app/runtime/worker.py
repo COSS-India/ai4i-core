@@ -105,8 +105,12 @@ class RunWorker:
             msg_id, fields = entries[0]
             run_id = _entry_run_id(fields)
             if run_id is None:
-                await self._drop(msg_id)
-                self.slots.release()
+                try:
+                    await self._drop(msg_id)
+                except Exception as exc:  # noqa: BLE001 - Redis blip; the reaper meets the entry again
+                    logger.warning("Dropping a malformed stream entry failed: %s", type(exc).__name__)
+                finally:
+                    self.slots.release()
                 continue
             self._spawn(msg_id, run_id)
 

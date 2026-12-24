@@ -56,7 +56,7 @@ async def _without_extra_members(request: Request) -> Request:
     body = await request.body()
     try:
         payload = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nested too deeply to parse
         return request  # the dispatcher answers with a parse error
     if not isinstance(payload, dict) or payload.keys() <= _JSONRPC_MEMBERS:
         return request

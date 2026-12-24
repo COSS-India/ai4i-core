@@ -214,6 +214,24 @@ async def test_a_call_still_waiting_for_a_worker_at_its_timeout_is_runner_busy()
     await app.state.sandbox.aclose()
 
 
+async def test_a_call_that_waited_for_a_worker_still_gets_its_whole_timeout():
+    import asyncio
+
+    app = create_app(runner_settings(python_tool_max_workers=1))
+    headers = {"Authorization": f"Bearer {RUNNER_TOKEN}"}
+    spin = "class Tools:\n    def spin(self) -> int:\n        '''Doc.'''\n        while True:\n            pass\n"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=RUNNER_URL) as client:
+        holder = asyncio.create_task(
+            client.post("/v1/call", json=_call_body(code=spin, method="spin", arguments={}, timeout_s=1.5), headers=headers)
+        )
+        await asyncio.sleep(0.3)
+        # It waits about 1.2 s for the worker; with one deadline for both it would time out.
+        waiter = await client.post("/v1/call", json=_call_body(timeout_s=1.5), headers=headers)
+        assert waiter.status_code == 200 and waiter.json()["ok"] is True
+        await holder
+    await app.state.sandbox.aclose()
+
+
 @pytest.mark.parametrize(
     "response",
     [

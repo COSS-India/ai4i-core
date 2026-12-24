@@ -169,8 +169,15 @@ def _set_tenant_headers(response: Response, tenant_id: object) -> None:
     response.headers["X-Tenant-Name"] = name
 
 
-# Identity headers the gateway forwards upstream (and the edge strips from clients).
-_IDENTITY_HEADERS = ("X-User-ID", "X-Tenant-ID", "X-Tenant-Name", "X-API-Key-ID", "X-Application-ID", "X-Tier-ID")
+# Every header the gateway's forward-auth copies upstream from this response
+# (APISIX upstream_headers). Forward-auth copies only the headers a response has,
+# so each is sent, empty when the caller has none: a value the client sent itself
+# never reaches a service. Readers treat empty as absent.
+_FORWARDED_HEADERS = (
+    "X-User-ID", "X-Auth-Type", "X-User-Plan", "X-Rate-Limit", "X-Tier-ID", "X-API-Key-ID", "X-Application-ID",
+    "X-Tenant-ID", "X-Tenant-Name", "X-Permission-IDS", "X-Budget-Exhausted", "X-Quota-Exhausted",
+    "X-Quota-Exhausted-Services",
+)
 
 
 def _extract_token(request: Request) -> str:
@@ -226,7 +233,7 @@ def _validate_anonymous(request: Request) -> Response:
     if looked_up and required is None:
         resp = JSONResponse(
             content=TokenValidationResponse(valid=True).model_dump(),
-            headers={"X-User-ID": "", "X-Tenant-ID": ""}
+            headers=dict.fromkeys(_FORWARDED_HEADERS, ""),
         )
         return resp
     raise AuthenticationRequiredError()
@@ -620,10 +627,8 @@ async def validate_token(
     if not token:
         return _validate_anonymous(request)
 
-    # Forward-auth copies a header to the upstream only when this response has it, so a
-    # value the client sent itself would pass through for a caller without one (a JWT
-    # user has no API key; a tenantless user no tenant). Every path below overwrites these.
-    for header in _IDENTITY_HEADERS:
+    # Every path below overwrites the headers its caller has (see _FORWARDED_HEADERS).
+    for header in _FORWARDED_HEADERS:
         response.headers[header] = ""
     cache_svc = CacheService(redis)
 

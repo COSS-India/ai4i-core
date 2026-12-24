@@ -13,7 +13,7 @@ from jsonschema.exceptions import best_match
 from referencing.exceptions import Unresolvable
 
 from app.core import errors as ec
-from app.core.json_schema import schema_errors
+from app.core.json_schema import describe, schema_errors
 from app.gateway.schemas import Binding, CallTarget, ToolCallRequest, ToolCallResponse
 from app.gateway.services.auth_client import RunIdentity
 from app.gateway.services.credentials import credential_headers
@@ -73,10 +73,7 @@ def _validation_error(schema: dict, arguments: dict) -> Optional[str]:
         error = best_match(schema_errors(schema, arguments))
     except Unresolvable:
         return "The tool's input schema has an unresolvable $ref."
-    if error is None:
-        return None
-    location = "/".join(str(p) for p in error.absolute_path)
-    return f"{location}: {error.message}" if location else error.message
+    return None if error is None else describe(error)
 
 
 class ToolExecutor:
@@ -201,7 +198,8 @@ class ToolExecutor:
         except McpError as exc:
             # The text can come from the upstream: it is cut like any output.
             return CallOutcome(_error(ec.UPSTREAM_ERROR, truncate_utf8(str(exc), target.max_output_bytes)[0]))
-        except httpx.ConnectError:
+        except (httpx.ConnectError, httpx.ProxyError):
+            # No connection to the tool's server: directly, or through the egress proxy.
             return CallOutcome(_error(ec.UPSTREAM_UNREACHABLE, "The tool's server could not be reached."))
         except httpx.HTTPError as exc:
             return CallOutcome(_error(ec.UPSTREAM_ERROR, f"The upstream request failed ({type(exc).__name__})."))

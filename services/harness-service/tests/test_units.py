@@ -400,6 +400,14 @@ def test_an_over_long_model_tool_call_id_is_replaced():
     assert [c["id"] for c in ai.tool_calls] == ["s2_call0", "s2_" + "y" * 64]
 
 
+def test_a_renamed_tool_call_id_never_reuses_an_id_the_model_sent():
+    ai = from_openai_assistant({"tool_calls": [
+        {"id": i, "function": {"name": "lookup", "arguments": "{}"}} for i in ("a#2", "a", "a")
+    ]}, "s1_")
+    ids = [c["id"] for c in ai.tool_calls]
+    assert len(set(ids)) == 3
+
+
 def test_a_repeated_model_tool_call_id_gets_a_distinct_call_id():
     ai = from_openai_assistant({"tool_calls": [
         {"id": "call_0", "function": {"name": "lookup", "arguments": "{}"}},
@@ -422,29 +430,90 @@ def test_jsonschema_regex_calls_go_through_the_budgeted_engine():
     assert jsonschema._utils.re is json_schema._BudgetedRe
 
 
-def test_a_backtracking_pattern_is_bounded_and_fails_closed():
+_SLOW = "^(?:(a|aa)+b|a+c)$"  # backtracks for minutes on "a" * 60 + "c", which it matches
+
+
+def _bounded_errors(schema, instance):
     import time
 
     from app.core.json_schema import schema_errors
-    from app.core.limits import SCHEMA_PATTERN_BUDGET_S
+    from app.core.limits import SCHEMA_VALIDATION_BUDGET_S
 
-    schema = {"type": "array", "items": {"type": "string", "pattern": "^(a|aa)+$"}}
     started = time.monotonic()
-    errors = schema_errors(schema, ["a" * 60 + "b"] * 50)
-    assert time.monotonic() - started < SCHEMA_PATTERN_BUDGET_S + 1
-    assert len(errors) == 50
+    errors = schema_errors(schema, instance)
+    assert time.monotonic() - started < SCHEMA_VALIDATION_BUDGET_S + 1
+    return [e.message for e in errors]
 
 
-def test_a_backtracking_pattern_property_is_bounded():
-    import time
+@pytest.mark.parametrize(
+    "schema, instance",
+    [
+        ({"type": "string", "pattern": _SLOW}, "a" * 60 + "c"),
+        # Under ``not`` and in patternProperties a missed match would let the value through.
+        ({"type": "string", "not": {"pattern": _SLOW}}, "a" * 60 + "c"),
+        ({"type": "object", "patternProperties": {_SLOW: {"type": "integer"}}}, {"a" * 60 + "c": "x"}),
+        ({"type": "array", "items": {"type": "string", "pattern": "^(a|aa)+$"}}, ["a" * 60 + "b"] * 50),
+    ],
+    ids=["pattern", "not-pattern", "pattern-properties", "many-items"],
+)
+def test_a_backtracking_pattern_is_bounded_and_fails_closed(schema, instance):
+    errors = _bounded_errors(schema, instance)
+    assert len(errors) == 1 and "took longer than" in errors[0]
 
-    from app.core.json_schema import schema_errors
-    from app.core.limits import SCHEMA_PATTERN_BUDGET_S
 
-    schema = {"type": "object", "patternProperties": {"^(a|aa)+$": {"type": "integer"}}, "additionalProperties": False}
-    started = time.monotonic()
-    schema_errors(schema, {"a" * 60 + "b": 1, "a" * 61 + "b": 2})
-    assert time.monotonic() - started < SCHEMA_PATTERN_BUDGET_S + 1
+def test_an_exponential_schema_is_bounded_and_fails_closed():
+    # 2 KB: every level checks the next one twice, 2**30 checks in all.
+    defs = {f"l{i}": {"allOf": [{"$ref": f"#/$defs/l{i + 1}"}] * 2} for i in range(30)}
+    defs["l30"] = {"type": "string"}
+    errors = _bounded_errors({"$defs": defs, "$ref": "#/$defs/l0"}, "x")
+    assert len(errors) == 1 and "took longer than" in errors[0]
+
+
+@pytest.mark.parametrize("pattern", ["s{d+", "[[::]]"])
+def test_a_pattern_the_engine_cant_run_fails_the_value(pattern):
+    # Python's re accepts these (so check_schema does); the regex engine refuses them.
+    errors = _bounded_errors({"type": "string", "pattern": pattern}, "abc")
+    assert len(errors) == 1 and "can't be used" in errors[0]
+
+
+@pytest.mark.parametrize("depth", [150, 900, 5000])
+def test_a_too_deeply_nested_value_fails_the_value(depth):
+    # Around 900 levels the recursion fails inside a Rust dependency, as a panic rather than RecursionError.
+    deep: list = []
+    node = deep
+    for _ in range(depth):
+        node.append([])
+        node = node[0]
+    schema = {"$defs": {"a": {"type": "array", "items": {"$ref": "#/$defs/a"}}}, "$ref": "#/$defs/a"}
+    errors = _bounded_errors(schema, deep)
+    assert len(errors) == 1 and "nested more than" in errors[0]
+
+
+def test_a_schema_error_report_is_cut():
+    from app.core.json_schema import describe, schema_errors
+    from app.core.limits import SCHEMA_ERROR_MAX_CHARS
+
+    (error,) = schema_errors({"type": "integer"}, "x" * 100_000)
+    assert len(describe(error)) == SCHEMA_ERROR_MAX_CHARS
+
+
+def test_json_nested_too_deeply_to_parse_is_treated_as_invalid_json():
+    from app.agent.messages import _parse_arguments
+    from app.gateway.services.output_check import output_errors
+    from app.runtime.executor import RunTerminated, build_output
+
+    deep = "[" * 100_000 + "]" * 100_000  # json.loads raises RecursionError, not ValueError
+    assert _parse_arguments(deep) is None
+    assert len(output_errors({"type": "array"}, deep)) == 1  # checked as text: not an array
+    with pytest.raises(RunTerminated) as stopped:
+        build_output({"output": {"json_schema": {"type": "array"}}}, deep)
+    assert stopped.value.code == errors.OUTPUT_SCHEMA
+
+
+def test_ordinary_patterns_still_match():
+    schema = {"type": "string", "pattern": "^[a-z]+$"}
+    assert _bounded_errors(schema, "abc") == []
+    assert _bounded_errors(schema, "ab1") == ["'ab1' does not match '^[a-z]+$'"]
 
 
 def test_unique_items_compares_json_values_in_linear_time():
@@ -455,6 +524,7 @@ def test_unique_items_compares_json_values_in_linear_time():
     unique = {"type": "array", "uniqueItems": True}
     assert schema_errors(unique, [{"a": 1, "b": 2}, {"b": 2, "a": 1.0}])
     assert not schema_errors(unique, [True, 1])
+    assert not schema_errors(unique, [float("nan"), float("nan")])  # NaN equals nothing
     started = time.monotonic()
     assert not schema_errors(unique, [{"i": i} for i in range(200_000)])
     assert time.monotonic() - started < 5
