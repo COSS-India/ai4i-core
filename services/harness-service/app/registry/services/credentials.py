@@ -13,6 +13,11 @@ def encrypt(api_key: str) -> str:
     return crypto.encrypt(api_key, crypto.TOOL_CREDENTIAL_CONTEXT)
 
 
+def credential_dict(config: ServerConfig, secret: str) -> Dict[str, Any]:
+    """The key as the gateway sends it: the server's header and scheme with the secret."""
+    return {"header_name": config.auth_header, "scheme": config.auth_scheme, "secret": secret}
+
+
 def credential_payload(cred: Optional[ToolCredential], config: ServerConfig) -> Optional[Dict[str, Any]]:
     """``{"header_name", "scheme", "secret"}`` for the gateway; None when the
     server takes no key or none is stored for the caller."""
@@ -23,4 +28,4 @@ def credential_payload(cred: Optional[ToolCredential], config: ServerConfig) -> 
         raise AppError(
             f"Tool credential {cred.id} cannot be decrypted.", code="CREDENTIAL_UNREADABLE", status_code=500
         )
-    return {"header_name": config.auth_header, "scheme": config.auth_scheme, "secret": secret}
+    return credential_dict(config, secret)

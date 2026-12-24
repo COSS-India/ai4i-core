@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.registry.models.agent import Agent, AgentTool, AgentVersion
 from app.registry.models.tool import (
+    TOOL_IN_REVIEW_STATUSES,
     RegistryVersionStatus,
     Tool,
     ToolCredential,
@@ -85,19 +86,12 @@ class ToolRepository:
         self._db.add(row)
         await self._db.flush()
 
-    async def flush(self) -> None:
-        await self._db.flush()
-
     # ── servers ──
 
-    async def get_server(
-        self, server_id: UUID, *, for_update: bool = False, for_share: bool = False
-    ) -> Optional[ToolServer]:
+    async def get_server(self, server_id: UUID, *, for_update: bool = False) -> Optional[ToolServer]:
         stmt = select(ToolServer).where(ToolServer.id == server_id)
         if for_update:
             stmt = stmt.with_for_update().execution_options(populate_existing=True)
-        elif for_share:
-            stmt = stmt.with_for_update(read=True)
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
     async def get_server_by_name(self, tenant_id: Optional[int], name: str) -> Optional[ToolServer]:
@@ -113,9 +107,7 @@ class ToolRepository:
                 ToolServer,
                 func.count(Tool.id),
                 func.count(Tool.id).filter(Tool.status == ToolStatus.PUBLISHED.value),
-                func.count(Tool.id).filter(
-                    Tool.status.in_((ToolStatus.DRAFT.value, ToolStatus.REVIEW_FAILED.value))
-                ),
+                func.count(Tool.id).filter(Tool.status.in_(TOOL_IN_REVIEW_STATUSES)),
             )
             .outerjoin(Tool, Tool.tool_server_id == ToolServer.id)
             .where(_own_or_global(ToolServer.tenant_id, tenant_id))
@@ -178,7 +170,7 @@ class ToolRepository:
                 Tool.tool_server_id == server_id,
                 AgentVersion.status.in_(RUNNABLE_VERSION_STATUSES),
                 Agent.tenant_id == owner_tenant_id,
-                Agent.visibility == "public",
+                Agent.visibility == Visibility.PUBLIC.value,
             )
             .order_by(Agent.name)
         )

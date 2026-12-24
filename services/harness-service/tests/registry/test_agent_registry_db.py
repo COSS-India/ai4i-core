@@ -281,7 +281,7 @@ class TestTriggers:
                 {"v": version.id, "t": tool.id},
             )
 
-    async def test_a_failed_version_is_editable_and_deletable(self, session, gateway):
+    async def test_a_failed_version_stays_editable(self, session, gateway):
         _, tool = await published_server(session, gateway)
         created = await _agent(session, gateway, tool.id)
         await agent_service.review_agent_version(

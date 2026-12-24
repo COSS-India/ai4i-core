@@ -33,6 +33,7 @@ def test_limits_are_published_with_this_environments_settings(monkeypatch):
     }
     assert data["agent"]["max_tools"] == 7
     assert data["tool"]["python_code_max_bytes"] == limits.PYTHON_CODE_MAX_BYTES
+    assert data["tool"]["server_max_tools"] == limits.TOOL_SERVER_MAX_TOOLS
     assert data["agent"]["spec_limits"]["max_steps"] == {
         "min": limits.SPEC_LIMIT_MINIMA["max_steps"],
         "max": limits.SPEC_LIMIT_MAXIMA["max_steps"],

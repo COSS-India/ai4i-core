@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Path, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai4i_core.bootstrap.database import get_db
+from app.core.limits import VERSION_NUMBER_MAX
 from app.registry.schemas.common import MessageMeta, error_responses
 from app.registry.repositories.visibility import ListQuery
 from app.registry.schemas.sharing import UpdateVisibilityResponse, VisibilityUpdate
@@ -43,7 +44,7 @@ from app.registry.services.scope import caller_scope
 
 router = APIRouter(prefix="/agents", tags=["Agent Registry"])
 
-_VERSION = Path(..., gt=0, le=2_147_483_647)
+_VERSION = Path(..., gt=0, le=VERSION_NUMBER_MAX)
 
 
 @router.get("", responses=error_responses(403))

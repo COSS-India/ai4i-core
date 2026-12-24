@@ -16,11 +16,12 @@ from app.agent.events import tool_completed_event, tool_error
 from app.agent.guards import check_tool_limits, repeat_blocked
 from app.agent.messages import args_hash
 from app.agent.nodes.upstream import end_run_for
-from app.agent.prompts import LOAD_SKILL
 from app.agent.state import ToolTask
 from app.clients import HTTPFailure, ResolvedSkill, ToolResult
 from app.core import errors
 from app.core.errors import RunTerminated
+from app.core.limits import LOAD_SKILL_TOOL_NAME
+from app.models import ERROR_CODE_MAX_CHARS, EXPOSED_NAME_MAX_CHARS
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ async def _record_local(ctx: RunContext, call_id: str, name: str, status: str, c
         ctx.run_id,
         "tool",
         status=status,
-        exposed_name=name[:64],
+        exposed_name=name[:EXPOSED_NAME_MAX_CHARS],
         tool_call_id=call_id,
         error_code=code,
         latency_ms=0,
@@ -70,7 +71,7 @@ async def _call_gateway(ctx: RunContext, seq: int, call_id: str, name: str, args
     try:
         result = await ctx.clients.call_tool(ctx.token, body, ctx.root_context)
     except HTTPFailure as failure:
-        error_code = (failure.code or errors.UPSTREAM_ERROR)[:64]
+        error_code = (failure.code or errors.UPSTREAM_ERROR)[:ERROR_CODE_MAX_CHARS]
         await ctx.store.finish_step(
             ctx.run_id, seq, status="error", error_code=error_code, totals=ctx.guard.state.totals,
             events=(tool_completed_event(call_id, name, "error", error_code),),
@@ -120,7 +121,7 @@ async def tool_node(task: ToolTask, runtime: Runtime[RunContext]) -> dict:
         return reply(tool_error(errors.INVALID_ARGUMENTS, "Tool arguments must be a JSON object."))
     # load_skill counts as a read tool call (same limits, repeat guard and
     # crash handling) but is answered here, not by the tool gateway.
-    loads_skill = name == LOAD_SKILL and bool(gs.agent.skills)
+    loads_skill = name == LOAD_SKILL_TOOL_NAME and bool(gs.agent.skills)
     tool = None if loads_skill else next((t for t in gs.agent.tools if t.exposed_name == name), None)
     if tool is None and not loads_skill:
         await _record_local(ctx, call_id, name, "error", errors.TOOL_NOT_BOUND)

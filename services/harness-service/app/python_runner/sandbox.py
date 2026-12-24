@@ -44,6 +44,7 @@ from app.gateway.services.egress import (
     EgressSession,
     EgressSessionFactory,
     RequestTooLarge,
+    origin,
     read_capped,
 )
 from app.gateway.services.python_tools.wire import Credential, RunResult
@@ -206,7 +207,7 @@ class MontySandbox:
 
     def _http_request(self, egress: EgressSession, credential: Optional[Credential]):
         cap = self._max_output_bytes
-        key_origin = _origin(httpx.URL(credential.endpoint_url)) if credential else None
+        key_origin = origin(httpx.URL(credential.endpoint_url)) if credential else None
         key_headers = credential.headers if credential else {}
 
         async def http_request(
@@ -234,7 +235,7 @@ class MontySandbox:
                     send_headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
                 else:
                     content = str(data).encode("utf-8")
-            sends_key = key_origin is not None and _origin(target) == key_origin
+            sends_key = key_origin is not None and origin(target) == key_origin
             if sends_key:
                 # The stored key replaces any header of the same name the script set.
                 send_headers = {k: v for k, v in send_headers.items() if k.lower() not in {h.lower() for h in key_headers}}
@@ -267,11 +268,6 @@ class MontySandbox:
                 raise ConnectionError(f"http_request: {verb} {target.host} failed ({type(exc).__name__})") from None
 
         return http_request
-
-
-def _origin(url: httpx.URL) -> tuple[str, str, int]:
-    port = url.port or (443 if url.scheme == "https" else 80)
-    return (url.scheme, (url.host or "").lower(), port)
 
 
 def _line_count(code: str) -> int:

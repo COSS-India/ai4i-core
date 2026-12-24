@@ -1,10 +1,8 @@
-from fastapi import APIRouter
-
-from app.core.config import settings
+from fastapi import APIRouter, Request
 
 router = APIRouter()
 
 
 @router.get("/health")
-async def health():
-    return {"status": "healthy", "service": settings.service_name}
+async def health(request: Request):
+    return {"status": "healthy", "service": request.app.state.settings.service_name}

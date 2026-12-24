@@ -467,13 +467,13 @@ class TestHardeningBounds:
             ToolServerCreate(name="in.acme.crm", source_type="openapi", endpoint_url="https://x.example", openapi_doc=doc)
 
     def test_a_server_with_too_many_tools_is_refused(self):
-        from app.registry.services.drift import MAX_TOOLS_PER_SERVER
+        from app.core.limits import TOOL_SERVER_MAX_TOOLS
 
         tools = [DiscoveredTool(upstream_name=f"t{i}", input_schema={"type": "object"})
-                 for i in range(MAX_TOOLS_PER_SERVER + 1)]
+                 for i in range(TOOL_SERVER_MAX_TOOLS + 1)]
         with pytest.raises(AppError) as exc:
             index_discovered(tools)
-        assert exc.value.code == "TOO_MANY_TOOLS"
+        assert exc.value.code == "TOO_MANY_SERVER_TOOLS"
 
     async def test_tool_bindings_per_version_are_capped(self, monkeypatch):
         from app.registry.schemas.agent import BindingIn

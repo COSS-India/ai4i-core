@@ -3,7 +3,7 @@
 from typing import Optional
 from urllib.parse import quote_plus
 
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import SettingsConfigDict
 
 from app.core.egress_config import EgressSettings
@@ -61,11 +61,11 @@ class Settings(EgressSettings):
     # ── Tool gateway (in-process, app/gateway/) ──
     # A RegistryUnavailable (registry database unreachable) or an unavailable
     # auth-service means the call never reached the tool, so both are retried.
-    tool_call_retry_attempts: int = 3
+    tool_call_retry_attempts: int = Field(default=3, ge=1)
     tool_call_retry_backoff_s: float = 0.5
-    # Its own httpx client's timeout for run-token validation by auth-service —
-    # tighter than http_timeout_s above.
-    internal_http_timeout_s: float = 5.0
+    # Timeout for calls to auth-service (run-token validation, mint and revoke):
+    # tighter than http_timeout_s above, which is sized for LLM calls.
+    internal_http_timeout_s: float = Field(default=5.0, gt=0)
     binding_cache_ttl_s: int = 30
     cache_max_entries: int = 10000
     # EGRESS_* and UPSTREAM_MAX_RESPONSE_BYTES: app/core/egress_config.py.
@@ -111,6 +111,20 @@ class Settings(EgressSettings):
     kafka_enabled: bool = False
     kafka_server: str = "localhost:9092"
     kafka_topic_otel_trace: str = "kafka-topic-otel-trace"
+
+    @field_validator("auth_service_url", "llm_base_url", "python_runner_url", "a2a_public_base_url")
+    @classmethod
+    def no_trailing_slash(cls, v: Optional[str]) -> Optional[str]:
+        """Paths are appended to these; a trailing slash would give ``//``."""
+        return v.rstrip("/") if v else v
+
+    @model_validator(mode="after")
+    def heartbeat_renews_before_the_lease_expires(self):
+        # The lease lives heartbeat_stale_s and is renewed every heartbeat_interval_s;
+        # otherwise the reaper hands a running run to a second worker.
+        if self.heartbeat_interval_s >= self.heartbeat_stale_s:
+            raise ValueError("HEARTBEAT_INTERVAL_S must be less than HEARTBEAT_STALE_S")
+        return self
 
     def get_database_url(self) -> str:
         if self.database_url:

@@ -17,9 +17,10 @@ from opentelemetry.context import Context
 from opentelemetry.trace import SpanKind, Status, StatusCode
 from pydantic import ValidationError
 
+from app.core import errors as ec
 from app.core import semconv
 from app.gateway.schemas import ToolCallRequest, ToolCallResponse
-from app.gateway.services.auth_client import AuthRejected, AuthUnavailable
+from app.gateway.services.auth_client import TOOL_CALLS_PATH, AuthRejected, AuthUnavailable
 from app.gateway.services.registry_client import RegistryUnavailable
 from app.gateway.services.usage import build_tool_call_record, is_billable
 from app.gateway.state import GatewayState, get_state
@@ -90,7 +91,7 @@ async def run_tool_call(
         try:
             result = await state.executor.execute(identity, body)
         except RegistryUnavailable:
-            span.set_attribute(semconv.ATTR_ERROR_TYPE, "REGISTRY_UNAVAILABLE")
+            span.set_attribute(semconv.ATTR_ERROR_TYPE, ec.REGISTRY_UNAVAILABLE)
             span.set_status(Status(StatusCode.ERROR))
             raise
         response = result.response
@@ -141,7 +142,7 @@ async def run_tool_call(
 
 
 @router.post(
-    "/internal/v1/tool-calls",
+    TOOL_CALLS_PATH,
     response_model=ToolCallResponse,
     openapi_extra={
         "requestBody": {
@@ -172,6 +173,6 @@ async def execute_tool_call(request: Request, state: Annotated[GatewayState, Dep
     except RegistryUnavailable:
         return JSONResponse(
             status_code=503,
-            content={"error_code": "REGISTRY_UNAVAILABLE", "message": "The tool registry is unavailable."},
+            content={"error_code": ec.REGISTRY_UNAVAILABLE, "message": "The tool registry is unavailable."},
         )
     return JSONResponse(status_code=200, content=response.model_dump())

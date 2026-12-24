@@ -110,13 +110,10 @@ class ToolExecutor:
             return ExecutionResult(
                 _error(ec.TOOL_NOT_BOUND, f"Tool '{request.exposed_name}' is not bound to this agent.")
             )
-        result = ExecutionResult(_error(ec.UPSTREAM_ERROR, ""), binding.tool_id)
         blocked = _status_error(binding)
         if blocked is not None:
-            result.response = blocked
-            return result
-        result.response = (await self.call(binding, request.arguments)).response
-        return result
+            return ExecutionResult(blocked, binding.tool_id)
+        return ExecutionResult((await self.call(binding, request.arguments)).response, binding.tool_id)
 
     async def call(self, target: CallTarget, arguments: dict) -> CallOutcome:
         """One call of ``target`` with ``arguments``: input checked against the
@@ -136,7 +133,7 @@ class ToolExecutor:
             return await self._call_upstream(target, arguments)
         except Exception:
             logger.exception("Unexpected tool-call failure")
-            return CallOutcome(_error(ec.UPSTREAM_ERROR, "The tool call failed."))
+            return CallOutcome(_error(ec.INTERNAL_ERROR, "The tool call failed."))
 
     async def _call_python(self, target: CallTarget, arguments: dict) -> CallOutcome:
         """A custom_python tool: the method runs in the Python tool runner
@@ -154,7 +151,7 @@ class ToolExecutor:
                 target.server.python_code, target.upstream_name, arguments, target.timeout_ms / 1000, credential=key
             )
         except PythonRunnerUnavailable as exc:
-            return CallOutcome(_error(ec.UPSTREAM_ERROR, str(exc)))
+            return CallOutcome(_error(ec.TOOL_RUNNER_UNAVAILABLE, str(exc)))
         if run.timed_out:
             return CallOutcome(
                 _error(ec.UPSTREAM_TIMEOUT, f"The tool did not respond within {target.timeout_ms} ms.")

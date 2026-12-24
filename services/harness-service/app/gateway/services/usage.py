@@ -28,7 +28,8 @@ TOOL_CALL_INFERENCE_TYPE = "tool_call"
 # gateway refused before that (TOOL_NOT_BOUND, TOOL_NOT_SHARED, TOOL_NOT_PUBLISHED,
 # TOOL_CREDENTIAL_MISSING, TOOL_SUSPENDED, AGENT_SUSPENDED,
 # AGENT_VERSION_NOT_PUBLISHED, INVALID_ARGUMENTS, EGRESS_DENIED) cost the tenant
-# nothing upstream and are not billed. An output that breaks the output schema
+# nothing upstream and are not billed, nor are calls that failed in the platform
+# (TOOL_RUNNER_UNAVAILABLE, INTERNAL_ERROR). An output that breaks the output schema
 # came from the upstream, so it is billed.
 _BILLABLE_ERROR_CODES = frozenset({None, ec.UPSTREAM_ERROR, ec.UPSTREAM_TIMEOUT, ec.OUTPUT_SCHEMA_MISMATCH})
 

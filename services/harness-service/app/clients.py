@@ -191,6 +191,7 @@ class Clients:
                 f"{self.settings.auth_service_url}/internal/run-tokens",
                 json=body,
                 headers={**self._internal_headers(), **_trace_headers()},
+                timeout=self.settings.internal_http_timeout_s,
             )
         except httpx.HTTPError as exc:
             raise TransientError(f"auth-service unreachable: {type(exc).__name__}") from exc
@@ -204,6 +205,7 @@ class Clients:
         response = await self.http.post(
             f"{self.settings.auth_service_url}/internal/runs/{run_id}/revoke",
             headers={**self._internal_headers(), **_trace_headers()},
+            timeout=self.settings.internal_http_timeout_s,
         )
         response.raise_for_status()
 
@@ -259,7 +261,7 @@ class Clients:
                     status="error",
                     content="The tool call failed.",
                     truncated=False,
-                    error_code=errors.UPSTREAM_ERROR,
+                    error_code=errors.INTERNAL_ERROR,
                     latency_ms=int((time.monotonic() - started) * 1000),
                 )
             if attempt + 1 < attempts:

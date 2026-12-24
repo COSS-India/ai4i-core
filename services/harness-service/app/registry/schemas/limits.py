@@ -29,6 +29,7 @@ class AgentLimitsData(BaseModel):
 
 
 class ToolLimitsData(BaseModel):
+    server_max_tools: int
     description_max_bytes: int
     openapi_doc_max_bytes: int
     python_code_max_bytes: int

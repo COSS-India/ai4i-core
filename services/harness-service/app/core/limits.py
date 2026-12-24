@@ -5,6 +5,9 @@ them from here, and GET /api/v1/agents/limits publishes them (with the
 per-environment ones from Settings) so the UI never keeps its own copy.
 """
 
+# Version numbers are int4 columns.
+VERSION_NUMBER_MAX = 2_147_483_647
+
 # ── Agent spec ──
 INSTRUCTIONS_MAX_BYTES = 32 * 1024
 TEMPERATURE_MIN = 0.0
@@ -38,6 +41,8 @@ SPEC_LIMIT_MAXIMA = {
 }
 
 # ── Tools ──
+# Tools one server may list; discovery of a larger server is refused.
+TOOL_SERVER_MAX_TOOLS = 500
 DESCRIPTION_MAX_BYTES = 4096
 OPENAPI_DOC_MAX_BYTES = 1024 * 1024
 # A custom_python tool server's script.
@@ -50,6 +55,8 @@ TOOL_TIMEOUT_MS_MAX = 120_000
 TOOL_MAX_OUTPUT_BYTES_MIN = 1
 TOOL_MAX_OUTPUT_BYTES_DEFAULT = 32 * 1024
 TOOL_MAX_OUTPUT_BYTES_MAX = 256 * 1024
+# design.md §8: the request body the gateway sends to an upstream.
+UPSTREAM_REQUEST_MAX_BYTES = 1024 * 1024
 
 # ── Review ──
 REVIEW_COMMENT_MAX_CHARS = 2000
@@ -57,6 +64,8 @@ REVIEW_COMMENT_MAX_CHARS = 2000
 TEST_LIST_LIMIT = 50
 
 # ── Skills ──
+# The harness's built-in skill loader tool: an agent with skills can't expose a tool under this name.
+LOAD_SKILL_TOOL_NAME = "load_skill"
 SKILL_DESCRIPTION_MAX_CHARS = 1024
 # Front matter and HTML comments are removed from an upload, so the file may be
 # larger than the instructions it carries: up to this many times SKILL_CONTENT_MAX_BYTES.

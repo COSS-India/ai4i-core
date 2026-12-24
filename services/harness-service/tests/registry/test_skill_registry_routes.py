@@ -8,9 +8,8 @@ ai4i_core.bootstrap, which conftest doesn't stub)."""
 
 from __future__ import annotations
 
-import importlib.util
+import importlib
 import json
-import sys
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -35,14 +34,6 @@ from app.registry.repositories.skill_repository import SkillRepository
 from app.registry.repositories.tool_repository import ToolRepository
 from app.registry.schemas.skill import SkillCreatedData, SkillItem, SkillVersionItem
 from app.registry.services import skill_service
-
-
-def _load(name: str, path: str):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
 
 
 _skill_routes = importlib.import_module("app.registry.routes.skills")
@@ -248,12 +239,13 @@ class TestCreateRequestParsing:
         r = _client().post("/skills", headers=_headers(), **_upload(text.replace("x" * 51, "x" * 50)))
         assert r.status_code == 201
 
-    def test_a_file_far_beyond_the_limit_is_413_before_it_is_read(self, create, monkeypatch):
+    def test_a_file_far_beyond_the_limit_is_refused_before_it_is_read(self, create, monkeypatch):
         monkeypatch.setattr(_skill_routes.settings, "skill_content_max_bytes", 100)
         text = "---\nname: ok\ndescription: d\n---\nbody " + "x" * 100_000
         r = _client().post("/skills", headers=_headers(), **_upload(text))
-        assert r.status_code == 413
-        assert r.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
+        # The same answer as a file just over the limit (above).
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == "SKILL_CONTENT_TOO_LARGE"
         create.assert_not_called()
 
     @pytest.mark.parametrize("multipart", [False, True])

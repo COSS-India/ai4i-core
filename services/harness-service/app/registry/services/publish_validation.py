@@ -25,7 +25,7 @@ from uuid import UUID
 from pydantic import ValidationError as PydanticValidationError
 
 from app.registry.repositories.agent_repository import ModelServiceInfo
-from app.core.limits import SPEC_LIMIT_MAXIMA
+from app.core.limits import LOAD_SKILL_TOOL_NAME, SPEC_LIMIT_MAXIMA
 from app.registry.schemas.agent import AgentSpec
 
 
@@ -57,10 +57,6 @@ class BoundSkill:
     skill_status: str
     version_status: str
     skill_public: bool = False
-
-
-# Exposed name of the harness's built-in skill loader tool.
-LOAD_SKILL_TOOL_NAME = "load_skill"
 
 
 @dataclass(frozen=True)

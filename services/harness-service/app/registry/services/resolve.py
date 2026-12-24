@@ -23,7 +23,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import errors as ec
 from app.gateway.schemas import Binding
-from app.registry.models.tool import Tool, ToolServer, ToolServerStatus, ToolStatus, enum_value
+from app.registry.models.skill import SkillStatus
+from app.registry.models.tool import (
+    RegistryVersionStatus,
+    Tool,
+    ToolServer,
+    ToolServerStatus,
+    ToolStatus,
+    enum_value,
+)
 from app.registry.repositories.agent_repository import AgentRepository
 from app.registry.repositories.tool_repository import ToolRepository
 from app.registry.repositories.visibility import RUNNABLE_VERSION_STATUSES
@@ -116,8 +124,8 @@ async def resolve_agent(
     skills = [
         ResolvedSkill(name=b.skill_name, description=sv.description, content=sv.content)
         for b, sv, skill in await repo.get_skill_bindings(row.id)
-        if enum_value(skill.status) != "retired"
-        and enum_value(sv.status) != "retired"
+        if enum_value(skill.status) != SkillStatus.RETIRED.value
+        and enum_value(sv.status) != RegistryVersionStatus.RETIRED.value
         and (skill.tenant_id in (None, agent.tenant_id) or is_public(skill.visibility))
     ]
     capability = await repo.model_service_capability(row.model_service_id)
@@ -158,7 +166,7 @@ async def resolve_bound_tool(
     if not tool_shared_with_owner(tool, server, agent.tenant_id):
         raise AppError(
             f"Tool '{exposed_name}' is no longer shared with this institution.",
-            code="TOOL_NOT_SHARED",
+            code=ec.TOOL_NOT_SHARED,
             status_code=403,
         )
     target = call_target(tool, server, await tools_repo.credential_for(server.id, tenant_id))

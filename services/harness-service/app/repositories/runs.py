@@ -15,7 +15,7 @@ from sqlalchemy import and_, exists, false, func, insert, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from app.core.errors import THREAD_BUSY, Conflict, ThreadIdTaken
+from app.core.errors import SERVICE_UNAVAILABLE, THREAD_BUSY, Conflict, ThreadIdTaken
 from app.models import ACTIVE_STATUSES, run_events, run_steps, runs, threads
 
 RUN_CANCELLED_EVENT = "run.cancelled"
@@ -244,7 +244,7 @@ class RunStore:
         await self.finalize(
             run_id,
             status="failed",
-            error={"code": "SERVICE_UNAVAILABLE", "message": message},
+            error={"code": SERVICE_UNAVAILABLE, "message": message},
             output=None,
             totals=None,
             from_statuses=("queued",),

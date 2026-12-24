@@ -146,12 +146,13 @@ async def test_no_producer_means_no_event(env):
     assert env.kafka.sent == []
 
 
-def test_misconfigured_tool_is_not_billable():
+@pytest.mark.parametrize("code", ["TOOL_MISCONFIGURED", "TOOL_RUNNER_UNAVAILABLE", "INTERNAL_ERROR"])
+def test_calls_that_failed_in_the_platform_are_not_billable(code):
     from app.gateway.schemas import ToolCallResponse
     from app.gateway.services.usage import is_billable
 
-    resp = ToolCallResponse(status="error", content="The tool has no HTTP binding.", truncated=False,
-                            error_code="TOOL_MISCONFIGURED", latency_ms=0)
+    resp = ToolCallResponse(status="error", content="The tool did not run.", truncated=False,
+                            error_code=code, latency_ms=0)
     assert not is_billable(resp)
 
 

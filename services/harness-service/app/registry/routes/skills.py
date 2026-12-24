@@ -21,7 +21,7 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import settings
-from app.core.limits import skill_file_max_bytes
+from app.core.limits import VERSION_NUMBER_MAX, skill_file_max_bytes
 from ai4i_core.bootstrap.database import get_db
 from ai4i_core.exceptions import AppError, ValidationError
 from app.registry.schemas.skill import (
@@ -43,7 +43,7 @@ from app.registry.services.skill_parser import ParsedSkill, build_skill, parse_s
 
 router = APIRouter(prefix="/skills", tags=["Skill Registry"])
 
-_VERSION = Path(..., gt=0, le=2_147_483_647)
+_VERSION = Path(..., gt=0, le=VERSION_NUMBER_MAX)
 
 _MAX_FORM_FIELDS = 4
 _UPLOAD_ENVELOPE_BYTES = 64 * 1024
@@ -94,9 +94,8 @@ async def _read_skill_request(request: Request) -> Tuple[ParsedSkill, bool, str]
     if content_type == "multipart/form-data":
         declared = request.headers.get("content-length", "")
         if declared.isdigit() and int(declared) > upload_limit + _UPLOAD_ENVELOPE_BYTES:
-            raise AppError(
-                f"The upload is larger than {upload_limit} bytes.", code="PAYLOAD_TOO_LARGE", status_code=413
-            )
+            # Refused before the body is read, as the same failure as the check below.
+            raise ValidationError(message=f"The file is larger than {upload_limit} bytes.", code="SKILL_CONTENT_TOO_LARGE")
         try:
             form = await request.form(max_files=1, max_fields=_MAX_FORM_FIELDS)
         except StarletteHTTPException as exc:

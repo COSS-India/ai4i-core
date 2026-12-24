@@ -484,6 +484,11 @@ class RefreshData(BaseModel):
 # ── tool-gateway discovery ───────────────────────────────────────────────────
 
 
+# A tool's definition: what the model and the gateway use. tools.definition_hash
+# covers exactly these fields (services/hashing.py).
+DEFINITION_FIELDS = ("upstream_name", "description", "input_schema", "output_schema", "http_binding", "side_effect")
+
+
 class DiscoveredTool(BaseModel):
     upstream_name: str = Field(..., min_length=1, max_length=255)
     description: str = ""
@@ -509,9 +514,7 @@ class DiscoveredTool(BaseModel):
         return v
 
     def definition(self) -> Dict[str, Any]:
-        return self.model_dump(
-            include={"upstream_name", "description", "input_schema", "output_schema", "http_binding", "side_effect"}
-        )
+        return self.model_dump(include=set(DEFINITION_FIELDS))
 
 
 class DiscoverResult(BaseModel):

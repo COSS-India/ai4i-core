@@ -456,3 +456,37 @@ async def test_the_app_answers_413_for_a_body_over_the_cap():
     for response in (declared, streamed):
         assert response.status_code == 413, response.text
         assert response.json()["detail"]["code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_span_export_with_kafka_down_does_not_stop_the_service():
+    """With KAFKA_ENABLED and no reachable broker, the exporter is created and
+    reports a failed export; the producer is retried later, not at startup."""
+    from app.core.config import Settings
+    from app.core.tracing import KafkaSpanExporter
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    cfg = Settings(_env_file=None, environment="test", llm_base_url="http://llm.invalid", kafka_server="localhost:1")
+    exporter = KafkaSpanExporter(cfg)
+    assert exporter.export([]) == SpanExportResult.FAILURE
+    assert exporter.producer is None
+    exporter.shutdown()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"tool_call_retry_attempts": 0}, {"heartbeat_interval_s": 60.0, "heartbeat_stale_s": 60.0}],
+)
+def test_settings_that_would_break_runs_are_refused(overrides):
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, environment="test", llm_base_url="http://llm.invalid", **overrides)
+
+
+def test_service_urls_lose_a_trailing_slash():
+    from app.core.config import Settings
+
+    cfg = Settings(_env_file=None, environment="test", llm_base_url="http://llm.test/api/v1/", auth_service_url="http://auth.test/")
+    assert (cfg.llm_base_url, cfg.auth_service_url) == ("http://llm.test/api/v1", "http://auth.test")

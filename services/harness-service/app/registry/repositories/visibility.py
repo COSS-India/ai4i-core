@@ -81,11 +81,9 @@ def runnable_exists(version_model, fk_name: str, parent_id_column):
     )
 
 
-async def has_version_in(
-    db: AsyncSession, version_model, fk_column, parent_id: UUID, statuses: Tuple[str, ...] = RUNNABLE_VERSION_STATUSES
-) -> bool:
-    """Whether the tool, agent or skill ``parent_id`` has a version in one of ``statuses``."""
-    stmt = select(exists().where(fk_column == parent_id, version_model.status.in_(statuses)))
+async def has_version_in(db: AsyncSession, version_model, fk_column, parent_id: UUID) -> bool:
+    """Whether the agent or skill ``parent_id`` has a runnable (published or deprecated) version."""
+    stmt = select(exists().where(fk_column == parent_id, version_model.status.in_(RUNNABLE_VERSION_STATUSES)))
     return bool((await db.execute(stmt)).scalar())
 
 

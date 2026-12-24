@@ -1,8 +1,8 @@
 # Agentic framework — Phase 0–1 design
 
-Scope: tool and agent registry, tool gateway, agent runtime with a runs API, run identity, metering and tracing. Approvals, the credential vault, delegated OAuth, aliases with canary, eval gating and code execution belong to Phase 2–3 and appear here only where Phase 1 reserves a field or path for them.
+Scope: tool and agent registry, tool gateway, agent runtime with a runs API, run identity, metering and tracing. Approvals, the credential vault, delegated OAuth, aliases with canary, eval gating and an agent code interpreter belong to Phase 2–3 and appear here only where Phase 1 reserves a field or path for them.
 
-Background research: `reports/Agentic platform for AI Switch.md`.
+Background research: `reports/Agentic platform for AI Switch.md` (pre-design; where it differs, this document holds).
 
 ## 1. Goals
 
@@ -218,7 +218,7 @@ All routes are under `/api/v1`, served by harness-service. Tenant scope comes fr
 
 | Method | Path | Permission | Behaviour |
 |---|---|---|---|
-| POST | `/tool-servers` | `tools.write` | create with `python_code` for `custom_python` (tools read from the script's AST, which must load in the Monty sandbox, else 422 `INVALID_PYTHON_TOOL`; optional `endpoint_url` + `auth_header` + `api_key` for the API the script calls; see [custom-python-tools.md](custom-python-tools.md)), otherwise with `endpoint_url`, `openapi_doc` (at most 1 MB; its local `$ref`s are inlined, each shared schema once, and a tool whose input or output schema expands past 20,000 nodes fails discovery), `auth_header` + `api_key` (stored as the caller's key), `visibility`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a `draft` tool; a server with more than 500 tools is refused (422 `TOO_MANY_TOOLS`) |
+| POST | `/tool-servers` | `tools.write` | create with `python_code` for `custom_python` (tools read from the script's AST, which must load in the Monty sandbox, else 422 `INVALID_PYTHON_TOOL`; optional `endpoint_url` + `auth_header` + `api_key` for the API the script calls; see [custom-python-tools.md](custom-python-tools.md)), otherwise with `endpoint_url`, `openapi_doc` (at most 1 MB; its local `$ref`s are inlined, each shared schema once, and a tool whose input or output schema expands past 20,000 nodes fails discovery), `auth_header` + `api_key` (stored as the caller's key), `visibility`. For `mcp_remote` the tools are discovered via `tools/list` (with the key); for `openapi` from `openapi_doc`. Each becomes a `draft` tool; a server with more than 500 tools is refused (422 `TOO_MANY_SERVER_TOOLS`) |
 | POST | `/tool-servers/{id}/refresh` | `tools.write` | re-discover (§5.4) |
 | PATCH | `/tool-servers/{id}` | `tools.write` | `status`, `auth_header`; clearing `auth_header` also clears `share_key` |
 | PATCH | `/tool-servers/{id}/share-key` | `tools.publish` | `share_key`: needs the owner's key stored (422 `SHARE_KEY_NOT_ALLOWED`); turning it off, or removing the owner's key while shared, is refused (409 `TOOL_KEY_NOT_SHAREABLE`) on a private server the owner's public agents use. Removing the owner's key turns it off |

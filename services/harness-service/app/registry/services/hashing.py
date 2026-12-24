@@ -8,7 +8,7 @@ import hashlib
 import json
 from typing import Any, Dict, Iterable, Mapping, Optional
 
-DEFINITION_FIELDS = ("upstream_name", "description", "input_schema", "output_schema", "http_binding", "side_effect")
+from app.registry.schemas.tool import DEFINITION_FIELDS
 
 
 def canonical_json(obj: Any) -> str:

@@ -22,10 +22,9 @@ from urllib.parse import urljoin
 import httpx
 
 from app.core.egress_config import EgressSettings
+from app.core.limits import UPSTREAM_REQUEST_MAX_BYTES
 
 MAX_REDIRECTS = 3
-# design.md §8: request body to an upstream is capped at 1 MB.
-MAX_UPSTREAM_REQUEST_BYTES = 1024 * 1024
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -101,6 +100,11 @@ def _port(url: httpx.URL) -> int:
     return url.port or _DEFAULT_PORTS.get(url.scheme, 0)
 
 
+def origin(url: httpx.URL) -> tuple[str, str, int]:
+    """(scheme, host, port): what a credential is scoped to."""
+    return (url.scheme, (url.host or "").lower(), _port(url))
+
+
 class PinnedTransport(httpx.AsyncBaseTransport):
     """Checks and pins the connected IP for every request it sends."""
 
@@ -154,7 +158,7 @@ class EgressSession:
         self._clients.clear()
 
     def _client_for(self, url: httpx.URL) -> httpx.AsyncClient:
-        key = (url.scheme, url.host.lower(), _port(url))
+        key = origin(url)
         client = self._clients.get(key)
         if client is None:
             client = httpx.AsyncClient(
@@ -183,7 +187,7 @@ class EgressSession:
         if content is not None and len(content) > self.max_body_bytes:
             raise RequestTooLarge(f"Request body exceeds {self.max_body_bytes} bytes")
         current = httpx.URL(url)
-        origin = (current.scheme, current.host.lower(), _port(current))
+        start = origin(current)
         hop_headers = dict(headers)
         strip = {h.lower() for h in credential_headers}
         for hop in range(MAX_REDIRECTS + 1):
@@ -201,7 +205,7 @@ class EgressSession:
             if hop == MAX_REDIRECTS:
                 raise EgressDenied(f"More than {MAX_REDIRECTS} redirects")
             current = httpx.URL(urljoin(str(current), location))
-            if (current.scheme, current.host.lower(), _port(current)) != origin:
+            if origin(current) != start:
                 hop_headers = {k: v for k, v in hop_headers.items() if k.lower() not in strip}
             if response.status_code == 303 or (
                 response.status_code in (301, 302) and method.upper() == "POST"
@@ -247,6 +251,6 @@ def build_egress(
     transports = transport_factory or default_transport_factory(cfg.egress_proxy_url)
 
     def session(timeout_s: float) -> EgressSession:
-        return EgressSession(policy, transports, timeout_s, MAX_UPSTREAM_REQUEST_BYTES)
+        return EgressSession(policy, transports, timeout_s, UPSTREAM_REQUEST_MAX_BYTES)
 
     return policy, session

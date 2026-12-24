@@ -16,6 +16,7 @@ from app.core.limits import (
     TEMPERATURE_MAX,
     TEMPERATURE_MIN,
     TEST_ARGUMENTS_MAX_BYTES,
+    VERSION_NUMBER_MAX,
 )
 from app.registry.schemas.tool import TestCallResult, _json_size, check_json_schema
 
@@ -85,7 +86,7 @@ class SkillBindingIn(_Strict):
     skill_id: UUID
     # Omitted: the binding follows the skill's latest published version and is
     # pinned to it when the agent version is published.
-    version: Optional[int] = Field(None, gt=0, le=2_147_483_647)
+    version: Optional[int] = Field(None, gt=0, le=VERSION_NUMBER_MAX)
 
 
 def _duplicates(values) -> List[str]:
@@ -124,7 +125,7 @@ class AgentCreate(AgentVersionBody):
 
 
 class AgentVersionCreate(_Strict):
-    from_version: int = Field(..., gt=0, le=2_147_483_647)
+    from_version: int = Field(..., gt=0, le=VERSION_NUMBER_MAX)
 
 
 class AgentStatusUpdate(_Strict):

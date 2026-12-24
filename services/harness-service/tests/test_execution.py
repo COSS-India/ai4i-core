@@ -386,7 +386,7 @@ async def test_unexpected_gateway_error_is_returned_to_the_model(harness):
     assert row.status == "completed"
     assert len(harness.up.tool_requests) == 1  # not retried
     tool_msgs = [m["content"] for m in harness.up.llm_requests[1]["body"]["messages"] if m["role"] == "tool"]
-    assert tool_msgs == ["ERROR UPSTREAM_ERROR: The tool call failed."]
+    assert tool_msgs == ["ERROR INTERNAL_ERROR: The tool call failed."]
 
 
 async def test_tool_call_budget_exhausted_ends_run_with_budget_code(harness):

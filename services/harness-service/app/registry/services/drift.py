@@ -18,12 +18,12 @@ from typing import Dict, List, Optional
 
 from ai4i_core.exceptions import AppError
 
+from app.core import errors as ec
+from app.core.limits import TOOL_SERVER_MAX_TOOLS
 from app.registry.schemas.tool import DiscoveredTool
 from app.registry.services.hashing import definition_hash
 
 _INVALID_NAME_CHARS = re.compile(r"[^a-zA-Z0-9_-]")
-
-MAX_TOOLS_PER_SERVER = 500
 
 
 def tool_name(upstream_name: str) -> str:
@@ -55,10 +55,10 @@ def _discovered(name: str, tool: DiscoveredTool) -> Discovered:
 def index_discovered(tools: List[DiscoveredTool]) -> Dict[str, Discovered]:
     """Key discovered tools by their derived tools.name; two upstream names
     that map to the same name are rejected rather than merged."""
-    if len(tools) > MAX_TOOLS_PER_SERVER:
+    if len(tools) > TOOL_SERVER_MAX_TOOLS:
         raise AppError(
-            f"The server lists {len(tools)} tools; at most {MAX_TOOLS_PER_SERVER} are supported.",
-            code="TOO_MANY_TOOLS",
+            f"The server lists {len(tools)} tools; at most {TOOL_SERVER_MAX_TOOLS} are supported.",
+            code=ec.TOO_MANY_SERVER_TOOLS,
             status_code=422,
         )
     indexed: Dict[str, Discovered] = {}

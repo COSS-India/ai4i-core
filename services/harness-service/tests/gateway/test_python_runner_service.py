@@ -276,7 +276,7 @@ async def test_a_runner_that_is_down_fails_the_call_and_the_registration(env, mo
     env.internal.bindings["shout"] = _binding()
     body = (await env.call("shout", {"text": "hi"})).json()
     assert body["status"] == "error"
-    assert body["error_code"] == "UPSTREAM_ERROR"
+    assert body["error_code"] == "TOOL_RUNNER_UNAVAILABLE"
     assert body["content"] == "The Python tool runner is unavailable."
     await down.aclose()
 

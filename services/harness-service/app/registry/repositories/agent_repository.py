@@ -20,6 +20,7 @@ from app.registry.models.skill import AgentSkill, Skill, SkillVersion
 from app.registry.models.tool import RegistryVersionStatus
 from app.registry.repositories.errors import version_immutable
 from app.registry.repositories.visibility import (
+    OPEN_VERSION_STATUSES,
     ListQuery,
     VisibleRows,
     has_version_in,
@@ -194,7 +195,7 @@ class AgentRepository:
         await self._db.flush()
 
     async def reject_version(self, row: AgentVersion, comment: str, actor: Optional[str]) -> None:
-        if row.status not in (RegistryVersionStatus.DRAFT.value, RegistryVersionStatus.REVIEW_FAILED.value):
+        if row.status not in OPEN_VERSION_STATUSES:
             raise version_immutable("Agent version", row.version, row.status)
         row.status = RegistryVersionStatus.REVIEW_FAILED.value
         row.review_comment = comment

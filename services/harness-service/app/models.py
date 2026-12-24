@@ -21,6 +21,9 @@ SCHEMA = "agent_runtime"
 
 ACTIVE_STATUSES = ("queued", "running")
 TERMINAL_STATUSES = ("completed", "failed", "cancelled", "expired")
+# Widths of run_steps text columns; values are cut to fit.
+EXPOSED_NAME_MAX_CHARS = 64
+ERROR_CODE_MAX_CHARS = 64
 
 metadata = MetaData(schema=SCHEMA)
 
@@ -94,11 +97,11 @@ run_steps = Table(
     Column("run_id", UUID(as_uuid=True), ForeignKey(f"{SCHEMA}.runs.id", ondelete="CASCADE"), nullable=False),
     Column("seq", Integer, nullable=False),
     Column("type", String(8), nullable=False),
-    Column("exposed_name", String(64), nullable=True),
+    Column("exposed_name", String(EXPOSED_NAME_MAX_CHARS), nullable=True),
     Column("tool_call_id", String(128), nullable=True),
     Column("args_hash", String(64), nullable=True),
     Column("status", String(16), nullable=False),
-    Column("error_code", String(64), nullable=True),
+    Column("error_code", String(ERROR_CODE_MAX_CHARS), nullable=True),
     Column("latency_ms", Integer, nullable=True),
     Column("input_tokens", Integer, nullable=True),
     Column("output_tokens", Integer, nullable=True),

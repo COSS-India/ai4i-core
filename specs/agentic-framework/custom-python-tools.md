@@ -86,7 +86,7 @@ Harness never runs a script: its process doesn't import Monty, and when the runn
 | `http_request` refused by the egress guard | a `PermissionError` in the script; unhandled, `UPSTREAM_ERROR` |
 | More `http_request` calls than allowed | `UPSTREAM_ERROR` |
 | Output over `UPSTREAM_MAX_RESPONSE_BYTES` | `UPSTREAM_ERROR` |
-| The runner is unreachable or answers with an error | `UPSTREAM_ERROR`, "The Python tool runner is unavailable." |
+| The runner is unreachable or answers with an error | `TOOL_RUNNER_UNAVAILABLE`, "The Python tool runner is unavailable."; not billed |
 | `PYTHON_RUNNER_URL` is unset | `TOOL_MISCONFIGURED`; registering a `custom_python` server is 503 |
 
 What a script can do is what Monty implements, with the network only through `http_request`. The price is a subset of Python: no packages, and the gaps in the Not supported row above.

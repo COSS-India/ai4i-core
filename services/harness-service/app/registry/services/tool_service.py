@@ -40,6 +40,7 @@ from app.registry.services.call_targets import call_target, server_config_of
 from app.gateway.services.discovery import Discoverer
 from app.gateway.services.executor import ToolExecutor
 from app.registry.models.tool import (
+    TOOL_IN_REVIEW_STATUSES,
     Tool,
     ToolCredential,
     ToolServer,
@@ -54,6 +55,7 @@ from app.registry.repositories.tool_repository import ToolRepository
 from app.registry.repositories.visibility import ListQuery
 from app.registry.schemas.sharing import VisibilityData, VisibilityUpdate
 from app.registry.schemas.tool import (
+    DEFINITION_FIELDS,
     ChangedTool,
     CredentialState,
     RefreshData,
@@ -76,9 +78,9 @@ from app.registry.schemas.tool import (
     ToolUpdate,
 )
 from app.registry.services import discovery, sharing
-from app.registry.services.credentials import credential_payload, encrypt
+from app.registry.services.credentials import credential_dict, credential_payload, encrypt
 from app.registry.services.drift import Discovered, index_discovered, plan_refresh
-from app.registry.services.hashing import DEFINITION_FIELDS, definition_hash
+from app.registry.services.hashing import definition_hash
 from app.registry.services.scope import (
     CallerScope,
     ensure_visible,
@@ -92,8 +94,6 @@ from app.registry.services.scope import (
 )
 
 logger = logging.getLogger(__name__)
-
-_IN_REVIEW = (ToolStatus.DRAFT.value, ToolStatus.REVIEW_FAILED.value)
 
 
 def _now() -> datetime:
@@ -414,11 +414,7 @@ async def create_server(
     if await repo.get_server_by_name(tenant_id, body.name) is not None:
         raise DuplicateEntityError(f"Tool server '{body.name}'")
     config = body.config()
-    credential = (
-        {"header_name": config.auth_header, "scheme": config.auth_scheme, "secret": body.api_key}
-        if body.api_key
-        else None
-    )
+    credential = credential_dict(config, body.api_key) if body.api_key else None
     await session.commit()  # end the read transaction: discovery calls the upstream
     result = await discovery.discover(
         discoverer,
@@ -875,7 +871,7 @@ async def review_tool(session: AsyncSession, scope: CallerScope, tool_id: UUID, 
     repo = ToolRepository(session)
     tool, server = await _owned_tool(repo, scope, tool_id)
     status = enum_value(tool.status)
-    if status not in _IN_REVIEW:
+    if status not in TOOL_IN_REVIEW_STATUSES:
         raise AppError(
             f"Tool '{tool.name}' is {status}; only a draft or failed tool can be reviewed.",
             code="INVALID_STATUS_TRANSITION",

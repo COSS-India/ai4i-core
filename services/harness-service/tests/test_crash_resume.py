@@ -35,7 +35,12 @@ async def test_started_write_tool_is_not_repeated_after_crash(harness):
 
     async def create_ticket(body):
         calls["create_ticket"] += 1
-        await asyncio.sleep(0.1)  # lookup finishes and its write is saved first
+        # Die only once lookup's result is saved, whatever the machine's speed.
+        run = uuid.UUID(body["run_id"])
+        for _ in range(500):
+            if ("lookup", "ok") in [(s.exposed_name, s.status) for s in await harness.steps(run)]:
+                break
+            await asyncio.sleep(0.01)
         raise WorkerKilled()
 
     def lookup(body):

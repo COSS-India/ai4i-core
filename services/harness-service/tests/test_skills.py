@@ -14,7 +14,6 @@ from langchain_core.messages import HumanMessage
 
 from app.agent.guards import GuardState
 from app.agent.prompts import (
-    LOAD_SKILL,
     build_llm_payload,
     load_skill_function,
     skills_block,
@@ -22,6 +21,7 @@ from app.agent.prompts import (
 )
 from app.clients import ResolvedAgent, ResolvedSkill, ResolvedTool
 from app.core import errors
+from app.core.limits import LOAD_SKILL_TOOL_NAME
 from app.repositories.runs import Totals
 from tests.conftest import llm_reply, orig, tool_call
 
@@ -126,7 +126,7 @@ def test_payload_never_contains_skill_content():
 
 def test_skills_without_tools_still_get_load_skill_and_parallel_flag():
     p = payload(resolved([INVOICE], tools=False))
-    assert [t["function"]["name"] for t in p["tools"]] == [LOAD_SKILL]
+    assert [t["function"]["name"] for t in p["tools"]] == [LOAD_SKILL_TOOL_NAME]
     assert p["parallel_tool_calls"] is True
     assert "parallel_tool_calls" not in payload(resolved([INVOICE], tools=False, supports_parallel=False))
 

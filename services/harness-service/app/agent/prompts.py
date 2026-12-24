@@ -5,10 +5,7 @@ from langchain_core.messages import AnyMessage
 from app.agent.guards import GuardState
 from app.agent.messages import to_openai
 from app.clients import ResolvedSkill, ResolvedTool
-
-# Built-in function the harness gives an agent that has skills; it never goes
-# through the tool gateway.
-LOAD_SKILL = "load_skill"
+from app.core.limits import LOAD_SKILL_TOOL_NAME
 
 
 def tools_payload(tools: list[ResolvedTool]) -> list[dict]:
@@ -26,7 +23,7 @@ def skills_block(skills: list[ResolvedSkill]) -> str:
     lines = "\n".join(f"- {s.name}: {' '.join(s.description.split())}" for s in skills)
     return (
         f"<available_skills>\n{lines}\n</available_skills>\n"
-        f"When a task matches one of these skills, call {LOAD_SKILL}(name) to load its "
+        f"When a task matches one of these skills, call {LOAD_SKILL_TOOL_NAME}(name) to load its "
         "instructions before answering."
     )
 
@@ -41,7 +38,7 @@ def load_skill_function(skills: list[ResolvedSkill]) -> dict:
     return {
         "type": "function",
         "function": {
-            "name": LOAD_SKILL,
+            "name": LOAD_SKILL_TOOL_NAME,
             "description": "Load the full instructions of one of the available skills.",
             "parameters": {
                 "type": "object",

@@ -43,6 +43,7 @@ def registry_limits() -> RegistryLimitsData:
             max_skills=settings.agent_max_skills,
         ),
         tool=ToolLimitsData(
+            server_max_tools=limits.TOOL_SERVER_MAX_TOOLS,
             description_max_bytes=limits.DESCRIPTION_MAX_BYTES,
             openapi_doc_max_bytes=limits.OPENAPI_DOC_MAX_BYTES,
             python_code_max_bytes=limits.PYTHON_CODE_MAX_BYTES,

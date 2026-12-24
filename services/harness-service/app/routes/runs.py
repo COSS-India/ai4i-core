@@ -11,10 +11,13 @@ from app.core.cursor import decode_cursor, encode_cursor
 from app.core.errors import Conflict, NotFound
 from app.core.identity import get_identity, get_run_identity
 from app.dependencies import Runtime, get_runtime
+from app.models import ACTIVE_STATUSES, TERMINAL_STATUSES
 from app.repositories.runs import Identity
 from app.runtime import run_ops
 from app.runtime.sse import stream_events
 from app.schemas import CreateRunRequest, RunCreated, RunList, RunResponse, RunSummary
+
+RunStatus = Literal[ACTIVE_STATUSES + TERMINAL_STATUSES]
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -39,7 +42,7 @@ def _created(row, status_code: int = 202) -> JSONResponse:
 async def list_runs(
     agent_id: Optional[uuid.UUID] = None,
     thread_id: Optional[uuid.UUID] = None,
-    status: Optional[Literal["queued", "running", "completed", "failed", "cancelled", "expired"]] = None,
+    status: Optional[RunStatus] = None,
     limit: int = Query(20, ge=1, le=100),
     cursor: Optional[str] = Query(None, max_length=200),
     identity: Identity = Depends(get_identity),

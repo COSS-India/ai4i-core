@@ -11,6 +11,7 @@ from app.agent.prompts import build_llm_payload
 from app.agent.state import AgentState
 from app.clients import HTTPFailure
 from app.core import errors, semconv
+from app.models import ERROR_CODE_MAX_CHARS
 
 tracer = trace.get_tracer(semconv.TRACER_NAME)
 
@@ -46,7 +47,7 @@ async def llm_node(state: AgentState, runtime: Runtime[RunContext]) -> dict:
             span.set_status(Status(StatusCode.ERROR))
             span.set_attribute(semconv.ATTR_ERROR_CODE, failure.code or str(failure.status_code))
             await ctx.store.finish_step(
-                ctx.run_id, seq, status="error", error_code=(failure.code or errors.UPSTREAM_ERROR)[:64],
+                ctx.run_id, seq, status="error", error_code=(failure.code or errors.UPSTREAM_ERROR)[:ERROR_CODE_MAX_CHARS],
                 totals=gs.totals,
             )
             await end_run_for(ctx, failure, "LLM call")

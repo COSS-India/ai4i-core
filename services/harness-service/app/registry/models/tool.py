@@ -80,6 +80,10 @@ class RegistryVersionStatus(str, enum.Enum):
     RETIRED = "retired"
 
 
+# A tool in review: editable, not callable.
+TOOL_IN_REVIEW_STATUSES = (ToolStatus.DRAFT.value, ToolStatus.REVIEW_FAILED.value)
+
+
 class ToolSideEffect(str, enum.Enum):
     READ = "read"
     WRITE = "write"

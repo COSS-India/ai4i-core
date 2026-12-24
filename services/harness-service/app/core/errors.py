@@ -27,6 +27,10 @@ IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT"
 USER_SESSION_REVOKED = "USER_SESSION_REVOKED"
 INVALID_CURSOR = "INVALID_CURSOR"
 INTERNAL_ERROR = "INTERNAL_ERROR"
+# A dependency (database, auth-service, registry) is unreachable; retry later.
+SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
+# The tool gateway could not read the tool registry.
+REGISTRY_UNAVAILABLE = "REGISTRY_UNAVAILABLE"
 TOOL_GATEWAY_UNAVAILABLE = "TOOL_GATEWAY_UNAVAILABLE"
 
 # Tool-call codes (the gateway and the registry).
@@ -43,8 +47,12 @@ UPSTREAM_TIMEOUT = "UPSTREAM_TIMEOUT"
 EGRESS_DENIED = "EGRESS_DENIED"
 TOOL_MISCONFIGURED = "TOOL_MISCONFIGURED"
 DISCOVERY_FAILED = "DISCOVERY_FAILED"
+# A server lists more tools than TOOL_SERVER_MAX_TOOLS.
+TOO_MANY_SERVER_TOOLS = "TOO_MANY_SERVER_TOOLS"
 # A custom_python script that is not a valid tool script or fails to load.
 INVALID_PYTHON_TOOL = "INVALID_PYTHON_TOOL"
+# The Python tool runner could not be reached or did not answer: the script did not run.
+TOOL_RUNNER_UNAVAILABLE = "TOOL_RUNNER_UNAVAILABLE"
 
 
 class NotFound(AppError):
@@ -64,7 +72,7 @@ class Conflict(AppError):
 
 class UpstreamUnavailable(AppError):
     def __init__(self, message: str):
-        super().__init__(message=message, code="SERVICE_UNAVAILABLE", status_code=503)
+        super().__init__(message=message, code=SERVICE_UNAVAILABLE, status_code=503)
 
 
 class ThreadIdTaken(Exception):

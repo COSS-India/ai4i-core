@@ -7,6 +7,7 @@ from typing import Optional
 from app.core import errors
 from app.core.errors import Conflict, NotFound, ThreadIdTaken, TransientError, UpstreamUnavailable
 from app.agent.guards import unavailable_tools_message
+from app.clients import ResolvedAgent
 from app.dependencies import Runtime
 from app.repositories.runs import Identity
 from app.runtime.limits import effective_limits
@@ -15,7 +16,12 @@ from app.runtime.worker import enqueue
 logger = logging.getLogger(__name__)
 
 
-async def _resolve_active_agent(rt: Runtime, identity: Identity, agent_id: uuid.UUID, version: Optional[int]):
+async def resolve_published_agent(
+    rt: Runtime, identity: Identity, agent_id: uuid.UUID, version: Optional[int] = None
+) -> ResolvedAgent:
+    """The agent's published version (the latest when ``version`` is None) as
+    the caller's tenant sees it. 404 when there is none, 503 when the registry
+    can't be read."""
     try:
         agent = await rt.clients.resolve_agent(str(agent_id), identity.tenant_id, version)
     except TransientError as exc:
@@ -24,6 +30,11 @@ async def _resolve_active_agent(rt: Runtime, identity: Identity, agent_id: uuid.
         if version is not None:
             raise NotFound("Published agent version", errors.AGENT_VERSION_NOT_PUBLISHED)
         raise NotFound("Agent", errors.AGENT_NOT_FOUND)
+    return agent
+
+
+async def _resolve_active_agent(rt: Runtime, identity: Identity, agent_id: uuid.UUID, version: Optional[int]):
+    agent = await resolve_published_agent(rt, identity, agent_id, version)
     if agent.status != "active":
         raise Conflict(f"Agent status is {agent.status}.", errors.AGENT_SUSPENDED)
     if agent.unavailable_tools:

@@ -21,6 +21,7 @@ from fastapi import Request
 from ai4i_core.exceptions import EntityNotFoundError, InsufficientPermissionsError, ValidationError
 from app.core.identity import ROLE_ADMIN, ROLE_TENANT_ADMIN, permission_ids
 from app.registry.models.tool import Visibility
+from app.registry.repositories.visibility import Owner
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,7 @@ def is_owned(scope: CallerScope, row_tenant_id: Optional[int]) -> bool:
 
 def require_list_access(scope: CallerScope, owner: str) -> None:
     """``owner=every`` (every tenant's rows, private ones included) is ADMIN only."""
-    if owner == "every":
+    if owner == Owner.EVERY:
         require_admin(scope)
 
 
