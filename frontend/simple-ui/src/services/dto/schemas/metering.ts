@@ -16,6 +16,8 @@ export const meteringCellSchema = z.object({
   previous: z.union([z.string(), z.number(), z.null()]).optional(),
   pct_change: z.number().nullable().optional(),
   helper: z.string().nullable().optional(),
+  /** Exact count behind a compact `value` ("1.2K"); request-count KPIs only. */
+  count: z.number().int().nullable().optional(),
 });
 
 export const meteringGraphPointSchema = z.object({

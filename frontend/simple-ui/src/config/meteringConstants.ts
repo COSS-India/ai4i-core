@@ -6,6 +6,14 @@ type MeteringPresetPeriodKey = Exclude<MeteringPeriodKey, "custom">;
 /** Earliest year the custom range picker offers. */
 const CUSTOM_RANGE_MIN_YEAR = 2000;
 
+/** Dashboard sub-tabs; the first is named for the Adopter view's Institution overview. */
+const SUB_TABS = [
+  { id: "overview", label: INSTITUTION },
+  { id: "model", label: "Model" },
+  { id: "usage-spend", label: "Budget" },
+  { id: "applications", label: "Applications" },
+] as const;
+
 /** Metering & usage dashboard — copy, defaults, and configuration. */
 export const METERING = {
   ERRORS: {
@@ -80,6 +88,10 @@ export const METERING = {
       failed: "Total AI Model requests that returned an error in the selected window.",
       fallback_requests:
         "Count of requests served by a fallback Service instead of the primary Service during the selected period. This is also included in Total Requests.",
+      fallback_successful:
+        "Fallback requests that completed without error in the selected window.",
+      fallback_failed:
+        "Fallback requests that returned an error in the selected window.",
       avg_rps: "Average AI Model requests per second over the selected window.",
     },
   },
@@ -134,12 +146,9 @@ export const METERING = {
     { id: "10", label: "Top 10" },
   ] as const,
   MODEL_TOP_N_DEFAULT: 10 as const,
-  SUB_TABS: [
-    { id: "overview", label: INSTITUTION },
-    { id: "model", label: "Model" },
-    { id: "usage-spend", label: "Budget" },
-    { id: "applications", label: "Applications" },
-  ] as const,
+  SUB_TABS,
+  /** Institution Admin: the same tabs, derived from SUB_TABS, with the first one named Overview. */
+  TENANT_SUB_TABS: SUB_TABS.map((tab) => (tab.id === "overview" ? { ...tab, label: "Overview" } : tab)),
   ROLE_VIEWS: {
     adopter: "Adopter Admin",
     tenant: `${INSTITUTION} Admin`,
@@ -372,7 +381,7 @@ export const METERING = {
         TOKEN_CONSUMPTION:
           "Consumption measured in the model's own billing unit (Native units).",
         SUCCESS_RATE: "Share of successful requests for this service.",
-        FAILURE_RATE: "Share of failed requests for this service (100 − success rate).",
+        FAILURE_RATE: "Share of failed requests for this service.",
       },
     },
     RANKED_SHARE: {

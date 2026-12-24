@@ -221,7 +221,7 @@ describe('application level', () => {
     spendBudget: money(60),
     apiKeys: [
       { keyId: 1, keyName: 'Prod', maskedKey: 'ak_••••3f9c', isActive: true, allocatedBudget: money(300), spendBudget: money(50), periodSpend: money(4) },
-      { keyId: 2, keyName: 'Old', maskedKey: 'ak_••••a1b2', isActive: false, allocatedBudget: money(100), spendBudget: money(10), periodSpend: money(0) },
+      { keyId: 2, keyName: 'Old', maskedKey: 'ak_••••a1b2', isActive: false, isCurrent: false, allocatedBudget: money(100), spendBudget: money(10), periodSpend: money(0) },
     ],
   };
 
@@ -242,8 +242,11 @@ describe('application level', () => {
       name: 'Old',
       maskedKey: 'ak_••••a1b2',
       isActive: false,
+      isCurrent: false,
       budget: { allocated: 100, spent: 10 },
     });
+    // No isCurrent from the API: falls back to isActive.
+    expect(result.lines[0].isCurrent).toBe(true);
     expect(result.byLine['1']).toEqual({ spend: 4 });
     expect(result.periodTotal).toBe(4);
     expect(result.period).toBe(period);

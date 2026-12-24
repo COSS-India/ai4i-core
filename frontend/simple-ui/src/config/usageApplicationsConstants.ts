@@ -113,11 +113,10 @@ export const USAGE_APPLICATIONS = {
     COL_REQUESTS_TIP_ALL: `Requests in the selected period, and their share of all requests across ${institutions}.`,
     COL_HEALTH: "Request Health",
     COL_HEALTH_TIP: "Successful and failed requests in the selected period, as % of the application's requests.",
-    COL_FALLBACK: "Fallback Requests",
+    COL_FALLBACK: "Fallback",
     COL_FALLBACK_TIP:
-      "Requests that triggered a fallback service, each counted once. A subset of Total Requests, not a separate outcome. A higher rate is not by itself a failure.",
-    COL_FALLBACK_RATE: "Fallback Rate",
-    COL_FALLBACK_RATE_TIP: "Fallback Requests as % of the application's requests in the selected period.",
+      "Requests that triggered a fallback service, each counted once, and their share of the application's requests. A subset of Total Requests, not a separate outcome. A higher rate is not by itself a failure.",
+    FALLBACK_RATE: (pct: string) => `${pct} rate`,
     OF_INSTITUTION_REQUESTS: `of ${institution} requests`,
     OF_TOTAL: "of total",
     NO_REQUESTS: "No requests in this period",
@@ -156,8 +155,15 @@ export const USAGE_APPLICATIONS = {
 
     // API Key Performance
     KEYS_TITLE: "API Key Performance",
-    KEYS_USED: (count: string, outOf: string) => `${count} of ${outOf} API Keys recorded requests in the selected period.`,
+    KEYS_USED: (count: string, outOf: string) => `${count} of ${outOf} current API Keys recorded requests in the selected period.`,
     KEYS_NONE: "This application has no current API Keys.",
+    /** Revoked or expired keys listed because they were used in the period. */
+    KEYS_NON_CURRENT: (count: number, kind: "revoked" | "expired" | "mixed") => {
+      const what = kind === "mixed" ? "revoked or expired" : kind;
+      return count === 1
+        ? `1 ${what} API Key with requests or spend in the selected period is listed below.`
+        : `${count} ${what} API Keys with requests or spend in the selected period are listed below.`;
+    },
     KEYS_SEARCH: "Search API Keys",
     KEYS_ACTIVITY_FILTER: "Request Activity",
     KEYS_STATUS_FILTER: "Budget Status",

@@ -86,7 +86,6 @@ const SORT_KEYS: readonly ApplicationSortBy[] = [
   "requests",
   "successRate",
   "fallback",
-  "fallbackRate",
 ];
 const isSortBy = (key: string): key is ApplicationSortBy => (SORT_KEYS as readonly string[]).includes(key);
 

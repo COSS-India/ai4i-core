@@ -36,6 +36,30 @@ const FONT =
 
 const FOCUS_RING = "0 0 0 2px var(--chakra-colors-blue-500)";
 
+/**
+ * Form fields: 1px blue border + soft halo. Overrides Chakra's outline-variant
+ * `_focusVisible` too, so a field shows one light ring, not a stacked double ring.
+ * Exported for hand-built fields (e.g. a styled Box around a hidden file input).
+ */
+export const FIELD_FOCUS = {
+  borderColor: "blue.500",
+  boxShadow: "0 0 0 3px rgba(49, 130, 206, 0.15)",
+};
+
+/**
+ * Outline-variant overrides for Input / Select / Textarea. The border colour and
+ * background MUST live here, not in baseStyle: Chakra's outline variant sets
+ * `border: "1px solid"` + `borderColor: "inherit"`, and when baseStyle also has
+ * `borderColor` the merged style emits the colour BEFORE the `border` shorthand,
+ * which then resets it to the text colour (near-black borders).
+ */
+const FIELD_OUTLINE = {
+  borderColor: "ink.200",
+  bg: "white",
+  _hover: { borderColor: "ink.300" },
+  _focusVisible: FIELD_FOCUS,
+};
+
 /** Danger / warning only. Create/Save/Update use blue even if a page still passes green/ink. */
 const SOLID_SEMANTIC = new Set(["red", "orange", "yellow"]);
 /** Ghost/outline keep green for publish/success and red for destructive. */
@@ -252,19 +276,17 @@ const customTheme = extendTheme({
         size: "md",
         variant: "outline",
       },
+      variants: {
+        outline: { field: FIELD_OUTLINE },
+      },
       baseStyle: {
         field: {
           color: "ink.800",
-          bg: "white",
-          borderColor: "ink.200",
           borderRadius: "md",
           _placeholder: {
             color: "ink.400",
           },
-          _focus: {
-            borderColor: "blue.500",
-            boxShadow: FOCUS_RING,
-          },
+          _focus: FIELD_FOCUS,
           _readOnly: {
             bg: "ink.50",
             borderColor: "ink.200",
@@ -282,19 +304,17 @@ const customTheme = extendTheme({
         size: "md",
         variant: "outline",
       },
+      variants: {
+        outline: { field: FIELD_OUTLINE },
+      },
       baseStyle: {
         field: {
           color: "ink.800",
-          bg: "white",
-          borderColor: "ink.200",
           borderRadius: "md",
           _placeholder: {
             color: "ink.400",
           },
-          _focus: {
-            borderColor: "blue.500",
-            boxShadow: FOCUS_RING,
-          },
+          _focus: FIELD_FOCUS,
           _readOnly: {
             bg: "ink.50",
             borderColor: "ink.200",
@@ -312,18 +332,16 @@ const customTheme = extendTheme({
         size: "md",
         variant: "outline",
       },
+      variants: {
+        outline: FIELD_OUTLINE,
+      },
       baseStyle: {
         color: "ink.800",
-        bg: "white",
-        borderColor: "ink.200",
         borderRadius: "md",
         _placeholder: {
           color: "ink.400",
         },
-        _focus: {
-          borderColor: "blue.500",
-          boxShadow: FOCUS_RING,
-        },
+        _focus: FIELD_FOCUS,
         _readOnly: {
           bg: "ink.50",
           borderColor: "ink.200",

@@ -156,9 +156,32 @@ export function formatMaskedKey(lastChars: string | null | undefined): string {
   return tail ? `${USAGE_APPLICATIONS.MASKED_KEY_PREFIX}${tail}` : METERING.GRAPH.EMPTY_VALUE;
 }
 
-/** API Key Performance lists current keys only (not revoked or expired). */
-export function currentApiKeys(keys: readonly ApiKeyUsageItem[] | undefined): ApiKeyUsageItem[] {
-  return (keys ?? []).filter((k) => k.isCurrent !== false);
+export type ApiKeyLifecycle = "current" | "revoked" | "expired";
+
+/** Revoked (isActive false) before expired; a missing isCurrent counts as current. */
+export function apiKeyLifecycle(key: { isActive: boolean; isCurrent?: boolean }): ApiKeyLifecycle {
+  if (!key.isActive) return "revoked";
+  return key.isCurrent === false ? "expired" : "current";
+}
+
+/**
+ * API Key Performance: current keys, plus revoked or expired keys with requests
+ * or spend in the period, so the rows account for the application's figures.
+ */
+export function performanceApiKeys(keys: readonly ApiKeyUsageItem[] | undefined): ApiKeyUsageItem[] {
+  return (keys ?? []).filter(
+    (k) => apiKeyLifecycle(k) === "current" || k.requests.count > 0 || k.periodSpend.amount > 0,
+  );
+}
+
+export type NonCurrentKeys = { count: number; kind: Exclude<ApiKeyLifecycle, "current"> | "mixed" };
+
+/** How many listed keys are revoked or expired, and which; null when all are current. */
+export function nonCurrentKeys(keys: readonly ApiKeyUsageItem[]): NonCurrentKeys | null {
+  const lifecycles = keys.map(apiKeyLifecycle).filter((l): l is Exclude<ApiKeyLifecycle, "current"> => l !== "current");
+  if (lifecycles.length === 0) return null;
+  const kinds = new Set(lifecycles);
+  return { count: lifecycles.length, kind: kinds.size === 1 ? lifecycles[0] : "mixed" };
 }
 
 export function filterApiKeys(keys: readonly ApiKeyUsageItem[], filters: ApiKeyFilters): ApiKeyUsageItem[] {
