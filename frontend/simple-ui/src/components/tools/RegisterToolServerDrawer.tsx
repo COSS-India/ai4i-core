@@ -31,7 +31,10 @@ import {
   type ToolSourceType,
   type Visibility,
 } from "../../services/agentRegistryService";
+import { useRegistryLimits } from "../../hooks/useAgentRegistry";
 import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
+import { formatFileSize } from "../../utils/helpers";
+import { jsonByteSize } from "../../utils/jsonSchemaExample";
 import { showToast } from "../../utils/toast";
 
 const HINTS = FIELD_HINTS.toolServer;
@@ -65,12 +68,15 @@ const INITIAL_FORM: FormState = {
 
 type FieldErrors = Partial<Record<"name" | "endpointUrl" | "openapiDoc" | "headerName" | "secret", string>>;
 
-function parseOpenapiDoc(text: string): { value?: Record<string, unknown>; error?: string } {
+function parseOpenapiDoc(text: string, maxBytes?: number): { value?: Record<string, unknown>; error?: string } {
   if (!text.trim()) return { error: "Paste the OpenAPI document." };
   try {
     const parsed: unknown = JSON.parse(text);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { error: "The document must be a JSON object." };
+    }
+    if (maxBytes !== undefined && jsonByteSize(parsed) > maxBytes) {
+      return { error: `The document is larger than ${formatFileSize(maxBytes)}.` };
     }
     return { value: parsed as Record<string, unknown> };
   } catch (e) {
@@ -94,12 +100,12 @@ function endpointUrlError(endpointUrl: string): string | undefined {
   }
 }
 
-function validate(form: FormState, secret: string): FieldErrors {
+function validate(form: FormState, secret: string, openapiMaxBytes?: number): FieldErrors {
   const needsKey = form.credentialMode === "key";
   const checks: FieldErrors = {
     name: nameError(form.name),
     endpointUrl: endpointUrlError(form.endpointUrl),
-    openapiDoc: form.sourceType === "openapi" ? parseOpenapiDoc(form.openapiDoc).error : undefined,
+    openapiDoc: form.sourceType === "openapi" ? parseOpenapiDoc(form.openapiDoc, openapiMaxBytes).error : undefined,
     headerName: needsKey && !HEADER_NAME_RE.test(form.headerName) ? "Letters, digits and hyphens only." : undefined,
     secret: needsKey && !secret ? "Enter the API key." : undefined,
   };
@@ -343,7 +349,8 @@ export default function RegisterToolServerDrawer({
   const [isSubmitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState<AgenticApiError | null>(null);
 
-  const errors = submitted ? validate(form, secret) : {};
+  const openapiMaxBytes = useRegistryLimits("tools").data?.tool.openapi_doc_max_bytes;
+  const errors = submitted ? validate(form, secret, openapiMaxBytes) : {};
 
   const reset = () => {
     setForm(INITIAL_FORM);
@@ -363,7 +370,7 @@ export default function RegisterToolServerDrawer({
   const handleSubmit = async () => {
     setSubmitted(true);
     setApiError(null);
-    if (Object.keys(validate(form, secret)).length > 0) return;
+    if (Object.keys(validate(form, secret, openapiMaxBytes)).length > 0) return;
     setSubmitting(true);
     try {
       const server = await registerServer(form, secret);

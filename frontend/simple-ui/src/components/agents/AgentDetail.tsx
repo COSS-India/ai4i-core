@@ -115,7 +115,7 @@ const VERSION_INFO_COLUMNS: DataTableColumn<AgentVersionSummary>[] = [
     id: "published",
     header: "Published",
     grow: 2,
-    cell: (v) => <Text fontSize="sm">{v.published_at ? fmtDate(v.published_at) : "—"}</Text>,
+    cell: (v) => <Text fontSize="sm">{fmtDate(v.published_at)}</Text>,
   },
   { id: "hash", header: "Spec hash", grow: 1, cell: (v) => <ShortHash value={v.spec_hash} /> },
 ];

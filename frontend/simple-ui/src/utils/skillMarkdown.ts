@@ -13,6 +13,7 @@
  */
 
 import type { RegistryLimits } from "../services/agentRegistryService";
+import { formatFileSize } from "./helpers";
 
 const SKILL_FILE_EXTENSION = ".md";
 const SKILL_NAME_PATTERN = /^[a-z0-9-]{1,64}$/;
@@ -61,7 +62,7 @@ export function checkSkillFile(file: File, limits: SkillLimits): string | null {
   }
   if (file.size === 0) return "The file is empty.";
   if (file.size > limits.file_max_bytes) {
-    return `The file is larger than ${formatSkillSize(limits.file_max_bytes)}.`;
+    return `The file is larger than ${formatFileSize(limits.file_max_bytes)}.`;
   }
   return null;
 }
@@ -100,7 +101,7 @@ export function parseSkillMarkdown(content: string, limits: SkillLimits): SkillP
   if (!body) {
     errors.push("The file has no instructions after the front matter.");
   } else if (utf8ByteLength(body) > limits.content_max_bytes) {
-    errors.push(`The instructions are larger than ${formatSkillSize(limits.content_max_bytes)}.`);
+    errors.push(`The instructions are larger than ${formatFileSize(limits.content_max_bytes)}.`);
   }
 
   return errors.length ? { ok: false, errors } : { ok: true, skill: { name, description, body } };
@@ -133,9 +134,3 @@ Reply with:
 - **Recommended service:** its name and why it fits
 - **Alternatives:** other services that also fit, if any
 `;
-
-/** "812 B" or "4.2 KB". */
-export function formatSkillSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  return `${(bytes / 1024).toFixed(1)} KB`;
-}

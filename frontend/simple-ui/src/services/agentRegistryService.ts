@@ -81,6 +81,8 @@ export const agentRegistryKeys = {
   /** Every tool catalog list, whatever its filters. */
   toolLists: ["tools"] as const,
   tools: (owner: OwnerFilter, tenantId?: number) => ["tools", owner, tenantId ?? null] as const,
+  /** Every tool detail; prefix of ``tool(id)``. */
+  toolDetails: ["tool"] as const,
   tool: (id: string) => ["tool", id] as const,
   toolTests: (id: string) => ["tool", id, "tests"] as const,
   agents: ["agents"] as const,
@@ -116,9 +118,9 @@ export interface ToolServerCreateBody {
 /** Lifecycle step of an agent version after publish: published → deprecated, deprecated → retired. */
 export type VersionStep = "deprecate" | "retire";
 
-export async function listToolServers(): Promise<ToolServerListItem[]> {
+export async function listToolServers(): Promise<CappedList<ToolServerListItem>> {
   const response = await apiClient.get(ep.toolServers);
-  return toolServerListResponseSchema.parse(response.data).data.items;
+  return toolServerListResponseSchema.parse(response.data).data;
 }
 
 export async function getToolServer(serverId: string): Promise<ToolServerDetail> {

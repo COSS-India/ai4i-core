@@ -130,7 +130,7 @@ function buildColumns(
       sortAccessor: (t) => t.published_at ?? "",
       cell: (t) => (
         <Text fontSize="sm" color={t.published_at ? undefined : "ink.400"}>
-          {t.published_at ? fmtDate(t.published_at) : EMPTY_VALUE}
+          {fmtDate(t.published_at)}
         </Text>
       ),
     },

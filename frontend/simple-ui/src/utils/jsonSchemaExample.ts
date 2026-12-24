@@ -36,6 +36,11 @@ export function exampleFromSchema(schema: unknown, depth = 0): unknown {
 }
 
 /** Parses an editor's JSON text; `error` says why it can't be used. */
+/** Size of ``value`` as compact JSON, the way the registry measures documents and arguments. */
+export function jsonByteSize(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length;
+}
+
 export function parseJsonObject(text: string): { value: Record<string, unknown> | null; error: string | null } {
   if (!text.trim()) return { value: {}, error: null };
   try {

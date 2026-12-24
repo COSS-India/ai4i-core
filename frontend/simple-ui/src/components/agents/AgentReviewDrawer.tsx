@@ -22,6 +22,7 @@ import FormDrawer from "../common/FormDrawer";
 import FormSection from "../common/FormSection";
 import LoadingSpinner from "../common/LoadingSpinner";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
+import LoadErrorAlert from "../agentic/LoadErrorAlert";
 import ReviewPanel from "../agentic/ReviewPanel";
 import TestResultView, { TestOutcomeBadge } from "../agentic/TestResultView";
 import { isInReview, StatusBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
@@ -187,6 +188,18 @@ export default function AgentReviewDrawer({
         <Center py={10}>
           <LoadingSpinner label="Loading version..." />
         </Center>
+      ) : null}
+      {versionQuery.isError ? (
+        <LoadErrorAlert
+          error={parseAgenticError(versionQuery.error, "Could not load this version.")}
+          onRetry={() => void versionQuery.refetch()}
+        />
+      ) : null}
+      {item && testsQuery.isError ? (
+        <LoadErrorAlert
+          error={parseAgenticError(testsQuery.error, "Could not load this version's tests.")}
+          onRetry={() => void testsQuery.refetch()}
+        />
       ) : null}
       {item ? (
         <VStack align="stretch" spacing={5}>

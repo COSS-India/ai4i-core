@@ -5,7 +5,7 @@ import React, { useMemo, useState } from "react";
 import DataTable, { DEFAULT_PAGE_SIZE_OPTIONS, type DataTableColumn } from "../common/table";
 import CreateButton from "../common/CreateButton";
 import ManagementPageHeader from "../common/ManagementPageHeader";
-import { SOURCE_TYPE_LABELS, StatusBadge } from "../agentic/agenticDisplay";
+import { ListCutNotice, SOURCE_TYPE_LABELS, StatusBadge } from "../agentic/agenticDisplay";
 import LoadErrorAlert from "../agentic/LoadErrorAlert";
 import RegisterToolServerDrawer from "./RegisterToolServerDrawer";
 import ToolCatalog from "./ToolCatalog";
@@ -101,7 +101,7 @@ export default function ToolServersManagement({ canManage, canPublish }: Readonl
     queryFn: listToolServers,
     staleTime: 30 * 1000,
   });
-  const servers = useMemo(() => serversQuery.data ?? [], [serversQuery.data]);
+  const servers = useMemo(() => serversQuery.data?.items ?? [], [serversQuery.data]);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return q ? servers.filter((s) => s.name.toLowerCase().includes(q)) : servers;
@@ -155,6 +155,9 @@ export default function ToolServersManagement({ canManage, canPublish }: Readonl
                 ) : undefined
               }
               noResultsMessage="No tool servers match your search."
+              filterToolbarRightContent={
+                serversQuery.data?.truncated ? <ListCutNotice count={servers.length} what="tool servers" /> : undefined
+              }
               unfilteredCount={servers.length}
               hasActiveFilters={search.trim() !== ""}
               onClearFilters={() => setSearch("")}

@@ -186,7 +186,9 @@ export const toolCapabilityDataSchema = z.object({
 const envelope = <T extends z.ZodTypeAny>(data: T) =>
   z.object({ success: z.boolean(), data, meta: messageMetaSchema });
 
-export const toolServerListResponseSchema = envelope(z.object({ items: z.array(toolServerListItemSchema) }));
+export const toolServerListResponseSchema = envelope(
+  z.object({ items: z.array(toolServerListItemSchema), truncated: z.boolean() }),
+);
 export const toolServerDetailResponseSchema = envelope(toolServerDetailSchema);
 export const toolServerUpdateResponseSchema = envelope(toolServerItemSchema);
 export const credentialStateResponseSchema = envelope(credentialStateSchema);
@@ -474,7 +476,7 @@ export const toolStepEventSchema = z.object({
   exposed_name: z.string(),
   status: z.string(),
   error_code: z.string().nullish(),
-  latency_ms: z.number().optional(),
+  latency_ms: z.number().nullish(),
 });
 export const messageDeltaEventSchema = z.object({
   role: z.string(),
@@ -490,8 +492,6 @@ export const runTerminalEventSchema = z.object({
 
 export type ToolSourceType = z.infer<typeof toolSourceTypeSchema>;
 export type ToolServerStatus = z.infer<typeof toolServerStatusSchema>;
-export type ToolStatus = z.infer<typeof toolStatusSchema>;
-export type ToolSideEffect = z.infer<typeof toolSideEffectSchema>;
 export type AuthScheme = z.infer<typeof authSchemeSchema>;
 export type Visibility = z.infer<typeof visibilitySchema>;
 export type CredentialState = z.infer<typeof credentialStateSchema>;
@@ -503,19 +503,15 @@ export type ToolServerDetail = z.infer<typeof toolServerDetailSchema>;
 export type ToolDetail = z.infer<typeof toolDetailSchema>;
 export type TestCallResult = z.infer<typeof testCallResultSchema>;
 export type ToolTestItem = z.infer<typeof toolTestItemSchema>;
-export type AgentToolTestResult = z.infer<typeof agentToolTestResultSchema>;
 export type AgentVersionTestItem = z.infer<typeof agentVersionTestItemSchema>;
 export type RefreshData = z.infer<typeof refreshDataSchema>;
 export type ToolCapabilityData = z.infer<typeof toolCapabilityDataSchema>;
-export type SkillStatus = z.infer<typeof skillStatusSchema>;
 export type SkillItem = z.infer<typeof skillItemSchema>;
 export type SkillListItem = z.infer<typeof skillListItemSchema>;
 export type SkillVersionSummary = z.infer<typeof skillVersionSummarySchema>;
 export type SkillVersionItem = z.infer<typeof skillVersionItemSchema>;
 export type SkillDetail = z.infer<typeof skillDetailSchema>;
-export type SkillBindingItem = z.infer<typeof skillBindingItemSchema>;
 export type AgentStatus = z.infer<typeof agentStatusSchema>;
-export type BindingItem = z.infer<typeof bindingItemSchema>;
 export type AgentVersionSummary = z.infer<typeof agentVersionSummarySchema>;
 export type AgentVersionItem = z.infer<typeof agentVersionItemSchema>;
 export type AgentItem = z.infer<typeof agentItemSchema>;
@@ -540,7 +536,6 @@ export const registryLimitsSchema = z.object({
     max_skills: z.number().int(),
   }),
   tool: z.object({
-    description_max_bytes: z.number().int(),
     openapi_doc_max_bytes: z.number().int(),
     test_arguments_max_bytes: z.number().int(),
     timeout_ms: limitRangeSchema,
@@ -552,7 +547,6 @@ export const registryLimitsSchema = z.object({
     description_max_chars: z.number().int(),
   }),
   review_comment_max_chars: z.number().int(),
-  request_max_bytes: z.number().int(),
 });
 export const registryLimitsResponseSchema = z.object({ success: z.boolean(), data: registryLimitsSchema });
 export type RegistryLimits = z.infer<typeof registryLimitsSchema>;

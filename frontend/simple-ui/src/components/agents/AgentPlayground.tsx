@@ -19,20 +19,9 @@ import React, { useEffect, useRef, useState } from "react";
 import FieldLabel from "../common/FieldLabel";
 import Markdown from "../common/Markdown";
 import ReadOnlyField from "../common/ReadOnlyField";
-import { JsonBlock, formatCount } from "../agentic/agenticDisplay";
+import { JsonBlock, StatusBadge, formatCount } from "../agentic/agenticDisplay";
 import { isTurnActive, useAgentRun, type TimelineItem, type Turn } from "../../hooks/useAgentRun";
 import type { AgentDetail } from "../../services/agentRegistryService";
-
-const TURN_STATUS_BADGE: Record<Turn["status"], { label: string; colorScheme: string }> = {
-  starting: { label: "Starting", colorScheme: "gray" },
-  queued: { label: "Queued", colorScheme: "gray" },
-  running: { label: "Running", colorScheme: "blue" },
-  completed: { label: "Completed", colorScheme: "green" },
-  failed: { label: "Failed", colorScheme: "red" },
-  cancelled: { label: "Cancelled", colorScheme: "orange" },
-  expired: { label: "Expired", colorScheme: "red" },
-  error: { label: "Error", colorScheme: "red" },
-};
 
 const TOOL_STATUS_COLOR: Record<string, string> = {
   started: "blue",
@@ -116,7 +105,6 @@ function FinalOutput({ output }: Readonly<{ output: unknown }>) {
 }
 
 function TurnCard({ turn, onCancel }: Readonly<{ turn: Turn; onCancel: () => void }>) {
-  const badge = TURN_STATUS_BADGE[turn.status];
   const active = isTurnActive(turn);
   return (
     <VStack align="stretch" spacing={3}>
@@ -128,9 +116,7 @@ function TurnCard({ turn, onCancel }: Readonly<{ turn: Turn; onCancel: () => voi
       <Box borderWidth="1px" borderColor="ink.200" borderRadius="lg" p={4}>
         <HStack justify="space-between" mb={3} flexWrap="wrap" gap={2}>
           <HStack spacing={2}>
-            <Badge colorScheme={badge.colorScheme} fontSize="xs" px={2} py={0.5} borderRadius="md">
-              {badge.label}
-            </Badge>
+            <StatusBadge status={turn.status} />
             {active ? <Spinner size="sm" label="Run in progress" /> : null}
             {turn.reconnecting ? (
               <Text fontSize="xs" color="orange.600">

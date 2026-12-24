@@ -195,11 +195,6 @@ export function canReadAgents(permissions?: readonly string[]): boolean {
   return hasPermission(permissions, AgenticPermission.agentsRead);
 }
 
-/** Any agentic page. */
-export function canReadAgentRegistry(permissions?: readonly string[]): boolean {
-  return canReadTools(permissions) || canReadAgents(permissions);
-}
-
 /** PATCH /models/{id}/tool-capability: model.update at the edge and ADMIN in platform-core. */
 export function canSetModelToolCapability(roles?: string[]): boolean {
   return isPlatformAdminUser(roles);

@@ -57,6 +57,8 @@ type BindingsEditorProps = {
   isCatalogLoading: boolean;
   catalogError: string | null;
   catalogTruncated: boolean;
+  /** The platform's AGENT_MAX_TOOLS (GET limits). */
+  maxTools: number;
   errors: AgentFormErrors;
 };
 
@@ -74,6 +76,7 @@ function BindingsEditor({
   isCatalogLoading,
   catalogError,
   catalogTruncated,
+  maxTools,
   errors,
 }: Readonly<BindingsEditorProps>) {
   // Only published tools on an active server are offered; a tool already bound stays listed, whatever its state.
@@ -188,10 +191,12 @@ function BindingsEditor({
           size="sm"
           variant="outline"
           leftIcon={<AddIcon />}
+          isDisabled={bindings.length >= maxTools}
           onClick={() => onChange([...bindings, { key: newBindingKey(), toolId: "", exposedName: "" }])}
         >
           Add tool
         </Button>
+        {bindings.length >= maxTools ? <FieldHint>{`An agent can use at most ${maxTools} tools.`}</FieldHint> : null}
       </Box>
     </VStack>
   );
@@ -200,11 +205,13 @@ function BindingsEditor({
 type SkillsEditorProps = {
   skills: SkillDraft[];
   onChange: (skills: SkillDraft[]) => void;
+  /** The platform's AGENT_MAX_SKILLS (GET limits). */
+  maxSkills: number;
   errors: AgentFormErrors;
 };
 
 /** Pick skills from the Skills page. Only skills with a published version can be bound. */
-function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>) {
+function SkillsEditor({ skills, onChange, maxSkills, errors }: Readonly<SkillsEditorProps>) {
   const skillsQuery = useQuery({ queryKey: skillsKeys.list("all"), queryFn: () => listSkills("all") });
   const available = (skillsQuery.data?.items ?? []).filter((s) => s.latest_published_version !== null);
   const byId = new Map(available.map((s) => [s.id, s]));
@@ -303,11 +310,12 @@ function SkillsEditor({ skills, onChange, errors }: Readonly<SkillsEditorProps>)
           size="sm"
           variant="outline"
           leftIcon={<AddIcon />}
-          isDisabled={skills.length >= available.length}
+          isDisabled={skills.length >= Math.min(available.length, maxSkills)}
           onClick={() => onChange([...skills, { key: newSkillKey(), skillId: "" }])}
         >
           Add skill
         </Button>
+        {skills.length >= maxSkills ? <FieldHint>{`An agent can use at most ${maxSkills} skills.`}</FieldHint> : null}
       </Box>
     </VStack>
   );
@@ -490,12 +498,18 @@ export default function AgentVersionFields({
           isCatalogLoading={isCatalogLoading}
           catalogError={catalogError}
           catalogTruncated={catalogTruncated}
+          maxTools={limits.max_tools}
           errors={errors}
         />
       </FormSection>
 
       <FormSection title="Skills" description="Add skills from the Skills page. The agent can follow the skills listed here.">
-        <SkillsEditor skills={form.skills} onChange={(skills) => set("skills", skills)} errors={errors} />
+        <SkillsEditor
+          skills={form.skills}
+          onChange={(skills) => set("skills", skills)}
+          maxSkills={limits.max_skills}
+          errors={errors}
+        />
       </FormSection>
     </VStack>
   );

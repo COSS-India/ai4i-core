@@ -22,7 +22,7 @@ import {
   VStack,
 } from "@chakra-ui/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import ConfirmDialog from "../common/ConfirmDialog";
 import FieldHint from "../common/FieldHint";
 import FieldLabel from "../common/FieldLabel";
@@ -32,6 +32,7 @@ import FormSection from "../common/FormSection";
 import LoadingSpinner from "../common/LoadingSpinner";
 import ReadOnlyField from "../common/ReadOnlyField";
 import ApiErrorAlert from "../agentic/ApiErrorAlert";
+import LoadErrorAlert from "../agentic/LoadErrorAlert";
 import ReviewPanel from "../agentic/ReviewPanel";
 import TestResultView, { TestOutcomeBadge } from "../agentic/TestResultView";
 import { isInReview, JsonBlock, ShortHash, SideEffectBadge, ToolStatusBadge } from "../agentic/agenticDisplay";
@@ -51,7 +52,8 @@ import {
 } from "../../services/agentRegistryService";
 import { useRegistryLimits } from "../../hooks/useAgentRegistry";
 import { parseAgenticError, type AgenticApiError } from "../../utils/agenticErrors";
-import { exampleFromSchema, parseJsonObject } from "../../utils/jsonSchemaExample";
+import { formatFileSize } from "../../utils/helpers";
+import { exampleFromSchema, jsonByteSize, parseJsonObject } from "../../utils/jsonSchemaExample";
 import { showToast } from "../../utils/toast";
 import { fmtDate } from "../../utils/valueFormatters";
 
@@ -316,7 +318,8 @@ function LimitsEditor({ tool, onSaved }: Readonly<{ tool: ToolDetail; onSaved: (
   const [maxBytes, setMaxBytes] = useState(String(tool.max_output_bytes));
   const [isSaving, setSaving] = useState(false);
   const [error, setError] = useState<AgenticApiError | null>(null);
-  const limits = useRegistryLimits("tools").data?.tool;
+  const limitsQuery = useRegistryLimits("tools");
+  const limits = limitsQuery.data?.tool;
   const timeout = Number(timeoutMs);
   const bytes = Number(maxBytes);
   const timeoutError = rangeError(timeout, limits?.timeout_ms, "ms");
@@ -363,6 +366,12 @@ function LimitsEditor({ tool, onSaved }: Readonly<{ tool: ToolDetail; onSaved: (
       <Text fontSize="xs" color="ink.500">
         Limits don&apos;t change the definition: a published tool stays published.
       </Text>
+      {limitsQuery.isError ? (
+        <LoadErrorAlert
+          error={parseAgenticError(limitsQuery.error, "Could not load the platform limits.")}
+          onRetry={() => void limitsQuery.refetch()}
+        />
+      ) : null}
       {error ? <ApiErrorAlert error={error} title="Could not save" /> : null}
       <HStack justify="flex-end">
         <Button
@@ -387,11 +396,22 @@ function ToolTester({
 }: Readonly<{ tool: ToolDetail; tests: ToolTestItem[]; isLoading: boolean; onTested: () => Promise<void> }>) {
   const queryClient = useQueryClient();
   const [text, setText] = useState(() => pretty(tests[0]?.arguments ?? exampleFromSchema(tool.input_schema) ?? {}));
+  // Tests usually load after the drawer opens: prefill from the newest one until the user edits.
+  const edited = useRef(false);
+  const newestTest = tests[0];
+  useEffect(() => {
+    if (newestTest && !edited.current) setText(pretty(newestTest.arguments));
+  }, [newestTest]);
+  const maxBytes = useRegistryLimits("tools").data?.tool.test_arguments_max_bytes;
   const [isTesting, setTesting] = useState(false);
   const [error, setError] = useState<AgenticApiError | null>(null);
   // Outputs aren't stored: the last run's is kept here while the drawer is open.
   const [lastRun, setLastRun] = useState<{ id: string; result: TestCallResult } | null>(null);
-  const parsed = parseJsonObject(text);
+  const json = parseJsonObject(text);
+  const parsed =
+    json.value && maxBytes !== undefined && jsonByteSize(json.value) > maxBytes
+      ? { value: null, error: `The arguments are larger than ${formatFileSize(maxBytes)}.` }
+      : json;
 
   const run = async () => {
     if (!parsed.value) return;
@@ -416,7 +436,10 @@ function ToolTester({
         <FieldLabel hint="Sent to the tool as its arguments, checked against the input schema first.">Arguments</FieldLabel>
         <Textarea
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            edited.current = true;
+            setText(e.target.value);
+          }}
           fontFamily="mono"
           fontSize="xs"
           rows={6}

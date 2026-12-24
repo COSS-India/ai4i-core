@@ -70,7 +70,13 @@ export interface Turn {
   cancelRequested: boolean;
 }
 
-const TERMINAL_EVENTS = new Set(["run.completed", "run.failed", "run.cancelled"]);
+/** The status a terminal event implies when its payload carries no usable one. */
+const TERMINAL_FALLBACK_STATUS: Record<string, TurnStatus> = {
+  "run.completed": "completed",
+  "run.cancelled": "cancelled",
+  "run.failed": "failed",
+};
+const TERMINAL_EVENTS: ReadonlySet<string> = new Set(Object.keys(TERMINAL_FALLBACK_STATUS));
 const MAX_RECONNECTS = 6;
 
 const ACTIVE_STATUSES: ReadonlySet<TurnStatus> = new Set(["starting", "queued", "running"]);
@@ -147,12 +153,6 @@ function applyMessageDelta(turn: Turn, data: unknown, seq: Seq): Turn {
   return { ...turn, timeline: [...turn.timeline, { kind: "message", seq, content: parsed.data.content }] };
 }
 
-/** The status a terminal event implies when its payload carries no usable one. */
-const TERMINAL_FALLBACK_STATUS: Record<string, TurnStatus> = {
-  "run.completed": "completed",
-  "run.cancelled": "cancelled",
-  "run.failed": "failed",
-};
 const TERMINAL_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled", "expired"]);
 
 function applyRunTerminal(turn: Turn, data: unknown, event: string): Turn {

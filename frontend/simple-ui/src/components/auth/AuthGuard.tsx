@@ -6,7 +6,7 @@ import { useRouter } from 'next/router';
 import { Center } from '@chakra-ui/react';
 import LoadingSpinner from '../common/LoadingSpinner';
 import { useAuth } from '../../hooks/useAuth';
-import { canAccessNotificationsAlerts, canAccessUsageDashboard, canReadAgentRegistry, isPlatformAdminUser, isUsageViewerUser, userMayManageApiKeys } from '../../utils/rbac';
+import { canAccessNotificationsAlerts, canAccessUsageDashboard, canReadAgents, canReadTools, isPlatformAdminUser, isUsageViewerUser, userMayManageApiKeys } from '../../utils/rbac';
 
 function routeMatches(pathname: string, route: string): boolean {
   if (route === "/") return pathname === "/";
@@ -40,7 +40,9 @@ const notificationsAlertsRoutes = new Set(['/notifications-alerts']);
 const usageDashboardRoutes = new Set(['/usage-dashboard']);
 
 // Agentic framework: roles holding tools.read / agents.read.
-const agenticRoutes = new Set(['/agents', '/tools', '/skills']);
+// Agentic pages: each needs the permission its sidebar entry needs.
+const agentRoutes = new Set(['/agents']);
+const toolRoutes = new Set(['/tools', '/skills']);
 
 // Institution admins manage API keys (not self-service for plain USER role).
 const apiKeyManagementRoutes = new Set(['/api-key-management']);
@@ -66,7 +68,8 @@ type AccessRule = {
 const accessRules: AccessRule[] = [
   { routes: adminOnlyRoutes, allowed: ({ roles }) => isPlatformAdminUser(roles), redirectTo: '/' },
   { routes: notificationsAlertsRoutes, allowed: ({ roles }) => canAccessNotificationsAlerts(roles), redirectTo: '/' },
-  { routes: agenticRoutes, allowed: ({ permissions }) => canReadAgentRegistry(permissions), redirectTo: '/' },
+  { routes: agentRoutes, allowed: ({ permissions }) => canReadAgents(permissions), redirectTo: '/' },
+  { routes: toolRoutes, allowed: ({ permissions }) => canReadTools(permissions), redirectTo: '/' },
   { routes: usageDashboardRoutes, allowed: ({ roles }) => canAccessUsageDashboard(roles), redirectTo: '/' },
   { routes: apiKeyManagementRoutes, allowed: ({ roles }) => userMayManageApiKeys(roles), redirectTo: '/profile' },
 ];

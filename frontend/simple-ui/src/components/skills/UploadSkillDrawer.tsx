@@ -21,6 +21,7 @@ import FormActions from "../common/FormActions";
 import FormDrawer from "../common/FormDrawer";
 import FormSection from "../common/FormSection";
 import SkillPreview from "./SkillPreview";
+import LoadErrorAlert from "../agentic/LoadErrorAlert";
 import VisibilityChoice from "../agentic/VisibilityChoice";
 import type { Visibility } from "../../services/agentRegistryService";
 import { useRegistryLimits } from "../../hooks/useAgentRegistry";
@@ -30,11 +31,11 @@ import {
   parseSkillMarkdown,
   SAMPLE_SKILL_FILE_NAME,
   SAMPLE_SKILL_MD,
-  formatSkillSize,
   utf8ByteLength,
   type ParsedSkill,
 } from "../../utils/skillMarkdown";
 import { parseAgenticError } from "../../utils/agenticErrors";
+import { formatFileSize } from "../../utils/helpers";
 import { showToast } from "../../utils/toast";
 
 type UploadSkillDrawerProps = {
@@ -101,7 +102,11 @@ export default function UploadSkillDrawer({
     setFileName(file?.name ?? "");
     if (!file) return;
     if (!limits) {
-      setErrors(["The platform limits haven't loaded yet. Try again in a moment."]);
+      setErrors([
+        limitsQuery.isError
+          ? "The platform limits could not be loaded. Retry above, then pick the file again."
+          : "The platform limits haven't loaded yet. Try again in a moment.",
+      ]);
       return;
     }
 
@@ -180,6 +185,12 @@ export default function UploadSkillDrawer({
       }
     >
       <VStack spacing={0} align="stretch">
+        {limitsQuery.isError ? (
+          <LoadErrorAlert
+            error={parseAgenticError(limitsQuery.error, "Could not load the platform limits.")}
+            onRetry={() => void limitsQuery.refetch()}
+          />
+        ) : null}
         <FormSection title="Upload Skill File">
           <HStack
             mb={5}
@@ -270,7 +281,7 @@ export default function UploadSkillDrawer({
             </Box>
             <FieldHint mt={2}>
               {limits
-                ? `Markdown (.md) only · file up to ${formatSkillSize(limits.file_max_bytes)} · instructions up to ${formatSkillSize(limits.content_max_bytes)}`
+                ? `Markdown (.md) only · file up to ${formatFileSize(limits.file_max_bytes)} · instructions up to ${formatFileSize(limits.content_max_bytes)}`
                 : "Markdown (.md) only"}
             </FieldHint>
 

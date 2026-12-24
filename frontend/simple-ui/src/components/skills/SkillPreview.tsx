@@ -3,7 +3,7 @@ import React from "react";
 import FormSection from "../common/FormSection";
 import Markdown from "../common/Markdown";
 import ReadOnlyField from "../common/ReadOnlyField";
-import { formatSkillSize } from "../../utils/skillMarkdown";
+import { formatFileSize } from "../../utils/helpers";
 
 type SkillPreviewProps = {
   name: string;
@@ -38,7 +38,7 @@ export default function SkillPreview({
           <ReadOnlyField label="Description" fullWidth>
             {description}
           </ReadOnlyField>
-          <ReadOnlyField label="Size">{formatSkillSize(sizeBytes)}</ReadOnlyField>
+          <ReadOnlyField label="Size">{formatFileSize(sizeBytes)}</ReadOnlyField>
           {extraFields}
         </SimpleGrid>
       </FormSection>

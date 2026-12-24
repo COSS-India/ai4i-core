@@ -132,7 +132,7 @@ const TOOL_COLUMNS: DataTableColumn<ToolItem>[] = [
     id: "published",
     header: "Published",
     grow: 2,
-    cell: (t) => <Text fontSize="sm">{t.published_at ? fmtDate(t.published_at) : EMPTY_VALUE}</Text>,
+    cell: (t) => <Text fontSize="sm">{fmtDate(t.published_at)}</Text>,
   },
 ];
 
@@ -170,7 +170,7 @@ export default function ToolServerDetail({ serverId, canManage, canPublish, isPl
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolServers }),
         queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolLists }),
-        queryClient.invalidateQueries({ queryKey: ["tool"] }),
+        queryClient.invalidateQueries({ queryKey: agentRegistryKeys.toolDetails }),
       ]);
       setRefreshResult(result);
     } catch (error) {

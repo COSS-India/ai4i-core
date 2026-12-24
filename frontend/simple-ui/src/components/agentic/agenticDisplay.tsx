@@ -1,5 +1,6 @@
 import { Badge, Box, Code, HStack, Text, Tooltip } from "@chakra-ui/react";
 import React from "react";
+import { EMPTY_VALUE } from "../../utils/valueFormatters";
 
 type BadgeDef = { label: string; colorScheme: string };
 
@@ -18,6 +19,9 @@ const STATUS_BADGES: Record<string, BadgeDef> = {
   failed: { label: "Failed", colorScheme: "red" },
   cancelled: { label: "Cancelled", colorScheme: "orange" },
   expired: { label: "Expired", colorScheme: "red" },
+  // A Playground turn before its run exists, and one whose request failed.
+  starting: { label: "Starting", colorScheme: "gray" },
+  error: { label: "Error", colorScheme: "red" },
 };
 
 /** Lifecycle badge for servers, tools, agents, versions and runs. */
@@ -88,7 +92,7 @@ export function ShortHash({ value }: Readonly<{ value: string | null | undefined
   if (!value) {
     return (
       <Text as="span" fontSize="sm" color="ink.400">
-        —
+        {EMPTY_VALUE}
       </Text>
     );
   }
