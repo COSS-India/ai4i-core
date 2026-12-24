@@ -1044,8 +1044,9 @@ async def audio_translations(
 # OpenAI-compatible text-to-speech — JSON in, raw audio bytes out.
 #
 # The model's service must be a tts service whose upstream serves OpenAI's
-# /v1/audio/speech, registered with its /v1 base like the /audio/transcriptions
-# services (e.g. http://host:8010/v1); /audio/speech is appended to it. The request body is forwarded unchanged (bar `model`,
+# /v1/audio/speech, registered as http://host:port or http://host:port/v1 like
+# every OpenAI-compatible service; the call goes to http://host:port/v1/audio/speech
+# either way. The request body is forwarded unchanged (bar `model`,
 # swapped for the upstream model name), and the audio bytes and headers
 # (Content-Type, X-Sample-Rate, ...) come back unchanged. Billed per input
 # character under the tts inference type, like /tts/inference.
