@@ -1,8 +1,9 @@
 """End-to-end scenarios for the agentic framework, through the edge (forward-auth).
 
-Needs: edge on :8088, auth, platform-core, inference, tool-gateway, agent-runtime,
-mcp_server.py on :8098, openapi_server.py on :8100, the billing consumer, OpenSearch,
-an OpenAI-compatible model service, and the Python tool runner (runner_main.py on :8097,
+Needs: edge_proxy.py on :8088 (or the API gateway), auth, platform-core, inference,
+harness-service (registry, tool gateway and runtime, :8096), mcp_server.py on :8098,
+openapi_server.py on :8100, the billing consumer, OpenSearch, an OpenAI-compatible model
+service, and the Python tool runner (runner_main.py on :8097,
 EGRESS_ALLOW_HOSTS=localhost:8100; harness with PYTHON_RUNNER_URL and PYTHON_RUNNER_TOKEN).
 Env: TOKEN_A, TOKEN_B (tenant admins of two tenants), TOKEN_ADMIN, TOKEN_USER_A, TOKEN_VIEWER,
      INTERNAL_TOKEN, MODEL_ID, SERVICE_ID,
@@ -10,8 +11,10 @@ Env: TOKEN_A, TOKEN_B (tenant admins of two tenants), TOKEN_ADMIN, TOKEN_USER_A,
      The billing scenario reads E2E_UI_EMAIL/E2E_UI_PASSWORD/E2E_API_KEY/E2E_API_KEY_ID from
      .local-test.env. The process scenarios (scripted only) need RUNTIME_START, a shell command
      that execs one agent-runtime in the foreground (PORT selects its port), RUNTIME_LOG_DIR and
-     REDIS_URL (the runtime's Redis).
+     REDIS_URL (the runtime's Redis); REPLICA_PORT (default 8196) is the second replica's port.
+     PSQL is the psql command for the platform database (default: the local scratch container).
 """
+import base64
 import json
 import os
 import signal
@@ -29,7 +32,7 @@ import httpx
 
 EDGE = os.getenv("EDGE_URL", "http://localhost:8088") + "/api/v1"
 AUTH = os.getenv("AUTH_URL", "http://localhost:8081")
-# The tool gateway is in-process inside harness-service now (app/gateway/), same port.
+# The tool gateway runs in harness-service (app/gateway/), on the runtime's port.
 GATEWAY = os.getenv("GATEWAY_URL", "http://localhost:8096")
 MCP_URL = os.getenv("MCP_URL", "http://localhost:8098/mcp")
 MCP_BASE = MCP_URL.rsplit("/", 1)[0]
@@ -43,6 +46,17 @@ RUN_STREAM, RUN_GROUP = "agent-runs", "agent-runtime"
 SCRIPTED = os.getenv("SCRIPTED") == "1"
 TA, TB, TADMIN = os.environ["TOKEN_A"], os.environ["TOKEN_B"], os.environ["TOKEN_ADMIN"]
 TUSER, TVIEWER = os.environ["TOKEN_USER_A"], os.environ["TOKEN_VIEWER"]
+RUNTIME_PORT = httpx.URL(GATEWAY).port or 80
+REPLICA_PORT = int(os.getenv("REPLICA_PORT", "8196"))
+
+
+def tenant_of(token: str) -> int:
+    """The token's tenant_id claim (read, not verified: auth-service verifies it)."""
+    payload = token.split(".")[1]
+    return int(json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["tenant_id"])
+
+
+TENANT_A, TENANT_B = tenant_of(TA), tenant_of(TB)
 c = httpx.Client(timeout=120)
 RESULTS: list[tuple[str, bool, str]] = []
 SUFFIX = uuid.uuid4().hex[:6]
@@ -165,7 +179,7 @@ def mcp_starts(tag):
     return [x for x in mcp_calls() if x["arguments"].get("tag") == tag and x["phase"] == "start"]
 
 
-def mint_run_token(run_id, agent_id, agent_version_id, tenant_id=1, ttl=60):
+def mint_run_token(run_id, agent_id, agent_version_id, tenant_id=TENANT_A, ttl=60):
     r = c.post(f"{AUTH}/internal/run-tokens", headers={"X-Internal-Service-Token": os.environ["INTERNAL_TOKEN"]},
                json={"tenant_id": tenant_id, "user_id": str(uuid.uuid4()), "application_id": None, "api_key_id": None, "tier_id": None,
                      "agent_id": agent_id, "agent_name": "e2e-agent", "agent_version_id": agent_version_id, "run_id": run_id,
@@ -311,7 +325,7 @@ def _visibility(kind, item_id, tok, visibility, confirm=False):
 
 def scenario_sharing(service_id):
     """Tenant A (TA) shares a tool server and an agent; tenant B (TB) finds and uses them."""
-    tenant_b = 514
+    tenant_b = TENANT_B
     open_url = f"{MCP_BASE}/open/mcp"
     r = register(f"in.e2e.share{SUFFIX}", open_url)
     assert r.status_code in (200, 201), r.text
@@ -665,8 +679,7 @@ def scenario_cancel(slow_agent):
 
     # The in-flight call finishes upstream; the run must stop at the next step boundary.
     poll(lambda: [x for x in mcp_calls() if x["arguments"].get("tag") == tag and x["phase"] == "end"], bool, timeout=30)
-    time.sleep(4)
-    res = data(c.get(f"{EDGE}/runs/{rid}", headers=h(TA)))
+    res = poll(lambda: data(c.get(f"{EDGE}/runs/{rid}", headers=h(TA))), lambda r: r["status"] != "running", timeout=30)
     ev = events(rid)
     types = [e["type"] for e in ev]
     after = events(rid, after=ev[-1]["id"]) if ev else []
@@ -828,10 +841,10 @@ def scenario_concurrency(agent):
 def scenario_replicas(slow_agent):
     import redis
     rds = redis.Redis.from_url(REDIS_URL, decode_responses=True)
-    proc, ok = spawn_runtime(8196, "runtime-replica.log")
-    check("second runtime replica starts on :8196", ok)
+    proc, ok = spawn_runtime(REPLICA_PORT, "runtime-replica.log")
+    check(f"second runtime replica starts on :{REPLICA_PORT}", ok)
     time.sleep(3)
-    main_pid = listener_pid(8096)
+    main_pid = listener_pid(RUNTIME_PORT)
     tags = [f"rep{SUFFIX}x{i}" for i in range(8)]
     ids = {start_run(slow_agent["id"], f"slow read {t} 4"): t for t in tags}
     owners = defaultdict(set)
@@ -859,20 +872,20 @@ def scenario_replicas(slow_agent):
         proc.wait(30)
     except subprocess.TimeoutExpired:
         proc.kill()
-    check("second replica stops cleanly", proc.poll() is not None and listener_pid(8196) is None)
+    check("second replica stops cleanly", proc.poll() is not None and listener_pid(REPLICA_PORT) is None)
 
 
 # ── 4. crash recovery ──
 
 def scenario_crash(slow_agent):
-    main_pid = listener_pid(8096)
+    main_pid = listener_pid(RUNTIME_PORT)
     tr, tw = f"crashr{SUFFIX}", f"crashw{SUFFIX}"
     rr = start_run(slow_agent["id"], f"slow read {tr} 8")
     rw = start_run(slow_agent["id"], f"slow write {tw} 8")
     poll(lambda: mcp_starts(tr) and mcp_starts(tw), bool, timeout=60, every=0.3)
     os.kill(main_pid, signal.SIGKILL)
-    proc, ok = spawn_runtime(8096, "runtime.log")
-    check("runtime killed with SIGKILL mid tool call and restarted", ok and listener_pid(8096) == proc.pid,
+    proc, ok = spawn_runtime(RUNTIME_PORT, "runtime.log")
+    check("runtime killed with SIGKILL mid tool call and restarted", ok and listener_pid(RUNTIME_PORT) == proc.pid,
           f"old={main_pid} new={proc.pid}")
     print(f"     agent-runtime now pid {proc.pid}")
     res_r, res_w = wait_run(rr, timeout=300), wait_run(rw, timeout=300)
@@ -1115,10 +1128,10 @@ def main():
 
     # ── run token scope ──
     rid = str(uuid.uuid4())
-    mint = {"tenant_id": 1, "user_id": str(uuid.uuid4()), "application_id": None, "api_key_id": None, "tier_id": None,
+    mint = {"tenant_id": TENANT_A, "user_id": str(uuid.uuid4()), "application_id": None, "api_key_id": None, "tier_id": None,
             "agent_id": agent["id"], "agent_name": agent["name"], "agent_version_id": str(uuid.uuid4()), "run_id": rid,
             "run_created_at": datetime.now(timezone.utc).isoformat(), "ttl_seconds": 60}
-    mint_url = os.getenv("AUTH_URL", "http://localhost:8081") + "/internal/run-tokens"
+    mint_url = f"{AUTH}/internal/run-tokens"
     internal = {"X-Internal-Service-Token": os.environ["INTERNAL_TOKEN"]}
     check("a run token needs a user or an API key",
           c.post(mint_url, headers=internal, json={**mint, "user_id": None}).status_code == 422)
@@ -1128,7 +1141,7 @@ def main():
     check("run token can call chat completions", c.post(f"{EDGE}/chat/completions", headers=h(rt), json=chat).status_code == 200)
     check("run token cannot call the registry", c.get(f"{EDGE}/agents", headers=h(rt)).status_code == 403)
     check("run token cannot start runs", c.post(f"{EDGE}/runs", headers=h(rt), json={"agent_id": agent["id"], "input": {"messages": [{"role": "user", "content": "x"}]}}).status_code == 403)
-    r = c.post(os.getenv("GATEWAY_URL", "http://localhost:8096") + "/internal/v1/tool-calls", headers=h(rt),
+    r = c.post(f"{GATEWAY}/internal/v1/tool-calls", headers=h(rt),
                json={"run_id": rid, "tool_call_id": "x", "exposed_name": "get_tenant_usage", "arguments": {"tenant_id": "1", "month": "2026-11"}})
     check("run token with a forged agent version cannot call tools", r.status_code != 200 or r.json().get("status") == "error", r.text[:200])
 
