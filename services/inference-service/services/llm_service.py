@@ -54,6 +54,30 @@ _resolver = InferenceServerResolver()
 # failures read identically in the logs whichever entry point hit them.
 _UPSTREAM_FAILED_LOG = "LLM upstream request failed (path=%s): %s"
 
+# OpenAI-compatible APIs are served under /v1.
+_OPENAI_API_PREFIX = "/v1"
+
+
+def _endpoint_path(endpoint: str) -> str:
+    """The path of a registered endpoint, without a trailing slash."""
+    return urlparse(endpoint).path.rstrip("/")
+
+
+def _openai_upstream_url(endpoint: str, path: str) -> str:
+    """``endpoint`` joined to the OpenAI route ``path`` with exactly one /v1.
+
+    An OpenAI-compatible service may be registered as http://host:port or as
+    http://host:port/v1, and routes pass their path with or without /v1
+    (/v1/chat/completions, /audio/speech): every combination gives
+    http://host:port/v1/<route>, never /v1/v1/<route> nor a missing /v1.
+    """
+    root = endpoint.strip().rstrip("/")
+    if _endpoint_path(root).endswith(_OPENAI_API_PREFIX):
+        root = root[: -len(_OPENAI_API_PREFIX)]
+    if not path.startswith(_OPENAI_API_PREFIX + "/"):
+        path = _OPENAI_API_PREFIX + path
+    return f"{root}{path}"
+
 
 def _transport_reason(exc: BaseException) -> str:
     """Failover reason of a transport failure: the client still gets a 502."""
@@ -347,14 +371,15 @@ class OpenAIProxyService:
                 f"Service '{service_id}' is not published and cannot be used for inference"
             )
 
-        # base_endpoint is the bare host for every task type; endpoint carries
-        # the Triton suffix for non-llm services. Identical for llm services.
+        # base_endpoint is the endpoint as registered for every task type;
+        # endpoint carries the Triton suffix for non-llm services. Identical
+        # for llm services.
         base = (service_info.get("base_endpoint") or service_info.get("endpoint", "")).strip()
         if not base:
             raise ValueError(
                 f"No endpoint configured in MMS for service '{service_id}'"
             )
-        return f"{base.rstrip('/')}{path}", service_info
+        return _openai_upstream_url(base, path), service_info
 
     @staticmethod
     def _build_headers(
@@ -749,22 +774,23 @@ class OpenAIProxyService:
     def _check_speech_service(service_id: str, service_info: Dict[str, Any], model_name: str) -> None:
         """/audio/speech reaches only an OpenAI-compatible tts service.
 
-        A non-tts service would be billed in the wrong unit. OpenAI-compatible
-        services are registered with their /v1 base (like /audio/transcriptions
-        services); a Triton one is registered as host:port and does not serve
-        /v1/audio/speech, so it is rejected before any call. The endpoint is
-        used rather than inferenceServerType, which defaults to "triton" for
-        every service the UI registers.
+        A non-tts service would be billed in the wrong unit. An
+        OpenAI-compatible service is registered as http://host:port or
+        http://host:port/v1, like every service the OpenAI routes reach; an
+        endpoint with any other path (e.g. a Triton /v2/... one) does not
+        serve /v1/audio/speech, so it is rejected before any call. The
+        endpoint is used rather than inferenceServerType, which defaults to
+        "triton" for every service the UI registers.
         """
         reason = None
         service_task = str(service_info.get("task_type") or "").lower()
         base = service_info.get("base_endpoint") or service_info.get("endpoint") or ""
         if service_task and service_task != "tts":
             reason = f"Service '{service_id}' is not a text-to-speech service"
-        elif not urlparse(base).path.rstrip("/").endswith("/v1"):
+        elif _endpoint_path(base) not in ("", _OPENAI_API_PREFIX):
             reason = (
                 f"Service '{service_id}' is not an OpenAI-compatible text-to-speech "
-                "service: its endpoint must end in /v1 (e.g. http://host:port/v1). "
+                "service: its endpoint must be http://host:port or http://host:port/v1. "
                 "Triton TTS services are served by /tts/inference"
             )
         if reason:
