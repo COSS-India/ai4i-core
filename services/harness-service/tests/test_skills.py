@@ -9,7 +9,6 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
-import pytest
 from langchain_core.messages import HumanMessage
 
 from app.agent.guards import GuardState

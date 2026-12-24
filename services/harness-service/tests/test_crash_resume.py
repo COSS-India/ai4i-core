@@ -158,7 +158,8 @@ async def test_reaper_reclaims_entry_of_dead_consumer(harness):
     assert not worker.inflight  # not idle long enough yet
     await asyncio.sleep(0.4)
     await worker.reap_once()
-    await worker.drain()
+    while worker.inflight:  # the reclaimed run finishes
+        await asyncio.gather(*list(worker.inflight), return_exceptions=True)
 
     row = await harness.store.get_run(run_id)
     assert row.status == "completed"

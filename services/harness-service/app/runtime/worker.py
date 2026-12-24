@@ -69,11 +69,6 @@ class RunWorker:
         await asyncio.gather(*self._loops, *self.inflight, return_exceptions=True)
         self._loops = []
 
-    async def drain(self) -> None:
-        """Wait for in-flight runs (tests)."""
-        while self.inflight:
-            await asyncio.gather(*list(self.inflight), return_exceptions=True)
-
     def _spawn(self, msg_id: str, run_id: str) -> None:
         self.active_runs.add(run_id)
         task = asyncio.create_task(self._handle(msg_id, run_id))
