@@ -36,10 +36,11 @@ body {
   --app-viewport-height: 100vh;
   --app-viewport-height-small: 100svh;
   --app-viewport-height-dynamic: 100dvh;
-  --ink: #1e293b;
-  --ink-muted: #5a6a80;
-  --line: #e3eaf2;
-  --canvas: #f8fafc;
+  /* The theme's tokens, so they follow the light/dark mode. */
+  --ink: var(--chakra-colors-ink-700);
+  --ink-muted: var(--chakra-colors-ink-500);
+  --line: var(--chakra-colors-ink-200);
+  --canvas: var(--chakra-colors-canvas);
 }
 
 /* Utility Classes */
@@ -83,18 +84,18 @@ audio {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #b3c0d0;
+  background: var(--chakra-colors-ink-300);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #7c8ba0;
+  background: var(--chakra-colors-ink-400);
 }
 
 /* Firefox scrollbar */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #b3c0d0 var(--canvas);
+  scrollbar-color: var(--chakra-colors-ink-300) var(--canvas);
 }
 
 /* Loading Animation */

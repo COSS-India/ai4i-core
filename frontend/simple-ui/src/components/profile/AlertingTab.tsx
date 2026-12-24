@@ -185,8 +185,8 @@ function OptionSelector({
             borderRadius="lg"
             borderWidth="2px"
             borderColor={isActive ? "ink.900" : "ink.200"}
-            bg={isActive ? "ink.900" : "white"}
-            color={isActive ? "white" : "ink.500"}
+            bg={isActive ? "ink.900" : "surface"}
+            color={isActive ? "surface" : "ink.500"}
             _hover={{ bg: isActive ? "ink.800" : "ink.50", borderColor: isActive ? "ink.800" : "ink.300" }}
             transition="all 0.15s"
             onClick={() => onChange(opt)}
@@ -835,7 +835,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                   placeholder="e.g. High Latency — ASR Global"
                   value={defs.createForm.name}
                   onChange={(e) => defs.setCreateForm({ ...defs.createForm, name: e.target.value })}
-                  bg="white"
+                  bg="surface"
                 />
                 <FormErrorMessage>{defs.createErrors?.name}</FormErrorMessage>
               </FormControl>
@@ -846,7 +846,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                   placeholder="Additional context about this alert and why it exists."
                   value={defs.createForm.description ?? ""}
                   onChange={(e) => defs.setCreateForm({ ...defs.createForm, description: e.target.value || null })}
-                  bg="white"
+                  bg="surface"
                   rows={2}
                 />
               </FormControl>
@@ -888,7 +888,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     threshold_value: null,
                     threshold_unit: undefined,
                   })}
-                  bg="white"
+                  bg="surface"
                   placeholder={defs.createForm.category ? "Select subcategory..." : "Select a category first"}
                   isDisabled={!defs.createForm.category}
                 >
@@ -918,7 +918,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                       threshold_unit: sig === "latency" ? "ms" : sig ? PERCENTAGE_UNIT : undefined,
                     });
                   }}
-                  bg="white"
+                  bg="surface"
                   placeholder={defs.createForm.sub_category ? "Select signal..." : "Select a subcategory first"}
                   isDisabled={!defs.createForm.sub_category}
                 >
@@ -936,7 +936,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                 <Select
                   value={defs.createForm.signal_metric ?? ""}
                   onChange={(e) => defs.setCreateForm({ ...defs.createForm, signal_metric: e.target.value || null })}
-                  bg="white"
+                  bg="surface"
                   placeholder={defs.createForm.signal ? "Select metric..." : "Select a signal type first"}
                   isDisabled={!defs.createForm.signal}
                 >
@@ -970,7 +970,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                       as={Button}
                       variant="outline"
                       w="100%"
-                      bg="white"
+                      bg="surface"
                       color="ink.700"
                       borderWidth="1px"
                       borderColor="ink.200"
@@ -978,7 +978,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                       fontWeight="normal"
                       textAlign="left"
                       _hover={{ borderColor: "ink.400" }}
-                      _active={{ bg: "white" }}
+                      _active={{ bg: "surface" }}
                       rightIcon={<Text fontSize="xs" color="ink.500">▾</Text>}
                     >
                       {(() => {
@@ -1058,7 +1058,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                   <Select
                     value={defs.createForm.condition_operator ?? ""}
                     onChange={(e) => defs.setCreateForm({ ...defs.createForm, condition_operator: e.target.value || null })}
-                    bg="white"
+                    bg="surface"
                     placeholder="—"
                   >
                     {CONDITION_OPERATORS.map((opt) => (
@@ -1077,7 +1077,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     }}
                     min={0}
                     max={defs.createForm.signal && defs.createForm.signal !== "latency" ? 100 : undefined}
-                    bg="white"
+                    bg="surface"
                   >
                     <NumberInputField placeholder="Enter value" />
                     <NumberInputStepper>
@@ -1089,7 +1089,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     <Select
                       value={defs.createForm.threshold_unit ?? "ms"}
                       onChange={(e) => defs.setCreateForm({ ...defs.createForm, threshold_unit: e.target.value || "ms" })}
-                      bg="white"
+                      bg="surface"
                     >
                       {LATENCY_THRESHOLD_UNITS.map((opt) => (
                         <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -1149,7 +1149,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                         borderRadius="full"
                         borderWidth="2px"
                         borderColor={isActive ? colors.activeBorder : "ink.200"}
-                        bg={isActive ? colors.activeBg : "white"}
+                        bg={isActive ? colors.activeBg : "surface"}
                         color={isActive ? colors.activeText : "ink.500"}
                         _hover={{ bg: isActive ? colors.activeBg : colors.hoverBg, borderColor: colors.activeBorder }}
                         transition="all 0.15s"
@@ -1180,7 +1180,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     const newEval = e.target.value;
                     defs.setCreateForm({ ...defs.createForm, evaluation_interval: newEval, for_duration: "" });
                     }}
-                    bg="white"
+                    bg="surface"
                   placeholder="Select evaluation interval"
                   >
                     {EVAL_INTERVALS.map((v) => (<option key={v} value={v}>{v}</option>))}
@@ -1198,7 +1198,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                   <Select
                     value={defs.createForm.for_duration ?? ""}
                     onChange={(e) => defs.setCreateForm({ ...defs.createForm, for_duration: e.target.value })}
-                    bg="white"
+                    bg="surface"
                     placeholder={
                       defs.createForm.evaluation_interval ? "Select for duration" : "Select an evaluation interval first"
                     }
@@ -1337,7 +1337,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
               </FormControl>
               <FormControl>
                 <FormLabel fontWeight="semibold" fontSize="sm">Description</FormLabel>
-                <Textarea value={defs.updateForm.description ?? ""} onChange={(e) => defs.setUpdateForm({ ...defs.updateForm, description: e.target.value || null })} bg="white" rows={2} />
+                <Textarea value={defs.updateForm.description ?? ""} onChange={(e) => defs.setUpdateForm({ ...defs.updateForm, description: e.target.value || null })} bg="surface" rows={2} />
               </FormControl>
               <FormControl isRequired isInvalid={Boolean(defs.updateErrors.category)}>
                 <FieldLabel
@@ -1376,7 +1376,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     threshold_value: undefined,
                     threshold_unit: undefined,
                   })}
-                  bg="white"
+                  bg="surface"
                   placeholder={defs.updateForm.category ? "Select subcategory..." : "Select a category first"}
                   isDisabled={!defs.updateForm.category}
                 >
@@ -1405,7 +1405,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                       threshold_unit: sig === "latency" ? "ms" : sig ? PERCENTAGE_UNIT : undefined,
                     });
                   }}
-                  bg="white"
+                  bg="surface"
                   placeholder={defs.updateForm.sub_category ? "Select signal..." : "Select a subcategory first"}
                   isDisabled={!defs.updateForm.sub_category}
                 >
@@ -1422,7 +1422,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                 <Select
                   value={defs.updateForm.signal_metric ?? ""}
                   onChange={(e) => defs.setUpdateForm({ ...defs.updateForm, signal_metric: e.target.value || null })}
-                  bg="white"
+                  bg="surface"
                   placeholder={defs.updateForm.signal ? "Select metric..." : "Select a signal first"}
                   isDisabled={!defs.updateForm.signal}
                 >
@@ -1459,7 +1459,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                       as={Button}
                       variant="outline"
                       w="100%"
-                      bg="white"
+                      bg="surface"
                       color="ink.700"
                       borderWidth="1px"
                       borderColor="ink.200"
@@ -1467,7 +1467,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                       fontWeight="normal"
                       textAlign="left"
                       _hover={{ borderColor: "ink.400" }}
-                      _active={{ bg: "white" }}
+                      _active={{ bg: "surface" }}
                       rightIcon={<Text fontSize="xs" color="ink.500">▾</Text>}
                     >
                       {expandedUpdateServices.length === 0 ? (
@@ -1545,7 +1545,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                   <Select
                     value={defs.updateForm.condition_operator ?? ""}
                     onChange={(e) => defs.setUpdateForm({ ...defs.updateForm, condition_operator: e.target.value || undefined })}
-                    bg="white"
+                    bg="surface"
                     placeholder="—"
                   >
                     {CONDITION_OPERATORS.map((opt) => (
@@ -1564,7 +1564,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     }}
                     min={0}
                     max={defs.updateForm.signal && defs.updateForm.signal !== "latency" ? 100 : undefined}
-                    bg="white"
+                    bg="surface"
                   >
                     <NumberInputField placeholder="Value" />
                     <NumberInputStepper>
@@ -1576,7 +1576,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     <Select
                       value={defs.updateForm.threshold_unit ?? "ms"}
                       onChange={(e) => defs.setUpdateForm({ ...defs.updateForm, threshold_unit: e.target.value || "ms" })}
-                      bg="white"
+                      bg="surface"
                     >
                       {LATENCY_THRESHOLD_UNITS.map((opt) => (
                         <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -1633,7 +1633,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                         borderRadius="full"
                         borderWidth="2px"
                         borderColor={isActive ? colors.activeBorder : "ink.200"}
-                        bg={isActive ? colors.activeBg : "white"}
+                        bg={isActive ? colors.activeBg : "surface"}
                         color={isActive ? colors.activeText : "ink.500"}
                         _hover={{ bg: isActive ? colors.activeBg : colors.hoverBg, borderColor: colors.activeBorder }}
                         transition="all 0.15s"
@@ -1663,7 +1663,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     const newFor = allowed.includes(currentFor) ? currentFor : allowed[0];
                     defs.setUpdateForm({ ...defs.updateForm, evaluation_interval: newEval, for_duration: newFor });
                   }}
-                  bg="white"
+                  bg="surface"
                 >
                   {EVAL_INTERVALS.map((v) => (<option key={v} value={v}>{v}</option>))}
                 </Select>
@@ -1683,7 +1683,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     return allowed.includes(cur) ? cur : allowed[0];
                   })()}
                   onChange={(e) => defs.setUpdateForm({ ...defs.updateForm, for_duration: e.target.value })}
-                  bg="white"
+                  bg="surface"
                 >
                   {getAllowedForDurations(defs.updateForm.evaluation_interval).map((v) => (
                     <option key={v} value={v}>{v}</option>
@@ -1821,7 +1821,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
               <SimpleGrid columns={2} spacing={4}>
                 <FormControl isRequired>
                   <FormLabel fontWeight="semibold">Category</FormLabel>
-                  <Select value={recvs.createForm.category} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, category: e.target.value })} bg="white" placeholder="Select category">
+                  <Select value={recvs.createForm.category} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, category: e.target.value })} bg="surface" placeholder="Select category">
                     {CATEGORIES.map((c) => (<option key={c} value={c}>{c}</option>))}
                   </Select>
                 </FormControl>
@@ -1829,14 +1829,14 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                   <FieldLabel hint={FIELD_HINTS.alerting.severity.tip} formLabelProps={{ fontWeight: "semibold" }}>
                     Severity
                   </FieldLabel>
-                  <Select value={recvs.createForm.severity} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, severity: e.target.value })} bg="white" placeholder="Select severity">
+                  <Select value={recvs.createForm.severity} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, severity: e.target.value })} bg="surface" placeholder="Select severity">
                     {SEVERITIES.map((s) => (<option key={s} value={s}>{s}</option>))}
                   </Select>
                 </FormControl>
               </SimpleGrid>
               <FormControl>
                 <FormLabel fontWeight="semibold">Alert Type</FormLabel>
-                <Input placeholder="e.g. latency (optional)" value={recvs.createForm.alert_type ?? ""} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, alert_type: e.target.value || null })} bg="white" />
+                <Input placeholder="e.g. latency (optional)" value={recvs.createForm.alert_type ?? ""} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, alert_type: e.target.value || null })} bg="surface" />
               </FormControl>
               <Divider />
               <FormControl isRequired>
@@ -1857,7 +1857,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                       value={recvs.emailInput}
                       onChange={(e) => recvs.setEmailInput(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); recvs.addEmail(recvs.emailInput); recvs.setEmailInput(""); } }}
-                      bg="white"
+                      bg="surface"
                     />
                     <Button size="sm" colorScheme="blue" onClick={() => { recvs.addEmail(recvs.emailInput); recvs.setEmailInput(""); }}>Add</Button>
                   </HStack>
@@ -1872,7 +1872,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
               ) : (
                 <FormControl isRequired>
                   <FormLabel fontWeight="semibold">RBAC Role</FormLabel>
-                  <Select value={recvs.createForm.rbac_role ?? ""} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, rbac_role: e.target.value || null })} bg="white" placeholder="Select a role">
+                  <Select value={recvs.createForm.rbac_role ?? ""} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, rbac_role: e.target.value || null })} bg="surface" placeholder="Select a role">
                     {RBAC_ROLES.map((r) => (<option key={r} value={r}>{r}</option>))}
                   </Select>
                 </FormControl>
@@ -1880,11 +1880,11 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
               <Divider />
               <FormControl>
                 <FormLabel fontWeight="semibold">Email Subject Template</FormLabel>
-                <Input placeholder="Optional custom subject" value={recvs.createForm.email_subject_template ?? ""} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, email_subject_template: e.target.value || null })} bg="white" />
+                <Input placeholder="Optional custom subject" value={recvs.createForm.email_subject_template ?? ""} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, email_subject_template: e.target.value || null })} bg="surface" />
               </FormControl>
               <FormControl>
                 <FormLabel fontWeight="semibold">Email Body Template</FormLabel>
-                <Textarea placeholder="Optional HTML body template" value={recvs.createForm.email_body_template ?? ""} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, email_body_template: e.target.value || null })} bg="white" rows={3} />
+                <Textarea placeholder="Optional HTML body template" value={recvs.createForm.email_body_template ?? ""} onChange={(e) => recvs.setCreateForm({ ...recvs.createForm, email_body_template: e.target.value || null })} bg="surface" rows={3} />
               </FormControl>
         </VStack>
       </StandardModal>
@@ -1939,7 +1939,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
         <VStack spacing={4} align="stretch">
               <FormControl>
                 <FormLabel fontWeight="semibold">Receiver Name</FormLabel>
-                <Input value={recvs.updateForm.rule_name ?? ""} onChange={(e) => recvs.setUpdateForm({ ...recvs.updateForm, rule_name: e.target.value })} bg="white" />
+                <Input value={recvs.updateForm.rule_name ?? ""} onChange={(e) => recvs.setUpdateForm({ ...recvs.updateForm, rule_name: e.target.value })} bg="surface" />
               </FormControl>
               <FormControl>
                 <FormLabel fontWeight="semibold">Recipient Type</FormLabel>
@@ -1956,7 +1956,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                       value={recvs.updateEmailInput}
                       onChange={(e) => recvs.setUpdateEmailInput(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); recvs.addUpdateEmail(recvs.updateEmailInput); recvs.setUpdateEmailInput(""); } }}
-                      bg="white"
+                      bg="surface"
                     />
                     <Button size="sm" colorScheme="blue" onClick={() => { recvs.addUpdateEmail(recvs.updateEmailInput); recvs.setUpdateEmailInput(""); }}>Add</Button>
                   </HStack>
@@ -1969,18 +1969,18 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
               ) : (
                 <FormControl>
                   <FormLabel fontWeight="semibold">RBAC Role</FormLabel>
-                  <Select value={recvs.updateForm.rbac_role ?? ""} onChange={(e) => recvs.setUpdateForm({ ...recvs.updateForm, rbac_role: e.target.value || null })} bg="white" placeholder="Select a role">
+                  <Select value={recvs.updateForm.rbac_role ?? ""} onChange={(e) => recvs.setUpdateForm({ ...recvs.updateForm, rbac_role: e.target.value || null })} bg="surface" placeholder="Select a role">
                     {RBAC_ROLES.map((r) => (<option key={r} value={r}>{r}</option>))}
                   </Select>
                 </FormControl>
               )}
               <FormControl>
                 <FormLabel fontWeight="semibold">Email Subject Template</FormLabel>
-                <Input value={recvs.updateForm.email_subject_template ?? ""} onChange={(e) => recvs.setUpdateForm({ ...recvs.updateForm, email_subject_template: e.target.value || null })} bg="white" />
+                <Input value={recvs.updateForm.email_subject_template ?? ""} onChange={(e) => recvs.setUpdateForm({ ...recvs.updateForm, email_subject_template: e.target.value || null })} bg="surface" />
               </FormControl>
               <FormControl>
                 <FormLabel fontWeight="semibold">Email Body Template</FormLabel>
-                <Textarea value={recvs.updateForm.email_body_template ?? ""} onChange={(e) => recvs.setUpdateForm({ ...recvs.updateForm, email_body_template: e.target.value || null })} bg="white" rows={3} />
+                <Textarea value={recvs.updateForm.email_body_template ?? ""} onChange={(e) => recvs.setUpdateForm({ ...recvs.updateForm, email_body_template: e.target.value || null })} bg="surface" rows={3} />
               </FormControl>
               <FormControl display="flex" alignItems="center">
                 <FormLabel fontWeight="semibold" mb={0}>Enabled</FormLabel>
@@ -2089,7 +2089,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     placeholder="e.g. Route Critical ASR Alerts"
                     value={rules.createForm.rule_name}
                     onChange={(e) => { rules.setCreateForm({ ...rules.createForm, rule_name: e.target.value }); if (e.target.value.trim()) setCreateRuleErrors((prev) => { const n = { ...prev }; delete n.ruleName; return n; }); }}
-                    bg="white"
+                    bg="surface"
                   />
                   <FormErrorMessage>{createRuleErrors.ruleName}</FormErrorMessage>
                 </FormControl>
@@ -2155,7 +2155,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                           borderRadius="full"
                           borderWidth="2px"
                           borderColor={isActive ? colors.activeBorder : "ink.200"}
-                          bg={isActive ? colors.activeBg : "white"}
+                          bg={isActive ? colors.activeBg : "surface"}
                           color={isActive ? colors.activeText : "ink.500"}
                           _hover={{ bg: isActive ? colors.activeBg : colors.hoverBg, borderColor: colors.activeBorder }}
                           transition="all 0.15s"
@@ -2181,7 +2181,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     );
                     return (
                       <Select
-                        bg="white"
+                        bg="surface"
                         value={createRuleDef}
                         isDisabled={!hasFilter}
                         onChange={(e) => setCreateRuleDef(e.target.value)}
@@ -2224,7 +2224,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                           return n;
                         });
                       }}
-                      bg="white"
+                      bg="surface"
                       placeholder="Select scope"
                     >
                       <option value="global">Global</option>
@@ -2241,7 +2241,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     <Select
                       value={createRuleTenant}
                       onChange={(e) => { setCreateRuleTenant(e.target.value); if (e.target.value) setCreateRuleErrors((prev) => { const n = { ...prev }; delete n.tenant; return n; }); }}
-                      bg="white"
+                      bg="surface"
                       placeholder={`Select ${INSTITUTION.toLowerCase()}`}
                       isDisabled={isLoadingTenants}
                     >
@@ -2489,7 +2489,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                       rules.setUpdateForm({ ...rules.updateForm, rule_name: e.target.value });
                       if (e.target.value.trim()) setEditRuleErrors((prev) => { const n = { ...prev }; delete n.ruleName; return n; });
                     }}
-                    bg="white"
+                    bg="surface"
                     placeholder="e.g. Route Critical ASR Alerts"
                   />
                   <FormErrorMessage>{editRuleErrors.ruleName}</FormErrorMessage>
@@ -2556,7 +2556,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                           borderRadius="full"
                           borderWidth="2px"
                           borderColor={isActive ? colors.activeBorder : "ink.200"}
-                          bg={isActive ? colors.activeBg : "white"}
+                          bg={isActive ? colors.activeBg : "surface"}
                           color={isActive ? colors.activeText : "ink.500"}
                           _hover={{ bg: isActive ? colors.activeBg : colors.hoverBg, borderColor: colors.activeBorder }}
                           transition="all 0.15s"
@@ -2584,7 +2584,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                     const displayDefs = cat || sev ? filtered : activeAlertDefinitions;
                     return (
                       <Select
-                        bg="white"
+                        bg="surface"
                         value={editRuleDef}
                         onChange={(e) => {
                           setEditRuleDef(e.target.value);
@@ -2642,7 +2642,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                           });
                         }
                       }}
-                      bg="white"
+                      bg="surface"
                     >
                       <option value="global">Global</option>
                       <option value="specific_tenant">Specific {INSTITUTION}</option>
@@ -2667,7 +2667,7 @@ export default function AlertingTab({ isActive = false }: AlertingTabProps) {
                         rules.setUpdateForm({ ...rules.updateForm, tenant: e.target.value ? selectedName : null });
                         if (e.target.value) setEditRuleErrors((prev) => { const n = { ...prev }; delete n.tenant; return n; });
                       }}
-                      bg="white"
+                      bg="surface"
                       placeholder={`Select ${INSTITUTION.toLowerCase()}`}
                       isDisabled={isLoadingTenants}
                     >

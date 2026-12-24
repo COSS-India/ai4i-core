@@ -245,7 +245,7 @@ function TaskTypeField({
           value={formData.task_type || ""}
           onChange={(e) => onTaskTypeChange(e.target.value)}
           placeholder={FIELD_HINTS.service.taskType.placeholder}
-          bg="white"
+          bg="surface"
         >
           {taskTypeNames?.map((t) => (
             <option key={t} value={t}>
@@ -326,7 +326,7 @@ function ModelNameField({
             textAlign="left"
             fontWeight="normal"
             variant="outline"
-            bg="white"
+            bg="surface"
             justifyContent="space-between"
             isDisabled={isLoadingModels || !formData.task_type}
             aria-label="Model Name"
@@ -353,7 +353,7 @@ function ModelNameField({
                         e.stopPropagation();
                       }
                     }}
-                    bg="white"
+                    bg="surface"
                   />
                 </InputGroup>
               </Box>
@@ -490,7 +490,7 @@ function ServiceNameField({
           onInputChange("name", sanitizeServiceName(e.target.value))
         }
         placeholder={FIELD_HINTS.service.name.placeholder}
-        bg={editingService ? "ink.50" : "white"}
+        bg={editingService ? "ink.50" : "surface"}
         isReadOnly={!!editingService}
         maxLength={SERVICE_NAME_MAX_LEN}
       />
@@ -548,7 +548,7 @@ function ServiceIdField({
             ? `${formData.modelName}/…`
             : FIELD_HINTS.service.serviceId.placeholder
         }
-        bg={editingService ? "ink.50" : "white"}
+        bg={editingService ? "ink.50" : "surface"}
         isReadOnly={!!editingService}
         maxLength={SERVICE_ID_MAX_LEN}
       />
@@ -592,7 +592,7 @@ function ServiceDescriptionField({
         onChange={(e) => onInputChange("serviceDescription", e.target.value)}
         onBlur={() => markBlurred("serviceDescription")}
         placeholder={FIELD_HINTS.service.description.placeholder}
-        bg="white"
+        bg="surface"
         rows={3}
         maxLength={SERVICE_DESCRIPTION_MAX_LEN}
       />
@@ -700,7 +700,7 @@ function AuthTokenField({
           value={authToken}
           onChange={(e) => handleAuthTokenChange(e.target.value)}
           placeholder={FIELD_HINTS.service.authToken.placeholder}
-          bg="white"
+          bg="surface"
           autoComplete="new-password"
           spellCheck={false}
           pr={isShowingSavedAuthMask ? undefined : "4.5rem"}
@@ -769,7 +769,7 @@ function ServiceFormConnectionSection({
                 ? FIELD_HINTS.service.endpoint.llmPlaceholder
                 : FIELD_HINTS.service.endpoint.placeholder
             }
-            bg="white"
+            bg="surface"
           />
           <FieldHint show={isLlmTaskType}>
             {FIELD_HINTS.service.endpoint.llmHelper}
@@ -807,7 +807,7 @@ function ServiceFormConnectionSection({
             }
             onBlur={() => markBlurred("hardwareDescription")}
             placeholder={FIELD_HINTS.service.hardware.placeholder}
-            bg="white"
+            bg="surface"
             maxLength={INFRA_DESCRIPTION_MAX_LEN}
           />
           {infraError ? (
@@ -871,7 +871,7 @@ function TierPickerField({
           variant="outline"
           colorScheme="gray"
           color="ink.800"
-          bg="white"
+          bg="surface"
           borderColor="inherit"
           _hover={{ borderColor: "ink.300" }}
           fontSize="sm"
@@ -896,7 +896,7 @@ function TierPickerField({
                   onChange={(e) => onTierSearchChange(e.target.value)}
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
-                  bg="white"
+                  bg="surface"
                 />
               </InputGroup>
             </Box>
@@ -1011,7 +1011,7 @@ function UnitSizeField({
         value={unitSize}
         onChange={(e) => onUnitSizeChange(e.target.value)}
         placeholder={FIELD_HINTS.service.unitSize.placeholder}
-        bg="white"
+        bg="surface"
       >
         {unitSizeSelectOptions.map((size) => (
           <option key={size} value={size}>
@@ -1039,7 +1039,7 @@ function CurrencyField({
       <Select
         value={currency}
         onChange={(e) => onCurrencyChange(e.target.value)}
-        bg="white"
+        bg="surface"
       >
         {CURRENCY_OPTIONS.map((c) => (
           <option key={c} value={c}>

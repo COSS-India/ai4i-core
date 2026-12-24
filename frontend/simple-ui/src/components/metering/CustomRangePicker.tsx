@@ -52,7 +52,7 @@ const MONTH_INDEXES = Array.from({ length: 12 }, (_, i) => i);
 const DAY_STYLES = {
   endpoint: { bg: "orange.500", color: "white" },
   inRange: { bg: "orange.50", color: "orange.700" },
-  default: { bg: "transparent", color: "gray.700" },
+  default: { bg: "transparent", color: "neutral.700" },
 } as const;
 
 interface DayCellState {
@@ -227,7 +227,7 @@ const CalendarMonth: React.FC<CalendarMonthProps> = ({
   const renderDays = () => (
     <SimpleGrid columns={7} spacingY={1}>
       {copy.WEEKDAYS.map((d) => (
-        <Text key={d} textAlign="center" fontSize="xs" color="gray.500" py={1}>
+        <Text key={d} textAlign="center" fontSize="xs" color="neutral.500" py={1}>
           {d}
         </Text>
       ))}
@@ -290,7 +290,7 @@ const CalendarMonth: React.FC<CalendarMonthProps> = ({
         variant="ghost"
         alignSelf="center"
         fontWeight="semibold"
-        color="gray.800"
+        color="neutral.800"
         rightIcon={view === "days" ? <ChevronDownIcon /> : <ChevronUpIcon />}
         aria-expanded={view !== "days"}
         title={copy.CHOOSE_MONTH_YEAR}
@@ -417,8 +417,8 @@ const CustomRangePicker: React.FC<CustomRangePickerProps> = ({
             <PopoverBody p={0}>
               <HStack justify="space-between" align="flex-start" px={5} pt={4} pb={3} spacing={4}>
                 <Box>
-                  <Text fontWeight="semibold" color="gray.800">{copy.TITLE}</Text>
-                  <Text fontSize="xs" color="gray.500">{copy.SUBTITLE}</Text>
+                  <Text fontWeight="semibold" color="neutral.800">{copy.TITLE}</Text>
+                  <Text fontSize="xs" color="neutral.500">{copy.SUBTITLE}</Text>
                 </Box>
                 <HStack spacing={2}>
                   <IconButton

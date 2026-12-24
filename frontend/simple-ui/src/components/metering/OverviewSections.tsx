@@ -31,13 +31,13 @@ const KPI_KEYS = METERING.KPI.KEYS;
 
 // Value colour per KPI: successful = green, failed = red, fallback = orange, others neutral.
 const KPI_VALUE_COLORS: Record<string, string> = {
-  total_requests: "gray.800",
+  total_requests: "neutral.800",
   successful: "green.500",
   failed: "red.500",
   fallback_requests: "orange.500",
   fallback_successful: "green.500",
   fallback_failed: "red.500",
-  avg_rps: "gray.800",
+  avg_rps: "neutral.800",
 };
 
 // An increase in these KPIs is bad, so their trend is shown red.
@@ -101,7 +101,7 @@ export const OverviewKpiCards: React.FC<OverviewKpiCardsProps> = ({
             label={METERING.KPI.LABELS[kpi.key as keyof typeof METERING.KPI.LABELS] ?? kpi.label}
             value={formatMeteringKpiValue(kpi.key, kpi.value)}
             pctChange={kpi.pct_change}
-            valueColor={KPI_VALUE_COLORS[kpi.key] ?? "gray.800"}
+            valueColor={KPI_VALUE_COLORS[kpi.key] ?? "neutral.800"}
             invertTrend={INVERTED_TREND_KPIS.has(kpi.key)}
             helper={helper}
             tooltip={METERING.KPI.TOOLTIPS[kpi.key as keyof typeof METERING.KPI.TOOLTIPS]}
@@ -227,7 +227,7 @@ function platformMetricValueColor(
     if (raw > 0) return "green.500";
     if (raw < 0) return "red.500";
   }
-  return "gray.800";
+  return "neutral.800";
 }
 
 function renderPlatformMetricCard(

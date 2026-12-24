@@ -87,7 +87,7 @@ export function BudgetAllocationField({
         gap={4}
         px={4}
         py={3}
-        bg="white"
+        bg="surface"
         borderWidth="1px"
         borderColor={invalid ? "red.300" : "blue.200"}
         borderRadius="lg"

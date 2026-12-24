@@ -6,18 +6,17 @@ import {
   Select,
   Text,
   Tooltip,
-  useColorModeValue,
 } from "@chakra-ui/react";
 import { FORM_LABEL_TO_INPUT_PT } from "./FormFieldsRow";
 import InfoTip from "./InfoTip";
 
 /** Shared light/dark surface tokens for admin data tables (list pages, profile tabs, etc.). */
 export function useAdminTableSurface() {
-  const tableBg = useColorModeValue("white", "gray.800");
-  const tableHeaderBg = useColorModeValue("ink.50", "gray.700");
-  const tableRowHoverBg = useColorModeValue("ink.50", "gray.700");
-  const cardBg = useColorModeValue("white", "gray.800");
-  const borderColor = useColorModeValue("ink.100", "gray.700");
+  const tableBg = "surface";
+  const tableHeaderBg = "ink.50";
+  const tableRowHoverBg = "ink.50";
+  const cardBg = "surface";
+  const borderColor = "ink.100";
   return { tableBg, tableHeaderBg, tableRowHoverBg, cardBg, borderColor };
 }
 
@@ -192,7 +191,7 @@ export function TableSortHeader({
         py="1px"
         borderRadius="4px"
         bg={active ? "ink.50" : "transparent"}
-        _groupHover={{ bg: "gray.100" }}
+        _groupHover={{ bg: "neutral.100" }}
         transition="background 0.12s ease"
         aria-hidden={false}
       >
@@ -218,12 +217,12 @@ export function TableSortHeader({
 const PAGINATION_BTN_SX = {
   size: "sm" as const,
   variant: "ghost" as const,
-  color: "gray.700",
+  color: "neutral.700",
   fontWeight: "medium" as const,
   borderRadius: "8px",
   px: 3,
   h: "32px",
-  _hover: { bg: "gray.100", color: "gray.900" },
+  _hover: { bg: "neutral.100", color: "neutral.900" },
   _disabled: { opacity: 0.4, cursor: "not-allowed" },
 };
 
@@ -295,7 +294,7 @@ export function TablePaginationBar({
       {...edgeBorder}
       aria-label="Table pagination"
     >
-      <Text fontSize="sm" color="gray.600" fontWeight="medium">
+      <Text fontSize="sm" color="neutral.600" fontWeight="medium">
         {totalItems === 0 ? "No items" : `${startRow}–${endRow} of ${totalItems}`}
       </Text>
       <HStack spacing={3} align="center" flexWrap="wrap">
@@ -315,8 +314,8 @@ export function TablePaginationBar({
             w="72px"
             value={pageSize}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            bg="white"
-            borderColor="gray.300"
+            bg="surface"
+            borderColor="neutral.300"
             borderRadius="8px"
             h="32px"
             aria-label="Rows per page"
@@ -332,9 +331,9 @@ export function TablePaginationBar({
           spacing={0.5}
           align="center"
           borderWidth="1px"
-          borderColor="gray.300"
+          borderColor="neutral.300"
           borderRadius="10px"
-          bg="white"
+          bg="surface"
           p="2px"
         >
           <Button {...PAGINATION_BTN_SX} onClick={onFirst} isDisabled={!canPrev} aria-label="First page">
@@ -345,7 +344,7 @@ export function TablePaginationBar({
           </Button>
           <Text
             fontSize="sm"
-            color="gray.700"
+            color="neutral.700"
             fontWeight="semibold"
             px={3}
             minW="7.5rem"

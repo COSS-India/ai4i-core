@@ -10,7 +10,6 @@ import {
   Heading,
   Text,
   VStack,
-  useColorModeValue,
 } from "@chakra-ui/react";
 import type { User } from "../../types/auth";
 import { canSelfDeleteAccount } from "../../utils/rbac";
@@ -22,8 +21,8 @@ interface DeleteAccountSectionProps {
 }
 
 export default function DeleteAccountSection({ user }: Readonly<DeleteAccountSectionProps>) {
-  const dangerBg = useColorModeValue("red.50", "red.900");
-  const dangerBorder = useColorModeValue("red.200", "red.700");
+  const dangerBg = "red.50";
+  const dangerBorder = "red.200";
   const deleteAccount = useDeleteAccount(user);
 
   if (!canSelfDeleteAccount(user.roles)) {
@@ -36,10 +35,10 @@ export default function DeleteAccountSection({ user }: Readonly<DeleteAccountSec
 
       <VStack spacing={4} align="stretch">
         <Box>
-          <Heading size="sm" color="gray.700" userSelect="none" cursor="default">
+          <Heading size="sm" color="neutral.700" userSelect="none" cursor="default">
             Delete Account
           </Heading>
-          <Text fontSize="sm" color="gray.500" mt={1}>
+          <Text fontSize="sm" color="neutral.500" mt={1}>
             Once deleted, your account and access to the platform cannot be restored.
           </Text>
         </Box>
@@ -70,7 +69,7 @@ export default function DeleteAccountSection({ user }: Readonly<DeleteAccountSec
           borderWidth="1px"
           borderColor={dangerBorder}
         >
-          <Text fontSize="sm" color="gray.700" mb={4}>
+          <Text fontSize="sm" color="neutral.700" mb={4}>
             Deleting your account permanently removes your profile, login details,
             and activity history. You will lose access to all features and services
             associated with this account.

@@ -360,7 +360,7 @@ export function ApplicationBudgetFacts({
       <Flex
         px={{ base: 4, md: 5 }}
         py={2.5}
-        bg="white"
+        bg="surface"
         borderTopWidth="1px"
         borderColor="ink.200"
         justify="space-between"

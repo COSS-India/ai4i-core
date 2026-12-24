@@ -123,7 +123,7 @@ const MeteringControls: React.FC<MeteringControlsProps> = ({
               size="sm"
               value={selectedTenantId}
               onChange={(e) => onTenantChange?.(e.target.value)}
-              bg="white"
+              bg="surface"
               aria-label={INSTITUTION}
             >
               <option value="">{METERING.CONTROLS.ALL_TENANTS}</option>
@@ -150,7 +150,7 @@ const MeteringControls: React.FC<MeteringControlsProps> = ({
             w="120px"
             value={topN}
             onChange={(e) => onTopNChange(Number(e.target.value) as MeteringTopN)}
-            bg="white"
+            bg="surface"
           >
             {METERING.TOP_N_OPTIONS.map((n) => (
               <option key={n} value={n}>
@@ -165,7 +165,7 @@ const MeteringControls: React.FC<MeteringControlsProps> = ({
         {lastRefreshed ? (
           <HStack spacing={1.5} align="center">
             <Box w={2} h={2} borderRadius="full" bg="green.400" flexShrink={0} />
-            <Text fontSize="xs" color="gray.500" fontStyle="italic">
+            <Text fontSize="xs" color="neutral.500" fontStyle="italic">
               {METERING.CONTROLS.LAST_REFRESHED_PREFIX} {lastRefreshed}
             </Text>
           </HStack>
@@ -177,7 +177,7 @@ const MeteringControls: React.FC<MeteringControlsProps> = ({
             variant="ghost"
             onClick={onRefresh}
             isLoading={isRefreshing}
-            color="gray.500"
+            color="neutral.500"
           >
             {METERING.CONTROLS.REFRESH}
           </Button>

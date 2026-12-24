@@ -115,7 +115,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
               {isFallbackSpan(span.attributes) ? <FallbackBadge /> : null}
             </HStack>
             {span.context?.span_id ? (
-              <Text fontSize="xs" color="gray.500" fontFamily="mono">
+              <Text fontSize="xs" color="neutral.500" fontFamily="mono">
                 {span.context.span_id}
               </Text>
             ) : null}
@@ -130,7 +130,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
         sortAccessor: (span) =>
           span.timestamp ? new Date(span.timestamp).getTime() : 0,
         cell: (span) => (
-          <Text fontSize="sm" color="gray.600">
+          <Text fontSize="sm" color="neutral.600">
             {span.timestamp ? formatTimestamp(span.timestamp) : "—"}
           </Text>
         ),
@@ -172,7 +172,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
               {String(span.attributes.status)}
             </Badge>
           ) : (
-            <Text color="gray.400" fontSize="sm">
+            <Text color="neutral.400" fontSize="sm">
               —
             </Text>
           ),
@@ -202,7 +202,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
           {!isLoading && data ? (
             <>
               <Box>
-                <Text fontSize="xs" color="gray.500" fontWeight="medium" mb={1}>
+                <Text fontSize="xs" color="neutral.500" fontWeight="medium" mb={1}>
                   Trace ID
                 </Text>
                 <Code
@@ -248,7 +248,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
             emptyMessage="No spans in this trace."
             asyncStateHeight="160px"
             borderRadius="md"
-            theadBg="gray.50"
+            theadBg="neutral.50"
             cellPy={2}
             containerMt={0}
             tableMinWidth={SPAN_TABLE_MIN_WIDTH}
@@ -257,7 +257,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
 
           {!isLoading && data ? (
             <VStack align="stretch" spacing={3}>
-              <Text fontSize="sm" fontWeight="semibold" color="gray.700">
+              <Text fontSize="sm" fontWeight="semibold" color="neutral.700">
                 Span attributes
               </Text>
               {data.spans.map((span, index) => {
@@ -265,7 +265,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
                 return (
                   <Box key={`attrs-${span.context?.span_id ?? index}`}>
                     <HStack spacing={2} mb={1}>
-                      <Text fontSize="xs" fontWeight="medium" color="gray.600">
+                      <Text fontSize="xs" fontWeight="medium" color="neutral.600">
                         {span.name}
                       </Text>
                       {fallback ? <FallbackBadge /> : null}
@@ -276,7 +276,7 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
                       fontSize="xs"
                       p={3}
                       borderRadius="md"
-                      bg={fallback ? FALLBACK_ROW_BG : "gray.50"}
+                      bg={fallback ? FALLBACK_ROW_BG : "neutral.50"}
                       borderLeftWidth={fallback ? "4px" : undefined}
                       borderLeftColor={fallback ? "orange.400" : undefined}
                     >
@@ -296,10 +296,10 @@ const TelemetryTraceDetailModal: React.FC<TelemetryTraceDetailModalProps> = ({
 function MetaField({ label, value }: { label: string; value: string }) {
   return (
     <Box>
-      <Text fontSize="xs" color="gray.500" fontWeight="medium" mb={0.5}>
+      <Text fontSize="xs" color="neutral.500" fontWeight="medium" mb={0.5}>
         {label}
       </Text>
-      <Text fontSize="sm" color="gray.800">
+      <Text fontSize="sm" color="neutral.800">
         {value}
       </Text>
     </Box>

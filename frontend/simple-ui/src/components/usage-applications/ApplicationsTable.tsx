@@ -44,7 +44,7 @@ function buildColumns(isAllInstitutions: boolean): DataTableColumn<ApplicationUs
               {tag ? <RowTag label={tag} /> : null}
             </Flex>
             {r.domain ? (
-              <Text fontSize="xs" color="gray.500" noOfLines={1}>
+              <Text fontSize="xs" color="neutral.500" noOfLines={1}>
                 {r.domain}
               </Text>
             ) : null}
@@ -62,7 +62,7 @@ function buildColumns(isAllInstitutions: boolean): DataTableColumn<ApplicationUs
       width: "16%",
       // Plain text: the whole row opens the application, so nothing here may look like a separate link.
       cell: (r) => (
-        <Text fontSize="sm" color="gray.700" noOfLines={1} title={r.institutionName ?? undefined}>
+        <Text fontSize="sm" color="neutral.700" noOfLines={1} title={r.institutionName ?? undefined}>
           {r.institutionName ?? "—"}
         </Text>
       ),
@@ -101,7 +101,7 @@ function buildColumns(isAllInstitutions: boolean): DataTableColumn<ApplicationUs
       align: "right",
       width: "13%",
       cell: (r) => (
-        <Text fontSize="sm" color="gray.800" sx={NUM}>
+        <Text fontSize="sm" color="neutral.800" sx={NUM}>
           {formatCount(r.fallback.count)}
         </Text>
       ),
@@ -114,7 +114,7 @@ function buildColumns(isAllInstitutions: boolean): DataTableColumn<ApplicationUs
       align: "right",
       width: "13%",
       cell: (r) => (
-        <Text fontSize="sm" color="gray.800" sx={NUM}>
+        <Text fontSize="sm" color="neutral.800" sx={NUM}>
           {r.requests.count > 0 ? formatPct(r.fallback.rate) : "—"}
         </Text>
       ),
@@ -154,10 +154,10 @@ const ApplicationsTable: React.FC<ApplicationsTableProps> = ({
   return (
     <Box as="section" aria-labelledby="applications-table">
       <Box mb={3}>
-        <Heading as="h2" id="applications-table" size="sm" color="gray.800" fontWeight="semibold">
+        <Heading as="h2" id="applications-table" size="sm" color="neutral.800" fontWeight="semibold">
           {COPY.TABLE_TITLE}
         </Heading>
-        <Text fontSize="sm" color="gray.500">
+        <Text fontSize="sm" color="neutral.500">
           {COPY.TABLE_SUBTITLE}
         </Text>
       </Box>

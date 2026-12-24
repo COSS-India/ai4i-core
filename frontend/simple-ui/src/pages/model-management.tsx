@@ -724,7 +724,7 @@ const ModelManagementPage: React.FC = () => {
           if (hasServiceCountError) {
             return modelActionsRail(
               <Tooltip label="Could not load services" placement="top" hasArrow>
-                <Text fontSize="sm" color="gray.400">
+                <Text fontSize="sm" color="neutral.400">
                   —
                 </Text>
               </Tooltip>,

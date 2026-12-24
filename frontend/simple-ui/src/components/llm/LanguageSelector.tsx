@@ -47,7 +47,7 @@ const LanguageSelector: React.FC<LanguageSelectorProps> = ({
         <FormControl flex={1}>
           <FormLabel
             fontSize="sm"
-            color="gray.600"
+            color="neutral.600"
             className="dview-service-try-option-title"
           >
             Source Language{" "}
@@ -82,7 +82,7 @@ const LanguageSelector: React.FC<LanguageSelectorProps> = ({
         <FormControl flex={1}>
           <FormLabel
             fontSize="sm"
-            color="gray.600"
+            color="neutral.600"
             className="dview-service-try-option-title"
           >
             Target Language{" "}

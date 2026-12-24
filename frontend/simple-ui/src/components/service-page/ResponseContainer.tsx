@@ -29,7 +29,7 @@ const ResponseContainer: React.FC<ResponseContainerProps> = ({
       <VStack spacing={6} align="stretch" pt={0} mt={0}>
         {fetching && (
           <Box>
-            <Text mb={2} fontSize="sm" color="gray.600">
+            <Text mb={2} fontSize="sm" color="neutral.600">
               {fetchingLabel}
             </Text>
             <Progress size="xs" isIndeterminate />

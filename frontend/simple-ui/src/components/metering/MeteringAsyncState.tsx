@@ -70,7 +70,7 @@ const MeteringAsyncState: React.FC<MeteringAsyncStateProps> = ({
   if (isEmpty) {
     return (
       <Center h={height}>
-        <Text color="gray.500">{emptyMessage}</Text>
+        <Text color="neutral.500">{emptyMessage}</Text>
       </Center>
     );
   }

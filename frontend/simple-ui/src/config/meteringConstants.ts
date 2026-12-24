@@ -225,7 +225,8 @@ export const METERING = {
       SUCCESS_FILL: "#4ADE80",
       FAILURE_STROKE: "#F87171",
       TOOLTIP_BORDER: "#E2E8F0",
-      DONUT_STROKE: "#FFFFFF",
+      // Raw CSS for Recharts: the card surface, white in light mode.
+      DONUT_STROKE: "var(--chakra-colors-surface)",
     } as const,
   },
   EMPTY: {

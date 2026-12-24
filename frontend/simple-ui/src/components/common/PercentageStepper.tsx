@@ -65,7 +65,7 @@ export default function PercentageStepper({
   variant = "stepper",
 }: Props) {
   const pct = (
-    <Text color="gray.500" fontSize={variant === "inline" ? "sm" : undefined} fontWeight="semibold">
+    <Text color="neutral.500" fontSize={variant === "inline" ? "sm" : undefined} fontWeight="semibold">
       %
     </Text>
   );
@@ -83,7 +83,7 @@ export default function PercentageStepper({
           step={0.01}
           size="sm"
           w="88px"
-          bg="white"
+          bg="surface"
           isDisabled={isDisabled}
           placeholder={placeholder}
         />
@@ -103,7 +103,7 @@ export default function PercentageStepper({
         precision={2}
         clampValueOnBlur={false}
         keepWithinRange
-        bg="white"
+        bg="surface"
         w="120px"
         isDisabled={isDisabled}
       >

@@ -220,7 +220,7 @@ export default function ApiKeyBulkBudgetModal({
             placeholder={FIELD_HINTS.apiKey.bulkBudgetEdit.selectApplicationPlaceholder}
             value={selectedApplicationId}
             onChange={(e) => onApplicationChange(e.target.value)}
-            bg="white"
+            bg="surface"
           >
             {applications.map((app) => (
               <option key={app.application_id} value={app.application_id}>

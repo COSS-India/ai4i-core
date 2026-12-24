@@ -167,13 +167,13 @@ const NERPage: React.FC = () => {
           }
           result={
             fetched && result ? (
-              <Box p={4} bg="gray.50" borderRadius="md" border="1px" borderColor="gray.200">
-                <Text fontSize="sm" fontWeight="semibold" mb={3} color="gray.700">
+              <Box p={4} bg="neutral.50" borderRadius="md" border="1px" borderColor="neutral.200">
+                <Text fontSize="sm" fontWeight="semibold" mb={3} color="neutral.700">
                   Identified Entities:
                 </Text>
                 <VStack align="stretch" spacing={2}>
                   {entities.length === 0 ? (
-                    <Text fontSize="sm" color="gray.500" fontStyle="italic">
+                    <Text fontSize="sm" color="neutral.500" fontStyle="italic">
                       No entities found in the text.
                     </Text>
                   ) : (
@@ -182,7 +182,7 @@ const NERPage: React.FC = () => {
                         <Badge colorScheme={getEntityColor(entity.label)} fontSize="xs" px={2} py={1} borderRadius="full">
                           {entity.label}
                         </Badge>
-                        <Text fontSize="sm" color="gray.700">
+                        <Text fontSize="sm" color="neutral.700">
                           {entity.text}
                         </Text>
                       </HStack>

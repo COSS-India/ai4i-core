@@ -364,7 +364,7 @@ const RegisterForm: React.FC<RegisterFormProps> = ({
 
   return (
     <Box maxW="md" mx="auto" p={6}>
-      <Heading size="lg" textAlign="center" mb={6} color="gray.800">
+      <Heading size="lg" textAlign="center" mb={6} color="neutral.800">
         Sign Up
       </Heading>
 
@@ -524,7 +524,7 @@ const RegisterForm: React.FC<RegisterFormProps> = ({
       </form>
 
       <Box mt={6} textAlign="center">
-        <Text fontSize="sm" color="gray.600">
+        <Text fontSize="sm" color="neutral.600">
           Already have an account?{" "}
           <Link
             fontWeight="medium"

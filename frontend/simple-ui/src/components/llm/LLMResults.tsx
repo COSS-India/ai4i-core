@@ -62,10 +62,10 @@ const LLMResults: React.FC<LLMResultsProps> = ({
         </HStack>
         <Box
           p={4}
-          bg="gray.50"
+          bg="neutral.50"
           borderRadius="md"
           border="1px"
-          borderColor="gray.200"
+          borderColor="neutral.200"
           minH="200px"
           maxH="400px"
           overflowY="auto"
@@ -99,4 +99,3 @@ const LLMResults: React.FC<LLMResultsProps> = ({
 };
 
 export default LLMResults;
-

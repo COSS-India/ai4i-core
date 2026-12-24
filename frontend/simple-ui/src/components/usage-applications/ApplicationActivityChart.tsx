@@ -23,12 +23,12 @@ const ActivityTooltip: React.FC<{ active?: boolean; payload?: ReadonlyArray<{ pa
   if (!active || !payload?.length) return null;
   const p = payload[0].payload;
   return (
-    <Box bg="white" border="1px solid" borderColor="gray.200" borderRadius="lg" px={3} py={2.5} shadow="md" fontSize="sm" minW="200px">
-      <Text fontWeight="semibold" color="gray.800" mb={1.5}>
+    <Box bg="surface" border="1px solid" borderColor="neutral.200" borderRadius="lg" px={3} py={2.5} shadow="md" fontSize="sm" minW="200px">
+      <Text fontWeight="semibold" color="neutral.800" mb={1.5}>
         {p.title}
         {p.partial ? ` (${COPY.PARTIAL})` : ""}
       </Text>
-      <Text color="gray.700">
+      <Text color="neutral.700">
         {COPY.ACTIVITY_TIP_COUNT}:{" "}
         <Text as="span" fontWeight="semibold" sx={{ fontVariantNumeric: "tabular-nums" }}>
           {p.value.toLocaleString("en-IN")}
@@ -90,7 +90,7 @@ const ApplicationActivityChart: React.FC<ApplicationActivityChartProps> = ({ ove
           )}
         </MeteringChartPanel>
         {hasPartial ? (
-          <Text mt={2} fontSize="xs" color="gray.500">
+          <Text mt={2} fontSize="xs" color="neutral.500">
             {COPY.PARTIAL_NOTE}
           </Text>
         ) : null}

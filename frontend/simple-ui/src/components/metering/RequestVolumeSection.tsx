@@ -28,13 +28,13 @@ const RequestVolumeTooltip: React.FC<{
   const section = METERING.SECTIONS.REQUEST_VOLUME;
   // Exact counts (not 1.2K) so Total visibly equals Successful + Failed.
   const rows = [
-    { label: section.TOTAL, value: p.requests, color: "gray.800" },
+    { label: section.TOTAL, value: p.requests, color: "neutral.800" },
     { label: section.SUCCESSFUL, value: p.successful, color: "green.500" },
     { label: section.FAILED, value: p.failed, color: "red.500" },
   ];
   return (
-    <Box bg="white" border="1px solid" borderColor="gray.200" borderRadius="lg" px={3} py={2.5} shadow="md" fontSize="sm" minW="180px">
-      <Text fontWeight="semibold" color="gray.800" mb={1.5}>{formatMeteringTooltipLabel(p.ts, scale)}</Text>
+    <Box bg="surface" border="1px solid" borderColor="neutral.200" borderRadius="lg" px={3} py={2.5} shadow="md" fontSize="sm" minW="180px">
+      <Text fontWeight="semibold" color="neutral.800" mb={1.5}>{formatMeteringTooltipLabel(p.ts, scale)}</Text>
       {rows.map((row) => (
         <HStack key={row.label} justify="space-between" spacing={4} color={row.color} fontWeight="medium">
           <Text>{row.label}</Text>

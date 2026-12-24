@@ -75,13 +75,13 @@ const PasswordRequirements: React.FC<Props> = ({ password, compact = false }) =>
 
   return (
     <Box mt={1} aria-live="polite">
-      <Text fontSize={fontSize} color="gray.600" mb={1}>
+      <Text fontSize={fontSize} color="neutral.600" mb={1}>
         Password requirements:
       </Text>
       <VStack align="start" spacing={1}>
         {PASSWORD_RULES.map((rule) => {
           const ok = !empty && rule.test(password);
-          const color = empty ? "gray.400" : ok ? "green.500" : "red.500";
+          const color = empty ? "neutral.400" : ok ? "green.500" : "red.500";
           return (
             <HStack key={rule.label} spacing={2} align="center">
               <Icon

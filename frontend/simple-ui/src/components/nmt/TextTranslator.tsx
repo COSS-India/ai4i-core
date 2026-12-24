@@ -9,7 +9,6 @@ import {
   FormControl,
   FormLabel,
   FormErrorMessage,
-  useColorModeValue,
 } from '@chakra-ui/react';
 import { TextTranslatorProps } from '../../types/nmt';
 import { MAX_TEXT_LENGTH } from '../../config/constants';
@@ -23,9 +22,9 @@ const TextTranslator: React.FC<TextTranslatorProps> = ({
   const [charCount, setCharCount] = useState(inputText.length);
   const [isInvalid, setIsInvalid] = useState(false);
 
-  const borderColor = useColorModeValue('gray.300', 'gray.600');
-  const invalidBorderColor = useColorModeValue('red.300', 'red.500');
-  const counterColor = useColorModeValue('gray.500', 'gray.400');
+  const borderColor = "neutral.300";
+  const invalidBorderColor = "red.300";
+  const counterColor = "neutral.500";
 
   useEffect(() => {
     setCharCount(inputText.length);
@@ -45,7 +44,7 @@ const TextTranslator: React.FC<TextTranslatorProps> = ({
   return (
     <VStack spacing={5} w="full" align="stretch">
       <FormControl isInvalid={isInvalid}>
-        <FormLabel fontSize="sm" fontWeight="semibold" color="gray.700">
+        <FormLabel fontSize="sm" fontWeight="semibold" color="neutral.700">
           Source Text{" "}
           <Text as="span" color="red.500">*</Text>
         </FormLabel>
@@ -62,7 +61,7 @@ const TextTranslator: React.FC<TextTranslatorProps> = ({
             borderColor: isInvalid ? invalidBorderColor : 'orange.300',
           }}
           _hover={{
-            borderColor: isInvalid ? invalidBorderColor : 'gray.400',
+            borderColor: isInvalid ? invalidBorderColor : 'neutral.400',
           }}
         />
         {isInvalid && (

@@ -44,7 +44,7 @@ export default function DropdownSearchInput({
           aria-label={ariaLabel ?? withoutTrailingDots(placeholder)}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          bg="white"
+          bg="surface"
         />
       </InputGroup>
     </Box>

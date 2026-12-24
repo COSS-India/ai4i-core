@@ -72,6 +72,13 @@ export const USAGE_BUDGET = {
       within: { bg: "#FFFFFF", border: "#E2E8F0", hover: "#F8FAFC", value: "#0F172A" },
       none: { bg: "#FFFFFF", border: "#E2E8F0", hover: "#F8FAFC", value: "#0F172A" },
     } as const satisfies Record<BudgetStatus, { bg: string; border: string; hover: string; value: string }>,
+    /** The same tiles in dark mode, as theme tokens. */
+    TILE_DARK: {
+      exhausted: { bg: "red.50", border: "red.100", hover: "red.100", value: "red.800" },
+      nearing: { bg: "yellow.50", border: "yellow.100", hover: "yellow.100", value: "yellow.800" },
+      within: { bg: "surface", border: "ink.200", hover: "ink.50", value: "ink.800" },
+      none: { bg: "surface", border: "ink.200", hover: "ink.50", value: "ink.800" },
+    } as const satisfies Record<BudgetStatus, { bg: string; border: string; hover: string; value: string }>,
     SPENT: "#2A67D6",
     REMAINING: "#A9C3EE",
     TRACK: "#E4E7EC",
@@ -82,6 +89,16 @@ export const USAGE_BUDGET = {
       within: "#C7D7F3",
       none: "#E4E7EC",
     } as const satisfies Record<BudgetStatus, string>,
+    /** Dark-mode counterparts, as theme tokens, of STATUS_TEXT, TRACK and TRACK_BY_STATUS. */
+    STATUS_TEXT_DARK: { exhausted: "red.300", nearing: "yellow.300", within: "ink.600", none: "ink.500" } as const satisfies Record<
+      BudgetStatus,
+      string
+    >,
+    TRACK_DARK: "ink.100",
+    TRACK_BY_STATUS_DARK: { exhausted: "red.100", nearing: "yellow.100", within: "blue.100", none: "ink.100" } as const satisfies Record<
+      BudgetStatus,
+      string
+    >,
     ZERO_TILE_VALUE: "#94A3B8",
     ACTIVE_RING: "#2A67D6",
   },

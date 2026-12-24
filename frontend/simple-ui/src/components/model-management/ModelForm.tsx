@@ -93,7 +93,7 @@ function ModelJsonUpload({
               <Button
                 size="xs"
                 variant="outline"
-                bg="white"
+                bg="surface"
                 leftIcon={<FiDownload aria-hidden />}
                 onClick={() => onDownloadSample?.(spec.sampleKind)}
                 aria-label={spec.sampleLabel}
@@ -131,7 +131,7 @@ function ModelJsonUpload({
           borderWidth="1px"
           borderColor="ink.200"
           borderRadius="md"
-          bg="white"
+          bg="surface"
           opacity={isBusy ? 0.6 : 1}
           _focusWithin={{
             borderColor: "blue.500",
@@ -385,7 +385,7 @@ export default function ModelForm({
             </Button>
           </HStack>
           <Box bg="ink.50" p={4} borderRadius="md" border="1px solid" borderColor="ink.200">
-            <Code display="block" whiteSpace="pre-wrap" fontSize="sm" p={4} bg="white" borderRadius="md">
+            <Code display="block" whiteSpace="pre-wrap" fontSize="sm" p={4} bg="surface" borderRadius="md">
               {JSON.stringify(createdModel, null, 2)}
             </Code>
           </Box>

@@ -62,13 +62,13 @@ export const ModelInsightCards: React.FC<ModelInsightCardsProps> = ({
             label={section.TOTAL_MODELS}
             value={insights.totalModels ?? METERING.GRAPH.EMPTY_VALUE}
             tooltip={section.TOOLTIPS.TOTAL_MODELS}
-            valueColor="gray.800"
+            valueColor="neutral.800"
           />
           <KpiCard
             label={section.ACTIVE_MODELS}
             value={insights.activeModels ?? METERING.GRAPH.EMPTY_VALUE}
             tooltip={section.TOOLTIPS.ACTIVE_MODELS}
-            valueColor="gray.800"
+            valueColor="neutral.800"
           />
         </>
       ) : null}
@@ -96,7 +96,7 @@ export const ModelInsightCards: React.FC<ModelInsightCardsProps> = ({
         }
         helper={mostUsedHelper}
         tooltip={section.TOOLTIPS.MOST_USED}
-        valueColor="gray.800"
+        valueColor="neutral.800"
       />
     </SimpleGrid>
   );
@@ -224,7 +224,7 @@ export const TaskTypeFilterMenu: React.FC<TaskTypeFilterMenuProps> = ({
   const noneSelected = selectedTaskTypes.size === 0;
   return (
     <Box mb={4} maxW={{ base: "full", sm: "320px" }}>
-      <Text fontSize="xs" fontWeight="semibold" color="gray.600" mb={2}>
+      <Text fontSize="xs" fontWeight="semibold" color="neutral.600" mb={2}>
         {section.FILTER_TASK_TYPES}
       </Text>
       <Menu closeOnSelect={false} matchWidth>
@@ -236,8 +236,8 @@ export const TaskTypeFilterMenu: React.FC<TaskTypeFilterMenuProps> = ({
           fontWeight="normal"
           variant="outline"
           colorScheme="gray"
-          color="gray.800"
-          bg="white"
+          color="neutral.800"
+          bg="surface"
           size="sm"
           justifyContent="space-between"
         >
@@ -253,10 +253,10 @@ export const TaskTypeFilterMenu: React.FC<TaskTypeFilterMenuProps> = ({
               px={1}
               py={1}
               borderBottomWidth="1px"
-              borderColor="gray.100"
+              borderColor="neutral.100"
               position="sticky"
               top={0}
-              bg="white"
+              bg="surface"
               zIndex={1}
             >
               {/* MenuItems (not Buttons) so arrow keys reach them like the checkboxes. */}

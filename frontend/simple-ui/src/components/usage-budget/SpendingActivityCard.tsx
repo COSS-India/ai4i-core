@@ -26,17 +26,17 @@ const SpendChange: React.FC<{ stats: SpendStats }> = ({ stats }) => {
   if (stats.previousTotal == null) return null;
   if (stats.changePct == null) {
     return (
-      <Text mt={1} fontSize="sm" color="gray.500">
+      <Text mt={1} fontSize="sm" color="neutral.500">
         {COPY.SPEND_NO_PREVIOUS}
       </Text>
     );
   }
   const direction = Math.sign(stats.changePct);
   return (
-    <Text mt={1} fontSize="sm" color="gray.600" sx={NUM} title={COPY.SPEND_PREVIOUS_TIP(formatInrFull(stats.previousTotal))}>
+    <Text mt={1} fontSize="sm" color="neutral.600" sx={NUM} title={COPY.SPEND_PREVIOUS_TIP(formatInrFull(stats.previousTotal))}>
       {direction !== 0 ? (
         <>
-          <Text as="span" aria-hidden mr={1} color="gray.800" fontWeight="semibold">
+          <Text as="span" aria-hidden mr={1} color="neutral.800" fontWeight="semibold">
             {direction > 0 ? "↑" : "↓"}
           </Text>
           <Text as="span" sx={visuallyHiddenStyle}>
@@ -44,7 +44,7 @@ const SpendChange: React.FC<{ stats: SpendStats }> = ({ stats }) => {
           </Text>
         </>
       ) : null}
-      <Text as="span" fontWeight="semibold" color="gray.800">
+      <Text as="span" fontWeight="semibold" color="neutral.800">
         {formatPct(Math.abs(stats.changePct))}
       </Text>
       {" · "}
@@ -61,15 +61,15 @@ const SpendFigure: React.FC<{ label: string; value: string; title?: string; note
   noteTitle,
 }) => (
   <Box>
-    <Text fontSize="sm" color="gray.600">
+    <Text fontSize="sm" color="neutral.600">
       {label}
     </Text>
-    <Text mt={0.5} fontSize="lg" fontWeight="semibold" color="gray.900" sx={NUM}>
+    <Text mt={0.5} fontSize="lg" fontWeight="semibold" color="neutral.900" sx={NUM}>
       <Text as="span" title={title}>
         {value}
       </Text>
       {note ? (
-        <Text as="span" ml={2} fontSize="sm" fontWeight="normal" color="gray.500" title={noteTitle}>
+        <Text as="span" ml={2} fontSize="sm" fontWeight="normal" color="neutral.500" title={noteTitle}>
           {note}
         </Text>
       ) : null}
@@ -98,13 +98,13 @@ const SpendingActivityCard: React.FC<SpendingActivityCardProps> = ({ stats, isLo
     <BudgetSection id="budget-spend" title={COPY.SPEND_TITLE}>
       <Flex mt={4} gap={{ base: 6, lg: 10 }} direction={{ base: "column", lg: "row" }}>
         <Box w={{ base: "full", ...FIGURES_WIDTH }} flexShrink={0}>
-          <Text fontSize="sm" color="gray.600">
+          <Text fontSize="sm" color="neutral.600">
             {COPY.SPEND_TOTAL}
           </Text>
-          <Amount value={stats.total} fontSize="4xl" fontWeight="bold" color="gray.900" lineHeight="1.2" />
+          <Amount value={stats.total} fontSize="4xl" fontWeight="bold" color="neutral.900" lineHeight="1.2" />
           <SpendChange stats={stats} />
 
-          <Box borderTopWidth="1px" borderColor="gray.100" my={5} />
+          <Box borderTopWidth="1px" borderColor="neutral.100" my={5} />
 
           <Stack spacing={4}>
             <SpendFigure label={COPY.SPEND_AVERAGE} value={formatInr(stats.average)} title={formatInrFull(stats.average)} />
@@ -132,8 +132,8 @@ const SpendingActivityCard: React.FC<SpendingActivityCardProps> = ({ stats, isLo
           </Box>
         ) : null}
         {hasSpend ? null : (
-          <Flex flex="1" minH="120px" align="center" justify="center" borderRadius="md" bg="gray.50">
-            <Text fontSize="sm" color="gray.500">
+          <Flex flex="1" minH="120px" align="center" justify="center" borderRadius="md" bg="neutral.50">
+            <Text fontSize="sm" color="neutral.500">
               {COPY.SPEND_EMPTY}
             </Text>
           </Flex>

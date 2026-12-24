@@ -9,7 +9,6 @@ import {
   FormControl,
   FormLabel,
   FormErrorMessage,
-  useColorModeValue,
 } from '@chakra-ui/react';
 import { TextInputProps } from '../../types/tts';
 import { MAX_TEXT_LENGTH } from '../../config/constants';
@@ -25,9 +24,9 @@ const TextInput: React.FC<TextInputProps> = ({
   const [charCount, setCharCount] = useState(value.length);
   const [isInvalid, setIsInvalid] = useState(false);
 
-  const borderColor = useColorModeValue('gray.300', 'gray.600');
-  const invalidBorderColor = useColorModeValue('red.300', 'red.500');
-  const counterColor = useColorModeValue('gray.500', 'gray.400');
+  const borderColor = "neutral.300";
+  const invalidBorderColor = "red.300";
+  const counterColor = "neutral.500";
 
   // Update character count when value changes
   useEffect(() => {
@@ -49,7 +48,7 @@ const TextInput: React.FC<TextInputProps> = ({
   return (
     <VStack spacing={3} w="full" align="stretch">
       <FormControl isInvalid={isInvalid}>
-        <FormLabel fontSize="sm" fontWeight="semibold" color="gray.700">
+        <FormLabel fontSize="sm" fontWeight="semibold" color="neutral.700">
           Text Input{" "}
           <Text as="span" color="red.500">*</Text>
         </FormLabel>
@@ -66,7 +65,7 @@ const TextInput: React.FC<TextInputProps> = ({
             borderColor: isInvalid ? invalidBorderColor : 'orange.300',
           }}
           _hover={{
-            borderColor: isInvalid ? invalidBorderColor : 'gray.400',
+            borderColor: isInvalid ? invalidBorderColor : 'neutral.400',
           }}
         />
         {isInvalid && (

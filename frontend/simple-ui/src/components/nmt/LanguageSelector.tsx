@@ -66,7 +66,7 @@ const LanguageSelector: React.FC<LanguageSelectorProps> = ({
     return (
       <Stack spacing={4} align="center" py={8}>
         <Spinner size="lg" />
-        <Text color="gray.600">Loading language pairs...</Text>
+        <Text color="neutral.600">Loading language pairs...</Text>
       </Stack>
     );
   }
@@ -105,7 +105,7 @@ const LanguageSelector: React.FC<LanguageSelectorProps> = ({
       </HStack>
 
       {/* Current Selection Display */}
-      <Text fontSize="sm" color="gray.600" textAlign="center">
+      <Text fontSize="sm" color="neutral.600" textAlign="center">
         {getLanguagePairLabel(languagePair)}
       </Text>
     </Stack>

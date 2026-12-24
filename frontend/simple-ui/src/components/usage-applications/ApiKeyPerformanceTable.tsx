@@ -33,17 +33,17 @@ const BudgetStatusCell: React.FC<{ apiKey: ApiKeyUsageItem }> = ({ apiKey }) => 
       <Flex justify="space-between" align="center" gap={3}>
         <StatusMarker status={status} fontSize="xs" />
         {hasBudget ? (
-          <Text fontSize="xs" color="gray.600">
+          <Text fontSize="xs" color="neutral.600">
             {formatPct(apiKey.spendBudget.percentage)}
           </Text>
         ) : null}
       </Flex>
       {hasBudget ? (
         <>
-          <Box h="6px" my={1.5} bg={BUDGET_COLORS.TRACK} borderRadius="full" overflow="hidden" aria-hidden>
+          <Box h="6px" my={1.5} bg={BUDGET_COLORS.TRACK} _dark={{ bg: BUDGET_COLORS.TRACK_DARK }} borderRadius="full" overflow="hidden" aria-hidden>
             <Box h="full" w={`${usedPct}%`} bg={BUDGET_COLORS.STATUS[status]} borderRadius="full" />
           </Box>
-          <Flex justify="space-between" gap={3} fontSize="xs" color="gray.500">
+          <Flex justify="space-between" gap={3} fontSize="xs" color="neutral.500">
             <Text as="span" title={`${formatInrFull(apiKey.spendBudget.amount)} / ${formatInrFull(apiKey.allocatedBudget.amount)}`}>
               {COPY.BUDGET_SPENT_OF(formatInr(apiKey.spendBudget.amount), formatInr(apiKey.allocatedBudget.amount))}
             </Text>
@@ -63,10 +63,10 @@ const COLUMNS: DataTableColumn<ApiKeyUsageItem>[] = [
     width: "26%",
     cell: (k) => (
       <Box minW={0}>
-        <Text fontSize="sm" fontWeight="semibold" color="gray.800" noOfLines={1} title={k.keyName}>
+        <Text fontSize="sm" fontWeight="semibold" color="neutral.800" noOfLines={1} title={k.keyName}>
           {k.keyName}
         </Text>
-        <Text fontSize="xs" color="gray.500" sx={NUM}>
+        <Text fontSize="xs" color="neutral.500" sx={NUM}>
           {formatMaskedKey(k.maskedKey)}
         </Text>
       </Box>
@@ -154,10 +154,10 @@ const ApiKeyPerformanceTable: React.FC<ApiKeyPerformanceTableProps> = ({ apiKeys
   return (
     <Box as="section" aria-labelledby="api-key-performance">
       <Box mb={3}>
-        <Heading as="h2" id="api-key-performance" size="sm" color="gray.800" fontWeight="semibold">
+        <Heading as="h2" id="api-key-performance" size="sm" color="neutral.800" fontWeight="semibold">
           {COPY.KEYS_TITLE}
         </Heading>
-        <Text fontSize="sm" color="gray.500" sx={NUM}>
+        <Text fontSize="sm" color="neutral.500" sx={NUM}>
           {used.outOf > 0 ? COPY.KEYS_USED(formatCount(used.count), formatCount(used.outOf)) : COPY.KEYS_NONE}
         </Text>
       </Box>

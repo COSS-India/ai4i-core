@@ -8,7 +8,6 @@ import {
   HStack,
   Text,
   VStack,
-  useColorModeValue,
   Button,
   Select,
 } from "@chakra-ui/react";
@@ -26,9 +25,9 @@ import FieldLabel from "../common/FieldLabel";
 export default function UserDetailsTab() {
   const { user, updateUser } = useAuth();
   const { checkSessionExpiry } = useSessionExpiry();
-  const inputReadOnlyBg = useColorModeValue("ink.50", "ink.700");
-  const sectionBg = useColorModeValue("ink.50", "ink.900");
-  const sectionBorder = useColorModeValue("ink.200", "ink.700");
+  const inputReadOnlyBg = "ink.50";
+  const sectionBg = "ink.50";
+  const sectionBorder = "ink.200";
 
   const ud = useUserDetails({
     user: user ?? null,
@@ -102,7 +101,7 @@ export default function UserDetailsTab() {
               value={ud.isEditingUser ? (ud.userFormData.full_name || "") : (user.full_name || user.username || "N/A")}
               isReadOnly={!ud.isEditingUser}
               onChange={(e) => ud.handleInputChange("full_name", e.target.value)}
-              bg={ud.isEditingUser ? "white" : inputReadOnlyBg}
+              bg={ud.isEditingUser ? "surface" : inputReadOnlyBg}
               placeholder={FIELD_HINTS.profile.fullName.placeholder}
             />
             <FieldHint show={ud.isEditingUser && !ud.errors.full_name}>
@@ -139,7 +138,7 @@ export default function UserDetailsTab() {
               }
               isReadOnly={!ud.isEditingUser}
               onChange={(e) => ud.handleInputChange("phone_number", e.target.value)}
-              bg={ud.isEditingUser ? "white" : inputReadOnlyBg}
+              bg={ud.isEditingUser ? "surface" : inputReadOnlyBg}
               placeholder={FIELD_HINTS.profile.phone.placeholder}
               type="tel"
             />
@@ -156,7 +155,7 @@ export default function UserDetailsTab() {
                 <Select
                   value={ud.userFormData.timezone || "UTC"}
                   onChange={(e) => ud.handleInputChange("timezone", e.target.value)}
-                  bg="white"
+                  bg="surface"
                 >
                   {TIMEZONES.map((tz) => (
                     <option key={tz} value={tz}>

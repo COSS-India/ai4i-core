@@ -97,7 +97,7 @@ function AdminListColumnPicker<T extends AdminListColumnDef>({
             pt={3}
             pb={2}
             borderBottomWidth="1px"
-            borderColor="gray.100"
+            borderColor="neutral.100"
           >
             <Flex align="center" justify="space-between" gap={3} mb={1}>
               <Text fontSize="sm" fontWeight="semibold" color="ink.700">

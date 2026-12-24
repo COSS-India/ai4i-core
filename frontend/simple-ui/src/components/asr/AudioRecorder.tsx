@@ -281,10 +281,10 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
           p={3}
           borderRadius="md"
           borderWidth="1px"
-          borderColor="gray.200"
-          bg="gray.50"
+          borderColor="neutral.200"
+          bg="neutral.50"
         >
-          <Text fontSize="sm" color="gray.600" mb={2}>
+          <Text fontSize="sm" color="neutral.600" mb={2}>
             Click Record to record audio from your microphone (max{" "}
             {MAX_RECORDING_DURATION} seconds).
           </Text>
@@ -307,8 +307,8 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
           p={3}
           borderRadius="md"
           borderWidth="1px"
-          borderColor={isDragging ? "orange.400" : "gray.200"}
-          bg={isDragging ? "orange.50" : "gray.50"}
+          borderColor={isDragging ? "orange.400" : "neutral.200"}
+          bg={isDragging ? "orange.50" : "neutral.50"}
           onDragOver={
             disabled || isRecording
               ? undefined
@@ -320,7 +320,7 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
           onDragLeave={disabled || isRecording ? undefined : () => setIsDragging(false)}
           onDrop={disabled || isRecording ? undefined : handleDrop}
         >
-          <Text fontSize="sm" color="gray.600" mb={2}>
+          <Text fontSize="sm" color="neutral.600" mb={2}>
             {isDragging
               ? "Drop audio file here"
               : `Click Upload or drag and drop an audio file (MP3 or WAV, max ${MAX_RECORDING_DURATION} seconds).`}
@@ -346,7 +346,7 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
             >
               <Text
                 fontSize="sm"
-                color="gray.700"
+                color="neutral.700"
                 noOfLines={1}
                 title={uploadedFileName}
               >

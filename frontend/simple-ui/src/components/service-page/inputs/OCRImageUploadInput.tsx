@@ -61,11 +61,11 @@ const OCRDropZone: React.FC<DropZoneProps> = ({
       onDragLeave={enabled ? onDragLeave : undefined}
       onDrop={enabled ? onDrop : undefined}
       border="2px dashed"
-      borderColor={isDragging ? "teal.400" : "gray.300"}
+      borderColor={isDragging ? "teal.400" : "neutral.300"}
       borderRadius="lg"
       p={8}
       textAlign="center"
-      bg={isDragging ? "teal.50" : "gray.50"}
+      bg={isDragging ? "teal.50" : "neutral.50"}
       cursor={enabled ? "pointer" : "not-allowed"}
       opacity={enabled ? 1 : 0.6}
       transition="all 0.2s"
@@ -73,8 +73,8 @@ const OCRDropZone: React.FC<DropZoneProps> = ({
       onClick={enabled ? onFileButtonClick : undefined}
     >
       <VStack spacing={4}>
-        <Icon as={AttachmentIcon} boxSize={10} color={isDragging ? "teal.500" : "gray.400"} />
-        <Text fontSize="md" fontWeight="semibold" color="gray.700">
+        <Icon as={AttachmentIcon} boxSize={10} color={isDragging ? "teal.500" : "neutral.400"} />
+        <Text fontSize="md" fontWeight="semibold" color="neutral.700">
           {isDragging ? "Drop image here" : "Click to upload or drag and drop"}
         </Text>
         <Button
@@ -151,7 +151,7 @@ const OCRImageUploadInput: React.FC<OCRImageUploadInputProps> = (props) => {
         </TabList>
         <TabPanels>
           <TabPanel px={0}>
-            <Text fontSize="xs" color="gray.500" mb={3}>
+            <Text fontSize="xs" color="neutral.500" mb={3}>
               Supported formats: PNG, JPG, JPEG, WebP (Max size: 10MB)
             </Text>
             <Input
@@ -183,7 +183,7 @@ const OCRImageUploadInput: React.FC<OCRImageUploadInputProps> = (props) => {
               placeholder="https://example.com/image.jpg"
               isDisabled={blockMediaInput}
               size="md"
-              borderColor="gray.300"
+              borderColor="neutral.300"
               _focus={{
                 borderColor: "teal.400",
                 boxShadow: "0 0 0 1px var(--chakra-colors-teal-400)",

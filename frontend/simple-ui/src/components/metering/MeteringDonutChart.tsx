@@ -46,22 +46,22 @@ const DonutTooltip: React.FC<DonutTooltipProps> = ({
 
   return (
     <Box
-      bg="white"
+      bg="surface"
       borderWidth="1px"
-      borderColor="gray.200"
+      borderColor="neutral.200"
       borderRadius="md"
       px={3}
       py={2}
       shadow="lg"
       maxW="260px"
     >
-      <Text fontSize="sm" fontWeight="semibold" color="gray.800" noOfLines={2}>
+      <Text fontSize="sm" fontWeight="semibold" color="neutral.800" noOfLines={2}>
         {name}
       </Text>
-      <Text fontSize="sm" color="gray.700" mt={1}>
+      <Text fontSize="sm" color="neutral.700" mt={1}>
         {value.toLocaleString()} requests
       </Text>
-      <Text fontSize="xs" color="gray.500" mt={0.5}>
+      <Text fontSize="xs" color="neutral.500" mt={0.5}>
         {pctLabel} of total
       </Text>
     </Box>
@@ -98,9 +98,9 @@ const DonutLegend: React.FC<{
         </Text>
         {variant === "dotted" ? (
           <>
-            <Box flex="1" borderBottom="1px dotted" borderColor="gray.300" mx={2} />
+            <Box flex="1" borderBottom="1px dotted" borderColor="neutral.300" mx={2} />
             {row.pct == null ? null : (
-              <Text color="gray.600" fontWeight="medium" flexShrink={0}>
+              <Text color="neutral.600" fontWeight="medium" flexShrink={0}>
                 {row.pct.toFixed(2)}%
               </Text>
             )}
@@ -176,11 +176,11 @@ const MeteringDonutChart: React.FC<MeteringDonutChartProps> = ({
           pointerEvents="none"
           zIndex={1}
         >
-          <Text fontWeight="bold" fontSize="md" color="gray.700" lineHeight="1.2">
+          <Text fontWeight="bold" fontSize="md" color="neutral.700" lineHeight="1.2">
             {replaceTenantCopy(centerPrimary)}
           </Text>
           {centerSecondary ? (
-            <Text fontSize="sm" color="gray.500">
+            <Text fontSize="sm" color="neutral.500">
               {replaceTenantCopy(centerSecondary)}
             </Text>
           ) : null}

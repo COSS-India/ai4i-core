@@ -26,7 +26,7 @@ const LoadError: React.FC<{ message: string; onRetry: () => void }> = ({ message
       <AlertTitle fontSize="sm">{COPY.ERROR_TITLE}</AlertTitle>
       <AlertDescription fontSize="sm">{message}</AlertDescription>
     </Box>
-    <Button size="sm" variant="outline" bg="white" onClick={onRetry}>
+    <Button size="sm" variant="outline" bg="surface" onClick={onRetry}>
       {COPY.RETRY}
     </Button>
   </Alert>

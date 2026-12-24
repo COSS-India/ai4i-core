@@ -47,7 +47,7 @@ const ServiceDropdown: React.FC<ServiceDropdownProps> = ({
           isDisabled={disabled || loading}
           placeholder={displayPlaceholder}
           size="md"
-          borderColor="gray.300"
+          borderColor="neutral.300"
           _focus={{
             borderColor: "orange.400",
             boxShadow: "0 0 0 1px var(--chakra-colors-orange-400)",
@@ -81,11 +81,11 @@ const ServiceDropdown: React.FC<ServiceDropdownProps> = ({
           border="1px"
           borderColor="orange.200"
         >
-          <Text fontSize="sm" color="gray.700" mb={selected.description ? 1 : 0}>
+          <Text fontSize="sm" color="neutral.700" mb={selected.description ? 1 : 0}>
             <strong>Service Name:</strong> {selected.label}
           </Text>
           {selected.description && (
-            <Text fontSize="sm" color="gray.700">
+            <Text fontSize="sm" color="neutral.700">
               <strong>Service Description:</strong> {selected.description}
             </Text>
           )}

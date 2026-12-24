@@ -58,7 +58,7 @@ const NotificationAlertsManagement: React.FC<NotificationAlertsManagementProps> 
 
   return (
     <Box
-      bg="white"
+      bg="surface"
       borderWidth="1px"
       borderColor="ink.200"
       borderRadius="14px"

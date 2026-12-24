@@ -386,7 +386,7 @@ type DataTableFilterContextValue = {
 
 const DataTableFilterContext = createContext<DataTableFilterContextValue>({
   resetPage: () => {},
-  inputBg: "white",
+  inputBg: "surface",
   deferApply: false,
 });
 
@@ -471,7 +471,7 @@ export function TableSearchField({
       </FieldLabel>
       <InputGroup size="sm" w="full" minW={0} {...inputGroupProps}>
         <InputLeftElement pointerEvents="none">
-          <SearchIcon color="gray.400" />
+          <SearchIcon color="neutral.400" />
         </InputLeftElement>
         <Input
           minW={0}
@@ -1308,6 +1308,7 @@ function CardLayoutDataRow<T>({
         cursor: "pointer" as const,
         _hover: {
           bg: "#FAFBFE",
+          _dark: { bg: "ink.50" },
           "& .data-table-chevron": { color: "ink.600" },
         },
         onClick: () => onRowClick?.(row),
@@ -1447,7 +1448,7 @@ function CardLayoutDataTable<T>({
       borderWidth="1px"
       borderColor="ink.200"
       borderRadius={resolvedBorderRadius}
-      bg="white"
+      bg="surface"
     >
       <Table
         size="sm"
@@ -1514,7 +1515,7 @@ function CardLayoutDataTable<T>({
                   py={resolvedCellPy}
                   fontWeight="extrabold"
                   fontSize="13px"
-                  color="gray.800"
+                  color="neutral.800"
                 >
                   {col.footer ?? null}
                 </Td>
@@ -1851,6 +1852,7 @@ function AdminTableDataRow<T>({
       bg={isSubRow ? "ink.50" : undefined}
       _hover={{
         bg: "#FAFBFE",
+        _dark: { bg: "ink.50" },
         ...(rowChevron ? { "& .data-table-chevron": { color: "ink.600" } } : {}),
       }}
       transition="background 0.15s"
@@ -2107,7 +2109,7 @@ function AdminFilterToolbarSection({
           <Text
             fontSize="sm"
             fontWeight="semibold"
-            color="gray.700"
+            color="neutral.700"
             userSelect="none"
           >
             {filtersHeading}
@@ -2163,7 +2165,7 @@ function AdminTableSurface({
       borderWidth={toolbarAttached ? 0 : "1px"}
       borderColor="ink.200"
       borderRadius={toolbarAttached ? 0 : "14px"}
-      bg="white"
+      bg="surface"
       overflow="hidden"
       {...(fillHeight ? FILL_HEIGHT_COLUMN_PROPS : {})}
     >
@@ -2211,7 +2213,7 @@ function AdminTableFrame({
       borderWidth="1px"
       borderColor="ink.200"
       borderRadius="lg"
-      bg="white"
+      bg="surface"
       overflow="hidden"
       {...fillProps}
     >
@@ -2512,13 +2514,13 @@ function AdminLayoutDataTable<T>(props: Readonly<DataTableAdminProps<T>>) {
       minH={fillHeight ? 0 : undefined}
       overflowY="auto"
       overflowX="auto"
-      bg="white"
+      bg="surface"
       {...restTableContainerProps}
     >
       <Table
         ref={tableRef}
         variant="simple"
-        bg="white"
+        bg="surface"
         size={size}
         w="100%"
         maxW="100%"

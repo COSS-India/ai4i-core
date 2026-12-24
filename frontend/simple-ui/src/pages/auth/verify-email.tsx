@@ -18,7 +18,6 @@ import {
   Stack,
   Text,
   VStack,
-  useColorModeValue,
 } from "@chakra-ui/react";
 import Head from "next/head";
 import Link from "next/link";
@@ -40,9 +39,9 @@ type ResendPhase =
 
 const VerifyEmailPage: React.FC = () => {
   const router = useRouter();
-  const cardBg = useColorModeValue("white", "gray.800");
-  const cardBorder = useColorModeValue("gray.200", "gray.700");
-  const pageBg = useColorModeValue("gray.50", "gray.900");
+  const cardBg = "surface";
+  const cardBorder = "neutral.200";
+  const pageBg = "canvas";
 
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [resendPhase, setResendPhase] = useState<ResendPhase>({ kind: "idle" });
@@ -96,7 +95,7 @@ const VerifyEmailPage: React.FC = () => {
                 {phase.kind === "loading" && (
                   <VStack py={6}>
                     <Spinner />
-                    <Text color="gray.500">Verifying your email…</Text>
+                    <Text color="neutral.500">Verifying your email…</Text>
                   </VStack>
                 )}
 
@@ -124,7 +123,7 @@ const VerifyEmailPage: React.FC = () => {
                     {/* Resend-verification form, shown on any error so users
                         can recover from expired/used/invalid links. */}
                     <Box borderTopWidth="1px" pt={4}>
-                      <Text fontSize="sm" color="gray.600" mb={3}>
+                      <Text fontSize="sm" color="neutral.600" mb={3}>
                         Request a new verification link:
                       </Text>
                       <form

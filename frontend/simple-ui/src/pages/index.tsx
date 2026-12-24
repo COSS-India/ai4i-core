@@ -12,7 +12,6 @@ import {
   SimpleGrid,
   Text,
   VStack,
-  useColorModeValue,
 } from "@chakra-ui/react";
 import Head from "next/head";
 import { useRouter } from "next/router";
@@ -54,13 +53,13 @@ const HomePage: React.FC = () => {
   const { isAuthenticated, isLoading } = useAuth();
   const { isGuest, isLoading: guestServicesLoading, allowedServiceIds } = useGuestServices();
   const { enabledServiceIds, isLoading: inferenceTypesLoading } = useInferenceTypes();
-  const availableCardBg = useColorModeValue("white", "ink.800");
-  const unavailableCardBg = useColorModeValue("ink.50", "ink.700");
-  const cardBorder = useColorModeValue("ink.200", "ink.600");
-  const unavailableTitle = useColorModeValue("ink.600", "ink.300");
-  const unavailableDescription = useColorModeValue("ink.500", "ink.400");
-  const unavailableCtaBorder = useColorModeValue("ink.300", "ink.500");
-  const unavailableCtaHover = useColorModeValue("ink.100", "whiteAlpha.100");
+  const availableCardBg = "surface";
+  const unavailableCardBg = "ink.50";
+  const cardBorder = "ink.200";
+  const unavailableTitle = "ink.600";
+  const unavailableDescription = "ink.500";
+  const unavailableCtaBorder = "ink.300";
+  const unavailableCtaHover = "ink.100";
 
   const handleServiceClick = async (path: string) => {
     if (isLoading) return;

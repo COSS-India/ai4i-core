@@ -1,5 +1,5 @@
 import React, { Component, type ErrorInfo as ReactErrorInfo, type ReactNode } from 'react';
-import { Box, Button, Heading, Text, VStack, Code, useColorModeValue } from '@chakra-ui/react';
+import { Box, Button, Heading, Text, VStack, Code} from '@chakra-ui/react';
 import { FiHome, FiRefreshCw, FiRotateCcw } from 'react-icons/fi';
 
 interface AppErrorBoundaryProps {
@@ -31,8 +31,8 @@ function ErrorFallbackUI({
   onGoHome: () => void;
   showHomeButton: boolean;
 }) {
-  const bg = useColorModeValue('white', 'gray.800');
-  const borderColor = useColorModeValue('gray.200', 'gray.600');
+  const bg = "surface";
+  const borderColor = "neutral.200";
   const isDev = process.env.NODE_ENV === 'development';
 
   return (
@@ -57,7 +57,7 @@ function ErrorFallbackUI({
           <Heading size="md" color="red.500">
             Something went wrong
           </Heading>
-          <Text color="gray.600">
+          <Text color="neutral.600">
             We hit an unexpected error. You can try again or refresh the page. The rest of the
             application should remain available.
           </Text>
@@ -75,7 +75,7 @@ function ErrorFallbackUI({
             )}
           </VStack>
           {isDev && error && (
-            <Box mt={4} p={3} bg="gray.50" borderRadius="md" overflow="auto" maxH="200px">
+            <Box mt={4} p={3} bg="neutral.50" borderRadius="md" overflow="auto" maxH="200px">
               <Text fontSize="sm" fontWeight="semibold" mb={2}>
                 Error details (development only)
               </Text>

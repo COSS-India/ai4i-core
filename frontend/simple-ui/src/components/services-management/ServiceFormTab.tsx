@@ -251,7 +251,7 @@ const ServiceFormTab: React.FC<Readonly<ServiceFormTabProps>> = ({
           type="number"
           min={0}
           max={PRICE_PER_UNIT_MAX}
-          bg="white"
+          bg="surface"
         />
         {shownError ? <FormErrorMessage>{shownError}</FormErrorMessage> : null}
       </FormControl>

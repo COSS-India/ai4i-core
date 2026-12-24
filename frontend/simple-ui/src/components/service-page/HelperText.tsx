@@ -14,12 +14,12 @@ const HelperText: React.FC<HelperTextProps> = ({ text, items }) => {
   return (
     <VStack align="stretch" spacing={2}>
       {text && (
-        <Text fontSize="sm" color="gray.600">
+        <Text fontSize="sm" color="neutral.600">
           {text}
         </Text>
       )}
       {items && items.length > 0 && (
-        <List spacing={1} fontSize="sm" color="gray.600" styleType="disc" pl={4}>
+        <List spacing={1} fontSize="sm" color="neutral.600" styleType="disc" pl={4}>
           {items.map((item, i) => (
             <ListItem key={i}>{item}</ListItem>
           ))}

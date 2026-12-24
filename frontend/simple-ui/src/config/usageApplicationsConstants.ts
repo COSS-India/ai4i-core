@@ -63,6 +63,8 @@ export const USAGE_APPLICATIONS = {
     HEALTH_SUCCESS: "#4ADE80",
     HEALTH_FAILED: "#F87171",
     TRACK: "#EDF2F7",
+    /** TRACK in dark mode, as a theme token. */
+    TRACK_DARK: "ink.100",
   },
   COPY: {
     TAB_TITLE: "Applications",

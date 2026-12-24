@@ -10,7 +10,6 @@ import {
   Checkbox,
   Stack,
   Text,
-  useColorModeValue,
 } from "@chakra-ui/react";
 
 const CHECKBOX_LABELS = [
@@ -33,7 +32,7 @@ export default function DeleteAccountModal({
   isConfirmLoading = false,
 }: Readonly<DeleteAccountModalProps>) {
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const dialogBg = useColorModeValue("white", "gray.800");
+  const dialogBg = "surface";
   const [checked, setChecked] = useState<boolean[]>(() => CHECKBOX_LABELS.map(() => false));
 
   useEffect(() => {

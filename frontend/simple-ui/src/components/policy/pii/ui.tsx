@@ -143,7 +143,7 @@ export function NavCard({
   const inactive = effective === "Inactive";
   return (
     <Box
-      bg="white"
+      bg="surface"
       borderWidth="1px"
       borderColor="ink.200"
       borderRadius="lg"
@@ -270,7 +270,7 @@ export function ChoiceCard({
       gap={2.5}
       borderWidth="1px"
       borderColor={checked ? "brand.300" : "ink.200"}
-      bg={checked ? "brand.50" : "white"}
+      bg={checked ? "brand.50" : "surface"}
       borderRadius="md"
       p={3}
       cursor="pointer"

@@ -10,7 +10,7 @@ function visibleShares(shares: MeteringTokenShare[] | null | undefined): Meterin
   return (shares ?? []).filter((share) => share.key !== "cached_input" || share.units > 0);
 }
 
-const childTd = { borderColor: "gray.100", py: 2 } as const;
+const childTd = { borderColor: "neutral.100", py: 2 } as const;
 /** Same inset as the parent row's numeric cells, so values end under the header text. */
 const VALUE_INSET = `${sortHeaderTrailingWidthPx(true)}px`;
 /** Equal-width digits so the share % lines up down the rows (inherited by TokenShareBar). */
@@ -28,9 +28,9 @@ export function ModelTokenBreakdownRows({ row }: Readonly<{ row: ModelConsumptio
   return (
     <>
       {shares.map((share) => (
-        <Tr key={share.key} bg="gray.50">
+        <Tr key={share.key} bg="neutral.50">
           <Td pl={12} colSpan={4} {...childTd}>
-            <Text fontSize="sm" color="gray.700">
+            <Text fontSize="sm" color="neutral.700">
               {share.label}
             </Text>
           </Td>
@@ -40,7 +40,7 @@ export function ModelTokenBreakdownRows({ row }: Readonly<{ row: ModelConsumptio
             </Box>
           </Td>
           <Td textAlign="right" {...childTd}>
-            <Text fontSize="sm" color="gray.600" whiteSpace="nowrap" pr={VALUE_INSET} sx={TABULAR_NUMS}>
+            <Text fontSize="sm" color="neutral.600" whiteSpace="nowrap" pr={VALUE_INSET} sx={TABULAR_NUMS}>
               {formatModelNativeUnits(share.units)}
             </Text>
           </Td>

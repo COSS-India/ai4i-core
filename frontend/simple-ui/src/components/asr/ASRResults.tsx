@@ -90,7 +90,7 @@ const ASRResults: React.FC<ASRResultsProps> = ({
 
   if (!transcript) {
     return (
-      <Box p={8} textAlign="center" color="gray.500">
+      <Box p={8} textAlign="center" color="neutral.500">
         <Text>No transcript available</Text>
       </Box>
     );
@@ -136,7 +136,7 @@ const ASRResults: React.FC<ASRResultsProps> = ({
       {/* Transcript Display */}
       <VStack spacing={3} w="full">
         <HStack justify="space-between" w="full">
-          <Text fontSize="lg" fontWeight="semibold" color="gray.700">
+          <Text fontSize="lg" fontWeight="semibold" color="neutral.700">
             Transcript
           </Text>
           <HStack spacing={2}>

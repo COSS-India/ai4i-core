@@ -23,10 +23,10 @@ const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({
         color={color}
         thickness="4px"
         speed="0.65s"
-        emptyColor="gray.200"
+        emptyColor="neutral.200"
       />
       {label && (
-        <Text fontSize="sm" color="gray.600" textAlign="center">
+        <Text fontSize="sm" color="neutral.600" textAlign="center">
           {label}
         </Text>
       )}

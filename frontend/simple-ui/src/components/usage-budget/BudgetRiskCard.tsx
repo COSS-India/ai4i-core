@@ -46,6 +46,7 @@ const BudgetRiskCard: React.FC<BudgetRiskCardProps> = ({
             mt={4}
             gap="2px"
             bg={COLORS.TRACK}
+            _dark={{ bg: COLORS.TRACK_DARK }}
             borderRadius="full"
             overflow="hidden"
             role="img"
@@ -86,27 +87,37 @@ const BudgetRiskCard: React.FC<BudgetRiskCardProps> = ({
                   borderRadius="lg"
                   borderWidth="1px"
                   borderLeftWidth="3px"
-                  bg={isZero ? "white" : tile.bg}
+                  bg={isZero ? "surface" : tile.bg}
                   borderColor={isZero ? "#E2E8F0" : tile.border}
                   borderLeftColor={isZero ? "#E2E8F0" : COLORS.STATUS[status]}
                   boxShadow={isActive ? `inset 0 0 0 2px ${COLORS.ACTIVE_RING}` : undefined}
                   cursor={canOpen ? "pointer" : "default"}
                   transition="background 0.15s"
-                  _hover={canOpen ? { bg: tile.hover } : undefined}
+                  _hover={canOpen ? { bg: tile.hover, _dark: { bg: COLORS.TILE_DARK[status].hover } } : undefined}
+                  _dark={{
+                    bg: isZero ? "surface" : COLORS.TILE_DARK[status].bg,
+                    borderColor: isZero ? "ink.200" : COLORS.TILE_DARK[status].border,
+                  }}
                   _focusVisible={{ outline: `2px solid ${COLORS.ACTIVE_RING}`, outlineOffset: "2px" }}
                   _disabled={{ opacity: 1 }}
                 >
-                  <Text fontSize="sm" fontWeight="medium" color="gray.800">
+                  <Text fontSize="sm" fontWeight="medium" color="neutral.800">
                     {STATUS_LABELS[status]}
                   </Text>
-                  <Text fontSize="xs" color="#64748B" lineHeight="short">
+                  <Text fontSize="xs" color="#64748B" _dark={{ color: "ink.500" }} lineHeight="short">
                     {STATUS_DESCRIPTIONS[status](nearingPct)}
                   </Text>
                   <Flex align="baseline" gap={1.5} mt={1} sx={NUM}>
-                    <Text fontSize="2xl" fontWeight="semibold" lineHeight="1.2" color={isZero ? COLORS.ZERO_TILE_VALUE : tile.value}>
+                    <Text
+                      fontSize="2xl"
+                      fontWeight="semibold"
+                      lineHeight="1.2"
+                      color={isZero ? COLORS.ZERO_TILE_VALUE : tile.value}
+                      _dark={{ color: isZero ? "ink.500" : COLORS.TILE_DARK[status].value }}
+                    >
                       {formatCount(n)}
                     </Text>
-                    <Text fontSize="sm" color="gray.600">
+                    <Text fontSize="sm" color="neutral.600">
                       of {formatCount(total)} {noun}
                     </Text>
                   </Flex>

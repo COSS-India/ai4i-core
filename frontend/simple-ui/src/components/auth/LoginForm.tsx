@@ -154,7 +154,7 @@ const LoginForm: React.FC<LoginFormProps> = ({
 
   return (
     <Box maxW="md" mx="auto" p={6}>
-      <Heading size="lg" textAlign="center" mb={6} color="gray.800">
+      <Heading size="lg" textAlign="center" mb={6} color="neutral.800">
         Sign In
       </Heading>
 
@@ -280,7 +280,7 @@ const LoginForm: React.FC<LoginFormProps> = ({
           <Box width="full" py={2}>
             <Text
               fontSize="sm"
-              color="gray.500"
+              color="neutral.500"
               textAlign="center"
               position="relative"
               _before={{
@@ -290,7 +290,7 @@ const LoginForm: React.FC<LoginFormProps> = ({
                 top: "50%",
                 width: "40%",
                 height: "1px",
-                bg: "gray.300",
+                bg: "neutral.300",
               }}
               _after={{
                 content: '""',
@@ -299,7 +299,7 @@ const LoginForm: React.FC<LoginFormProps> = ({
                 top: "50%",
                 width: "40%",
                 height: "1px",
-                bg: "gray.300",
+                bg: "neutral.300",
               }}
             >
               OR
@@ -309,7 +309,8 @@ const LoginForm: React.FC<LoginFormProps> = ({
           <Button
             type="button"
             bg="orange.300"
-            color="gray.800"
+            color="neutral.800"
+            _dark={{ color: "gray.800" }} // dark text on the light orange in both modes
             size="md"
             width="full"
             _hover={{ bg: "orange.400" }}
@@ -355,7 +356,7 @@ const LoginForm: React.FC<LoginFormProps> = ({
       </form>
 
       <Box mt={6} textAlign="center">
-        <Text fontSize="sm" color="gray.600">
+        <Text fontSize="sm" color="neutral.600">
           Don&apos;t have an account?{" "}
           <Link
             fontWeight="medium"

@@ -189,7 +189,7 @@ function PolicyInstitutionsField({
         <FieldLabel hint={FIELD_HINTS.policy.institutions.tip}>{INSTITUTIONS}</FieldLabel>
         <HStack spacing={2} py={2}>
           <Spinner size="sm" />
-          <Text fontSize="sm" color="gray.600">
+          <Text fontSize="sm" color="neutral.600">
             Loading {INSTITUTIONS.toLowerCase()}…
           </Text>
         </HStack>
@@ -206,7 +206,7 @@ function PolicyInstitutionsField({
             {tenantsError}
           </Text>
         ) : (
-          <Text fontSize="sm" color="gray.600" mb={2}>
+          <Text fontSize="sm" color="neutral.600" mb={2}>
             No {INSTITUTIONS.toLowerCase()} found. Enter {INSTITUTION.toLowerCase()} IDs
             manually.
           </Text>
@@ -240,7 +240,7 @@ function PolicyInstitutionsField({
             {tenants.map((t) => (
               <Checkbox key={t.tenant_id} value={t.tenant_id} isRequired={false}>
                 {t.organisation || "(Unnamed)"}{" "}
-                <Text as="span" color="gray.500" fontSize="sm">
+                <Text as="span" color="neutral.500" fontSize="sm">
                   ({t.tenant_id})
                 </Text>
               </Checkbox>
@@ -365,7 +365,7 @@ function PolicyFormFields({
                 {piiOptions.map((p) => (
                   <Checkbox key={p.pii_type_id} value={p.pii_type_id} isRequired={false}>
                     {p.pii_type_label}{" "}
-                    <Text as="span" color="gray.500" fontSize="sm">
+                    <Text as="span" color="neutral.500" fontSize="sm">
                       ({p.mask_format})
                     </Text>
                   </Checkbox>
@@ -373,12 +373,12 @@ function PolicyFormFields({
               </Stack>
             </CheckboxGroup>
             {piiOptions.length === 0 ? (
-              <Text fontSize="sm" color="gray.500">
+              <Text fontSize="sm" color="neutral.500">
                 No PII types yet. Add some under &quot;PII type library&quot;.
               </Text>
             ) : null}
           </Box>
-          <Text fontSize="xs" color="gray.500" mt={1}>
+          <Text fontSize="xs" color="neutral.500" mt={1}>
             {piiSelectedLabel}
           </Text>
         </FormControl>

@@ -1,7 +1,7 @@
 // Content layout wrapper component for page content
 
 import React from 'react';
-import { Box, useColorModeValue } from '@chakra-ui/react';
+import { Box} from '@chakra-ui/react';
 
 interface ContentLayoutProps {
   children: React.ReactNode;
@@ -14,7 +14,7 @@ interface ContentLayoutProps {
 }
 
 const ContentLayout: React.FC<ContentLayoutProps> = ({ children, fillHeight = false }) => {
-  const bgColor = useColorModeValue('white', 'dark.100');
+  const bgColor = "surface";
 
   return (
     <Box

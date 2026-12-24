@@ -79,7 +79,7 @@ const ImageInput: React.FC<ServiceImageInputProps> = ({
           </Text>
         )}
       </FormLabel>
-      <Text fontSize="xs" color="gray.500" mb={3}>
+      <Text fontSize="xs" color="neutral.500" mb={3}>
         {formatHint}
       </Text>
 
@@ -105,11 +105,11 @@ const ImageInput: React.FC<ServiceImageInputProps> = ({
           onDragLeave={disabled ? undefined : () => setIsDragging(false)}
           onDrop={disabled ? undefined : handleDrop}
           border="2px dashed"
-          borderColor={isDragging ? "orange.400" : "gray.300"}
+          borderColor={isDragging ? "orange.400" : "neutral.300"}
           borderRadius="lg"
           p={8}
           textAlign="center"
-          bg={isDragging ? "orange.50" : "gray.50"}
+          bg={isDragging ? "orange.50" : "neutral.50"}
           cursor={disabled ? "not-allowed" : "pointer"}
           opacity={disabled ? 0.6 : 1}
           transition="all 0.2s"
@@ -124,8 +124,8 @@ const ImageInput: React.FC<ServiceImageInputProps> = ({
           onClick={disabled ? undefined : () => fileInputRef.current?.click()}
         >
           <VStack spacing={4}>
-            <Icon as={AttachmentIcon} boxSize={10} color={isDragging ? "orange.500" : "gray.400"} />
-            <Text fontSize="md" fontWeight="semibold" color="gray.700">
+            <Icon as={AttachmentIcon} boxSize={10} color={isDragging ? "orange.500" : "neutral.400"} />
+            <Text fontSize="md" fontWeight="semibold" color="neutral.700">
               {isDragging ? "Drop image here" : "Click to upload or drag and drop"}
             </Text>
             <Button
@@ -169,7 +169,7 @@ const ImageInput: React.FC<ServiceImageInputProps> = ({
             </HStack>
           </Box>
           {previewUrl && (
-            <Box borderRadius="md" overflow="hidden" border="1px" borderColor="gray.200">
+            <Box borderRadius="md" overflow="hidden" border="1px" borderColor="neutral.200">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={previewUrl} alt="Upload preview" style={{ maxWidth: "100%", display: "block" }} />
             </Box>

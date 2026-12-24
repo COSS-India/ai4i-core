@@ -88,7 +88,7 @@ function PiiTypeDetailModal({
     >
       {detail ? (
         <Stack spacing={4}>
-          <Text fontSize="xs" color="gray.500" fontFamily="mono">
+          <Text fontSize="xs" color="neutral.500" fontFamily="mono">
             {detail.pii_type_id}
           </Text>
           <Heading size="md">{detail.pii_type_label}</Heading>
@@ -102,7 +102,7 @@ function PiiTypeDetailModal({
             <FieldLabel formLabelProps={{ fontSize: "sm" }}>Regex pattern</FieldLabel>
             <Textarea value={detail.regex_pattern} readOnly fontFamily="mono" rows={4} />
           </FormControl>
-          <Text fontSize="sm" color="gray.600">
+          <Text fontSize="sm" color="neutral.600">
             Created {formatDt(detail.created_at)}
           </Text>
         </Stack>

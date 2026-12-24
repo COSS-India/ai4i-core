@@ -48,16 +48,16 @@ export function RatioBar({
   // Keep a visible sliver for tiny-but-nonzero usage that would otherwise round to a 0px fill.
   const visualFillPct = fillPct > 0 && fillPct < 2 ? 2 : fillPct;
   const captionColor =
-    captionTone === "over" ? USAGE_SPEND_DANGER : captionTone === "warn" ? USAGE_SPEND_WARNING : "gray.500";
+    captionTone === "over" ? USAGE_SPEND_DANGER : captionTone === "warn" ? USAGE_SPEND_WARNING : "neutral.500";
   const captionWeight = captionTone === "over" || captionTone === "warn" ? "semibold" : "normal";
 
   const bar = (
     <Box
       h="6px"
       borderRadius="3px"
-      bg="gray.200"
+      bg="neutral.200"
       borderWidth="1px"
-      borderColor="gray.300"
+      borderColor="neutral.300"
       overflow="hidden"
     >
       <Box h="100%" w={`${visualFillPct}%`} bg={spendBarColor(pct, warnAtPct)} borderRadius="3px" />
@@ -98,7 +98,7 @@ export function RatioBar({
     <Box minW="170px">
       <Flex align="baseline" gap="10px" fontSize="12.5px" mb="6px" whiteSpace="nowrap">
         <Text fontWeight="semibold">{main}</Text>
-        <Text color="gray.500" fontWeight="normal" ml="auto">
+        <Text color="neutral.500" fontWeight="normal" ml="auto">
           {of}
         </Text>
       </Flex>
@@ -230,10 +230,10 @@ export function TokenShareBar({
   const visualFill = fill > 0 && fill < 2 ? 2 : fill;
   return (
     <HStack spacing={3} flex="1" minW={0}>
-      <Box flex="1" h="6px" borderRadius="full" bg="gray.200" overflow="hidden">
+      <Box flex="1" h="6px" borderRadius="full" bg="neutral.200" overflow="hidden">
         <Box h="100%" w={`${visualFill}%`} bg={USAGE_SPEND_ACCENT} borderRadius="full" />
       </Box>
-      <Text fontSize="sm" color="gray.600" minW="58px" textAlign="right">
+      <Text fontSize="sm" color="neutral.600" minW="58px" textAlign="right">
         {decimals == null ? `${pct.toFixed(2)}%` : formatPercent(pct, decimals)}
       </Text>
     </HStack>

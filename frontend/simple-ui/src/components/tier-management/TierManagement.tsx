@@ -230,7 +230,7 @@ function makeTierCountColumn(
       if (hasError) {
         return (
           <Tooltip label={errorLabel} placement="top" hasArrow>
-            <Text fontSize="sm" color="gray.400">
+            <Text fontSize="sm" color="neutral.400">
               —
             </Text>
           </Tooltip>
@@ -244,7 +244,7 @@ function makeTierCountColumn(
         return (
           <Text
             fontSize="sm"
-            color="gray.500"
+            color="neutral.500"
             display="inline-block"
             minW="28px"
             textAlign="center"

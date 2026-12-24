@@ -81,7 +81,7 @@ export default function TierSelect({
         textAlign="left"
         fontWeight="normal"
         variant="outline"
-        bg="white"
+        bg="surface"
         borderColor={isInvalid ? "red.500" : "inherit"}
         _hover={{ borderColor: "ink.300" }}
         fontSize="sm"
@@ -111,7 +111,7 @@ export default function TierSelect({
                   if (e.key.length === 1 || e.key === "Backspace" || e.key === "Delete" || e.key === " ")
                     e.stopPropagation();
                 }}
-                bg="white"
+                bg="surface"
               />
             </InputGroup>
           </Box>

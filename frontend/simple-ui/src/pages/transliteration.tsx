@@ -176,13 +176,13 @@ const TransliterationPage: React.FC = () => {
           result={
             hasOutput ? (
               <Box p={4} bg="blue.50" borderRadius="md" border="1px" borderColor="blue.200">
-                <Text fontSize="sm" fontWeight="semibold" mb={2} color="gray.700">
+                <Text fontSize="sm" fontWeight="semibold" mb={2} color="neutral.700">
                   Transliterated Text:
                 </Text>
                 {result!.output!.map((item, index) => (
                   <Box key={index}>
                     {item.source && (
-                      <Text fontSize="xs" color="gray.600" mb={1}>
+                      <Text fontSize="xs" color="neutral.600" mb={1}>
                         Source: {item.source}
                       </Text>
                     )}
