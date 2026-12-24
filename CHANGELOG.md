@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
 
+## [2.13.4] - 2026-12-24
+
+> Hotfix on the 2.13 line, 3 commits pushed to the hotfix branch with no PRs, built on 2.13.2. 2.13.3 was not released. Tagged as `v2.13.4-hotfix`
+
+### Fixed
+- Service create and update accept `inferenceEndPoint.authenticationToken` for every task type. Before this, any task type other than LLM was rejected. The token is still stored encrypted and masked in API responses (`db88dd0b9`)
+- Triton calls (ASR, TTS, NMT and the other non-LLM tasks) send the service's auth token as `Authorization: Bearer`, and fall back to the plaintext `api_key` when no token is set. Before this they sent only `api_key` (`45c0f201f`)
+- simple-ui shows the Authentication Token field for every task type and sends it on create and update. Changing the task type no longer clears a typed token (`66011103d`)
+
+### Upgrade notes
+- No migrations, no gateway route changes, no env changes, and `ai4i-core` stays at 1.0.60
+- Existing non-LLM services keep sending `api_key` to Triton, because none of them could hold a token before this release. Once a token is set on one, Triton receives the token instead of `api_key`, so a model server that still checks the old key rejects those calls
+- After a rollback to 2.13.2, Triton calls go back to sending `api_key` even where a token is stored, so a model server that accepts only the token rejects them
+
+---
+
 ## [2.12.0] - 2026-12-01
 
 > API key expiry reminders, Services list availability, Platform Health availability and Logs Dashboard application names release, 30 PRs merged
@@ -744,7 +760,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.12...HEAD
+[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.13.4-hotfix...HEAD
+[2.13.4]: https://github.com/COSS-India/ai4i-core/compare/v2.13.2-hotfix...v2.13.4-hotfix
 [2.12.0]: https://github.com/COSS-India/ai4i-core/compare/v2.11...v2.12
 [2.11.0]: https://github.com/COSS-India/ai4i-core/compare/v2.10...v2.11
 [2.10.0]: https://github.com/COSS-India/ai4i-core/compare/v2.9...v2.10
