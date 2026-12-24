@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
 
+## [2.13.5] - 2026-12-24
+
+> Hotfix on the 2.13 line, 1 PR merged, built on 2.13.4. Tagged as `v2.13.5-hotfix`
+
+### Fixed
+- OpenAI-compatible services are reached at exactly one `/v1`, whether the service is registered as `http://host:port` or `http://host:port/v1`. Before this, an LLM service registered with `/v1` was called at `/v1/v1/chat/completions`, and an audio service registered without `/v1` was called at `/audio/transcriptions`, `/audio/translations` or `/audio/speech` with no `/v1`, so both failed (#2028)
+- `/audio/speech` accepts a TTS service registered as `http://host:port`. Before this it was rejected with a 400 unless the endpoint ended in `/v1`. An endpoint with any other path, such as a Triton `/v2/...` one, is still rejected before any call (#2028)
+
+### Upgrade notes
+- No migrations, no gateway route changes, no env changes, and `ai4i-core` stays at 1.0.60. Only inference-service changes
+- A service registered with a path prefix other than `/v1`, such as `http://gw/openai`, now has `/v1` added on the audio routes (`http://gw/openai/v1/audio/transcriptions`). If its upstream serves audio without `/v1`, those calls now fail. Chat completions to such a service are unchanged
+- After a rollback to 2.13.4, an LLM service registered with `/v1`, or an audio service registered without it, fails again
+
+---
+
 ## [2.13.4] - 2026-12-24
 
 > Hotfix on the 2.13 line, 3 commits pushed to the hotfix branch with no PRs, built on 2.13.2. 2.13.3 was not released. Tagged as `v2.13.4-hotfix`
@@ -760,7 +775,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.13.4-hotfix...HEAD
+[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.13.5-hotfix...HEAD
+[2.13.5]: https://github.com/COSS-India/ai4i-core/compare/v2.13.4-hotfix...v2.13.5-hotfix
 [2.13.4]: https://github.com/COSS-India/ai4i-core/compare/v2.13.2-hotfix...v2.13.4-hotfix
 [2.12.0]: https://github.com/COSS-India/ai4i-core/compare/v2.11...v2.12
 [2.11.0]: https://github.com/COSS-India/ai4i-core/compare/v2.10...v2.11
