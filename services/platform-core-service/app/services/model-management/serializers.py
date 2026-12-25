@@ -72,6 +72,8 @@ def model_to_dict(model: Model, *, service_count: Optional[int] = None) -> Dict[
         "task": model.task or {},
         "trainingDataset": model.training_dataset or None,
         "classInstance": model.class_instance,
+        "supportsTools": bool(model.supports_tools),
+        "supportsParallelToolCalls": bool(model.supports_parallel_tool_calls),
         "createdAt": _iso(model.created_at),
         "createdBy": model.created_by,
         "updatedBy": model.updated_by,

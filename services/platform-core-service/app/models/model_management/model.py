@@ -10,7 +10,7 @@ others DEPRECATED.
 import enum
 import uuid
 
-from sqlalchemy import Boolean, Column, DateTime, Enum, Index, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, Enum, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -62,6 +62,10 @@ class Model(Base):
     submitter = Column(JSONB, nullable=False)
     training_dataset = Column(JSONB, nullable=False, default=dict)
     class_instance = Column(String(100), nullable=True)
+    # Tool calling (agentic framework). Set only by a platform admin, after the
+    # model passes the tool-calling harness; read by agent publish validation.
+    supports_tools = Column(Boolean, nullable=False, server_default=text("false"))
+    supports_parallel_tool_calls = Column(Boolean, nullable=False, server_default=text("false"))
     created_by = Column(String(255), nullable=True)
     updated_by = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

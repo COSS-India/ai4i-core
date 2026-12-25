@@ -1,0 +1,132 @@
+/**
+ * Reading and checking an uploaded skill file (.md).
+ *
+ * A skill file starts with a front matter block holding its name and
+ * description, then the instructions in Markdown:
+ *
+ *   ---
+ *   name: invoice-summary
+ *   description: Summarise an invoice into line items, totals and due date.
+ *   ---
+ *   # Instructions
+ *   ...
+ */
+
+import type { RegistryLimits } from "../services/agentRegistryService";
+import { formatFileSize, utf8ByteLength } from "./helpers";
+
+const SKILL_FILE_EXTENSION = ".md";
+const SKILL_NAME_PATTERN = /^[a-z0-9-]{1,64}$/;
+
+/** The skill part of GET /agents/limits. */
+export type SkillLimits = RegistryLimits["skill"];
+
+export interface ParsedSkill {
+  name: string;
+  description: string;
+  /** The instructions after the front matter. */
+  body: string;
+}
+
+type SkillParseResult =
+  | { ok: true; skill: ParsedSkill }
+  | { ok: false; errors: string[] };
+
+const FRONT_MATTER = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+
+function unquote(value: string): string {
+  const v = value.trim();
+  const quoted =
+    v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")));
+  return quoted ? v.slice(1, -1) : v;
+}
+
+/** `key: value` lines of the front matter. Keys are lower-cased; later keys win. */
+function readFrontMatter(block: string): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const line of block.split(/\r?\n/)) {
+    const match = /^([A-Za-z][\w-]*)[ \t]*:(.*)$/.exec(line);
+    if (match) fields[match[1].toLowerCase()] = unquote(match[2]);
+  }
+  return fields;
+}
+
+/** File-level checks that need no reading: extension and size. */
+export function checkSkillFile(file: File, limits: SkillLimits): string | null {
+  if (!file.name.toLowerCase().endsWith(SKILL_FILE_EXTENSION)) {
+    return "Please upload a Markdown (.md) file.";
+  }
+  if (file.size === 0) return "The file is empty.";
+  if (file.size > limits.file_max_bytes) {
+    return `The file is larger than ${formatFileSize(limits.file_max_bytes)}.`;
+  }
+  return null;
+}
+
+/** Parses the text of a skill file and lists every problem found. */
+export function parseSkillMarkdown(content: string, limits: SkillLimits): SkillParseResult {
+  const text = content.replace(/^﻿/, "");
+  const match = FRONT_MATTER.exec(text);
+  if (!match) {
+    return {
+      ok: false,
+      errors: [
+        "The file must start with a front matter block (between two --- lines) holding name and description. Download the sample to see the format.",
+      ],
+    };
+  }
+
+  const fields = readFrontMatter(match[1]);
+  const name = fields.name ?? "";
+  const description = fields.description ?? "";
+  const body = text.slice(match[0].length).trim();
+
+  const errors: string[] = [];
+  if (!name) {
+    errors.push("name is missing from the front matter.");
+  } else if (!SKILL_NAME_PATTERN.test(name)) {
+    errors.push(
+      "name must be 1–64 characters: lowercase letters, numbers and hyphens (-).",
+    );
+  }
+  if (!description) {
+    errors.push("description is missing from the front matter.");
+  } else if (description.length > limits.description_max_chars) {
+    errors.push(`description must be at most ${limits.description_max_chars} characters.`);
+  }
+  if (!body) {
+    errors.push("The file has no instructions after the front matter.");
+  } else if (utf8ByteLength(body) > limits.content_max_bytes) {
+    errors.push(`The instructions are larger than ${formatFileSize(limits.content_max_bytes)}.`);
+  }
+
+  return errors.length ? { ok: false, errors } : { ok: true, skill: { name, description, body } };
+}
+
+export const SAMPLE_SKILL_FILE_NAME = "sample-skill.md";
+
+export const SAMPLE_SKILL_MD = `---
+name: model-selection-guide
+description: Recommend which AI4I model service fits a task and language. Use when the user asks which model to use for translation, speech recognition, text to speech, OCR or chat.
+---
+# Model selection guide
+
+## When to use
+
+Use this skill when the user describes a task, such as translating text, transcribing audio or reading a scanned page, and wants to know which model service to use.
+
+## Steps
+
+1. Identify the task type: NMT (translation), ASR (speech to text), TTS (text to speech), OCR (image to text), NER (entity extraction) or LLM (chat and reasoning).
+2. Ask for the source and target language if they are not stated.
+3. Pick a published service for that task type that supports the language. If several fit, prefer the one the user's organization already uses.
+4. If no published service fits, say so. Do not suggest a model that is not in the list.
+
+## Output
+
+Reply with:
+
+- **Task type:** the one you identified
+- **Recommended service:** its name and why it fits
+- **Alternatives:** other services that also fit, if any
+`;

@@ -32,6 +32,7 @@ export const userSchema = z
     is_active: z.boolean(),
     created_at: z.string().optional(),
     roles: z.array(z.string()).optional().default([]),
+    permissions: z.array(z.string()).optional().default([]),
   })
   .passthrough();
 

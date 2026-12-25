@@ -8,7 +8,7 @@ during migration.
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import ConfigDict, Field, StrictBool, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from app.schemas.base import BaseSchema
 from app.schemas.common import (
@@ -21,9 +21,9 @@ from app.schemas.common import (
     RESPONSE_KEY_RE,
     SUPPORTED_OUTPUT_TRANSFORMS,
     SUPPORTED_TRITON_DTYPES,
+    Submitter,
     SuccessResponse,
     SuccessResponseWithMeta,
-    Submitter,
     TaskSpec,
     TaskSpecLenient,
     TrainingDataset,
@@ -767,6 +767,9 @@ class ModelResponse(BaseSchema):
     task: TaskSpecLenient
     trainingDataset: Optional[TrainingDataset] = None
     classInstance: Optional[str] = None
+    # Tool-calling flags; set only through PATCH /models/{model_id}/tool-capability.
+    supportsTools: bool = False
+    supportsParallelToolCalls: bool = False
     createdAt: Optional[str] = None
     createdBy: Optional[str] = None
     updatedBy: Optional[str] = None
@@ -851,4 +854,30 @@ class DeleteModelResponse(SuccessResponseWithMeta):
     """DELETE /models/{model_id}"""
 
     data: DeleteModelData
+    meta: MessageMeta
+
+
+class ToolCapabilityUpdate(BaseModel):
+    """PATCH /models/{model_id}/tool-capability: the tool-calling flags of one model version."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    supports_tools: bool = Field(..., strict=True)
+    supports_parallel_tool_calls: bool = Field(..., strict=True)
+
+    @model_validator(mode="after")
+    def parallel_needs_tools(self):
+        if self.supports_parallel_tool_calls and not self.supports_tools:
+            raise ValueError("supports_parallel_tool_calls requires supports_tools")
+        return self
+
+
+class ToolCapabilityData(BaseModel):
+    model_id: str
+    supports_tools: bool
+    supports_parallel_tool_calls: bool
+
+
+class UpdateToolCapabilityResponse(SuccessResponseWithMeta):
+    data: ToolCapabilityData
     meta: MessageMeta

@@ -272,6 +272,64 @@ export const apiEndpoints = {
       `${API_V1}/pay-per-use/tier/${tierId}/status`,
   },
 
+  /** Agentic framework: tool, skill and agent registry (harness-service). */
+  agentRegistry: {
+    /**
+     * GET — the limits the registry and runtime enforce, with this environment's settings.
+     * The same body on both paths: `tools` needs tools.read, `agents` needs agents.read.
+     */
+    limits: (scope: "tools" | "agents") => `${API_V1}/${scope}/limits`,
+    toolServers: `${API_V1}/tool-servers`,
+    toolServer: (serverId: string) => `${API_V1}/tool-servers/${encodeURIComponent(serverId)}`,
+    toolServerRefresh: (serverId: string) =>
+      `${API_V1}/tool-servers/${encodeURIComponent(serverId)}/refresh`,
+    /** PUT / DELETE — the caller's institution's API key for the server. */
+    toolServerCredential: (serverId: string) => `${API_V1}/tool-servers/${encodeURIComponent(serverId)}/credential`,
+    toolServerVisibility: (serverId: string) => `${API_V1}/tool-servers/${encodeURIComponent(serverId)}/visibility`,
+    toolServerShareKey: (serverId: string) => `${API_V1}/tool-servers/${encodeURIComponent(serverId)}/share-key`,
+    /** GET — the tool catalog: own, global and other institutions' published shared tools. */
+    tools: `${API_V1}/tools`,
+    tool: (toolId: string) => `${API_V1}/tools/${encodeURIComponent(toolId)}`,
+    /** POST runs one test call; GET lists them. */
+    toolTests: (toolId: string) => `${API_V1}/tools/${encodeURIComponent(toolId)}/tests`,
+    toolReview: (toolId: string) => `${API_V1}/tools/${encodeURIComponent(toolId)}/review`,
+    /** `step` is `disable` (published → disabled) or `enable` (disabled → draft). */
+    toolStep: (toolId: string, step: "disable" | "enable") => `${API_V1}/tools/${encodeURIComponent(toolId)}/${step}`,
+    /** PATCH — ADMIN only. `modelId` is the mm_models `model_id` hash. */
+    modelToolCapability: (modelId: string) =>
+      `${API_V1}/models/${encodeURIComponent(modelId)}/tool-capability`,
+    toolCapabilityMarker: "/tool-capability",
+    skills: `${API_V1}/skills`,
+    skill: (skillId: string) => `${API_V1}/skills/${encodeURIComponent(skillId)}`,
+    skillVisibility: (skillId: string) => `${API_V1}/skills/${encodeURIComponent(skillId)}/visibility`,
+    /** GET — one version with its content. */
+    skillVersion: (skillId: string, version: number) => `${API_V1}/skills/${encodeURIComponent(skillId)}/versions/${version}`,
+    /** `step` is `publish` (draft → published) or `deprecate` (published → deprecated). */
+    skillVersionStep: (skillId: string, version: number, step: "publish" | "deprecate") =>
+      `${API_V1}/skills/${encodeURIComponent(skillId)}/versions/${version}/${step}`,
+    agents: `${API_V1}/agents`,
+    agent: (agentId: string) => `${API_V1}/agents/${encodeURIComponent(agentId)}`,
+    agentVisibility: (agentId: string) => `${API_V1}/agents/${encodeURIComponent(agentId)}/visibility`,
+    agentVersions: (agentId: string) => `${API_V1}/agents/${encodeURIComponent(agentId)}/versions`,
+    agentVersion: (agentId: string, version: number) =>
+      `${API_V1}/agents/${encodeURIComponent(agentId)}/versions/${version}`,
+    /** POST runs one test of every bound tool; GET lists them. */
+    agentVersionTests: (agentId: string, version: number) =>
+      `${API_V1}/agents/${encodeURIComponent(agentId)}/versions/${version}/tests`,
+    agentVersionReview: (agentId: string, version: number) =>
+      `${API_V1}/agents/${encodeURIComponent(agentId)}/versions/${version}/review`,
+    agentVersionStep: (agentId: string, version: number, step: "deprecate" | "retire") =>
+      `${API_V1}/agents/${encodeURIComponent(agentId)}/versions/${version}/${step}`,
+  },
+
+  /** Agentic framework: runs and threads (harness-service). */
+  harness: {
+    runs: `${API_V1}/runs`,
+    run: (runId: string) => `${API_V1}/runs/${encodeURIComponent(runId)}`,
+    runEvents: (runId: string) => `${API_V1}/runs/${encodeURIComponent(runId)}/events`,
+    runCancel: (runId: string) => `${API_V1}/runs/${encodeURIComponent(runId)}/cancel`,
+  },
+
   usage: {
     base: `${API_V1}/pay-per-use`,
     summary: `${API_V1}/pay-per-use/usage-summary`,
