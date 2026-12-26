@@ -1991,7 +1991,7 @@ function AdminTableHead<T>({
             <Th
               key={col.id}
               py={3}
-              px={3}
+              px={4}
               title={title}
               overflow={layout.whiteSpace === "nowrap" ? "visible" : "hidden"}
               w={layout.w}

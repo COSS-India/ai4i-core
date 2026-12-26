@@ -55,7 +55,7 @@ export const USAGE_BUDGET = {
     STATUS: {
       exhausted: "#E53E3E",
       nearing: "#D69E2E",
-      within: "#2A67D6",
+      within: "#5E6AD2",
       none: "#CBD5E0",
     } as const satisfies Record<BudgetStatus, string>,
     /** Text colour of a status label (AA on white). */
@@ -79,14 +79,14 @@ export const USAGE_BUDGET = {
       within: { bg: "surface", border: "ink.200", hover: "ink.50", value: "ink.800" },
       none: { bg: "surface", border: "ink.200", hover: "ink.50", value: "ink.800" },
     } as const satisfies Record<BudgetStatus, { bg: string; border: string; hover: string; value: string }>,
-    SPENT: "#2A67D6",
-    REMAINING: "#A9C3EE",
+    SPENT: "#5E6AD2",
+    REMAINING: "#A6ADE8",
     TRACK: "#E4E7EC",
     /** Unfilled part of a table utilisation bar, tinted by status. */
     TRACK_BY_STATUS: {
       exhausted: "#F8CCCA",
       nearing: "#F5E6BD",
-      within: "#C7D7F3",
+      within: "#C7CBF1",
       none: "#E4E7EC",
     } as const satisfies Record<BudgetStatus, string>,
     /** Dark-mode counterparts, as theme tokens, of STATUS_TEXT, TRACK and TRACK_BY_STATUS. */
@@ -100,7 +100,7 @@ export const USAGE_BUDGET = {
       string
     >,
     ZERO_TILE_VALUE: "#94A3B8",
-    ACTIVE_RING: "#2A67D6",
+    ACTIVE_RING: "#5E6AD2",
   },
   COPY: {
     TAB_TITLE: "Budget",

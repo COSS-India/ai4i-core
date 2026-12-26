@@ -113,48 +113,63 @@ export const KpiCard: React.FC<KpiCardProps> = ({
         : "red.500";
 
   return (
-    <Card variant="outline" borderColor="neutral.200" bg="surface" shadow="sm" borderRadius="lg" h="full">
-      <CardBody py={5} px={5}>
-        <VStack align="stretch" spacing={3}>
-          <HStack spacing={1.5} align="center">
-            <Text fontSize="sm" fontWeight="semibold" color="neutral.600">
-              {label}
-            </Text>
-            {tooltip ? <InfoTip message={tooltip} /> : null}
-          </HStack>
-          <Text
-            as="div"
-            fontSize={valueFontSize}
-            fontWeight="bold"
-            color={valueColor}
-            lineHeight="1.1"
-            minW={0}
-          >
-            {value ?? "—"}
+    // The card spans two rows of its parent grid and shares them (subgrid), so every label in a
+    // row of cards is as tall as the longest one and the values line up below them.
+    <Card
+      variant="outline"
+      borderColor="neutral.200"
+      bg="surface"
+      shadow="sm"
+      borderRadius="lg"
+      display="grid"
+      gridRow="span 2"
+      gridTemplateRows="subgrid"
+      rowGap={3}
+      py={5}
+      px={5}
+    >
+      {/* The tip flows after the label's last word instead of taking a column of its own. */}
+      <Text fontSize="sm" fontWeight="semibold" color="neutral.600" lineHeight="20px">
+        {label}
+        {tooltip ? (
+          <Box as="span" display="inline-block" h="14px" lineHeight="14px" ml={1.5} verticalAlign="-2px">
+            <InfoTip message={tooltip} />
+          </Box>
+        ) : null}
+      </Text>
+      <VStack align="stretch" spacing={3}>
+        <Text
+          as="div"
+          fontSize={valueFontSize}
+          fontWeight="bold"
+          color={valueColor}
+          lineHeight="1.1"
+          minW={0}
+        >
+          {value ?? "—"}
+        </Text>
+        {pctChange == null ? null : (
+          <Text fontSize="sm" fontWeight="medium" color={trendColor}>
+            {trendArrow(pctChange)}{" "}
+            {Math.abs(pctChange).toFixed(1)}% vs previous
+            {previous ? (
+              <Text as="span" fontWeight="normal" color="neutral.500" ml={2}>
+                {previous}
+              </Text>
+            ) : null}
           </Text>
-          {pctChange == null ? null : (
-            <Text fontSize="sm" fontWeight="medium" color={trendColor}>
-              {trendArrow(pctChange)}{" "}
-              {Math.abs(pctChange).toFixed(1)}% vs previous
-              {previous ? (
-                <Text as="span" fontWeight="normal" color="neutral.500" ml={2}>
-                  {previous}
-                </Text>
-              ) : null}
-            </Text>
-          )}
-          {pctChange == null && previous ? (
-            <Text fontSize="sm" color="neutral.500">
-              {previous}
-            </Text>
-          ) : null}
-          {helper ? (
-            <Text fontSize="xs" color="neutral.500" lineHeight="short">
-              {helper}
-            </Text>
-          ) : null}
-        </VStack>
-      </CardBody>
+        )}
+        {pctChange == null && previous ? (
+          <Text fontSize="sm" color="neutral.500">
+            {previous}
+          </Text>
+        ) : null}
+        {helper ? (
+          <Text fontSize="xs" color="neutral.500" lineHeight="short">
+            {helper}
+          </Text>
+        ) : null}
+      </VStack>
     </Card>
   );
 };

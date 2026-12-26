@@ -122,7 +122,7 @@ const BudgetRiskCard: React.FC<BudgetRiskCardProps> = ({
                     </Text>
                   </Flex>
                   {canOpen ? (
-                    <Text mt="auto" pt={1} fontSize="xs" fontWeight="semibold" color={COLORS.ACTIVE_RING}>
+                    <Text mt="auto" pt={1} fontSize="xs" fontWeight="semibold" color={COLORS.ACTIVE_RING} _dark={{ color: "blue.700" }}>
                       {isActive ? COPY.SHOWING_STATUS : COPY.VIEW_IN_TABLE}
                     </Text>
                   ) : null}

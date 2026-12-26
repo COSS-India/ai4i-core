@@ -38,18 +38,20 @@ const create = {
     900: "#0B1220",
 };
 
-/** Global interaction blue — same scale as Chakra `blue` (not service identity). */
+/** The interaction accent in light mode: a muted indigo, 500 being the solid colour
+ * (#5E6AD2, as in dark mode). It is both `brand` and `blue`, so every blue action,
+ * tab, link and focus ring uses it. Not a service's identity colour. */
 const brand = {
-  50: "#EBF8FF",
-  100: "#BEE3F8",
-  200: "#90CDF4",
-  300: "#63B3ED",
-  400: "#4299E1",
-  500: "#3182CE",
-  600: "#2B6CB0",
-  700: "#2C5282",
-  800: "#2A4365",
-  900: "#1A365D",
+  50: "#F1F2FC",
+  100: "#E3E5F8",
+  200: "#C7CBF1",
+  300: "#A6ADE8",
+  400: "#7F88DD",
+  500: "#5E6AD2",
+  600: "#4E59BE",
+  700: "#414AA0",
+  800: "#363D80",
+  900: "#2B3164",
 };
 
 /**
@@ -148,10 +150,15 @@ const OUTLINE_FIELD = { border: "1px solid var(--chakra-colors-fieldBorder)" };
 
 const config: ThemeConfig = { initialColorMode: "light", useSystemColorMode: false };
 
-const FONT =
-  '"Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif';
+// Geist and Geist Mono are loaded by the <link> in src/pages/_document.tsx.
+const FONT = '"Geist", "Inter", system-ui, -apple-system, sans-serif';
+const MONO_FONT = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
-const FOCUS_RING = "0 0 0 2px var(--chakra-colors-blue-500)";
+/** A hairline lift and a top highlight on primary buttons. */
+const PRIMARY_DEPTH = "0 1px 2px rgba(16, 24, 40, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.12)";
+
+/** A soft indigo glow around the focused control. */
+const FOCUS_RING = `0 0 0 3px ${rgba(INDIGO, 0.3)}`;
 
 /** Danger / warning only. Create/Save/Update use blue even if a page still passes green/ink. */
 const SOLID_SEMANTIC = new Set(["red", "orange", "yellow"]);
@@ -188,11 +195,12 @@ function buttonSolid(colorScheme?: string) {
     };
   }
   return {
-    bg: "blue.400",
+    bg: "blue.500",
     color: "white",
-    _hover: { bg: "blue.500", _disabled: { bg: "blue.400" } },
-    _active: { bg: "blue.600" },
-    _dark: { bg: "blue.500", _hover: { bg: "blue.400", _disabled: { bg: "blue.500" } }, _active: { bg: "blue.500" } },
+    boxShadow: PRIMARY_DEPTH,
+    _hover: { bg: "blue.600", _disabled: { bg: "blue.500" } },
+    _active: { bg: "blue.700" },
+    _dark: { _hover: { bg: "blue.400", _disabled: { bg: "blue.500" } }, _active: { bg: "blue.500" } },
   };
 }
 
@@ -233,7 +241,7 @@ const customTheme = extendTheme({
       // Chakra's gray, for components: its own dark styles use gray.700 and up as backgrounds.
       neutral: modeScale(chakraTheme.colors.gray, DARK_NEUTRAL),
       light: modeScale(light, { 100: DARK_SURFACES.canvas, 200: DARK_SURFACES.surface }),
-      blue: modeScale(chakraTheme.colors.blue, DARK_ACCENT),
+      blue: modeScale(brand, DARK_ACCENT),
       brand: modeScale(brand, DARK_ACCENT),
       service: serviceAccents(),
       ...Object.fromEntries(ACCENTS.map((c) => [c, accentScale(chakraTheme.colors[c])])),
@@ -242,6 +250,7 @@ const customTheme = extendTheme({
   colors: {
     ink,
     brand,
+    blue: brand,
     primary: ink,
     light,
     dark: {
@@ -253,6 +262,7 @@ const customTheme = extendTheme({
   fonts: {
     heading: FONT,
     body: FONT,
+    mono: MONO_FONT,
   },
   radii: {
     sm: "6px",
@@ -262,14 +272,14 @@ const customTheme = extendTheme({
   },
   shadows: {
     outline: FOCUS_RING,
-    xs: "0 1px 2px rgba(15, 23, 42, 0.06)",
+    xs: "0 1px 2px rgba(16, 24, 40, 0.05)",
   },
   components: {
     Heading: {
       baseStyle: {
         color: "ink.800",
-        fontWeight: "700",
-        letterSpacing: "-0.03em",
+        fontWeight: "600",
+        letterSpacing: "-0.025em",
         lineHeight: "1.25",
       },
     },
@@ -284,10 +294,11 @@ const customTheme = extendTheme({
         colorScheme: "ink",
       },
       baseStyle: {
-        fontWeight: "600",
+        fontWeight: "500",
         borderRadius: "md",
         letterSpacing: "-0.01em",
         cursor: "pointer",
+        transition: "background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease",
         _disabled: { cursor: "not-allowed" },
       },
       variants: {
@@ -515,6 +526,7 @@ const customTheme = extendTheme({
           borderRadius: "lg",
           boxShadow: "xs",
           transition: "border-color 0.15s ease, box-shadow 0.15s ease",
+          _dark: { boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.04)" },
           _hover: {
             borderColor: "ink.300",
             boxShadow: "sm",
@@ -681,7 +693,11 @@ const customTheme = extendTheme({
       body: {
         bg: "canvas",
         color: "ink.700",
-        fontFeatureSettings: '"ss01"',
+        textRendering: "optimizeLegibility",
+        transition: "background-color 0.2s ease, color 0.2s ease",
+      },
+      "::selection": {
+        bg: rgba(INDIGO, 0.3),
       },
       a: {
         color: "blue.500",

@@ -88,7 +88,7 @@ const MeteringControls: React.FC<MeteringControlsProps> = ({
             <Button
               key={opt.key}
               onClick={() => onPeriodChange({ key: opt.key })}
-              colorScheme={isActive ? "orange" : "gray"}
+              colorScheme={isActive ? "blue" : "gray"}
               variant={isActive ? "solid" : "outline"}
               fontWeight={isActive ? "semibold" : "normal"}
               borderRadius="full"
@@ -99,7 +99,7 @@ const MeteringControls: React.FC<MeteringControlsProps> = ({
         })}
         <Button
           onClick={() => onPeriodChange({ key: "custom", range: last30Days })}
-          colorScheme={isLast30Days ? "orange" : "gray"}
+          colorScheme={isLast30Days ? "blue" : "gray"}
           variant={isLast30Days ? "solid" : "outline"}
           fontWeight={isLast30Days ? "semibold" : "normal"}
           borderRadius="full"

@@ -1,5 +1,5 @@
 /* Global CSS styles for Simple UI */
-/* The Plus Jakarta Sans font is loaded by the <link> in src/pages/_document.tsx.
+/* The Geist fonts are loaded by the <link> in src/pages/_document.tsx.
    Don't add a remote @import here: Turbopack drops it from the build. */
 
 /* CSS Reset */
@@ -20,7 +20,7 @@ body {
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
-  font-family: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
+  font-family: "Geist", Inter, system-ui, sans-serif;
 }
 
 /* Next.js root: use small viewport height so layout never exceeds visible area (e.g. 1312×848, scaled) */

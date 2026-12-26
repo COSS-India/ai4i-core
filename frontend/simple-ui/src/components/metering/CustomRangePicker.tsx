@@ -50,8 +50,8 @@ const MONTH_INDEXES = Array.from({ length: 12 }, (_, i) => i);
 
 /** Day cell colours: a selected start/end, a day inside the range, or neither. */
 const DAY_STYLES = {
-  endpoint: { bg: "orange.500", color: "white" },
-  inRange: { bg: "orange.50", color: "orange.700" },
+  endpoint: { bg: "blue.500", color: "white" },
+  inRange: { bg: "blue.50", color: "blue.700" },
   default: { bg: "transparent", color: "neutral.700" },
 } as const;
 
@@ -184,7 +184,7 @@ const CalendarMonth: React.FC<CalendarMonthProps> = ({
             ref={y === month.year ? currentOptionRef : undefined}
             size="sm"
             variant={y === month.year ? "solid" : "ghost"}
-            colorScheme={y === month.year ? "orange" : "gray"}
+            colorScheme={y === month.year ? "blue" : "gray"}
             fontWeight={y === month.year ? "semibold" : "normal"}
             onClick={() => handleYearPick(y)}
           >
@@ -211,7 +211,7 @@ const CalendarMonth: React.FC<CalendarMonthProps> = ({
               ref={m === focusMonth ? currentOptionRef : undefined}
               h={12}
               variant={isCurrent ? "solid" : "ghost"}
-              colorScheme={isCurrent ? "orange" : "gray"}
+              colorScheme={isCurrent ? "blue" : "gray"}
               fontWeight={isCurrent ? "semibold" : "normal"}
               isDisabled={isMonthOutOfRange(m)}
               onClick={() => handleMonthPick(m)}
@@ -254,8 +254,8 @@ const CalendarMonth: React.FC<CalendarMonthProps> = ({
             bg={style.bg}
             color={style.color}
             borderWidth={day === today && !isEndpoint ? "1px" : 0}
-            borderColor="orange.400"
-            _hover={{ bg: isEndpoint ? "orange.600" : "orange.100" }}
+            borderColor="blue.400"
+            _hover={{ bg: isEndpoint ? "blue.600" : "blue.100" }}
             isDisabled={isDisabled}
             aria-label={day}
             aria-pressed={isEndpoint}
@@ -405,7 +405,7 @@ const CustomRangePicker: React.FC<CustomRangePickerProps> = ({
             borderRadius="full"
             leftIcon={<CalendarIcon />}
             rightIcon={isOpen ? <ChevronUpIcon /> : <ChevronDownIcon />}
-            colorScheme={isActive || isOpen ? "orange" : "gray"}
+            colorScheme={isActive || isOpen ? "blue" : "gray"}
             variant={isActive ? "solid" : "outline"}
             fontWeight={isActive ? "semibold" : "normal"}
           >
@@ -465,7 +465,7 @@ const CustomRangePicker: React.FC<CustomRangePickerProps> = ({
                   <Button size="sm" variant="outline" onClick={onClose}>
                     {copy.CANCEL}
                   </Button>
-                  <Button size="sm" colorScheme="orange" onClick={handleApply} isDisabled={!start || !end}>
+                  <Button size="sm" colorScheme="blue" onClick={handleApply} isDisabled={!start || !end}>
                     {copy.APPLY}
                   </Button>
                 </HStack>

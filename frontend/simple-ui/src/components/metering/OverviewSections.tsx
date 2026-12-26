@@ -85,7 +85,7 @@ export const OverviewKpiCards: React.FC<OverviewKpiCardsProps> = ({
   }, [data.kpis]);
 
   return (
-    <SimpleGrid columns={{ base: 1, sm: 2, lg: Math.max(kpis.length, 4) }} spacing={4}>
+    <SimpleGrid columns={{ base: 1, sm: 2, lg: 4, xl: Math.max(kpis.length, 4) }} spacing={4}>
       {kpis.map((kpi) => {
         const fallbackHelper =
           kpi.key === KPI_KEYS.TOTAL_REQUESTS && !isPlatformWide
