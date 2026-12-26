@@ -10,6 +10,7 @@ import {
   Heading,
   Text,
   VStack,
+  useColorModeValue,
 } from "@chakra-ui/react";
 import type { User } from "../../types/auth";
 import { canSelfDeleteAccount } from "../../utils/rbac";
@@ -22,7 +23,8 @@ interface DeleteAccountSectionProps {
 
 export default function DeleteAccountSection({ user }: Readonly<DeleteAccountSectionProps>) {
   const dangerBg = "red.50";
-  const dangerBorder = "red.200";
+  // red.700 turns light in dark mode, so dark uses the unmapped red.500.
+  const dangerBorder = useColorModeValue("red.200", "red.500");
   const deleteAccount = useDeleteAccount(user);
 
   if (!canSelfDeleteAccount(user.roles)) {

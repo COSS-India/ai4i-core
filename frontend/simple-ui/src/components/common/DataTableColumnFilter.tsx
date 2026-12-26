@@ -561,7 +561,7 @@ export function ColumnFilterRow<T>({
           key={col.id}
           pt={1}
           pb={2.5}
-          px={3}
+          px={4}
           minW={0}
           maxW="100%"
           textTransform="none"

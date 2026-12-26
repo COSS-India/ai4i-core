@@ -9,6 +9,7 @@ import {
   FormControl,
   FormLabel,
   FormErrorMessage,
+  useColorModeValue,
 } from '@chakra-ui/react';
 import { TextTranslatorProps } from '../../types/nmt';
 import { MAX_TEXT_LENGTH } from '../../config/constants';
@@ -23,7 +24,7 @@ const TextTranslator: React.FC<TextTranslatorProps> = ({
   const [isInvalid, setIsInvalid] = useState(false);
 
   const borderColor = "neutral.300";
-  const invalidBorderColor = "red.300";
+  const invalidBorderColor = useColorModeValue("red.300", "red.500");
   const counterColor = "neutral.500";
 
   useEffect(() => {

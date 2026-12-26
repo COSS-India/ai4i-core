@@ -6,7 +6,7 @@ import type { QuotaUsageItem } from "../types/usageSpend";
 type TaskTypeColorKey = keyof typeof METERING.COLORS.TASK_TYPE;
 
 export const USAGE_SPEND_STALE_MS = 60_000;
-export const USAGE_SPEND_ACCENT = "#2a67d6";
+export const USAGE_SPEND_ACCENT = "#5E6AD2";
 export const USAGE_SPEND_DANGER = "#c0392b";
 export const USAGE_SPEND_WARNING = "#b8720a";
 

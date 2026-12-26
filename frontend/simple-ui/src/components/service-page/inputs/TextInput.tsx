@@ -8,6 +8,7 @@ import {
   FormLabel,
   Text,
   Textarea,
+  useColorModeValue,
 } from "@chakra-ui/react";
 import { MAX_TEXT_LENGTH } from "../../../config/constants";
 import type { ServiceTextInputProps } from "../../../types/servicePage";
@@ -26,7 +27,7 @@ const TextInput: React.FC<ServiceTextInputProps> = ({
 }) => {
   const [isInvalid, setIsInvalid] = useState(value.length > maxLength);
   const borderColor = "neutral.300";
-  const invalidBorderColor = "red.300";
+  const invalidBorderColor = useColorModeValue("red.300", "red.500");
   const counterColor = "neutral.500";
 
   useEffect(() => {

@@ -144,9 +144,12 @@ function serviceAccents() {
 
 /** Chakra's outline variant draws fields with `border: 1px solid`, which comes after any
  * borderColor in the generated rule and so resets the colour to currentColor, the text
- * colour. The shorthand itself names `fieldBorder` instead: currentColor in light mode
- * (unchanged), a dim border in dark. Hover, focus and invalid rules still apply. */
-const OUTLINE_FIELD = { border: "1px solid var(--chakra-colors-fieldBorder)" };
+ * colour. The shorthand itself names `fieldBorder` instead: a light slate in light mode, a dim
+ * border in dark; hover darkens or brightens it. Focus and invalid rules still apply. */
+const OUTLINE_FIELD = {
+  border: "1px solid var(--chakra-colors-fieldBorder)",
+  _hover: { borderColor: "ink.400", _dark: { borderColor: DARK_NEUTRAL[400] } },
+};
 
 const config: ThemeConfig = { initialColorMode: "light", useSystemColorMode: false };
 
@@ -157,40 +160,43 @@ const MONO_FONT = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, 
 /** A hairline lift and a top highlight on primary buttons. */
 const PRIMARY_DEPTH = "0 1px 2px rgba(16, 24, 40, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.12)";
 
-/** A soft indigo glow around the focused control. */
-const FOCUS_RING = `0 0 0 3px ${rgba(INDIGO, 0.3)}`;
+/** A solid indigo ring around the focused control (at least 3:1 on both surfaces). */
+const FOCUS_RING = "0 0 0 2px var(--chakra-colors-blue-500)";
 
 /** Danger / warning only. Create/Save/Update use blue even if a page still passes green/ink. */
 const SOLID_SEMANTIC = new Set(["red", "orange", "yellow"]);
 /** Ghost/outline keep green for publish/success and red for destructive. */
 const GHOST_SEMANTIC = new Set(["red", "green", "orange", "yellow", "teal"]);
 
-/** Alert colours per status; `solid` is the solid variant's background in dark mode. */
+/** Alert colours per status. `solid` is the solid variant's background in dark mode: the light
+ * 600 hex, since the 600 token turns light in dark mode and white text needs a dark fill. */
 function alertPalette(status?: string) {
   switch (status) {
     case "success":
-      return { bg: "green.50", fg: "green.800", accent: "green.600", solid: "green.500" };
+      return { bg: "green.50", fg: "green.800", accent: "green.600", solid: chakraTheme.colors.green[600] };
     case "warning":
-      return { bg: "orange.50", fg: "orange.900", accent: "orange.600", solid: "orange.500" };
+      return { bg: "orange.50", fg: "orange.900", accent: "orange.600", solid: chakraTheme.colors.orange[600] };
     case "error":
-      return { bg: "red.50", fg: "red.800", accent: "red.600", solid: "red.500" };
+      return { bg: "red.50", fg: "red.800", accent: "red.600", solid: chakraTheme.colors.red[600] };
     default:
-      return { bg: "blue.50", fg: "blue.800", accent: "blue.600", solid: "blue.500" };
+      return { bg: "blue.50", fg: "blue.800", accent: "blue.600", solid: brand[600] };
   }
 }
 
 function buttonSolid(colorScheme?: string) {
   const c = colorScheme ?? "ink";
   if (SOLID_SEMANTIC.has(c)) {
+    const raw = chakraTheme.colors[c as "red" | "orange" | "yellow"];
     return {
       bg: `${c}.600`,
       color: "white",
       _hover: { bg: `${c}.700`, _disabled: { bg: `${c}.600` } },
       _active: { bg: `${c}.800` },
+      // Raw hexes: in dark mode the tokens turn light, and white text needs a dark fill.
       _dark: {
-        bg: `${c}.500`,
-        _hover: { bg: `${c}.400`, _disabled: { bg: `${c}.500` } },
-        _active: { bg: `${c}.400` },
+        bg: raw[600],
+        _hover: { bg: raw[700], _disabled: { bg: raw[600] } },
+        _active: { bg: raw[800] },
       },
     };
   }
@@ -200,7 +206,8 @@ function buttonSolid(colorScheme?: string) {
     boxShadow: PRIMARY_DEPTH,
     _hover: { bg: "blue.600", _disabled: { bg: "blue.500" } },
     _active: { bg: "blue.700" },
-    _dark: { _hover: { bg: "blue.400", _disabled: { bg: "blue.500" } }, _active: { bg: "blue.500" } },
+    // Darker on hover and press in both modes; the dark-mode 600/700 tokens are light text shades.
+    _dark: { _hover: { bg: brand[600], _disabled: { bg: "blue.500" } }, _active: { bg: brand[700] } },
   };
 }
 
@@ -235,7 +242,7 @@ const customTheme = extendTheme({
       tooltipBg: { default: ink[800], _dark: DARK_SURFACES.tooltip },
       // Sticky header: translucent over the page in dark mode (with a blur in Header).
       headerBg: { default: light[200], _dark: rgba(DARK_SURFACES.canvas, 0.8) },
-      fieldBorder: { default: "currentColor", _dark: DARK_NEUTRAL[300] },
+      fieldBorder: { default: "ink.300", _dark: DARK_NEUTRAL[300] },
       ink: modeScale(ink, DARK_NEUTRAL),
       create: modeScale(create, DARK_NEUTRAL),
       // Chakra's gray, for components: its own dark styles use gray.700 and up as backgrounds.
@@ -346,7 +353,7 @@ const customTheme = extendTheme({
             borderBottom: "none",
             borderTopRadius: "md",
             _selected: {
-              color: "blue.500",
+              color: "blue.600",
               bg: "surface",
               borderColor: "ink.200",
               borderBottomColor: "surface",
@@ -700,7 +707,7 @@ const customTheme = extendTheme({
         bg: rgba(INDIGO, 0.3),
       },
       a: {
-        color: "blue.500",
+        color: "blue.600",
         _hover: {
           textDecoration: "underline",
         },

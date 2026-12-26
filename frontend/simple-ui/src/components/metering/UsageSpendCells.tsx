@@ -5,7 +5,6 @@ import { useNearingExhaustionPct } from "../../hooks/useNearingExhaustionPct";
 import { formatPercent } from "../../utils/meteringFormatters";
 import {
   USAGE_SPEND_ACCENT,
-  USAGE_SPEND_DANGER,
   USAGE_SPEND_WARNING,
   formatSpendMoney,
   formatSpendUnit,
@@ -48,7 +47,7 @@ export function RatioBar({
   // Keep a visible sliver for tiny-but-nonzero usage that would otherwise round to a 0px fill.
   const visualFillPct = fillPct > 0 && fillPct < 2 ? 2 : fillPct;
   const captionColor =
-    captionTone === "over" ? USAGE_SPEND_DANGER : captionTone === "warn" ? USAGE_SPEND_WARNING : "neutral.500";
+    captionTone === "over" ? "red.600" : captionTone === "warn" ? USAGE_SPEND_WARNING : "neutral.500";
   const captionWeight = captionTone === "over" || captionTone === "warn" ? "semibold" : "normal";
 
   const bar = (

@@ -97,6 +97,8 @@ const BudgetRiskCard: React.FC<BudgetRiskCardProps> = ({
                   _dark={{
                     bg: isZero ? "surface" : COLORS.TILE_DARK[status].bg,
                     borderColor: isZero ? "ink.200" : COLORS.TILE_DARK[status].border,
+                    // borderColor is a shorthand: restate the status stripe after it.
+                    borderLeftColor: isZero ? "ink.200" : COLORS.STATUS[status],
                   }}
                   _focusVisible={{ outline: `2px solid ${COLORS.ACTIVE_RING}`, outlineOffset: "2px" }}
                   _disabled={{ opacity: 1 }}

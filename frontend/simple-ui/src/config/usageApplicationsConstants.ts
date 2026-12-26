@@ -57,7 +57,7 @@ export const USAGE_APPLICATIONS = {
   } as const satisfies Record<ApiKeyBudgetStatus, BudgetStatus>,
   COLORS: {
     ACTIVITY_BAR: "#5E6AD2",
-    TOP_BAR: "#7A9CD8",
+    TOP_BAR: "#7F88DD",
     SUCCESS: "#2F855A",
     FAILED: "#C53030",
     HEALTH_SUCCESS: "#4ADE80",

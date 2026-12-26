@@ -9,6 +9,7 @@ import {
   FormControl,
   FormLabel,
   FormErrorMessage,
+  useColorModeValue,
 } from '@chakra-ui/react';
 import { TextInputProps } from '../../types/tts';
 import { MAX_TEXT_LENGTH } from '../../config/constants';
@@ -25,7 +26,7 @@ const TextInput: React.FC<TextInputProps> = ({
   const [isInvalid, setIsInvalid] = useState(false);
 
   const borderColor = "neutral.300";
-  const invalidBorderColor = "red.300";
+  const invalidBorderColor = useColorModeValue("red.300", "red.500");
   const counterColor = "neutral.500";
 
   // Update character count when value changes

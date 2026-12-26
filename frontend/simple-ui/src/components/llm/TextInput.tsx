@@ -8,6 +8,7 @@ import {
   FormLabel,
   Textarea,
   Text,
+  useColorModeValue,
 } from '@chakra-ui/react';
 import { TextInputProps } from '../../types/llm';
 
@@ -19,7 +20,7 @@ const TextInput: React.FC<TextInputProps> = ({
 }) => {
   const [isInvalid, setIsInvalid] = useState(inputText.length > maxLength);
   const borderColor = "neutral.300";
-  const invalidBorderColor = "red.300";
+  const invalidBorderColor = useColorModeValue("red.300", "red.500");
   const counterColor = "neutral.500";
 
   useEffect(() => {
