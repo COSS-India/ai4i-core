@@ -221,7 +221,7 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   if (!audioSrc) {
     return (
-      <Box p={8} textAlign="center" color="gray.500">
+      <Box p={8} textAlign="center" color="neutral.500">
         <Text>No audio to play</Text>
       </Box>
     );
@@ -231,7 +231,7 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({
     <VStack spacing={4} w="full" maxW="600px">
       {/* Waveform Visualization */}
       {showVisualization && (
-        <Box w="full" h="100px" border="1px" borderColor="gray.200" borderRadius="md" overflow="hidden">
+        <Box w="full" h="100px" border="1px" borderColor="neutral.200" borderRadius="md" overflow="hidden">
           <canvas
             ref={canvasRef}
             style={{ width: '100%', height: '100%' }}
@@ -288,7 +288,7 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({
           <SliderThumb />
         </Slider>
 
-        <HStack justify="space-between" w="full" fontSize="sm" color="gray.600">
+        <HStack justify="space-between" w="full" fontSize="sm" color="neutral.600">
           <Text>{formatDuration(currentTime)}</Text>
           <Text>{formatDuration(duration)}</Text>
         </HStack>

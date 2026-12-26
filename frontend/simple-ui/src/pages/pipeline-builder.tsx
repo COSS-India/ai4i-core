@@ -307,7 +307,7 @@ const PipelineBuilderPage: React.FC = () => {
               <VStack spacing={6} align="stretch" w="100%">
                 <Box>
                   <Heading size="md" mb={2} userSelect="none" cursor="default" tabIndex={-1}>Pipeline Results</Heading>
-                  <Text fontSize="sm" color="gray.600" userSelect="none" cursor="default">
+                  <Text fontSize="sm" color="neutral.600" userSelect="none" cursor="default">
                     View translated text, audio output, and raw API response
                   </Text>
                 </Box>
@@ -323,7 +323,7 @@ const PipelineBuilderPage: React.FC = () => {
                   <>
                     {/* Translation Output */}
                     <Box>
-                      <Text mb={2} fontSize="sm" fontWeight="semibold" color="gray.700">
+                      <Text mb={2} fontSize="sm" fontWeight="semibold" color="neutral.700">
                         Translated Text
                       </Text>
                       <Box
@@ -341,7 +341,7 @@ const PipelineBuilderPage: React.FC = () => {
                     {/* Audio Output (if TTS) */}
                     {pipelineType === 'translation-tts' && result?.audio && (
                       <Box>
-                        <Text mb={2} fontSize="sm" fontWeight="semibold" color="gray.700">
+                        <Text mb={2} fontSize="sm" fontWeight="semibold" color="neutral.700">
                           Generated Audio
                         </Text>
                         <Box
@@ -359,7 +359,7 @@ const PipelineBuilderPage: React.FC = () => {
                             captionLang={targetLanguage}
                           />
                         </Box>
-                        <Text mt={2} fontSize="xs" color="gray.500">
+                        <Text mt={2} fontSize="xs" color="neutral.500">
                           Audio format: WAV | Language: {targetLanguage}
                         </Text>
                       </Box>
@@ -367,15 +367,15 @@ const PipelineBuilderPage: React.FC = () => {
 
                     {/* Raw Response */}
                     <Box>
-                      <Text mb={2} fontSize="sm" fontWeight="semibold" color="gray.700">
+                      <Text mb={2} fontSize="sm" fontWeight="semibold" color="neutral.700">
                         Raw API Response
                       </Text>
                       <Box
                         p={4}
-                        bg="gray.50"
+                        bg="neutral.50"
                         borderRadius="md"
                         border="1px"
-                        borderColor="gray.300"
+                        borderColor="neutral.300"
                         maxH="400px"
                         overflowY="auto"
                       >

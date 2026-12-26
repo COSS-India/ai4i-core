@@ -125,9 +125,9 @@ function ThresholdBandsCell<B extends ThresholdDraftBand>({
               borderWidth="1px"
               borderRadius="md"
               borderStyle={band.active ? "solid" : "dashed"}
-              borderColor={band.active ? "blue.300" : "gray.200"}
-              bg={band.active ? "blue.50" : "gray.50"}
-              color={band.active ? "blue.800" : "gray.400"}
+              borderColor={band.active ? "blue.300" : "neutral.200"}
+              bg={band.active ? "blue.50" : "neutral.50"}
+              color={band.active ? "blue.800" : "neutral.400"}
               fontWeight={band.active ? "semibold" : "normal"}
               aria-label={`${band.value} ${unitWord(band)}, ${band.active ? "on" : "off"}`}
             >
@@ -142,7 +142,7 @@ function ThresholdBandsCell<B extends ThresholdDraftBand>({
             icon={<HamburgerIcon boxSize={5} />}
             size="sm"
             variant="ghost"
-            color="gray.700"
+            color="neutral.700"
             onClick={handleOpen}
           />
         </Tooltip>
@@ -170,7 +170,7 @@ function ThresholdBandsCell<B extends ThresholdDraftBand>({
         }
       >
         <VStack align="stretch" spacing={3}>
-          <Text fontSize="sm" color="gray.600">
+          <Text fontSize="sm" color="neutral.600">
             {hint}
           </Text>
 
@@ -203,7 +203,7 @@ function ThresholdBandsCell<B extends ThresholdDraftBand>({
                     w="80px"
                     textAlign="right"
                   />
-                  <Text fontSize="sm" color="gray.600">
+                  <Text fontSize="sm" color="neutral.600">
                     {unitSuffix(band)}
                   </Text>
                   {error ? (
@@ -222,7 +222,7 @@ function ThresholdBandsCell<B extends ThresholdDraftBand>({
             </Text>
           ) : null}
 
-          <Text fontSize="xs" color="gray.500">
+          <Text fontSize="xs" color="neutral.500">
             Applies to this row only. Nothing is saved until you Submit.
           </Text>
         </VStack>

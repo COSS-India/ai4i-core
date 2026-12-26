@@ -9,7 +9,6 @@ import {
   Text,
   Tooltip,
   VStack,
-  useColorModeValue,
 } from "@chakra-ui/react";
 import { useRouter } from "next/router";
 import React, { useCallback, useMemo, useState } from "react";
@@ -45,9 +44,9 @@ interface NavButtonProps {
 
 const NavButton: React.FC<Readonly<NavButtonProps>> = ({ item, isExpanded, onNavigate }) => {
   const router = useRouter();
-  const hoverBgColor = useColorModeValue("ink.50", "gray.900");
-  const activeBg = useColorModeValue("brand.50", "whiteAlpha.200");
-  const inactiveIconColor = useColorModeValue("ink.500", "gray.300");
+  const hoverBgColor = "ink.50";
+  const activeBg = "brand.50";
+  const inactiveIconColor = "ink.500";
   const isActive = router.pathname === item.path || router.pathname.startsWith(`${item.path}/`);
 
   const button = (
@@ -168,7 +167,7 @@ interface HarnessToggleProps {
 }
 
 const HarnessToggle: React.FC<Readonly<HarnessToggleProps>> = ({ harnessOn, isExpanded, borderColor, onToggle }) => {
-  const inactiveIconColor = useColorModeValue("ink.500", "gray.300");
+  const inactiveIconColor = "ink.500";
   const label = harnessOn ? "Turn off Harness" : "Turn on Harness";
   return (
     <Box px={2} py={2} borderBottom="1px" borderColor={borderColor} flexShrink={0}>
@@ -222,7 +221,7 @@ interface PinToggleProps {
 }
 
 const PinToggle: React.FC<Readonly<PinToggleProps>> = ({ pinned, isExpanded, borderColor, onToggle }) => {
-  const inactiveIconColor = useColorModeValue("ink.500", "gray.300");
+  const inactiveIconColor = "ink.500";
   const label = pinned ? "Collapse menu" : "Keep menu open";
   return (
     <Box px={2} py={2} borderTop="1px" borderColor={borderColor}>
@@ -316,8 +315,8 @@ const Sidebar: React.FC<SidebarProps> = ({ pinned, onTogglePin }) => {
     [checkSessionExpiry, isLoading, router],
   );
 
-  const bgColor = useColorModeValue("white", "dark.100");
-  const borderColor = useColorModeValue("ink.200", "gray.700");
+  const bgColor = "surface";
+  const borderColor = "ink.200";
   const overlaying = isHovered && !pinned;
 
   return (

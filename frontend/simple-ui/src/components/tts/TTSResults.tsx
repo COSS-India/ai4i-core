@@ -56,7 +56,7 @@ const TTSResults: React.FC<TTSResultsProps> = ({
 
   if (!audioSrc) {
     return (
-      <Box p={8} textAlign="center" color="gray.500">
+      <Box p={8} textAlign="center" color="neutral.500">
         <Text>No audio generated</Text>
       </Box>
     );
@@ -100,7 +100,7 @@ const TTSResults: React.FC<TTSResultsProps> = ({
       {/* Audio Player */}
       <VStack spacing={4} w="full">
         <HStack justify="space-between" w="full">
-          <Text fontSize="lg" fontWeight="semibold" color="gray.700">
+          <Text fontSize="lg" fontWeight="semibold" color="neutral.700">
             Generated Audio
           </Text>
           <HStack spacing={2}>

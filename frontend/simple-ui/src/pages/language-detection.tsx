@@ -157,8 +157,8 @@ const LanguageDetectionPage: React.FC = () => {
           }
           result={
             fetched && result ? (
-              <Box p={4} bg="gray.50" borderRadius="md" border="1px" borderColor="gray.200">
-                <Text fontSize="sm" fontWeight="semibold" mb={3} color="gray.700">
+              <Box p={4} bg="neutral.50" borderRadius="md" border="1px" borderColor="neutral.200">
+                <Text fontSize="sm" fontWeight="semibold" mb={3} color="neutral.700">
                   Detected Languages:
                 </Text>
                 {hasPredictions ? (
@@ -166,16 +166,16 @@ const LanguageDetectionPage: React.FC = () => {
                     {sortedPredictions.map((pred, idx) => {
                       const languageLabel = pred.language || pred.langCode || "Unknown";
                       return (
-                        <Box key={`${languageLabel}-${idx}`} p={3} bg="white" borderRadius="md" border="1px" borderColor="gray.200">
+                        <Box key={`${languageLabel}-${idx}`} p={3} bg="surface" borderRadius="md" border="1px" borderColor="neutral.200">
                           <HStack justify="space-between" align="start">
                             <Badge colorScheme={getPredictionColor(idx)} variant="subtle">
                               {String(languageLabel).toUpperCase()}
                             </Badge>
-                            <Text fontSize="xs" color="gray.500">
+                            <Text fontSize="xs" color="neutral.500">
                               Score: {(pred.langScore ?? 0).toFixed(3)}
                             </Text>
                           </HStack>
-                          <Text mt={1} fontSize="xs" color="gray.600">
+                          <Text mt={1} fontSize="xs" color="neutral.600">
                             Script: {pred.scriptCode ?? "N/A"}
                           </Text>
                         </Box>
@@ -183,7 +183,7 @@ const LanguageDetectionPage: React.FC = () => {
                     })}
                   </VStack>
                 ) : (
-                  <Text fontSize="sm" color="gray.500" fontStyle="italic">
+                  <Text fontSize="sm" color="neutral.500" fontStyle="italic">
                     No language predictions returned for this input.
                   </Text>
                 )}

@@ -128,14 +128,14 @@ const AudioLanguageDetectionPage: React.FC = () => {
           metadata={fetched ? buildResponseMetadata({ responseTimeMs: responseTime * 1000 }) : []}
           result={
             fetched && result ? (
-              <Box p={4} bg="gray.50" borderRadius="md" border="1px" borderColor="gray.200">
-                <Text fontSize="sm" fontWeight="semibold" mb={3} color="gray.700">
+              <Box p={4} bg="neutral.50" borderRadius="md" border="1px" borderColor="neutral.200">
+                <Text fontSize="sm" fontWeight="semibold" mb={3} color="neutral.700">
                   Audio Language Detection Results:
                 </Text>
-                <Box p={4} bg="white" borderRadius="md" border="2px solid" borderColor="orange.300">
+                <Box p={4} bg="surface" borderRadius="md" border="2px solid" borderColor="orange.300">
                   <VStack align="start" spacing={3}>
                     <Box>
-                      <Text fontSize="xs" color="gray.600" mb={1}>
+                      <Text fontSize="xs" color="neutral.600" mb={1}>
                         Detected Language
                       </Text>
                       <Text fontSize="2xl" fontWeight="bold" color="orange.700">
@@ -144,14 +144,14 @@ const AudioLanguageDetectionPage: React.FC = () => {
                     </Box>
                     {conf !== null && (
                       <Box w="full">
-                        <Text fontSize="xs" color="gray.600" mb={1}>
+                        <Text fontSize="xs" color="neutral.600" mb={1}>
                           Confidence Score
                         </Text>
                         <HStack spacing={2} align="center" w="full">
-                          <Text fontSize="lg" fontWeight="semibold" color="gray.800">
+                          <Text fontSize="lg" fontWeight="semibold" color="neutral.800">
                             {(conf * 100).toFixed(2)}%
                           </Text>
-                          <Box flex={1} h="8px" bg="gray.200" borderRadius="full" overflow="hidden">
+                          <Box flex={1} h="8px" bg="neutral.200" borderRadius="full" overflow="hidden">
                             <Box h="100%" bg="orange.500" w={`${conf * 100}%`} transition="width 0.3s" />
                           </Box>
                         </HStack>

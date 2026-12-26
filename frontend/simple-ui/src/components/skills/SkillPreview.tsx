@@ -50,7 +50,7 @@ export default function SkillPreview({
             borderWidth="1px"
             borderColor="ink.200"
             borderRadius="md"
-            bg="white"
+            bg="surface"
             px={4}
             py={3}
             maxH="28rem"

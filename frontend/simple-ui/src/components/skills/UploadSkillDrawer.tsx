@@ -207,7 +207,7 @@ export default function UploadSkillDrawer({
             <Button
               size="xs"
               variant="outline"
-              bg="white"
+              bg="surface"
               flexShrink={0}
               leftIcon={<FiDownload aria-hidden />}
               onClick={downloadSample}
@@ -229,7 +229,7 @@ export default function UploadSkillDrawer({
               borderWidth="1px"
               borderColor="ink.200"
               borderRadius="md"
-              bg="white"
+              bg="surface"
               opacity={isSaving ? 0.6 : 1}
               _focusWithin={{
                 borderColor: "blue.500",

@@ -13,7 +13,6 @@ import {
   Badge,
   Spinner,
   Flex,
-  useColorModeValue,
   Card,
   CardBody,
   Grid,
@@ -1856,9 +1855,9 @@ const TracesPage: React.FC = () => {
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   const [expandedTags, setExpandedTags] = useState<Set<string>>(new Set());
 
-  const cardBg = useColorModeValue("white", "gray.800");
-  const borderColor = useColorModeValue("gray.200", "gray.700");
-  const bgGradient = useColorModeValue("linear(to-br, blue.50, purple.50)", "linear(to-br, gray.900, gray.800)");
+  const cardBg = "surface";
+  const borderColor = "neutral.200";
+  const bgGradient = "linear(to-br, blue.50, purple.50)";
 
   // Redirect to login if not authenticated
   useEffect(() => {
@@ -2204,7 +2203,7 @@ const TracesPage: React.FC = () => {
           <Card bg={cardBg} border="1px" borderColor={borderColor} boxShadow="sm" w="full">
             <CardBody>
               <FormControl>
-                <FormLabel fontWeight="medium" color="gray.700" mb={2}>
+                <FormLabel fontWeight="medium" color="neutral.700" mb={2}>
                   Search by Trace ID
                 </FormLabel>
                   <HStack spacing={2}>
@@ -2212,7 +2211,7 @@ const TracesPage: React.FC = () => {
                     placeholder="Enter trace ID (e.g., 741229d83d4d22e4de3e9abddaf37e01)..."
                       value={traceIdSearch}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => setTraceIdSearch(e.target.value)}
-                      bg="white"
+                      bg="surface"
                       fontFamily="mono"
                       fontSize="sm"
                     size="lg"
@@ -2264,51 +2263,51 @@ const TracesPage: React.FC = () => {
                 <CardBody>
                   <VStack spacing={4} align="stretch">
                     <Box>
-                      <Heading size="md" mb={2} color="gray.800">
+                      <Heading size="md" mb={2} color="neutral.800">
                         {getServiceName(traceDetails)}: {getMainOperation(traceDetails)}
                       </Heading>
-                      <Text fontFamily="mono" fontSize="xs" color="gray.600">
+                      <Text fontFamily="mono" fontSize="xs" color="neutral.600">
                         Trace ID: {traceDetails.traceID}
                       </Text>
                     </Box>
 
                     <HStack spacing={6} flexWrap="wrap" align="flex-start">
                       <Box minH="50px">
-                        <Text fontSize="xs" color="gray.600" mb={1}>
+                        <Text fontSize="xs" color="neutral.600" mb={1}>
                           Started
                         </Text>
-                        <Text fontSize="sm" fontWeight="medium" color="gray.700">
+                        <Text fontSize="sm" fontWeight="medium" color="neutral.700">
                           {formatTimestamp(traceStartTime)}
                         </Text>
                       </Box>
                       <Box minH="50px">
-                        <Text fontSize="xs" color="gray.600" mb={1}>
+                        <Text fontSize="xs" color="neutral.600" mb={1}>
                           Duration
                         </Text>
-                        <Text fontSize="sm" fontWeight="medium" color="gray.700">
+                        <Text fontSize="sm" fontWeight="medium" color="neutral.700">
                           {formatDuration(traceDuration)}
                         </Text>
                       </Box>
                       <Box minH="50px">
-                        <Text fontSize="xs" color="gray.600" mb={1}>
+                        <Text fontSize="xs" color="neutral.600" mb={1}>
                           Steps
                         </Text>
-                        <Text fontSize="sm" fontWeight="medium" color="gray.700">
+                        <Text fontSize="sm" fontWeight="medium" color="neutral.700">
                           {processedSpans.length}
                         </Text>
                       </Box>
                       {getClientIP(traceDetails) && (
                         <Box minH="50px">
-                          <Text fontSize="xs" color="gray.600" mb={1}>
+                          <Text fontSize="xs" color="neutral.600" mb={1}>
                             Client IP
                           </Text>
-                          <Text fontSize="sm" fontWeight="medium" color="gray.700" fontFamily="mono">
+                          <Text fontSize="sm" fontWeight="medium" color="neutral.700" fontFamily="mono">
                             {getClientIP(traceDetails)}
                           </Text>
                         </Box>
                       )}
                       <Box minH="50px" display="flex" flexDirection="column" flex={1} minW="200px">
-                        <Text fontSize="xs" color="gray.600" mb={1}>
+                        <Text fontSize="xs" color="neutral.600" mb={1}>
                           Status
                         </Text>
                         <HStack spacing={2} align="center" flexWrap="wrap">
@@ -2358,11 +2357,11 @@ const TracesPage: React.FC = () => {
                         <Box>
                           <HStack spacing={2} align="center" mb={1}>
                             <Icon as={FiEye} color="blue.500" boxSize={5} />
-                            <Heading size="sm" color="gray.700">
+                            <Heading size="sm" color="neutral.700">
                               User Interface
                             </Heading>
                           </HStack>
-                          <Text fontSize="xs" color="gray.500" pl={7}>
+                          <Text fontSize="xs" color="neutral.500" pl={7}>
                             (What the user sees)
                     </Text>
                   </Box>
@@ -2373,7 +2372,7 @@ const TracesPage: React.FC = () => {
                         <Box>
                           <HStack mb={2} align="center">
                             <Icon as={FiInfo} color="blue.500" boxSize={4} />
-                            <Text fontSize="sm" fontWeight="medium" color="gray.600">
+                            <Text fontSize="sm" fontWeight="medium" color="neutral.600">
                               Request Summary
                             </Text>
                           </HStack>
@@ -2398,7 +2397,7 @@ const TracesPage: React.FC = () => {
                         <Box>
                           <HStack mb={2} align="center">
                             <Icon as={FiClock} color="orange.500" boxSize={4} />
-                            <Text fontSize="sm" fontWeight="medium" color="gray.600">
+                            <Text fontSize="sm" fontWeight="medium" color="neutral.600">
                               Activity Log
                             </Text>
                           </HStack>
@@ -2411,7 +2410,7 @@ const TracesPage: React.FC = () => {
                                   <Box
                                     key={idx}
                             p={3}
-                                    bg={processed.hasError ? "red.50" : "white"}
+                                    bg={processed.hasError ? "red.50" : "surface"}
                                     borderRadius="md"
                                     borderLeft="4px solid"
                                     borderLeftColor={
@@ -2419,7 +2418,7 @@ const TracesPage: React.FC = () => {
                                       processed.category === "auth" ? "green.500" :
                                       processed.category === "processing" ? "blue.500" :
                                       processed.category === "routing" ? "purple.500" :
-                                      "gray.400"
+                                      "neutral.400"
                                     }
                                     boxShadow="sm"
                                     _hover={{ boxShadow: "md", transform: "translateX(2px)" }}
@@ -2434,13 +2433,13 @@ const TracesPage: React.FC = () => {
                                             processed.category === "auth" ? "green.500" :
                                             processed.category === "processing" ? "blue.500" :
                                             processed.category === "routing" ? "purple.500" :
-                                            "gray.500"
+                                            "neutral.500"
                                           }
                                           boxSize={4}
                                         />
                                         <VStack align="start" spacing={0}>
                                           <HStack spacing={2} align="center" flexWrap="wrap">
-                                            <Text fontSize="sm" color={processed.hasError ? "red.700" : "gray.700"} fontWeight="semibold">
+                                            <Text fontSize="sm" color={processed.hasError ? "red.700" : "neutral.700"} fontWeight="semibold">
                                               {processed.displayName}
                                             </Text>
                                             {processed.hasError && (
@@ -2466,7 +2465,7 @@ const TracesPage: React.FC = () => {
                                               </>
                                             )}
                                           </HStack>
-                                          <Text fontSize="xs" color="gray.500" fontFamily="mono">
+                                          <Text fontSize="xs" color="neutral.500" fontFamily="mono">
                                             +{relativeTime} since start
                                 </Text>
                                         </VStack>
@@ -2475,7 +2474,7 @@ const TracesPage: React.FC = () => {
                                         {duration}
                                   </Badge>
                                 </HStack>
-                                    <Text fontSize="xs" color={processed.hasError ? "red.700" : "gray.600"} pl={6} fontWeight={processed.hasError ? "medium" : "normal"}>
+                                    <Text fontSize="xs" color={processed.hasError ? "red.700" : "neutral.600"} pl={6} fontWeight={processed.hasError ? "medium" : "normal"}>
                                       {processed.hasError && processed.errorMessage
                                         ? `❌ ${processed.errorMessage}`
                                         : getUserFriendlyDescription(processed)}
@@ -2488,12 +2487,12 @@ const TracesPage: React.FC = () => {
                                 <Text fontSize="sm" color="orange.600" textAlign="center" py={2} fontWeight="medium">
                                   ⚠️ Spans found but not processed
                       </Text>
-                                <Text fontSize="xs" color="gray.500" textAlign="center">
+                                <Text fontSize="xs" color="neutral.500" textAlign="center">
                                   Check browser console for details. Total spans: {traceDetails.spans.length}
                       </Text>
                               </Box>
                   ) : (
-                              <Text fontSize="sm" color="gray.500" textAlign="center" py={4}>
+                              <Text fontSize="sm" color="neutral.500" textAlign="center" py={4}>
                                 Waiting for activity...
                       </Text>
                       )}
@@ -2512,11 +2511,11 @@ const TracesPage: React.FC = () => {
                         <Box>
                           <HStack spacing={2} align="center" mb={1}>
                             <Icon as={FiLayers} color="purple.500" boxSize={5} />
-                            <Heading size="sm" color="gray.700">
+                            <Heading size="sm" color="neutral.700">
                               Behind the Scenes
                       </Heading>
                           </HStack>
-                          <Text fontSize="xs" color="gray.500" pl={7}>
+                          <Text fontSize="xs" color="neutral.500" pl={7}>
                             (What the orchestrator does)
                       </Text>
                     </Box>
@@ -2919,7 +2918,7 @@ const TracesPage: React.FC = () => {
                             return (
                               <Card
                                 key={idx}
-                                bg={processed.hasError ? "red.50" : "white"}
+                                bg={processed.hasError ? "red.50" : "surface"}
                                 border="1px"
                                 borderColor={processed.hasError ? "red.300" : borderColor}
                                 borderLeft={processed.hasError ? "4px solid" : "1px"}
@@ -2950,7 +2949,7 @@ const TracesPage: React.FC = () => {
                                           processed.category === "auth" ? "green.50" :
                                           processed.category === "processing" ? "blue.50" :
                                           processed.category === "routing" ? "purple.50" :
-                                          "gray.50"
+                                          "neutral.50"
                                         }
                                         border="1px"
                                         borderColor={
@@ -2958,7 +2957,7 @@ const TracesPage: React.FC = () => {
                                           processed.category === "auth" ? "green.200" :
                                           processed.category === "processing" ? "blue.200" :
                                           processed.category === "routing" ? "purple.200" :
-                                          "gray.200"
+                                          "neutral.200"
                                         }
                                         flexShrink={0}
                                       >
@@ -2969,14 +2968,14 @@ const TracesPage: React.FC = () => {
                                             processed.category === "auth" ? "green.600" :
                                             processed.category === "processing" ? "blue.600" :
                                             processed.category === "routing" ? "purple.600" :
-                                            "gray.600"
+                                            "neutral.600"
                                           }
                                           boxSize={5}
                                         />
                             </Box>
                                       <VStack align="start" spacing={1} flex={1}>
                                         <HStack spacing={2} align="center" w="full" flexWrap="wrap">
-                                          <Text fontSize="sm" fontWeight="bold" color={processed.hasError ? "red.700" : "gray.700"} flex={1}>
+                                          <Text fontSize="sm" fontWeight="bold" color={processed.hasError ? "red.700" : "neutral.700"} flex={1}>
                                             {processed.displayName}
                               </Text>
                                           {processed.hasError ? (
@@ -3084,7 +3083,7 @@ const TracesPage: React.FC = () => {
                                                     <Box
                                                       key={idx}
                                                       p={2}
-                                                      bg="white"
+                                                      bg="surface"
                                                       borderRadius="sm"
                                                       border="1px solid"
                                                       borderColor="red.200"
@@ -3138,7 +3137,7 @@ const TracesPage: React.FC = () => {
                                             </HStack>
                                             <Text
                                               fontSize="xs"
-                                              color="gray.700"
+                                              color="neutral.700"
                                               lineHeight="1.6"
                                               pl={5}
                                             >
@@ -3212,15 +3211,15 @@ const TracesPage: React.FC = () => {
                                           <Box
                                             mt={3}
                                             p={3}
-                                            bg="gray.50"
+                                            bg="neutral.50"
                                             borderRadius="md"
                                             border="1px"
-                                            borderColor="gray.200"
+                                            borderColor="neutral.200"
                                             boxShadow="sm"
                                           >
                                             <HStack spacing={2} mb={2} align="center">
-                                              <Icon as={FiSettings} color="gray.600" boxSize={3} />
-                                              <Text fontSize="xs" color="gray.700" fontWeight="semibold">
+                                              <Icon as={FiSettings} color="neutral.600" boxSize={3} />
+                                              <Text fontSize="xs" color="neutral.700" fontWeight="semibold">
                                                 Technical Information:
                                 </Text>
                                             </HStack>
@@ -3230,15 +3229,15 @@ const TracesPage: React.FC = () => {
                                                 <Box
                                                   key={tagIdx}
                                                   p={2}
-                                                  bg="white"
+                                                  bg="surface"
                                                   borderRadius="sm"
                                                   border="1px"
-                                                  borderColor="gray.200"
+                                                  borderColor="neutral.200"
                                                 >
                                                   <HStack spacing={2} align="start">
                                                     <Text
                                                       fontSize="xs"
-                                                      color="gray.600"
+                                                      color="neutral.600"
                                                       fontWeight="medium"
                                                       minW="140px"
                                                       textTransform="uppercase"
@@ -3247,7 +3246,7 @@ const TracesPage: React.FC = () => {
                                                       {tag.key}:
                                           </Text>
                                                     <Text
-                                                      color="gray.800"
+                                                      color="neutral.800"
                                                       fontFamily="mono"
                                                       fontSize="xs"
                                                       wordBreak="break-word"
@@ -3266,10 +3265,10 @@ const TracesPage: React.FC = () => {
                                             {/* Internal child span (e.g., triton.inference) as a separate, indented "mini span card" */}
                                             {/* Keep it visually isolated from the parent tag list */}
                                             {processed.category === "phase.triton_inference" && (
-                                              <Box mt={6} pt={4} borderTop="1px solid" borderTopColor="gray.200">
+                                              <Box mt={6} pt={4} borderTop="1px solid" borderTopColor="neutral.200">
                                                 <HStack spacing={2} mb={2} align="center">
-                                                  <Icon as={FiLayers} color="gray.600" boxSize={3} />
-                                                  <Text fontSize="xs" color="gray.700" fontWeight="semibold">
+                                                  <Icon as={FiLayers} color="neutral.600" boxSize={3} />
+                                                  <Text fontSize="xs" color="neutral.700" fontWeight="semibold">
                                                     Internal child spans:
                                                   </Text>
                                                 </HStack>
@@ -3280,16 +3279,16 @@ const TracesPage: React.FC = () => {
                                                   .map((s: any, i: number) => (
                                                     <Card
                                                       key={i}
-                                                      bg="white"
+                                                      bg="surface"
                                                       border="1px"
-                                                      borderColor="gray.200"
+                                                      borderColor="neutral.200"
                                                       boxShadow="sm"
                                                       ml={6} // visual indent under parent span
                                                     >
                                                       <CardBody py={2}>
                                                         <HStack justify="space-between" align="center">
                                                           <HStack spacing={2} align="center">
-                                                            <Text fontSize="sm" fontFamily="mono" color="gray.800" fontWeight="semibold">
+                                                            <Text fontSize="sm" fontFamily="mono" color="neutral.800" fontWeight="semibold">
                                                               {s.operationName}
                                                             </Text>
                                                           </HStack>
@@ -3325,21 +3324,21 @@ const TracesPage: React.FC = () => {
                                                         </Button>
 
                                                         <Collapse in={expandedTags.has(s.spanID)} animateOpacity>
-                                                          <Box mt={3} p={3} bg="gray.50" borderRadius="md" border="1px" borderColor="gray.200">
+                                                          <Box mt={3} p={3} bg="neutral.50" borderRadius="md" border="1px" borderColor="neutral.200">
                                                             <VStack spacing={2} align="stretch">
                                                               {(s.tags || []).map((tag: { key: string; value: any }, tagIdx: number) => (
                                                                 <Box
                                                                   key={tagIdx}
                                                                   p={2}
-                                                                  bg="white"
+                                                                  bg="surface"
                                                                   borderRadius="sm"
                                                                   border="1px"
-                                                                  borderColor="gray.200"
+                                                                  borderColor="neutral.200"
                                                                 >
                                                                   <HStack spacing={2} align="start">
                                                                     <Text
                                                                       fontSize="xs"
-                                                                      color="gray.600"
+                                                                      color="neutral.600"
                                                                       fontWeight="medium"
                                                                       minW="140px"
                                                                       textTransform="uppercase"
@@ -3348,7 +3347,7 @@ const TracesPage: React.FC = () => {
                                                                       {tag.key}:
                                                                     </Text>
                                                                     <Text
-                                                                      color="gray.800"
+                                                                      color="neutral.800"
                                                                       fontFamily="mono"
                                                                       fontSize="xs"
                                                                       wordBreak="break-word"
@@ -3381,12 +3380,12 @@ const TracesPage: React.FC = () => {
                               <Text fontSize="sm" color="orange.600" textAlign="center" py={2} fontWeight="medium">
                                 ⚠️ Spans found but not processed
                               </Text>
-                              <Text fontSize="xs" color="gray.500" textAlign="center">
+                              <Text fontSize="xs" color="neutral.500" textAlign="center">
                                 Check browser console for details. Total spans: {traceDetails.spans.length}
                               </Text>
                       </Box>
                     ) : (
-                            <Text fontSize="sm" color="gray.500" textAlign="center" py={4}>
+                            <Text fontSize="sm" color="neutral.500" textAlign="center" py={4}>
                               No processing steps available
                         </Text>
                           )}
@@ -3401,10 +3400,10 @@ const TracesPage: React.FC = () => {
             <Card bg={cardBg} border="1px" borderColor={borderColor} boxShadow="sm" w="full">
                   <CardBody>
                 <Flex direction="column" align="center" justify="center" py={12}>
-                      <Text fontSize="lg" color="gray.500" fontWeight="medium" mb={2}>
+                      <Text fontSize="lg" color="neutral.500" fontWeight="medium" mb={2}>
                     No Trace Loaded
                       </Text>
-                      <Text fontSize="sm" color="gray.400" textAlign="center">
+                      <Text fontSize="sm" color="neutral.400" textAlign="center">
                     Enter a trace ID above to view trace details
                       </Text>
                     </Flex>

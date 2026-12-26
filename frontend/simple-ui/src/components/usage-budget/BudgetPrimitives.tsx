@@ -22,16 +22,16 @@ interface BudgetSectionProps {
 }
 
 export const BudgetSection: React.FC<BudgetSectionProps> = ({ id, title, titleTip, caption, children }) => (
-  <Card as="section" aria-labelledby={id} variant="outline" borderColor="gray.200" bg="white" shadow="sm" borderRadius="lg">
+  <Card as="section" aria-labelledby={id} variant="outline" borderColor="neutral.200" bg="surface" shadow="sm" borderRadius="lg">
     <CardBody px={{ base: 4, md: 6 }} py={5}>
       <Flex justify="space-between" align="baseline" gap={3} wrap="wrap">
         <Tooltip label={titleTip} isDisabled={!titleTip} hasArrow placement="top-start">
-          <Heading as="h2" id={id} size="sm" color="gray.800" fontWeight="semibold">
+          <Heading as="h2" id={id} size="sm" color="neutral.800" fontWeight="semibold">
             {title}
           </Heading>
         </Tooltip>
         {caption ? (
-          <Text fontSize="sm" color="gray.500" sx={NUM}>
+          <Text fontSize="sm" color="neutral.500" sx={NUM}>
             {caption}
           </Text>
         ) : null}
@@ -52,7 +52,7 @@ const MARKER_SHAPE: Record<BudgetStatus, Record<string, string | number>> = {
 };
 
 export const StatusMarker: React.FC<{ status: BudgetStatus; fontSize?: string }> = ({ status, fontSize = "sm" }) => (
-  <HStack as="span" spacing={1.5} display="inline-flex" color={COLORS.STATUS_TEXT[status]} fontSize={fontSize} fontWeight="medium">
+  <HStack as="span" spacing={1.5} display="inline-flex" color={COLORS.STATUS_TEXT[status]} _dark={{ color: COLORS.STATUS_TEXT_DARK[status] }} fontSize={fontSize} fontWeight="medium">
     <Box as="span" flex="none" bg={status === "none" ? "#94A3B8" : COLORS.STATUS[status]} {...MARKER_SHAPE[status]} aria-hidden />
     <Text as="span">{STATUS_LABELS[status]}</Text>
   </HStack>
@@ -76,25 +76,26 @@ export const Amount: React.FC<{ value: number | null | undefined } & React.Compo
 export const UsedRemainingCell: React.FC<{ utilisation: BudgetUtilisation }> = ({ utilisation: u }) => {
   if (u.usedPct == null) {
     return (
-      <Text fontSize="sm" color="gray.500" aria-label="No budget allocated">
+      <Text fontSize="sm" color="neutral.500" aria-label="No budget allocated">
         —
       </Text>
     );
   }
   return (
     <Box minW="200px" sx={NUM}>
-      <Flex justify="space-between" gap={3} fontSize="xs" color="gray.600">
+      <Flex justify="space-between" gap={3} fontSize="xs" color="neutral.600">
         <Text as="span">
-          <Amount value={u.spent} fontWeight="semibold" color="gray.800" /> {COPY.USED_SUFFIX}
+          <Amount value={u.spent} fontWeight="semibold" color="neutral.800" /> {COPY.USED_SUFFIX}
         </Text>
         <Text as="span">
-          <Amount value={u.remaining} fontWeight="semibold" color="gray.800" /> {COPY.REMAINING_SUFFIX}
+          <Amount value={u.remaining} fontWeight="semibold" color="neutral.800" /> {COPY.REMAINING_SUFFIX}
         </Text>
       </Flex>
       <Box
         h="8px"
         my={1.5}
         bg={COLORS.TRACK_BY_STATUS[u.status]}
+        _dark={{ bg: COLORS.TRACK_BY_STATUS_DARK[u.status] }}
         borderRadius="full"
         overflow="hidden"
         role="img"
@@ -102,7 +103,7 @@ export const UsedRemainingCell: React.FC<{ utilisation: BudgetUtilisation }> = (
       >
         <Box h="full" w={`${u.usedPct}%`} bg={COLORS.STATUS[u.status]} borderRadius="full" />
       </Box>
-      <Flex justify="space-between" gap={3} fontSize="xs" color="gray.500">
+      <Flex justify="space-between" gap={3} fontSize="xs" color="neutral.500">
         <Text as="span">
           {formatPct(u.usedPct)} {COPY.USED_SUFFIX}
         </Text>
@@ -119,11 +120,11 @@ export const StatusUtilisationCell: React.FC<{ utilisation: BudgetUtilisation }>
   <Box minW="200px">
     <Flex justify="space-between" align="center" gap={3}>
       <StatusMarker status={u.status} fontSize="xs" />
-      <Text fontSize="xs" color="gray.600" sx={NUM}>
+      <Text fontSize="xs" color="neutral.600" sx={NUM}>
         {formatPct(u.usedPct)}
       </Text>
     </Flex>
-    <Box h="6px" mt={1.5} bg={COLORS.TRACK} borderRadius="full" overflow="hidden" aria-hidden>
+    <Box h="6px" mt={1.5} bg={COLORS.TRACK} _dark={{ bg: COLORS.TRACK_DARK }} borderRadius="full" overflow="hidden" aria-hidden>
       <Box h="full" w={`${u.usedPct ?? 0}%`} bg={COLORS.STATUS[u.status]} borderRadius="full" />
     </Box>
   </Box>
@@ -134,7 +135,7 @@ export const StatusLegend: React.FC = () => (
   <HStack
     spacing={3}
     fontSize="xs"
-    color="gray.600"
+    color="neutral.600"
     flexWrap="wrap"
     display={{ base: "none", lg: "flex" }}
     aria-label="Utilisation bar colours"

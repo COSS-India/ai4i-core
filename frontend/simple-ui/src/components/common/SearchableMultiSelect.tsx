@@ -97,7 +97,7 @@ export default function SearchableMultiSelect({
             borderRadius="md"
             borderColor={borderColor}
             boxShadow={isOpen ? "0 0 0 1px var(--chakra-colors-blue-500)" : undefined}
-            bg="white"
+            bg="surface"
             cursor="pointer"
             _hover={{ borderColor: isOpen || error ? borderColor : "ink.300" }}
             _focusVisible={{ borderColor: "blue.500", boxShadow: "0 0 0 1px var(--chakra-colors-blue-500)" }}

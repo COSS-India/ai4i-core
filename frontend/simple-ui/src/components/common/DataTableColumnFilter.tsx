@@ -333,7 +333,7 @@ const FILTER_CONTROL_STYLE = {
   letterSpacing: "normal",
   textTransform: "none" as const,
   borderRadius: "6px",
-  bg: "white",
+  bg: "surface",
   borderWidth: "1px",
   borderColor: "ink.200",
   color: "ink.800",
@@ -468,7 +468,7 @@ function DisabledColumnFilterInput({
         // Chakra fades disabled inputs to 40%; keep the box visible, just muted.
         _disabled={{
           opacity: 1,
-          bg: "gray.50",
+          bg: "neutral.50",
           borderColor: "ink.200",
           cursor: "not-allowed",
         }}
@@ -561,7 +561,7 @@ export function ColumnFilterRow<T>({
           key={col.id}
           pt={1}
           pb={2.5}
-          px={3}
+          px={4}
           minW={0}
           maxW="100%"
           textTransform="none"

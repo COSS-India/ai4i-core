@@ -56,13 +56,15 @@ export const USAGE_APPLICATIONS = {
     EXHAUSTED: "exhausted",
   } as const satisfies Record<ApiKeyBudgetStatus, BudgetStatus>,
   COLORS: {
-    ACTIVITY_BAR: "#2A67D6",
-    TOP_BAR: "#7A9CD8",
+    ACTIVITY_BAR: "#5E6AD2",
+    TOP_BAR: "#7F88DD",
     SUCCESS: "#2F855A",
     FAILED: "#C53030",
     HEALTH_SUCCESS: "#4ADE80",
     HEALTH_FAILED: "#F87171",
     TRACK: "#EDF2F7",
+    /** TRACK in dark mode, as a theme token. */
+    TRACK_DARK: "ink.100",
   },
   COPY: {
     TAB_TITLE: "Applications",

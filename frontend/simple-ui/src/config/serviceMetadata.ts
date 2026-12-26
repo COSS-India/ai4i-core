@@ -115,9 +115,12 @@ export function getServiceAccent(
   return SERVICE_ACCENT[id][shade];
 }
 
-/** Shared Explore card chrome. `available` is false for anonymous-blocked services. */
+/** Shared Explore card chrome. `available` is false for anonymous-blocked services.
+ * Colours are the theme's `service.<id>.<shade>` tokens, which follow the light/dark mode. */
 export function getExploreServiceCardVisuals(id: ServiceId, available: boolean) {
-  const accent = SERVICE_ACCENT[id];
+  const accent = Object.fromEntries(
+    Object.keys(SERVICE_ACCENT[id]).map((shade) => [shade, `service.${id}.${shade}`]),
+  ) as Record<ServiceAccentShade, string>;
   if (available) {
     return {
       iconBg: accent[50],

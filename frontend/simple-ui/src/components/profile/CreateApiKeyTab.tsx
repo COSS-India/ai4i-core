@@ -132,7 +132,7 @@ export default function CreateApiKeyTab({
                       isReadOnly
                       fontFamily="mono"
                       fontSize="xs"
-                      bg="white"
+                      bg="surface"
                     />
                     <Button
                       size="sm"
@@ -160,7 +160,7 @@ export default function CreateApiKeyTab({
                   create.setApiKeyForm({ ...create.apiKeyForm, key_name: e.target.value })
                 }
                 placeholder={FIELD_HINTS.apiKey.keyName.placeholder}
-                bg="white"
+                bg="surface"
                 maxLength={100}
               />
               <FieldHint>{FIELD_HINTS.apiKey.keyName.helper}</FieldHint>
@@ -181,7 +181,7 @@ export default function CreateApiKeyTab({
                   });
                 }}
                 placeholder="Select Application"
-                bg="white"
+                bg="surface"
               >
                 {create.applications.map((app) => (
                   <option key={app.application_id} value={app.application_id}>
@@ -194,7 +194,7 @@ export default function CreateApiKeyTab({
 
             <FormControl isRequired>
               <FieldLabel hint={FIELD_HINTS.apiKey.permissions.tip}>Permissions</FieldLabel>
-              <Box borderWidth="1px" borderRadius="md" p={4} bg="white" maxH="300px" overflowY="auto">
+              <Box borderWidth="1px" borderRadius="md" p={4} bg="surface" maxH="300px" overflowY="auto">
                 <CheckboxGroup
                   value={create.selectedPermissions}
                   onChange={(values) => create.setSelectedPermissions(values as string[])}
@@ -287,7 +287,7 @@ export default function CreateApiKeyTab({
                 }}
                 min={1}
                 max={365}
-                bg="white"
+                bg="surface"
                 placeholder={FIELD_HINTS.apiKey.expiry.placeholder}
                 maxW="160px"
               />

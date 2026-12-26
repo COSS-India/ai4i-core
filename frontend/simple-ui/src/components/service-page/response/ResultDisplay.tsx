@@ -22,13 +22,13 @@ const ResultDisplay: React.FC<ResultDisplayProps> = ({
   return (
     <Box
       p={4}
-      bg="gray.50"
+      bg="neutral.50"
       borderRadius="md"
       borderWidth="1px"
-      borderColor="gray.200"
+      borderColor="neutral.200"
       w="full"
     >
-      <Text fontSize="sm" fontWeight="semibold" color="gray.700" mb={2}>
+      <Text fontSize="sm" fontWeight="semibold" color="neutral.700" mb={2}>
         {title}
       </Text>
       {multiline ? (
@@ -41,7 +41,7 @@ const ResultDisplay: React.FC<ResultDisplayProps> = ({
           _focus={{ boxShadow: "none", borderColor: "orange.300" }}
         />
       ) : (
-        <Text fontSize="sm" color="gray.800" whiteSpace="pre-wrap">
+        <Text fontSize="sm" color="neutral.800" whiteSpace="pre-wrap">
           {content}
         </Text>
       )}

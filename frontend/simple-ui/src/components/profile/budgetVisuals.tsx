@@ -95,7 +95,7 @@ export function RevokeBudgetBreakdown({
           spacing={4}
           px="16px"
           py="12px"
-          bg={row.tone === "total" ? "blue.50" : row.tone === "return" ? "green.50" : "white"}
+          bg={row.tone === "total" ? "blue.50" : row.tone === "return" ? "green.50" : "surface"}
           borderBottomWidth={index < rows.length - 1 ? "1px" : 0}
           borderColor="ink.200"
         >

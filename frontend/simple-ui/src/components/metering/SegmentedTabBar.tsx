@@ -27,22 +27,22 @@ function SegmentedTabBar<T extends string>({
         size="sm"
         isAttached
         variant="outline"
-        bg="gray.100"
+        bg="neutral.100"
         borderRadius="md"
         p={0.5}
         borderWidth="1px"
-        borderColor="gray.200"
+        borderColor="neutral.200"
       >
         {options.map((option) => (
           <Button
             key={option.id}
             onClick={() => onChange(option.id)}
-            bg={activeId === option.id ? "white" : "transparent"}
-            color="gray.800"
+            bg={activeId === option.id ? "surface" : "transparent"}
+            color="neutral.800"
             fontWeight={activeId === option.id ? "bold" : "medium"}
             boxShadow={activeId === option.id ? "sm" : "none"}
             border="none"
-            _hover={{ bg: activeId === option.id ? "white" : "gray.50" }}
+            _hover={{ bg: activeId === option.id ? "surface" : "neutral.50" }}
             px={4}
           >
             {option.label}

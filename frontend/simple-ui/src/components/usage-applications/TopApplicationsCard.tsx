@@ -88,18 +88,18 @@ const TopApplicationsCard: React.FC<TopApplicationsCardProps> = ({
                 </Text>
               </Button>
               {showInstitution && row.institutionName ? (
-                <Text fontSize="xs" color="gray.500" noOfLines={1}>
+                <Text fontSize="xs" color="neutral.500" noOfLines={1}>
                   {row.institutionName}
                 </Text>
               ) : null}
             </Box>
-            <Box h="10px" bg={COLORS.TRACK} borderRadius="sm" overflow="hidden" aria-hidden>
+            <Box h="10px" bg={COLORS.TRACK} _dark={{ bg: COLORS.TRACK_DARK }} borderRadius="sm" overflow="hidden" aria-hidden>
               <Box h="full" w={`${(row.requests.count / max) * 100}%`} bg={COLORS.TOP_BAR} borderRadius="sm" />
             </Box>
-            <Text textAlign="right" fontWeight="semibold" color="gray.800" sx={NUM}>
+            <Text textAlign="right" fontWeight="semibold" color="neutral.800" sx={NUM}>
               {formatCount(row.requests.count)}
             </Text>
-            <Text textAlign="right" color="gray.500" sx={NUM}>
+            <Text textAlign="right" color="neutral.500" sx={NUM}>
               {formatPct(row.requests.percentage)}
             </Text>
           </Grid>

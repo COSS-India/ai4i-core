@@ -364,7 +364,7 @@ const RegisterForm: React.FC<RegisterFormProps> = ({
 
   return (
     <Box maxW="md" mx="auto" p={6}>
-      <Heading size="lg" textAlign="center" mb={6} color="gray.800">
+      <Heading size="lg" textAlign="center" mb={6} color="neutral.800">
         Sign Up
       </Heading>
 
@@ -504,10 +504,6 @@ const RegisterForm: React.FC<RegisterFormProps> = ({
             type="submit"
             size="md"
             width="full"
-            bg="#3182CE"
-            color="white"
-            _hover={{ bg: "#2B6CB0", _disabled: { bg: "#3182CE" } }}
-            _active={{ bg: "#2C5282" }}
             isLoading={isLoading}
             loadingText="Signing up..."
             disabled={
@@ -524,7 +520,7 @@ const RegisterForm: React.FC<RegisterFormProps> = ({
       </form>
 
       <Box mt={6} textAlign="center">
-        <Text fontSize="sm" color="gray.600">
+        <Text fontSize="sm" color="neutral.600">
           Already have an account?{" "}
           <Link
             fontWeight="medium"

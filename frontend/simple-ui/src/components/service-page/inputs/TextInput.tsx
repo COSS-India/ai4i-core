@@ -26,9 +26,9 @@ const TextInput: React.FC<ServiceTextInputProps> = ({
   resize = "vertical",
 }) => {
   const [isInvalid, setIsInvalid] = useState(value.length > maxLength);
-  const borderColor = useColorModeValue("gray.300", "gray.600");
+  const borderColor = "neutral.300";
   const invalidBorderColor = useColorModeValue("red.300", "red.500");
-  const counterColor = useColorModeValue("gray.500", "gray.400");
+  const counterColor = "neutral.500";
 
   useEffect(() => {
     setIsInvalid(value.length > maxLength);
@@ -47,7 +47,7 @@ const TextInput: React.FC<ServiceTextInputProps> = ({
         <FormLabel
           fontSize="sm"
           fontWeight="semibold"
-          color="gray.700"
+          color="neutral.700"
           className="dview-service-try-option-title"
         >
           {label}{" "}

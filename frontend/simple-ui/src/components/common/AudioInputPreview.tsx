@@ -86,9 +86,9 @@ const AudioInputPreview: React.FC<AudioInputPreviewProps> = ({
   if (!audioBase64OrDataUrl || !blobUrl) return null;
 
   return (
-    <Box mt={3} p={3} bg="gray.50" borderRadius="md" borderWidth="1px" borderColor="gray.200">
+    <Box mt={3} p={3} bg="neutral.50" borderRadius="md" borderWidth="1px" borderColor="neutral.200">
       <HStack justify="space-between" align="flex-start" mb={2}>
-        <Text fontSize="sm" fontWeight="semibold" color="gray.700">
+        <Text fontSize="sm" fontWeight="semibold" color="neutral.700">
           {label}
         </Text>
         {onClear && (

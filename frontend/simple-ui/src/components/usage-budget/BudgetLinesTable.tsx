@@ -38,7 +38,7 @@ const isStatus = (v: string): v is BudgetStatus => (STATUS_ORDER as readonly str
 const AssignmentSummary: React.FC<{ assignment: BudgetAssignment }> = ({ assignment }) => (
   <Box mt={1}>
     <Tooltip label={COPY.KEYS_ASSIGNED_TIP} hasArrow placement="top-start">
-      <Text fontSize="sm" color="gray.600" sx={{ fontVariantNumeric: "tabular-nums" }}>
+      <Text fontSize="sm" color="neutral.600" sx={{ fontVariantNumeric: "tabular-nums" }}>
         {COPY.KEYS_ASSIGNED(formatInr(assignment.assigned), formatInr(assignment.allocated), formatInr(assignment.unassigned))}
       </Text>
     </Tooltip>
@@ -51,6 +51,7 @@ const AssignmentSummary: React.FC<{ assignment: BudgetAssignment }> = ({ assignm
         bg="#FFFAEB"
         borderWidth="1px"
         borderColor="#F6E3B4"
+        _dark={{ color: "yellow.800", bg: "yellow.50", borderColor: "yellow.100" }}
         borderRadius="md"
         px={2}
         py={1.5}
@@ -158,13 +159,13 @@ const BudgetLinesTable = forwardRef<HTMLDivElement, BudgetLinesTableProps>(funct
     <Box ref={ref} as="section" aria-labelledby={headingId} scrollMarginTop="16px">
       <Flex justify="space-between" align="flex-start" gap={3} wrap="wrap" mb={3}>
         <Box>
-          <Heading as="h2" id={headingId} size="sm" color="gray.800" fontWeight="semibold">
+          <Heading as="h2" id={headingId} size="sm" color="neutral.800" fontWeight="semibold">
             {copy.tableTitle}
           </Heading>
           {assignment ? <AssignmentSummary assignment={assignment} /> : null}
         </Box>
         {level === "application" ? (
-          <Text fontSize="xs" color="gray.500">
+          <Text fontSize="xs" color="neutral.500">
             {COPY.KEY_SECRETS_NOTE}
           </Text>
         ) : null}

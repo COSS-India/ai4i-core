@@ -62,10 +62,10 @@ const OCRPage: React.FC = () => {
                   </Text>
                   <Box
                     border="1px"
-                    borderColor="gray.300"
+                    borderColor="neutral.300"
                     borderRadius="md"
                     overflow="hidden"
-                    bg="gray.50"
+                    bg="neutral.50"
                     p={2}
                   >
                     <img

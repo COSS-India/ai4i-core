@@ -69,7 +69,7 @@ const TranslationResults: React.FC<TranslationResultsProps> = ({
 
   if (!sourceText || !translatedText) {
     return (
-      <Box p={8} textAlign="center" color="gray.500">
+      <Box p={8} textAlign="center" color="neutral.500">
         <Text>No translation available</Text>
       </Box>
     );

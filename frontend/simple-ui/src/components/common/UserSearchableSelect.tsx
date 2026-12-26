@@ -11,7 +11,6 @@ import {
   PopoverTrigger,
   Spinner,
   Text,
-  useColorModeValue,
   useDisclosure,
 } from "@chakra-ui/react";
 import { ChevronDownIcon, SearchIcon } from "@chakra-ui/icons";
@@ -103,10 +102,10 @@ export default function UserSearchableSelect(props: UserSearchableSelectProps) {
   const initialLoadedRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const triggerBg = useColorModeValue("white", "gray.900");
-  const menuBg = useColorModeValue("white", "gray.800");
-  const borderCol = useColorModeValue("gray.200", "gray.600");
-  const rowHoverBg = useColorModeValue("gray.50", "gray.700");
+  const triggerBg = "surface";
+  const menuBg = "surface";
+  const borderCol = "neutral.200";
+  const rowHoverBg = "neutral.50";
 
   const mergedUsers = useMemo(
     () => (usersFromSeedOnly ? seedUsers : mergeById(seedUsers, fromApi)),
@@ -271,7 +270,7 @@ export default function UserSearchableSelect(props: UserSearchableSelectProps) {
           _hover={{ bg: triggerBg }}
           _active={{ bg: triggerBg }}
         >
-          <Text noOfLines={1} pr={2} color={displayLabel === placeholder ? "gray.500" : "inherit"}>
+          <Text noOfLines={1} pr={2} color={displayLabel === placeholder ? "neutral.500" : "inherit"}>
             {isLoadingExternal ? "Loading users..." : displayLabel}
           </Text>
         </Button>
@@ -285,7 +284,7 @@ export default function UserSearchableSelect(props: UserSearchableSelectProps) {
         <PopoverBody p={2}>
           <InputGroup size={size} mb={2}>
             <InputLeftElement pointerEvents="none" h={size === "sm" ? "32px" : "40px"}>
-              <SearchIcon color="gray.400" boxSize={size === "sm" ? 3 : 4} />
+              <SearchIcon color="neutral.400" boxSize={size === "sm" ? 3 : 4} />
             </InputLeftElement>
             <Input
               placeholder="Search by name, email, id..."
@@ -328,7 +327,7 @@ export default function UserSearchableSelect(props: UserSearchableSelectProps) {
                 borderBottomWidth="1px"
                 borderColor={borderCol}
               >
-                <Text fontSize={fontSize} color="gray.500">
+                <Text fontSize={fontSize} color="neutral.500">
                   Clear selection
                 </Text>
               </Box>
@@ -364,19 +363,19 @@ export default function UserSearchableSelect(props: UserSearchableSelectProps) {
               !loadingMore &&
               !isLoadingExternal &&
               filtered.length === 0 && (
-                <Text fontSize="sm" color="gray.500" px={3} py={4} textAlign="center">
+                <Text fontSize="sm" color="neutral.500" px={3} py={4} textAlign="center">
                   No users loaded yet.
                 </Text>
               )}
             {search.trim() && filtered.length === 0 && (
-              <Text fontSize="sm" color="gray.500" px={3} py={4} textAlign="center">
+              <Text fontSize="sm" color="neutral.500" px={3} py={4} textAlign="center">
                 No matches in loaded users yet. Scroll down to load more, or clear the search.
               </Text>
             )}
             <Box ref={sentinelRef} h="1px" w="full" aria-hidden />
           </Box>
             {!usersFromSeedOnly && !search.trim() && hasMore && !loadingMore && (
-            <Text fontSize="xs" color="gray.500" mt={1} px={1}>
+            <Text fontSize="xs" color="neutral.500" mt={1} px={1}>
               Scroll down to load more
             </Text>
           )}

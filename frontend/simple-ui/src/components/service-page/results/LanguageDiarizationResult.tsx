@@ -47,15 +47,15 @@ const LanguageDiarizationResult: React.FC<LanguageDiarizationResultProps> = ({ r
   const hasStructuredData = segments.length > 0 || numLanguages > 0;
 
   return (
-    <Box p={4} bg="gray.50" borderRadius="md" border="1px" borderColor="gray.200">
-      <Text fontSize="sm" fontWeight="semibold" mb={3} color="gray.700">
+    <Box p={4} bg="neutral.50" borderRadius="md" border="1px" borderColor="neutral.200">
+      <Text fontSize="sm" fontWeight="semibold" mb={3} color="neutral.700">
         Language Diarization Results:
       </Text>
       {hasStructuredData ? (
         <>
           <HStack spacing={4} mb={4}>
             <Box p={3} bg="orange.100" borderRadius="md" border="1px" borderColor="orange.300">
-              <Text fontSize="xs" color="gray.600" mb={1}>
+              <Text fontSize="xs" color="neutral.600" mb={1}>
                 Total Languages
               </Text>
               <Text fontSize="lg" fontWeight="bold" color="orange.700">
@@ -63,7 +63,7 @@ const LanguageDiarizationResult: React.FC<LanguageDiarizationResultProps> = ({ r
               </Text>
             </Box>
             <Box p={3} bg="blue.100" borderRadius="md" border="1px" borderColor="blue.300">
-              <Text fontSize="xs" color="gray.600" mb={1}>
+              <Text fontSize="xs" color="neutral.600" mb={1}>
                 Total Segments
               </Text>
               <Text fontSize="lg" fontWeight="bold" color="blue.700">
@@ -73,7 +73,7 @@ const LanguageDiarizationResult: React.FC<LanguageDiarizationResultProps> = ({ r
           </HStack>
           {uniqueLanguages.length > 0 && (
             <Box mb={4}>
-              <Text fontSize="xs" fontWeight="semibold" color="gray.600" mb={2}>
+              <Text fontSize="xs" fontWeight="semibold" color="neutral.600" mb={2}>
                 Detected Languages:
               </Text>
               <HStack spacing={2} flexWrap="wrap">
@@ -99,7 +99,7 @@ const LanguageDiarizationResult: React.FC<LanguageDiarizationResultProps> = ({ r
             </Box>
           )}
           {sortedSegments.length > 0 && (
-            <Box p={3} bg="white" borderRadius="md" maxH="400px" overflowY="auto" border="1px" borderColor="gray.200">
+            <Box p={3} bg="surface" borderRadius="md" maxH="400px" overflowY="auto" border="1px" borderColor="neutral.200">
               <VStack align="stretch" spacing={2}>
                 {sortedSegments.map((segment, idx) => {
                   const startTime = (segment.start_time as number) ?? (segment.start as number) ?? 0;
@@ -122,11 +122,11 @@ const LanguageDiarizationResult: React.FC<LanguageDiarizationResultProps> = ({ r
                             {language.toUpperCase()}
                           </Text>
                         </Box>
-                        <Text fontSize="xs" color="gray.600">
+                        <Text fontSize="xs" color="neutral.600">
                           Duration: {formatTime(duration as number)}
                         </Text>
                       </HStack>
-                      <HStack spacing={2} fontSize="xs" color="gray.600">
+                      <HStack spacing={2} fontSize="xs" color="neutral.600">
                         <Text>Start: {formatTime(startTime)}</Text>
                         <Text>•</Text>
                         <Text>End: {formatTime(endTime)}</Text>
@@ -139,7 +139,7 @@ const LanguageDiarizationResult: React.FC<LanguageDiarizationResultProps> = ({ r
           )}
         </>
       ) : (
-        <Box p={3} bg="white" borderRadius="md" maxH="400px" overflowY="auto">
+        <Box p={3} bg="surface" borderRadius="md" maxH="400px" overflowY="auto">
           <Text as="pre" fontSize="xs" whiteSpace="pre-wrap" wordBreak="break-word">
             {JSON.stringify(result, null, 2)}
           </Text>

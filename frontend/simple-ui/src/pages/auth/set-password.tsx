@@ -21,7 +21,6 @@ import {
   Stack,
   Text,
   VStack,
-  useColorModeValue,
 } from "@chakra-ui/react";
 import Head from "next/head";
 import Link from "next/link";
@@ -112,9 +111,9 @@ const ResendSetupLinkForm: React.FC = () => {
 
 const SetPasswordPage: React.FC = () => {
   const router = useRouter();
-  const cardBg = useColorModeValue("white", "gray.800");
-  const cardBorder = useColorModeValue("gray.200", "gray.700");
-  const pageBg = useColorModeValue("gray.50", "gray.900");
+  const cardBg = "surface";
+  const cardBorder = "neutral.200";
+  const pageBg = "canvas";
 
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [token, setToken] = useState<string>("");
@@ -194,7 +193,7 @@ const SetPasswordPage: React.FC = () => {
             <Heading size="lg" textAlign="center">
               Set Your Password
             </Heading>
-            <Text textAlign="center" fontSize="sm" color="gray.600">
+            <Text textAlign="center" fontSize="sm" color="neutral.600">
               Please create a strong password to secure your account.
             </Text>
 
@@ -203,7 +202,7 @@ const SetPasswordPage: React.FC = () => {
                 {phase.kind === "loading" && (
                   <VStack py={6}>
                     <Spinner />
-                    <Text color="gray.500">Validating setup link…</Text>
+                    <Text color="neutral.500">Validating setup link…</Text>
                   </VStack>
                 )}
 
@@ -223,7 +222,7 @@ const SetPasswordPage: React.FC = () => {
 
                     {/* Resend setup-link form — recovery path per security spec */}
                     <Box borderTopWidth="1px" pt={4}>
-                      <Text fontSize="sm" color="gray.600" mb={3}>
+                      <Text fontSize="sm" color="neutral.600" mb={3}>
                         Request a new setup link by entering the email your account was created with:
                       </Text>
                       <ResendSetupLinkForm />
@@ -295,7 +294,7 @@ const SetPasswordPage: React.FC = () => {
                       >
                         Set Password
                       </Button>
-                      <Text textAlign="center" fontSize="sm" color="gray.500">
+                      <Text textAlign="center" fontSize="sm" color="neutral.500">
                         Having trouble? Contact your administrator.
                       </Text>
                     </Stack>

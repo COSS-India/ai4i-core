@@ -114,7 +114,7 @@ const OAuthCallback = () => {
         {isProcessing ? (
           <>
             <Spinner size="xl" thickness="4px" />
-            <Text fontSize="lg" color="gray.700">
+            <Text fontSize="lg" color="neutral.700">
               Completing authentication...
             </Text>
           </>
@@ -129,7 +129,7 @@ const OAuthCallback = () => {
         ) : (
           <>
             <Spinner size="xl" color="green.500" thickness="4px" />
-            <Text fontSize="lg" color="gray.700">
+            <Text fontSize="lg" color="neutral.700">
               Authentication successful! Redirecting...
             </Text>
           </>

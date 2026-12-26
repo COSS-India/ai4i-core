@@ -7,7 +7,8 @@ export function useMeteringChartColors() {
     getMeteringChartColor("GRID"),
     getMeteringChartColor("GRID_DARK"),
   );
-  const tooltipBg = useColorModeValue("white", "gray.700");
+  // Raw CSS (Recharts), so the token's CSS variable, not its name.
+  const tooltipBg = "var(--chakra-colors-surface)";
 
   return {
     grid,

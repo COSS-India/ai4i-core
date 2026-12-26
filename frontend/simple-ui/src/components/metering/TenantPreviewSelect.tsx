@@ -34,12 +34,12 @@ const TenantPreviewSelect: React.FC<TenantPreviewSelectProps> = ({
     <Box
       p={4}
       borderWidth="1px"
-      borderColor="gray.200"
+      borderColor="neutral.200"
       borderRadius="md"
-      bg="white"
+      bg="surface"
       mb={4}
     >
-      <Text fontSize="sm" color="gray.600" mb={2}>
+      <Text fontSize="sm" color="neutral.600" mb={2}>
         Select {INSTITUTION_ARTICLE} {INSTITUTION.toLowerCase()} to preview {INSTITUTION} Admin view
       </Text>
       <Menu matchWidth>
@@ -48,12 +48,12 @@ const TenantPreviewSelect: React.FC<TenantPreviewSelectProps> = ({
           w="full"
           maxW="420px"
           borderWidth="1px"
-          borderColor="gray.200"
+          borderColor="neutral.200"
           borderRadius="md"
           px={3}
           py={2}
           cursor="pointer"
-          _hover={{ borderColor: "gray.300" }}
+          _hover={{ borderColor: "neutral.300" }}
         >
           <HStack justify="space-between">
             {selected ? (
@@ -71,11 +71,11 @@ const TenantPreviewSelect: React.FC<TenantPreviewSelectProps> = ({
                 ) : null}
               </HStack>
             ) : (
-              <Text fontSize="sm" color="gray.500">
+              <Text fontSize="sm" color="neutral.500">
                 Choose {INSTITUTION_ARTICLE} {INSTITUTION.toLowerCase()}…
               </Text>
             )}
-            <ChevronDownIcon color="gray.500" />
+            <ChevronDownIcon color="neutral.500" />
           </HStack>
         </MenuButton>
         <MenuList maxH="320px" overflowY="auto" zIndex={10}>

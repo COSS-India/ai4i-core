@@ -264,11 +264,11 @@ const ModelLanguageSelector: React.FC<ModelLanguageSelectorProps> = ({
                 border="1px"
                 borderColor="orange.200"
               >
-                <Text fontSize="sm" color="gray.700" mb={1}>
+                <Text fontSize="sm" color="neutral.700" mb={1}>
                   <strong>Service Name:</strong>{" "}
                   {selectedService.name || selectedService.service_id}
                 </Text>
-                <Text fontSize="sm" color="gray.700" mb={1}>
+                <Text fontSize="sm" color="neutral.700" mb={1}>
                   <strong>Service Description:</strong>{" "}
                   {selectedService.serviceDescription ||
                     selectedService.description ||
@@ -290,14 +290,14 @@ const ModelLanguageSelector: React.FC<ModelLanguageSelectorProps> = ({
         {servicesLoading && currentServiceId ? (
           <Stack spacing={2} align="center" py={4}>
             <Spinner size="md" />
-            <Text fontSize="sm" color="gray.600">Loading languages...</Text>
+            <Text fontSize="sm" color="neutral.600">Loading languages...</Text>
           </Stack>
         ) : (
           <Stack spacing={4}>
             <HStack spacing={4} align="end">
               {/* Source Language */}
               <FormControl flex={1}>
-                <FormLabel fontSize="sm" color="gray.600" className="dview-service-try-option-title">
+                <FormLabel fontSize="sm" color="neutral.600" className="dview-service-try-option-title">
                   Source Language{" "}
                   <Text as="span" color="red.500">*</Text>
                 </FormLabel>
@@ -328,7 +328,7 @@ const ModelLanguageSelector: React.FC<ModelLanguageSelectorProps> = ({
 
               {/* Target Language */}
               <FormControl flex={1}>
-                <FormLabel fontSize="sm" color="gray.600" className="dview-service-try-option-title">
+                <FormLabel fontSize="sm" color="neutral.600" className="dview-service-try-option-title">
                   Target Language{" "}
                   <Text as="span" color="red.500">*</Text>
                 </FormLabel>

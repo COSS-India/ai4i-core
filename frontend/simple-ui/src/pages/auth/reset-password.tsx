@@ -21,7 +21,6 @@ import {
   Stack,
   Text,
   VStack,
-  useColorModeValue,
 } from "@chakra-ui/react";
 import Head from "next/head";
 import Link from "next/link";
@@ -41,9 +40,9 @@ type Phase =
 
 const ResetPasswordPage: React.FC = () => {
   const router = useRouter();
-  const cardBg = useColorModeValue("white", "gray.800");
-  const cardBorder = useColorModeValue("gray.200", "gray.700");
-  const pageBg = useColorModeValue("gray.50", "gray.900");
+  const cardBg = "surface";
+  const cardBorder = "neutral.200";
+  const pageBg = "canvas";
 
   const [token, setToken] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "ready" });
@@ -130,7 +129,7 @@ const ResetPasswordPage: React.FC = () => {
                       <AlertIcon />
                       {phase.message}
                     </Alert>
-                    <Text fontSize="sm" color="gray.500">
+                    <Text fontSize="sm" color="neutral.500">
                       For your security, you&rsquo;ve been signed out of all
                       other sessions. Sign in with your new password.
                     </Text>

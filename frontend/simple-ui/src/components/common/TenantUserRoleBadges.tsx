@@ -20,7 +20,7 @@ export default function TenantUserRoleBadges({
 }: Readonly<TenantUserRoleBadgesProps>) {
   const list = resolveTenantUserRoles({ roles });
   if (list.length === 0) {
-    return <Text color="gray.500">{emptyLabel}</Text>;
+    return <Text color="neutral.500">{emptyLabel}</Text>;
   }
   return (
     <Wrap spacing={1}>

@@ -18,11 +18,11 @@ export const TenantDashboardHeader: React.FC<TenantHeaderProps> = ({
 }) => (
   <>
     {organisationLabel ? (
-      <Heading size="md" color="gray.700">
+      <Heading size="md" color="neutral.700">
         {METERING.TENANT_VIEW.TITLE} · {organisationLabel}
       </Heading>
     ) : (
-      <Text color="gray.600" fontSize="sm">
+      <Text color="neutral.600" fontSize="sm">
         {METERING.TENANT_VIEW.TITLE}
       </Text>
     )}

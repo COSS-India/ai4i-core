@@ -50,9 +50,9 @@ const MONTH_INDEXES = Array.from({ length: 12 }, (_, i) => i);
 
 /** Day cell colours: a selected start/end, a day inside the range, or neither. */
 const DAY_STYLES = {
-  endpoint: { bg: "orange.500", color: "white" },
-  inRange: { bg: "orange.50", color: "orange.700" },
-  default: { bg: "transparent", color: "gray.700" },
+  endpoint: { bg: "blue.500", color: "white" },
+  inRange: { bg: "blue.50", color: "blue.700" },
+  default: { bg: "transparent", color: "neutral.700" },
 } as const;
 
 interface DayCellState {
@@ -184,7 +184,7 @@ const CalendarMonth: React.FC<CalendarMonthProps> = ({
             ref={y === month.year ? currentOptionRef : undefined}
             size="sm"
             variant={y === month.year ? "solid" : "ghost"}
-            colorScheme={y === month.year ? "orange" : "gray"}
+            colorScheme={y === month.year ? "blue" : "gray"}
             fontWeight={y === month.year ? "semibold" : "normal"}
             onClick={() => handleYearPick(y)}
           >
@@ -211,7 +211,7 @@ const CalendarMonth: React.FC<CalendarMonthProps> = ({
               ref={m === focusMonth ? currentOptionRef : undefined}
               h={12}
               variant={isCurrent ? "solid" : "ghost"}
-              colorScheme={isCurrent ? "orange" : "gray"}
+              colorScheme={isCurrent ? "blue" : "gray"}
               fontWeight={isCurrent ? "semibold" : "normal"}
               isDisabled={isMonthOutOfRange(m)}
               onClick={() => handleMonthPick(m)}
@@ -227,7 +227,7 @@ const CalendarMonth: React.FC<CalendarMonthProps> = ({
   const renderDays = () => (
     <SimpleGrid columns={7} spacingY={1}>
       {copy.WEEKDAYS.map((d) => (
-        <Text key={d} textAlign="center" fontSize="xs" color="gray.500" py={1}>
+        <Text key={d} textAlign="center" fontSize="xs" color="neutral.500" py={1}>
           {d}
         </Text>
       ))}
@@ -254,8 +254,8 @@ const CalendarMonth: React.FC<CalendarMonthProps> = ({
             bg={style.bg}
             color={style.color}
             borderWidth={day === today && !isEndpoint ? "1px" : 0}
-            borderColor="orange.400"
-            _hover={{ bg: isEndpoint ? "orange.600" : "orange.100" }}
+            borderColor="blue.400"
+            _hover={{ bg: isEndpoint ? "blue.600" : "blue.100" }}
             isDisabled={isDisabled}
             aria-label={day}
             aria-pressed={isEndpoint}
@@ -290,7 +290,7 @@ const CalendarMonth: React.FC<CalendarMonthProps> = ({
         variant="ghost"
         alignSelf="center"
         fontWeight="semibold"
-        color="gray.800"
+        color="neutral.800"
         rightIcon={view === "days" ? <ChevronDownIcon /> : <ChevronUpIcon />}
         aria-expanded={view !== "days"}
         title={copy.CHOOSE_MONTH_YEAR}
@@ -405,7 +405,7 @@ const CustomRangePicker: React.FC<CustomRangePickerProps> = ({
             borderRadius="full"
             leftIcon={<CalendarIcon />}
             rightIcon={isOpen ? <ChevronUpIcon /> : <ChevronDownIcon />}
-            colorScheme={isActive || isOpen ? "orange" : "gray"}
+            colorScheme={isActive || isOpen ? "blue" : "gray"}
             variant={isActive ? "solid" : "outline"}
             fontWeight={isActive ? "semibold" : "normal"}
           >
@@ -417,8 +417,8 @@ const CustomRangePicker: React.FC<CustomRangePickerProps> = ({
             <PopoverBody p={0}>
               <HStack justify="space-between" align="flex-start" px={5} pt={4} pb={3} spacing={4}>
                 <Box>
-                  <Text fontWeight="semibold" color="gray.800">{copy.TITLE}</Text>
-                  <Text fontSize="xs" color="gray.500">{copy.SUBTITLE}</Text>
+                  <Text fontWeight="semibold" color="neutral.800">{copy.TITLE}</Text>
+                  <Text fontSize="xs" color="neutral.500">{copy.SUBTITLE}</Text>
                 </Box>
                 <HStack spacing={2}>
                   <IconButton
@@ -465,7 +465,7 @@ const CustomRangePicker: React.FC<CustomRangePickerProps> = ({
                   <Button size="sm" variant="outline" onClick={onClose}>
                     {copy.CANCEL}
                   </Button>
-                  <Button size="sm" colorScheme="orange" onClick={handleApply} isDisabled={!start || !end}>
+                  <Button size="sm" colorScheme="blue" onClick={handleApply} isDisabled={!start || !end}>
                     {copy.APPLY}
                   </Button>
                 </HStack>

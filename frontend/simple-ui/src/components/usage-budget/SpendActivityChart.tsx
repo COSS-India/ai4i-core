@@ -57,14 +57,14 @@ const SpendTooltip: React.FC<SpendTooltipProps> = ({ active, payload, granularit
   if (!active || !payload?.length) return null;
   const bucket = payload[0].payload;
   return (
-    <Box bg="white" border="1px solid" borderColor="gray.200" borderRadius="lg" px={3} py={2.5} shadow="md" fontSize="sm" minW="180px">
-      <Text fontWeight="semibold" color="gray.900" sx={NUM}>
+    <Box bg="surface" border="1px solid" borderColor="neutral.200" borderRadius="lg" px={3} py={2.5} shadow="md" fontSize="sm" minW="180px">
+      <Text fontWeight="semibold" color="neutral.900" sx={NUM}>
         {formatInrFull(bucket.spend)}
       </Text>
-      <Text mt={1} color="gray.600">
+      <Text mt={1} color="neutral.600">
         {formatBucketRange(bucket, granularity)}
       </Text>
-      <Text color="gray.500" fontSize="xs" sx={NUM}>
+      <Text color="neutral.500" fontSize="xs" sx={NUM}>
         {linesSpendingText(bucket, linesTotal, lineMany)}
       </Text>
     </Box>

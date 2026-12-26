@@ -24,11 +24,11 @@ export interface BudgetColumnOptions {
 const lineOf = (r: BudgetTableRow): BudgetRow | null => (r.kind === "line" ? r.row : null);
 
 const PeriodSpendCell: React.FC<{ value: number }> = ({ value }) => (
-  <Amount value={value} fontSize="sm" color="gray.800" />
+  <Amount value={value} fontSize="sm" color="neutral.800" />
 );
 
 const AllocatedCell: React.FC<{ row: BudgetRow }> = ({ row }) => (
-  <Amount value={row.utilisation.allocated} fontSize="sm" fontWeight="semibold" color="gray.800" />
+  <Amount value={row.utilisation.allocated} fontSize="sm" fontWeight="semibold" color="neutral.800" />
 );
 
 function nameColumn({ level, copy, isRowClickable }: BudgetColumnOptions): DataTableColumn<BudgetTableRow> {
@@ -45,7 +45,7 @@ function nameColumn({ level, copy, isRowClickable }: BudgetColumnOptions): DataT
         return (
           <Box>
             <HStack spacing={2}>
-              <Text fontSize="sm" fontWeight="medium" color="gray.800">
+              <Text fontSize="sm" fontWeight="medium" color="neutral.800">
                 {line.name}
               </Text>
               {line.isActive ? null : (
@@ -54,14 +54,14 @@ function nameColumn({ level, copy, isRowClickable }: BudgetColumnOptions): DataT
                 </Badge>
               )}
             </HStack>
-            <Text fontSize="xs" color="gray.500" sx={NUM}>
+            <Text fontSize="xs" color="neutral.500" sx={NUM}>
               {line.maskedKey}
             </Text>
           </Box>
         );
       }
       return (
-        <Text fontSize="sm" fontWeight="semibold" color={isRowClickable ? "blue.700" : "gray.800"}>
+        <Text fontSize="sm" fontWeight="semibold" color={isRowClickable ? "blue.700" : "neutral.800"}>
           {line.name}
         </Text>
       );
@@ -79,7 +79,7 @@ function tierColumn({ expanded, onToggleTiers }: BudgetColumnOptions): DataTable
       if (r.kind === "tier") {
         return (
           <HStack spacing={2}>
-            <Text fontSize="sm" color="gray.700">
+            <Text fontSize="sm" color="neutral.700">
               {r.tier.tierName}
             </Text>
             {r.isCurrent ? (
@@ -95,7 +95,7 @@ function tierColumn({ expanded, onToggleTiers }: BudgetColumnOptions): DataTable
       const isOpen = expanded.has(r.key);
       return (
         <HStack spacing={2} wrap="wrap">
-          <Text fontSize="sm" color="gray.700">
+          <Text fontSize="sm" color="neutral.700">
             {tierName ?? "—"}
           </Text>
           {tiers.length > 1 ? (
@@ -137,7 +137,7 @@ const periodSpendColumn: DataTableColumn<BudgetTableRow> = {
   width: "14%",
   cell: (r) =>
     r.kind === "tier" ? (
-      <Amount value={r.tier.spend} fontSize="sm" color="gray.700" />
+      <Amount value={r.tier.spend} fontSize="sm" color="neutral.700" />
     ) : (
       <PeriodSpendCell value={r.row.periodSpend} />
     ),
@@ -159,7 +159,7 @@ export function buildBudgetColumns(options: BudgetColumnOptions): DataTableColum
         sortable: true,
         align: "right",
         width: "13%",
-        cell: (r) => (r.kind === "line" ? <Amount value={r.row.utilisation.spent} fontSize="sm" color="gray.800" /> : null),
+        cell: (r) => (r.kind === "line" ? <Amount value={r.row.utilisation.spent} fontSize="sm" color="neutral.800" /> : null),
       },
       {
         id: "remaining",
@@ -167,7 +167,7 @@ export function buildBudgetColumns(options: BudgetColumnOptions): DataTableColum
         sortable: true,
         align: "right",
         width: "13%",
-        cell: (r) => (r.kind === "line" ? <Amount value={r.row.utilisation.remaining} fontSize="sm" color="gray.800" /> : null),
+        cell: (r) => (r.kind === "line" ? <Amount value={r.row.utilisation.remaining} fontSize="sm" color="neutral.800" /> : null),
       },
       {
         id: "util",

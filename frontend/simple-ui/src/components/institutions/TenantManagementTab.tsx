@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Box,
-  useColorModeValue,
   useDisclosure,
   useToast,
 } from "@chakra-ui/react";
@@ -263,8 +262,8 @@ export default function TenantManagementTab({
 
   const isAdmin = isPlatformAdminUser(user?.roles);
   const isAdopterManager = isAdopterInstitutionManager(user?.roles);
-  const tabCardBg = useColorModeValue("white", "ink.800");
-  const tabCardBorder = useColorModeValue("ink.200", "ink.700");
+  const tabCardBg = "surface";
+  const tabCardBorder = "ink.200";
   // Institution Admin view only — idle on the adopter path.
   const ownInstitution = useOwnInstitutionDetails({
     tenantId: user?.tenant_id,

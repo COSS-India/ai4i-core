@@ -173,7 +173,7 @@ export function InstitutionAdopterList({
                 );
                 if (!name) {
                   return (
-                    <Text fontSize="sm" color="gray.400">
+                    <Text fontSize="sm" color="neutral.400">
                       —
                     </Text>
                   );

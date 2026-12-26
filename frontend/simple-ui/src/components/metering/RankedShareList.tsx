@@ -99,7 +99,7 @@ const RankedShareList: React.FC<RankedShareListProps> = ({
           templateColumns={gridColumns}
           columnGap={COLUMN_GAP}
           fontSize="xs"
-          color="gray.500"
+          color="neutral.500"
           px={1}
           alignItems="center"
         >
@@ -109,7 +109,7 @@ const RankedShareList: React.FC<RankedShareListProps> = ({
           {headerRightCell}
         </Grid>
       ) : (
-        <HStack justify="space-between" fontSize="xs" color="gray.500" px={1}>
+        <HStack justify="space-between" fontSize="xs" color="neutral.500" px={1}>
           <HStack spacing={3} minW={0} flex="1">
             <Text fontWeight="medium">{replaceTenantCopy(headerLeft)}</Text>
             {headerTaskType ? (
@@ -129,7 +129,7 @@ const RankedShareList: React.FC<RankedShareListProps> = ({
         const color = row.color ?? meteringColorAt(i);
         const modelCell = (
           <HStack spacing={2} minW={0}>
-            <Text fontSize="xs" fontWeight="bold" color="gray.500" flexShrink={0}>
+            <Text fontSize="xs" fontWeight="bold" color="neutral.500" flexShrink={0}>
               #{row.rank}
             </Text>
             <Box w={2} h={2} borderRadius="full" bg={color} flexShrink={0} />
@@ -143,7 +143,7 @@ const RankedShareList: React.FC<RankedShareListProps> = ({
           <Text
             fontSize="sm"
             fontWeight="semibold"
-            color="gray.700"
+            color="neutral.700"
             minW={TOTAL_COL_MIN_W}
             textAlign="right"
             whiteSpace="nowrap"
@@ -161,11 +161,11 @@ const RankedShareList: React.FC<RankedShareListProps> = ({
             fontWeight="medium"
           />
         ) : row.subtitle ? (
-          <Text fontSize="sm" color="gray.600" noOfLines={1}>
+          <Text fontSize="sm" color="neutral.600" noOfLines={1}>
             {row.subtitle}
           </Text>
         ) : (
-          <Text fontSize="sm" color="gray.400">
+          <Text fontSize="sm" color="neutral.400">
             {METERING.GRAPH.EMPTY_VALUE}
           </Text>
         );
@@ -173,7 +173,7 @@ const RankedShareList: React.FC<RankedShareListProps> = ({
         const pctCell = (
           <Text
             fontSize="sm"
-            color="gray.500"
+            color="neutral.500"
             textAlign="right"
             whiteSpace="nowrap"
             minW={PCT_COL_MIN_W}
@@ -199,7 +199,7 @@ const RankedShareList: React.FC<RankedShareListProps> = ({
                   value={row.percentage}
                   size="sm"
                   borderRadius="full"
-                  bg="gray.100"
+                  bg="neutral.100"
                   sx={{ "& > div": { background: color } }}
                 />
                 <Box />
@@ -214,7 +214,7 @@ const RankedShareList: React.FC<RankedShareListProps> = ({
           <Box key={row.rank}>
             <HStack justify="space-between" mb={1.5} spacing={3}>
               <HStack spacing={2} minW={0} flex="1">
-                <Text fontSize="xs" fontWeight="bold" color="gray.500" flexShrink={0}>
+                <Text fontSize="xs" fontWeight="bold" color="neutral.500" flexShrink={0}>
                   #{row.rank}
                 </Text>
                 <Box w={2} h={2} borderRadius="full" bg={color} flexShrink={0} />
@@ -223,7 +223,7 @@ const RankedShareList: React.FC<RankedShareListProps> = ({
                     {row.label}
                   </MeteringTableText>
                   {row.subtitle ? (
-                    <Text fontSize="xs" color="gray.500" noOfLines={1}>
+                    <Text fontSize="xs" color="neutral.500" noOfLines={1}>
                       {row.subtitle}
                     </Text>
                   ) : null}
@@ -238,7 +238,7 @@ const RankedShareList: React.FC<RankedShareListProps> = ({
               value={row.percentage}
               size="sm"
               borderRadius="full"
-              bg="gray.100"
+              bg="neutral.100"
               sx={{ "& > div": { background: color } }}
             />
           </Box>

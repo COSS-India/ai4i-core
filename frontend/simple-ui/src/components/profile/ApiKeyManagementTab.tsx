@@ -925,7 +925,7 @@ export default function ApiKeyManagementTab({
                   onChange={(e) =>
                     mgmt.setUpdateFormData({ ...mgmt.updateFormData, key_name: e.target.value })
                   }
-                  bg="white"
+                  bg="surface"
                 />
               </FormControl>
               <FormControl isRequired>
@@ -935,7 +935,7 @@ export default function ApiKeyManagementTab({
                     borderWidth="1px"
                     borderRadius="md"
                     p={4}
-                    bg="white"
+                    bg="surface"
                     maxH="300px"
                     overflowY="auto"
                   >

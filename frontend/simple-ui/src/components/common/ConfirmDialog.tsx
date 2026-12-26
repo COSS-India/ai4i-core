@@ -7,7 +7,6 @@ import {
   AlertDialogHeader,
   AlertDialogOverlay,
   Button,
-  useColorModeValue,
 } from "@chakra-ui/react";
 
 export interface ConfirmDialogProps {
@@ -61,7 +60,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   leastDestructiveRef: leastDestructiveRefProp,
   isCentered = false,
 }) => {
-  const dialogBg = useColorModeValue("white", "gray.800");
+  const dialogBg = "surface";
   const fallbackRef = useRef<HTMLButtonElement>(null);
   const leastDestructiveRef = leastDestructiveRefProp ?? fallbackRef;
 

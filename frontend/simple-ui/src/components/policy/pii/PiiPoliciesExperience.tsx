@@ -485,7 +485,7 @@ function CategoriesPanel({
             key={cat.id}
             as="section"
             aria-label={cat.name}
-            bg="white"
+            bg="surface"
             borderWidth="1px"
             borderColor="ink.200"
             borderRadius="14px"

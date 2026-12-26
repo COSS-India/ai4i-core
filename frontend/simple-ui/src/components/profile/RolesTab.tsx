@@ -185,7 +185,7 @@ export default function RolesTab({ users, isLoadingUsers, defaultTenantId }: Rol
                 value={rt.draftRole}
                 onChange={(e) => rt.setDraftRole(e.target.value)}
                 isDisabled={rt.isSavingRoles || !rt.isAdmin || rt.isModeratorOnly}
-                bg="white"
+                bg="surface"
                 size="sm"
               >
                 <option value="">Select a role</option>

@@ -14,10 +14,10 @@ export const CountShareCell: React.FC<{ count: number; percentage: number | null
   suffix,
 }) => (
   <Box textAlign="right" sx={NUM}>
-    <Text fontSize="sm" fontWeight="semibold" color="gray.800">
+    <Text fontSize="sm" fontWeight="semibold" color="neutral.800">
       {formatCount(count)}
     </Text>
-    <Text fontSize="xs" color="gray.500">
+    <Text fontSize="xs" color="neutral.500">
       {percentage == null || count === 0 ? "—" : `${formatPct(percentage)} ${suffix}`}
     </Text>
   </Box>
@@ -35,7 +35,7 @@ export const RequestHealthCell: React.FC<{
   const total = successful.count + failed.count;
   if (total === 0) {
     return (
-      <Text fontSize="xs" color="gray.500">
+      <Text fontSize="xs" color="neutral.500">
         {emptyText}
       </Text>
     );
@@ -62,7 +62,7 @@ export const RequestHealthCell: React.FC<{
       >
         <Box h="full" w={`${okWidth}%`} bg={COLORS.HEALTH_SUCCESS} />
       </Box>
-      <Flex justify="space-between" gap={3} fontSize="xs" color="gray.500">
+      <Flex justify="space-between" gap={3} fontSize="xs" color="neutral.500">
         <Text as="span">
           {formatPct(successful.percentage)} {COPY.SUCCESSFUL}
         </Text>
@@ -87,6 +87,7 @@ export const RowTag: React.FC<{ label: string }> = ({ label }) => (
     bg="#FEF3E2"
     borderWidth="1px"
     borderColor="#F6D7B5"
+    _dark={{ color: "orange.800", bg: "orange.50", borderColor: "orange.100" }}
   >
     {label}
   </Badge>

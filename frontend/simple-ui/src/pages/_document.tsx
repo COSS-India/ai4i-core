@@ -1,6 +1,8 @@
 // Custom Next.js document for HTML structure and meta tags
 
 import { Html, Head, Main, NextScript } from 'next/document';
+import { ColorModeScript } from '@chakra-ui/react';
+import customTheme from '../theme';
 import {
   DEFAULT_PLATFORM_NAME,
   getServerRuntimeConfig,
@@ -29,7 +31,7 @@ export default function Document() {
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap"
           rel="stylesheet"
         />
 
@@ -49,6 +51,8 @@ export default function Document() {
         <meta name="twitter:image" content="/twitter-image.png" />
       </Head>
       <body>
+        {/* Applies the saved light/dark mode before the first paint. */}
+        <ColorModeScript initialColorMode={customTheme.config.initialColorMode} />
         <Main />
         <NextScript />
       </body>

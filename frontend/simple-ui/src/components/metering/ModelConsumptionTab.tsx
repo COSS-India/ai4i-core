@@ -138,7 +138,7 @@ function renderTaskTypeCell(
 
 function renderModelNameCell(row: ModelConsumptionRow): React.ReactNode {
   return (
-    <Text fontSize="sm" color="gray.800" fontWeight="medium">
+    <Text fontSize="sm" color="neutral.800" fontWeight="medium">
       {row.model_name?.trim() || METERING.GRAPH.EMPTY_VALUE}
     </Text>
   );
@@ -175,7 +175,7 @@ function renderFailureCell(row: ModelConsumptionRow): React.ReactNode {
 /** The bare number for every task type: "267", "19", not "267 tokens", "19 chars". */
 function renderNativeUnitsCell(row: ModelConsumptionRow): React.ReactNode {
   return (
-    <Text {...NUMERIC_TEXT_PROPS} color="gray.600">
+    <Text {...NUMERIC_TEXT_PROPS} color="neutral.600">
       {formatModelNativeUnits(row.native_units)}
     </Text>
   );
@@ -448,7 +448,7 @@ const ModelConsumptionTab: React.FC<ModelConsumptionTabProps> = ({
                   rowKey={breakdownRowKey}
                   defaultSortKey="requests"
                   defaultSortDirection="desc"
-                  theadBg="gray.50"
+                  theadBg="neutral.50"
                   containerMt={0}
                   tableMinWidth={TABLE_MIN_WIDTH}
                   scrollX

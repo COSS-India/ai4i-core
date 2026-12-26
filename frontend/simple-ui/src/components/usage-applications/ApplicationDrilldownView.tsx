@@ -118,7 +118,7 @@ const ApplicationDrilldownView: React.FC<ApplicationDrilldownViewProps> = ({
             <AlertTitle fontSize="sm">{COPY.DETAIL_ERROR_TITLE}</AlertTitle>
             <AlertDescription fontSize="sm">{view.detailError}</AlertDescription>
           </Box>
-          <Button size="sm" variant="outline" bg="white" onClick={() => void view.refetchDetail()}>
+          <Button size="sm" variant="outline" bg="surface" onClick={() => void view.refetchDetail()}>
             {COPY.RETRY}
           </Button>
         </Alert>
@@ -155,22 +155,22 @@ const ApplicationDrilldownView: React.FC<ApplicationDrilldownViewProps> = ({
       {header}
       <Flex justify="space-between" align="baseline" gap={3} wrap="wrap">
         <Box>
-          <Heading as="h2" size="md" color="gray.800">
+          <Heading as="h2" size="md" color="neutral.800">
             {name}
           </Heading>
           {detail?.domain ? (
-            <Text fontSize="sm" color="gray.500">
+            <Text fontSize="sm" color="neutral.500">
               {detail.domain}
             </Text>
           ) : null}
         </Box>
-        <Text fontSize="sm" color="gray.500">
+        <Text fontSize="sm" color="neutral.500">
           {formatPeriodTitle(period)}
         </Text>
       </Flex>
 
       <Box as="section" aria-label={COPY.PERFORMANCE_TITLE}>
-        <Text fontSize="sm" fontWeight="semibold" color="gray.600" mb={3}>
+        <Text fontSize="sm" fontWeight="semibold" color="neutral.600" mb={3}>
           {COPY.PERFORMANCE_TITLE}
         </Text>
         {perf ? (

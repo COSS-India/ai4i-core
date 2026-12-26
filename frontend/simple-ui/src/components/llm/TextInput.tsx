@@ -19,9 +19,9 @@ const TextInput: React.FC<TextInputProps> = ({
   disabled = false,
 }) => {
   const [isInvalid, setIsInvalid] = useState(inputText.length > maxLength);
-  const borderColor = useColorModeValue('gray.300', 'gray.600');
-  const invalidBorderColor = useColorModeValue('red.300', 'red.500');
-  const counterColor = useColorModeValue('gray.500', 'gray.400');
+  const borderColor = "neutral.300";
+  const invalidBorderColor = useColorModeValue("red.300", "red.500");
+  const counterColor = "neutral.500";
 
   useEffect(() => {
     setIsInvalid(inputText.length > maxLength);
@@ -37,7 +37,7 @@ const TextInput: React.FC<TextInputProps> = ({
   return (
     <Box>
       <FormControl isInvalid={isInvalid}>
-        <FormLabel fontSize="sm" color="gray.600" className="dview-service-try-option-title">
+        <FormLabel fontSize="sm" color="neutral.600" className="dview-service-try-option-title">
           Source Text{" "}
           <Text as="span" color="red.500">*</Text>
         </FormLabel>
@@ -77,4 +77,3 @@ const TextInput: React.FC<TextInputProps> = ({
 };
 
 export default TextInput;
-

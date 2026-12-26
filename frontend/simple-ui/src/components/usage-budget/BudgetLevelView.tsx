@@ -59,7 +59,7 @@ const BudgetLevelView: React.FC<BudgetLevelViewProps> = ({ scope, period, refres
             <AlertTitle fontSize="sm">{COPY.ERROR_TITLE}</AlertTitle>
             <AlertDescription fontSize="sm">{blockingError}</AlertDescription>
           </Box>
-          <Button size="sm" variant="outline" bg="white" onClick={view.refetch}>
+          <Button size="sm" variant="outline" bg="surface" onClick={view.refetch}>
             {COPY.RETRY}
           </Button>
         </Alert>

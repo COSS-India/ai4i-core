@@ -52,16 +52,16 @@ export const MeteringEmptyState: React.FC<{ height?: number; message?: string }>
 }) => (
   <Flex h={`${height}px`} align="center" justify="center" direction="column" gap={3}>
     <HStack spacing={1} opacity={0.35} aria-hidden>
-      {[16, 24, 12].map((h) => <Box key={h} w="7px" h={`${h}px`} bg="gray.400" borderRadius="sm" />)}
+      {[16, 24, 12].map((h) => <Box key={h} w="7px" h={`${h}px`} bg="neutral.400" borderRadius="sm" />)}
     </HStack>
-    <Text color="gray.500" fontSize="sm" textAlign="center" px={4}>{message}</Text>
+    <Text color="neutral.500" fontSize="sm" textAlign="center" px={4}>{message}</Text>
   </Flex>
 );
 
 export const MeteringSeriesLegend: React.FC<{
   items: ReadonlyArray<{ label: string; color: string }>;
 }> = ({ items }) => (
-  <HStack spacing={5} mt={3} px={1} fontSize="xs" color="gray.500">
+  <HStack spacing={5} mt={3} px={1} fontSize="xs" color="neutral.500">
     {items.map((item) => (
       <HStack key={item.label} spacing={2}>
         <Box w={2.5} h={2.5} borderRadius="sm" bg={item.color} />

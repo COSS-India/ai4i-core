@@ -1,5 +1,5 @@
 /* Global CSS styles for Simple UI */
-/* The Plus Jakarta Sans font is loaded by the <link> in src/pages/_document.tsx.
+/* The Geist fonts are loaded by the <link> in src/pages/_document.tsx.
    Don't add a remote @import here: Turbopack drops it from the build. */
 
 /* CSS Reset */
@@ -20,7 +20,7 @@ body {
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
-  font-family: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
+  font-family: "Geist", Inter, system-ui, sans-serif;
 }
 
 /* Next.js root: use small viewport height so layout never exceeds visible area (e.g. 1312×848, scaled) */
@@ -36,10 +36,11 @@ body {
   --app-viewport-height: 100vh;
   --app-viewport-height-small: 100svh;
   --app-viewport-height-dynamic: 100dvh;
-  --ink: #1e293b;
-  --ink-muted: #5a6a80;
-  --line: #e3eaf2;
-  --canvas: #f8fafc;
+  /* The theme's tokens, so they follow the light/dark mode. */
+  --ink: var(--chakra-colors-ink-700);
+  --ink-muted: var(--chakra-colors-ink-500);
+  --line: var(--chakra-colors-ink-200);
+  --canvas: var(--chakra-colors-canvas);
 }
 
 /* Utility Classes */
@@ -83,18 +84,18 @@ audio {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #b3c0d0;
+  background: var(--chakra-colors-ink-300);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #7c8ba0;
+  background: var(--chakra-colors-ink-400);
 }
 
 /* Firefox scrollbar */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #b3c0d0 var(--canvas);
+  scrollbar-color: var(--chakra-colors-ink-300) var(--canvas);
 }
 
 /* Loading Animation */
@@ -116,7 +117,7 @@ button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid #3182ce;
+  outline: 2px solid var(--chakra-colors-blue-500);
   outline-offset: 2px;
 }
 

@@ -10,7 +10,6 @@ import {
   MenuItem,
   MenuList,
   Text,
-  useColorModeValue,
 } from "@chakra-ui/react";
 import { useRouter } from "next/router";
 import React, { useEffect, useState } from "react";
@@ -24,6 +23,7 @@ import {
 } from "../../config/onboardingGuide";
 import { getHomePath } from "../../utils/navigation";
 import AuthModal from "../auth/AuthModal";
+import ColorModeToggle from "./ColorModeToggle";
 
 const Header: React.FC = () => {
   const router = useRouter();
@@ -67,8 +67,8 @@ const Header: React.FC = () => {
     return () => clearInterval(intervalId);
   }, [isUserAuthenticated, isAuthLoading, checkSessionExpiry]);
 
-  const bgColor = useColorModeValue("white", "gray.800");
-  const borderColor = useColorModeValue("ink.200", "gray.700");
+  const bgColor = "headerBg";
+  const borderColor = "ink.200";
   const homePath = getHomePath(user?.roles);
 
   const handleAuthClick = () => {
@@ -87,6 +87,7 @@ const Header: React.FC = () => {
         position="sticky"
         top={0}
         zIndex={50}
+        _dark={{ backdropFilter: "saturate(180%) blur(12px)" }}
       >
         <HStack justify="space-between" h="full" spacing={4}>
           <Text fontSize="sm" fontWeight="600" color="ink.800" noOfLines={1} letterSpacing="-0.01em">
@@ -94,6 +95,7 @@ const Header: React.FC = () => {
           </Text>
 
           <HStack spacing={3}>
+            <ColorModeToggle />
             {showUserMenu ? (
               <Menu placement="bottom-end">
                 <MenuButton
@@ -113,6 +115,7 @@ const Header: React.FC = () => {
                           : user?.username || "User"
                       }
                       bg="ink.700"
+                      _dark={{ bg: "ink.300" }}
                       color="white"
                       getInitials={(name) => name.trim().charAt(0).toUpperCase()}
                     />

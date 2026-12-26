@@ -13,7 +13,7 @@ const MeteringTableText: React.FC<MeteringTableTextProps> = ({
   title,
   fontWeight = "medium",
   fontSize = "sm",
-  color = "gray.800",
+  color = "neutral.800",
   maxW = "280px",
   ...rest
 }) => (

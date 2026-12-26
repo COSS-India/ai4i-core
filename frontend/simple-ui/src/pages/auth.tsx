@@ -10,7 +10,6 @@ import {
   TabPanels,
   Tab,
   TabPanel,
-  useColorModeValue,
   Container,
   VStack,
 } from "@chakra-ui/react";
@@ -29,9 +28,9 @@ const AuthPage: React.FC = () => {
   const router = useRouter();
   const { isAuthenticated, isLoading } = useAuth();
   const [mode, setMode] = useState<"login" | "register">("login");
-  const cardBg = useColorModeValue("white", "gray.800");
-  const cardBorder = useColorModeValue("gray.200", "gray.700");
-  const pageBg = useColorModeValue("gray.50", "gray.900");
+  const cardBg = "surface";
+  const cardBorder = "neutral.200";
+  const pageBg = "canvas";
 
   // Allow only same-origin relative paths to prevent open redirects
   const isSafeRelativePath = (path: string): boolean => {
@@ -138,7 +137,7 @@ const AuthPage: React.FC = () => {
         <Container maxW="md">
           <VStack spacing={8}>
             <AdopterLogo maxH="72px" maxW="280px" mx="auto" />
-            <Heading size="xl" color="gray.800" textAlign="center" userSelect="none" cursor="default" tabIndex={-1}>
+            <Heading size="xl" color="neutral.800" textAlign="center" userSelect="none" cursor="default" tabIndex={-1}>
               {getPlatformName()}
             </Heading>
 

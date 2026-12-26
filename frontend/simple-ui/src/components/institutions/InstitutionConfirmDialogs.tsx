@@ -154,7 +154,7 @@ function StatusRemarksField({
       <FormLabel>
         {label}
         {!isRequired && (
-          <Text as="span" fontWeight="normal" color="gray.500">
+          <Text as="span" fontWeight="normal" color="neutral.500">
             {" "}
             (optional)
           </Text>

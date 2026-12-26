@@ -313,11 +313,11 @@ const PipelinePage: React.FC = () => {
                         );
                         return selectedService ? (
                           <>
-                            <Text fontSize="sm" color="gray.700" mb={1}>
+                            <Text fontSize="sm" color="neutral.700" mb={1}>
                               <strong>Service Name:</strong>{" "}
                               {selectedService.name || selectedService.service_id}
                             </Text>
-                            <Text fontSize="sm" color="gray.700" mb={1}>
+                            <Text fontSize="sm" color="neutral.700" mb={1}>
                               <strong>Service Description:</strong>{" "}
                               {selectedService.description || "No description available"}
                             </Text>
@@ -368,11 +368,11 @@ const PipelinePage: React.FC = () => {
                         );
                         return selectedService ? (
                           <>
-                            <Text fontSize="sm" color="gray.700" mb={1}>
+                            <Text fontSize="sm" color="neutral.700" mb={1}>
                               <strong>Service Name:</strong>{" "}
                               {selectedService.name || selectedService.service_id}
                             </Text>
-                            <Text fontSize="sm" color="gray.700" mb={1}>
+                            <Text fontSize="sm" color="neutral.700" mb={1}>
                               <strong>Service Description:</strong>{" "}
                               {selectedService.serviceDescription ||
                                 selectedService.description ||
@@ -417,11 +417,11 @@ const PipelinePage: React.FC = () => {
                         );
                         return selectedService ? (
                           <>
-                            <Text fontSize="sm" color="gray.700" mb={1}>
+                            <Text fontSize="sm" color="neutral.700" mb={1}>
                               <strong>Service Name:</strong>{" "}
                               {selectedService.name || selectedService.service_id}
                             </Text>
-                            <Text fontSize="sm" color="gray.700" mb={1}>
+                            <Text fontSize="sm" color="neutral.700" mb={1}>
                               <strong>Service Description:</strong>{" "}
                               {selectedService.serviceDescription || "No description available"}
                             </Text>
@@ -481,10 +481,10 @@ const PipelinePage: React.FC = () => {
                       p={3}
                       borderRadius="md"
                       borderWidth="1px"
-                      borderColor="gray.200"
-                      bg="gray.50"
+                      borderColor="neutral.200"
+                      bg="neutral.50"
                     >
-                      <Text fontSize="sm" color="gray.600" mb={2}>
+                      <Text fontSize="sm" color="neutral.600" mb={2}>
                         Click Record to capture speech using your microphone (max{" "}
                         {formatDuration(MAX_RECORDING_DURATION)} seconds).
                       </Text>
@@ -508,10 +508,10 @@ const PipelinePage: React.FC = () => {
                       p={3}
                       borderRadius="md"
                       borderWidth="1px"
-                      borderColor="gray.200"
-                      bg="gray.50"
+                      borderColor="neutral.200"
+                      bg="neutral.50"
                     >
-                      <Text fontSize="sm" color="gray.600" mb={2}>
+                      <Text fontSize="sm" color="neutral.600" mb={2}>
                         Click Upload to choose an audio file (MP3 or WAV) from your
                         device to run through the pipeline.
                       </Text>
@@ -535,7 +535,7 @@ const PipelinePage: React.FC = () => {
                       {uploadedFileName && (
                         <Text
                           fontSize="sm"
-                          color="gray.700"
+                          color="neutral.700"
                           mt={2}
                           noOfLines={1}
                           title={uploadedFileName}
@@ -586,7 +586,7 @@ const PipelinePage: React.FC = () => {
                     mb={2}
                     fontSize="sm"
                     fontWeight="semibold"
-                    color="gray.700"
+                    color="neutral.700"
                   >
                     Transcribed Text (Source)
                   </FormLabel>
@@ -602,7 +602,7 @@ const PipelinePage: React.FC = () => {
                       mb={2}
                       fontSize="sm"
                       fontWeight="semibold"
-                      color="gray.700"
+                      color="neutral.700"
                     >
                       Translated Text (Target)
                     </FormLabel>
@@ -619,7 +619,7 @@ const PipelinePage: React.FC = () => {
                       mb={2}
                       fontSize="sm"
                       fontWeight="semibold"
-                      color="gray.700"
+                      color="neutral.700"
                     >
                       Synthesized Audio (Target)
                     </FormLabel>

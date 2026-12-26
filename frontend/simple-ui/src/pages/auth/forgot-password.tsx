@@ -19,7 +19,6 @@ import {
   Stack,
   Text,
   VStack,
-  useColorModeValue,
 } from "@chakra-ui/react";
 import Head from "next/head";
 import Link from "next/link";
@@ -35,9 +34,9 @@ type Phase =
   | { kind: "error"; message: string };
 
 const ForgotPasswordPage: React.FC = () => {
-  const cardBg = useColorModeValue("white", "gray.800");
-  const cardBorder = useColorModeValue("gray.200", "gray.700");
-  const pageBg = useColorModeValue("gray.50", "gray.900");
+  const cardBg = "surface";
+  const cardBorder = "neutral.200";
+  const pageBg = "canvas";
 
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -85,7 +84,7 @@ const ForgotPasswordPage: React.FC = () => {
             <Heading size="lg" textAlign="center">
               Forgot Password
             </Heading>
-            <Text textAlign="center" fontSize="sm" color="gray.500">
+            <Text textAlign="center" fontSize="sm" color="neutral.500">
               Enter your registered email address and we&rsquo;ll send you a reset link.
             </Text>
 

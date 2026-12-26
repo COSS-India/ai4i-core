@@ -44,7 +44,7 @@ const LanguageConfig: React.FC<LanguageConfigProps> = ({
     return (
       <Stack spacing={4} align="center" py={4}>
         <Spinner size="lg" />
-        <Text color="gray.600" fontSize="sm">
+        <Text color="neutral.600" fontSize="sm">
           Loading languages...
         </Text>
       </Stack>
@@ -115,7 +115,7 @@ const LanguageConfig: React.FC<LanguageConfigProps> = ({
             colorScheme="ink"
           />
         </HStack>
-        <Text fontSize="sm" color="gray.600" textAlign="center">
+        <Text fontSize="sm" color="neutral.600" textAlign="center">
           {getLanguagePairLabel(languagePair)}
         </Text>
       </Stack>

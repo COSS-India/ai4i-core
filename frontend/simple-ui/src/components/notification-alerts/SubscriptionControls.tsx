@@ -57,7 +57,7 @@ export const SubscriptionToggle: React.FC<SubscriptionToggleProps> = ({
   const showUnsubscribe = isOn && !locked && isHovered;
 
   const tone = !isOn
-    ? { bg: "white", borderColor: "ink.200", color: "ink.800" }
+    ? { bg: "surface", borderColor: "ink.200", color: "ink.800" }
     : showUnsubscribe
       ? { bg: "red.50", borderColor: "red.300", color: "red.600" }
       : { bg: "green.50", borderColor: "green.300", color: "green.700" };
