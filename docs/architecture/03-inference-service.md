@@ -107,6 +107,7 @@ All under the `/api/v1` prefix (`API_PREFIX`). Source:
 | POST | `/language-diarization/inference` | Multilingual segmentation |
 | POST | `/ocr/inference` | Optical character recognition |
 | POST | `/chat`, `/chat/completions` | OpenAI-compatible LLM proxy |
+| POST | `/responses` | OpenAI Responses API for LLM services (proxied to the model's `/v1/responses`, streaming included) |
 | GET | `/inference/tasks` | List available inference tasks |
 | GET | `/inference/health` | Health check |
 
@@ -150,7 +151,7 @@ field on `GenericInferenceRequest`. `GenericInferenceResponse` is the response m
 `model` is resolved from `service_info` (populated by `InferenceServerResolver` from mm_models)
 and attached centrally in `BaseTaskService.process()`, so it appears on every response from the
 10 Triton-backed task services. It lets API/portal clients echo `modelProvider`/`modelVersion`
-into the Feedback API without a second lookup. LLM (`/chat/completions`, `/chat` — a raw
+into the Feedback API without a second lookup. LLM (`/chat/completions`, `/chat`, `/responses` — a raw
 OpenAI-compatible passthrough) and Pipeline (not yet implemented) don't go through this envelope,
 so they never carry this block.
 
@@ -190,7 +191,7 @@ The inference-service processes three primary content modalities, routed by `tas
 | **Text** | `NMT`, `NER`, `TRANSLITERATION`, `LANGUAGE_DETECTION`, `PII` | `input[].source` | Plain text string; multi-item arrays supported |
 | **Audio** | `ASR`, `TTS`, `AUDIO_LANGUAGE_DETECTION`, `SPEAKER_DIARIZATION`, `LANGUAGE_DIARIZATION` | `audio[].audioContent` | Base64-encoded; `audioFormat` (wav, mp3, …) declared per item |
 | **Image / Document** | `OCR` | `image[].imageContent` | Base64-encoded; `imageFormat` (png, jpg, …) declared per item |
-| **LLM chat** | — | OpenAI-compatible message array | JSON via `/chat/completions` endpoint |
+| **LLM chat** | — | OpenAI-compatible message array, or Responses API `input` | JSON or SSE via the `/chat/completions` or `/responses` endpoint |
 
 Content is **not persisted** by the inference-service — payloads are forwarded to the backend (Triton or LLM proxy) and the response is returned immediately to the caller. The only data written is **OpenTelemetry spans** (tenant ID + task type, no payload content) exported to the Kafka trace topic (`kafka-topic-otel-trace`).
 

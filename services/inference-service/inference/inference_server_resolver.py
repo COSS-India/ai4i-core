@@ -120,6 +120,10 @@ def _normalize_mms_data(data: Dict[str, Any], service_id: str) -> Dict[str, Any]
         "api_key": data.get("apiKey") or data.get("api_key"),
         # Never log this — see llm_service.py's _build_headers().
         "llm_auth_token": (data.get("inferenceEndPoint") or {}).get("authenticationToken"),
+        # The model id the model server expects (e.g. vLLM's served model
+        # name), as registered on the service. Used for the upstream `model`
+        # when the model's adapter_config carries no model_name.
+        "inference_model_id": (data.get("inferenceEndPoint") or {}).get("inferenceModelId") or None,
         "adapter_config": _mms_adapter_config(data, model_block, service_id),
         "class_instance": model_block.get("classInstance"),
         "is_published": bool(data.get("isPublished", False)),

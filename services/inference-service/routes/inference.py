@@ -25,7 +25,7 @@ from ai4i_core.observability import set_billed_state, set_metric_labels
 from config import settings
 from models.common import ChatCompletionResponse, GenericInferenceResponse
 from orchestrator import Orchestrator
-from services.llm_service import OpenAIProxyService, SpeechAudio, openai_error_body
+from services.llm_service import RESPONSES_PATH, OpenAIProxyService, SpeechAudio, openai_error_body
 from services.service_fallback import fallback_span_attrs
 from trace.request_span import traced_span, get_context_attributes
 from utils.failover import AllServicesUnavailableError
@@ -595,8 +595,8 @@ async def _run_llm_chat_consolidated(
 
     if isinstance(body, SpeechAudio):
         return Response(content=body.content, status_code=status_code, headers=body.headers)
-    if task_type == "TTS" and status_code >= 400:
-        # /audio/speech follows OpenAI: errors are {"error": {...}}.
+    if (task_type == "TTS" or path == RESPONSES_PATH) and status_code >= 400:
+        # /audio/speech and /responses follow OpenAI: errors are {"error": {...}}.
         body = openai_error_body(status_code, body)
     return JSONResponse(status_code=status_code, content=body)
 
@@ -647,6 +647,9 @@ async def _run_llm_chat_stream(
         # failed before MMS ever returned one) — the bridge handles that via
         # its own `or ""` fallback, same as the success path.
         _bridge_llm_usage_to_request(request)
+        if path == RESPONSES_PATH:
+            # /responses follows OpenAI: errors are {"error": {...}}.
+            result = openai_error_body(status_code, result)
         return JSONResponse(status_code=status_code, content=result)
 
     async def gen():
@@ -751,6 +754,44 @@ async def chat(
 ) -> Response:
     """Alias of /chat/completions; proxied to the upstream LLM (minus `user`/`metadata`)."""
     return await _run_llm_chat(request, payload, path="/v1/chat/completions")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# OpenAI Responses API (/v1/responses) for llm services — JSON in, JSON or SSE
+# out.
+#
+# Runs the chat flow above unchanged (caller tags, request preparation, Tier
+# gate, fallbacks, PII guardrail, spans, token billing, streaming); only the
+# upstream path differs. The model implements the Responses API, so every
+# parameter (tools, text.format, reasoning, previous_response_id, store,
+# background, image and file input, ...) reaches it as sent, and its Response
+# object or stream events come back unchanged. Billed from the reply's
+# `usage` (input_tokens / output_tokens), or from the terminal stream event.
+# Errors follow OpenAI: {"error": {...}}, an upstream one returned unchanged.
+# ─────────────────────────────────────────────────────────────────────────────
+
+_RESPONSES_EXAMPLE: Dict[str, Any] = {
+    "model": "your-llm-service-id",
+    "instructions": "You are a helpful assistant.",
+    "input": "Translate 'Good morning' into Hindi.",
+}
+
+
+@router.post(
+    "/responses",
+    summary="OpenAI-compatible Responses API",
+    description=(
+        "Forwards the request to the upstream LLM at /v1/responses. Request, "
+        "response and stream events follow OpenAI's Responses API; set "
+        "`stream: true` for server-sent events."
+    ),
+)
+async def responses(
+    request: Request,
+    payload: Dict[str, Any] = Body(..., examples=[_RESPONSES_EXAMPLE]),
+) -> Response:
+    """OpenAI Responses API, proxied to the upstream LLM (minus `user`/`metadata`)."""
+    return await _run_llm_chat(request, payload, path=RESPONSES_PATH)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

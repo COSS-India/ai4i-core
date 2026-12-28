@@ -39,6 +39,7 @@ from services.guardrail import (
     apply_input_guardrail,
     build_guardrail_context,
     process_response_text,
+    process_responses_output,
     schedule_audit_log,
 )
 from trace.request_span import traced_span, traced_inference, get_context_attributes
@@ -246,6 +247,95 @@ def _is_json_content_type(content_type: Optional[str]) -> bool:
 
 _TASK_TYPE_LLM = "LLM"
 _SSE_DATA_PREFIX = "data:"
+
+
+def _upstream_model_name(service_info: Dict[str, Any]) -> str:
+    """The model name the model server expects, sent as the request's `model`
+    in place of the service id the client sent: the model's
+    adapter_config.model_name, else the service's inferenceModelId. Model
+    registration no longer accepts an adapter_config without Triton
+    inputs/outputs, so an LLM registered today has its name only on the
+    service. "" when neither is set (the client's value is then kept)."""
+    return (
+        (service_info.get("adapter_config") or {}).get("model_name")
+        or service_info.get("inference_model_id")
+        or ""
+    )
+
+# OpenAI Responses API (POST /v1/responses), for llm services. It runs the
+# chat flow unchanged: request preparation, Tier gate, fallbacks, PII
+# guardrail, spans and token billing. The request goes to the model as sent
+# (bar `model`, swapped for the upstream model name, and the caller tags) and
+# the model's reply comes back unchanged, errors included.
+RESPONSES_PATH = "/v1/responses"
+# Stream events that carry the final Response object, with its `usage`.
+_RESPONSES_TERMINAL_EVENTS = frozenset({"response.completed", "response.incomplete", "response.failed"})
+
+
+def _sse_json(line: str) -> Any:
+    """The JSON of one SSE ``data:`` line, or None (other lines, [DONE], bad JSON)."""
+    if not line.startswith(_SSE_DATA_PREFIX):
+        return None
+    data = line[len(_SSE_DATA_PREFIX):].strip()
+    if not data or data == "[DONE]":
+        return None
+    try:
+        return json.loads(data)
+    except Exception:
+        return None
+
+
+def _usage_carrier(chunk: Any) -> Optional[Dict[str, Any]]:
+    """The object holding a stream chunk's ``usage`` block: the chunk itself
+    (chat), or the Response object of a terminal Responses event."""
+    if not isinstance(chunk, dict):
+        return None
+    if isinstance(chunk.get("usage"), dict):
+        return chunk
+    response = chunk.get("response")
+    if isinstance(response, dict) and isinstance(response.get("usage"), dict):
+        return response
+    return None
+
+
+def _sse_event(event: Dict[str, Any]) -> str:
+    """One Responses API stream event, framed as OpenAI sends it."""
+    return f"event: {event.get('type', '')}\ndata: {json.dumps(event)}\n\n"
+
+
+def _replayed_response_events(created: Optional[Dict[str, Any]], final: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The events of a Responses stream rebuilt from its final Response
+    object, for a stream buffered by the PII guardrail (masking needs the
+    whole text): response.created as the model sent it, then for each output
+    item the added / content part / output_text / done events, then the
+    terminal event. Each output_text arrives as one delta. Numbered afresh,
+    as only these events are sent."""
+    response = final.get("response") or {}
+    events: List[Dict[str, Any]] = [created] if created is not None else []
+    for index, item in enumerate(response.get("output") or []):
+        if not isinstance(item, dict):
+            continue
+        parts = item.get("content") if item.get("type") == "message" else None
+        if not isinstance(parts, list):
+            events.append({"type": "response.output_item.added", "output_index": index, "item": item})
+            events.append({"type": "response.output_item.done", "output_index": index, "item": item})
+            continue
+        events.append({
+            "type": "response.output_item.added", "output_index": index,
+            "item": {**item, "content": [], "status": "in_progress"},
+        })
+        for part_index, part in enumerate(parts):
+            ids = {"item_id": item.get("id"), "output_index": index, "content_index": part_index}
+            is_text = isinstance(part, dict) and part.get("type") == "output_text"
+            events.append({"type": "response.content_part.added", **ids, "part": {**part, "text": ""} if is_text else part})
+            if is_text:
+                text = part.get("text") or ""
+                events.append({"type": "response.output_text.delta", **ids, "delta": text, "logprobs": []})
+                events.append({"type": "response.output_text.done", **ids, "text": text, "logprobs": []})
+            events.append({"type": "response.content_part.done", **ids, "part": part})
+        events.append({"type": "response.output_item.done", "output_index": index, "item": item})
+    events.append(final)
+    return [{**event, "sequence_number": number} for number, event in enumerate(events)]
 
 # /audio/speech passes task_type TTS through the chat flow (as
 # /audio/transcriptions passes ASR through the multipart one): spans stamped
@@ -538,7 +628,7 @@ class OpenAIProxyService:
         # vLLM actually expects. Resolved here — before the tier gate, which
         # can itself raise — so a 403 rejection still carries the real model
         # name on its LLMProxyError instead of losing it to "unknown".
-        model_name = (service_info.get("adapter_config") or {}).get("model_name", "") if isinstance(payload, dict) else ""
+        model_name = _upstream_model_name(service_info) if isinstance(payload, dict) else ""
 
         if task_type == _TASK_TYPE_TTS:
             self._check_speech_service(service_id, service_info, model_name)
@@ -746,7 +836,10 @@ class OpenAIProxyService:
         if status_code == 200 and isinstance(body, dict):
             try:
                 choices = body.get("choices") or []
-                if choices and isinstance((choices[0].get("message") or {}).get("content"), str):
+                if isinstance(body.get("output"), list):
+                    # A Response object (/v1/responses): every output_text.
+                    body = await asyncio.to_thread(process_responses_output, body, guardrail_ctx)
+                elif choices and isinstance((choices[0].get("message") or {}).get("content"), str):
                     content = choices[0]["message"]["content"]
                     content = await asyncio.to_thread(process_response_text, content, guardrail_ctx)
                     body = {
@@ -862,9 +955,9 @@ class OpenAIProxyService:
                     # it silently reports success to the metering/logs pipeline.
                     infer_attrs["status"] = "failure"
                     infer_attrs["status_code"] = status_code
-                    # Speech keeps the upstream body; the route returns it
-                    # as an OpenAI error (see openai_error_body).
-                    if isinstance(body, dict) and not speech:
+                    # Speech and /v1/responses keep the upstream body; the
+                    # route returns it as an OpenAI error (see openai_error_body).
+                    if isinstance(body, dict) and not speech and path != RESPONSES_PATH:
                         body = {"detail": upstream_error_message(body)}
 
                 if isinstance(body, SpeechAudio):
@@ -1098,7 +1191,11 @@ class OpenAIProxyService:
         if guard_error is not None:
             return guard_error
 
-        payload = self._with_include_usage(payload)
+        # Chat streams send usage only when asked; a Responses stream always
+        # carries it in its terminal event, and stream_options.include_usage
+        # is not a Responses API parameter.
+        if path != RESPONSES_PATH:
+            payload = self._with_include_usage(payload)
 
         # The request / model / ai-inference spans open only once the stream
         # has started (inside the generators below), so they measure from
@@ -1126,7 +1223,8 @@ class OpenAIProxyService:
         # 4th element on success: when the stream was requested, for the
         # route's "request" span (opened once the client starts reading).
         return "stream", 200, self._traced_stream_gen(
-            result, service_id, model_name, payload, guardrail_ctx, app_id, started_at, is_fallback
+            result, service_id, model_name, payload, guardrail_ctx, app_id, started_at, is_fallback,
+            responses=path == RESPONSES_PATH,
         ), {"started_at": started_at}
 
     async def _prepare_stream_guardrail(
@@ -1223,8 +1321,12 @@ class OpenAIProxyService:
         app_id: str,
         started_at: float,
         is_fallback: bool = False,
+        *,
+        responses: bool = False,
     ) -> AsyncIterator[str]:
-        """Async generator that wraps the upstream SSE stream in OTel spans."""
+        """Async generator that wraps the upstream SSE stream in OTel spans.
+        ``responses`` marks a /v1/responses stream, whose events the PII
+        guardrail rebuilds in the Responses API's own shape."""
         with traced_span("model", start_time=started_at) as model_attrs:
             self._seed_model_attrs(model_attrs, service_id, model_name, is_fallback=is_fallback)
             set_llm_usage_model_name(model_attrs["model_name"])
@@ -1246,9 +1348,8 @@ class OpenAIProxyService:
                     # Guardrail active — buffer full content, process, re-emit.
                     # PII masking requires the complete text; streaming is
                     # sacrificed for correctness when a policy is applied.
-                    async for line in self._buffered_guardrail_gen(
-                        result, infer_attrs, guardrail_ctx, payload, app_id
-                    ):
+                    buffered = self._buffered_responses_guardrail_gen if responses else self._buffered_guardrail_gen
+                    async for line in buffered(result, infer_attrs, guardrail_ctx, payload, app_id):
                         yield line
 
     async def _buffered_guardrail_gen(
@@ -1301,6 +1402,52 @@ class OpenAIProxyService:
             )
         yield "data: [DONE]\n\n"
 
+    async def _buffered_responses_guardrail_gen(
+        self,
+        result: Any,
+        infer_attrs: Dict[str, Any],
+        guardrail_ctx: "GuardrailContext",
+        payload: Any,
+        app_id: str,
+    ) -> AsyncIterator[str]:
+        """_buffered_guardrail_gen for a /v1/responses stream: buffer every
+        event, apply PII processing to the final Response object's
+        output_text, then send the stream rebuilt from it. A stream that ends
+        without a terminal event sends only its `error` events, as the text
+        of its deltas has not been through the guardrail."""
+        created: Optional[Dict[str, Any]] = None
+        final: Optional[Dict[str, Any]] = None
+        errors: List[Dict[str, Any]] = []
+        async for line in result:
+            self._record_stream_usage(line, infer_attrs)
+            event = _sse_json(line)
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "response.created":
+                created = event
+            elif kind in _RESPONSES_TERMINAL_EVENTS and isinstance(event.get("response"), dict):
+                final = event
+            elif kind == "error":
+                errors.append(event)
+
+        if final is None:
+            for event in errors:
+                yield _sse_event(event)
+            schedule_audit_log(
+                ctx=guardrail_ctx, trace_id=get_trace_id(),
+                model_request=payload, response={}, app_id=app_id, status_code=200,
+            )
+            return
+
+        response = await asyncio.to_thread(process_responses_output, final["response"], guardrail_ctx)
+        for event in _replayed_response_events(created, {**final, "response": response}):
+            yield _sse_event(event)
+        schedule_audit_log(
+            ctx=guardrail_ctx, trace_id=get_trace_id(),
+            model_request=payload, response=response, app_id=app_id, status_code=200,
+        )
+
     @staticmethod
     def _record_stream_usage(line: str, infer_attrs: Dict[str, Any]) -> None:
         """
@@ -1313,17 +1460,12 @@ class OpenAIProxyService:
         before producing tokens). Checking the block's presence directly,
         instead of the truthiness of the extracted counts, tells those apart
         so a real zero-token usage chunk still gets recorded.
+
+        On a /v1/responses stream the block is in the Response object of the
+        terminal event (response.completed / incomplete / failed).
         """
-        if not line.startswith(_SSE_DATA_PREFIX):
-            return
-        data = line[len(_SSE_DATA_PREFIX):].strip()
-        if not data or data == "[DONE]":
-            return
-        try:
-            chunk = json.loads(data)
-        except Exception:
-            return
-        if not (isinstance(chunk, dict) and isinstance(chunk.get("usage"), dict)):
+        chunk = _usage_carrier(_sse_json(line))
+        if chunk is None:
             return
 
         input_tokens, output_tokens = get_llm_usage(chunk)
@@ -1379,7 +1521,7 @@ class OpenAIProxyService:
         # here, before the tier gate, so a 403 rejection's model span still
         # carries it instead of "unknown" (service_info already has it;
         # mirrors _prepare_request's ordering for the JSON entry points).
-        model_name = (service_info.get("adapter_config") or {}).get("model_name", "")
+        model_name = _upstream_model_name(service_info)
 
         tier_err = self._check_multipart_tier(service_id, model_name, service_info, request, task_type=task_type)
         if tier_err is not None:
