@@ -1,0 +1,14 @@
+# The Python tool runner's dependencies (Dockerfile.runner). Every version is the
+# one in requirements.txt; tests/gateway/test_runner_image.py checks that.
+# ai4i-core is installed from requirements.txt without its dependencies: the
+# runner uses only its logging and exceptions modules, never its database, Redis,
+# Kafka or Triton clients.
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+httpx==0.29.0
+pydantic-monty==1.6.0
+opentelemetry-api==1.46.2
+starlette==1.10.0
+idna==3.22

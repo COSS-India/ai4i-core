@@ -1,5 +1,5 @@
-"""The Python tool runner: a separate deployment, started with
-``python runner_main.py`` from this image, that runs custom Python tools in
+"""The Python tool runner: a separate deployment, built from Dockerfile.runner
+and started with ``python runner_main.py``, that runs custom Python tools in
 Monty (sandbox.py) for harness (app/gateway/services/python_tools/client.py).
 
 It holds none of harness's secrets (no database, Redis, internal-service

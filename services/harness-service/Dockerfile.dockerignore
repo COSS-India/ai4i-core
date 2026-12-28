@@ -1,0 +1,10 @@
+# Dockerfile's build context is the repository root; send only this service,
+# never a local .env (it holds this service's secrets) or virtualenv.
+**
+!services/harness-service/**
+**/.env
+**/.env.*
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache

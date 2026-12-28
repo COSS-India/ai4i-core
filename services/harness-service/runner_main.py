@@ -1,5 +1,5 @@
 """Entry point of the Python tool runner (app/python_runner/), a separate
-deployment from this image: ``python runner_main.py``."""
+deployment built from Dockerfile.runner: ``python runner_main.py``."""
 
 import uvicorn
 

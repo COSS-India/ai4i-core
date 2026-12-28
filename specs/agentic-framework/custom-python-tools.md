@@ -93,7 +93,7 @@ What a script can do is what Monty implements, with the network only through `ht
 
 ## 4. Deploying the runner
 
-The runner is the harness-service image started with `runner_main.py` (port 8097), as its own deployment. The image's entrypoint is `python` with `main.py` as the default argument, so in Kubernetes the runner sets `args: ["runner_main.py"]`. Set `PORT=8097` so the image's health check probes the runner. Its settings are in `services/harness-service/runner.env.template`; it reads the environment only, never a `.env` file.
+The runner is its own image, built from the repository root with `docker build -f services/harness-service/Dockerfile.runner .`, and its own deployment (port 8097). The image holds only the modules the runner imports and the packages they need: no harness routes, registry, runtime, database, Redis or Kafka code. Its entrypoint is `python runner_main.py`. Each image has its own ignore file (`Dockerfile.dockerignore`, `Dockerfile.runner.dockerignore`), so neither build context carries a local `.env` or virtualenv; Docker reads these files only with BuildKit, the default builder since Docker 23. Its settings are in `services/harness-service/runner.env.template`; it reads the environment only, never a `.env` file.
 
 | | Harness | Runner |
 |---|---|---|
