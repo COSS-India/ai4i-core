@@ -59,23 +59,24 @@ THROUGHPUT_BUCKET_CONFIG: dict = {
 }
 
 # Matches endpoints ending in /inference (excludes /inference/health) plus LLM chat
-# paths, OpenAI transcriptions and OpenAI text-to-speech.
+# paths, the OpenAI Responses API, OpenAI transcriptions and OpenAI text-to-speech.
 # Anchored in Prometheus =~ so /api/v1/chat(/completions)? matches both label forms.
-INFERENCE_ENDPOINT_REGEX = r"(.*/inference|/api/v1/chat(/completions)?|/api/v1/audio/transcriptions|/api/v1/audio/speech)"
+INFERENCE_ENDPOINT_REGEX = r"(.*/inference|/api/v1/chat(/completions)?|/api/v1/responses|/api/v1/audio/transcriptions|/api/v1/audio/speech)"
 
-# LLM chat paths only — narrower than INFERENCE_ENDPOINT_REGEX, which also
-# matches non-LLM /inference endpoints. Used by the model-consumption tab,
-# which is LLM-only.
-LLM_CHAT_ENDPOINT_REGEX = r"/api/v1/chat(/completions)?"
+# LLM chat paths and the Responses API (llm only) — narrower than
+# INFERENCE_ENDPOINT_REGEX, which also matches non-LLM /inference endpoints.
+# Used by the model-consumption tab, which is LLM-only.
+LLM_CHAT_ENDPOINT_REGEX = r"(/api/v1/chat(/completions)?|/api/v1/responses)"
 
 # Regex for service-breakdown queries — same coverage as INFERENCE_ENDPOINT_REGEX.
-SERVICE_BREAKDOWN_ENDPOINT_REGEX = r"/api/v1/(.+/inference|chat(/completions)?|audio/transcriptions|audio/speech)"
+SERVICE_BREAKDOWN_ENDPOINT_REGEX = r"/api/v1/(.+/inference|chat(/completions)?|responses|audio/transcriptions|audio/speech)"
 
 # Maps Prometheus endpoint label values to SERVICE_BREAKDOWN_CONFIG task keys
 # for services whose endpoint doesn't follow the /api/v1/{task}/inference pattern.
 ENDPOINT_TO_TASK: dict = {
     "/api/v1/chat": "llm",
     "/api/v1/chat/completions": "llm",
+    "/api/v1/responses": "llm",
     # OpenAI text-to-speech is metered as tts. Listing /audio/speech makes tts
     # a literal-endpoint task, so its standard path must be listed too or
     # tts task filters would lose /api/v1/tts/inference.

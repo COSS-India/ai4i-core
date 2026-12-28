@@ -129,6 +129,21 @@ class TestBuildBaseSelectors:
         sel = build_base_selectors(inference_only=True, endpoint_regex=LLM_CHAT_ENDPOINT_REGEX)
         assert f'{PROMETHEUS_API_PATH_LABEL}=~"{LLM_CHAT_ENDPOINT_REGEX}"' in sel
 
+    @pytest.mark.parametrize("path", ["/api/v1/chat", "/api/v1/chat/completions", "/api/v1/responses"])
+    def test_llm_paths_counted_as_llm_inference(self, path):
+        # Prometheus anchors =~ regexes, so match the whole label value.
+        import re
+        from app.utils.metering_promql_builder import ENDPOINT_TO_TASK, SERVICE_BREAKDOWN_ENDPOINT_REGEX
+        assert re.fullmatch(INFERENCE_ENDPOINT_REGEX, path)
+        assert re.fullmatch(LLM_CHAT_ENDPOINT_REGEX, path)
+        assert re.fullmatch(SERVICE_BREAKDOWN_ENDPOINT_REGEX, path)
+        assert ENDPOINT_TO_TASK[path] == "llm"
+
+    def test_llm_chat_regex_excludes_other_tasks(self):
+        import re
+        for path in ("/api/v1/nmt/inference", "/api/v1/audio/speech", "/api/v1/responses/resp_1"):
+            assert not re.fullmatch(LLM_CHAT_ENDPOINT_REGEX, path), path
+
     def test_endpoint_regex_ignored_when_not_inference_only(self):
         sel = build_base_selectors(inference_only=False, endpoint_regex=LLM_CHAT_ENDPOINT_REGEX)
         assert PROMETHEUS_API_PATH_LABEL not in sel

@@ -148,8 +148,8 @@ def _mock_prom_client(scalar_return=0.0):
 
 
 class TestTaskTypePaths:
-    def test_llm_maps_to_literal_chat_paths(self):
-        assert _task_type_paths(["llm"]) == ["/api/v1/chat", "/api/v1/chat/completions"]
+    def test_llm_maps_to_literal_chat_and_responses_paths(self):
+        assert _task_type_paths(["llm"]) == ["/api/v1/chat", "/api/v1/chat/completions", "/api/v1/responses"]
 
     def test_standard_task_builds_inference_path(self):
         assert _task_type_paths(["nmt"]) == ["/api/v1/nmt/inference"]

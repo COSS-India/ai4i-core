@@ -73,9 +73,9 @@ from app.utils.opensearch_log_client import (
 
 logger = logging.getLogger(__name__)
 
-# LLM chat paths — mirrors LLM_CHAT_ENDPOINT_REGEX (metering_promql_builder.py),
-# used by model_usage_growth_pct, which is LLM-only.
-_LLM_CHAT_PATHS = ["/api/v1/chat", "/api/v1/chat/completions"]
+# LLM chat paths and the Responses API — mirrors LLM_CHAT_ENDPOINT_REGEX
+# (metering_promql_builder.py), used by model_usage_growth_pct, which is LLM-only.
+_LLM_CHAT_PATHS = ["/api/v1/chat", "/api/v1/chat/completions", "/api/v1/responses"]
 
 
 def _task_type_paths(task_types: list[str]) -> list[str]:
@@ -208,7 +208,7 @@ class OpenSearchMeteringService(MeteringService):
                 filters.append({"terms": {"path": paths}})
             else:
                 # INFERENCE_ENDPOINT_REGEX equivalent: any path ending in
-                # "/inference", plus the two LLM chat paths and /audio/speech.
+                # "/inference", plus the LLM chat paths, /responses and /audio/speech.
                 filters.append({
                     "bool": {
                         "should": [
