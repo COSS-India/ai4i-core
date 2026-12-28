@@ -367,3 +367,9 @@ class TestLLMCachedInputMetric:
 ])
 def test_detect_service_type_audio_speech_is_tts(path, expected):
     assert ObservabilityMiddleware._detect_service_type(path) == expected
+
+
+@pytest.mark.parametrize("path", ["/api/v1/responses", "/api/v1/chat/completions", "/api/v1/chat"])
+def test_detect_service_type_responses_is_llm(path):
+    # /responses serves llm models only: metrics wait for the streamed usage.
+    assert ObservabilityMiddleware._detect_service_type(path) == "llm"

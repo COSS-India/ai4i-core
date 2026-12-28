@@ -394,7 +394,8 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
             return "ner"
         if any(p in path_lower for p in ("/speaker", "/speaker-enrollment", "/speaker-verification", "/speak")):
             return "speaker_verification"
-        if any(p in path_lower for p in ("/llm", "/generate", "/chat", "/completion")):
+        # /responses is the OpenAI Responses API, served for llm models only.
+        if any(p in path_lower for p in ("/llm", "/generate", "/chat", "/completion", "/responses")):
             return "llm"
         if any(p in path_lower for p in ("/enterprise", "/health", "/metrics", "/config")):
             return "enterprise"
