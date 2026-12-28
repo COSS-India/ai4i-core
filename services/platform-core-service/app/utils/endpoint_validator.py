@@ -622,7 +622,7 @@ async def _probe_llm_responses_api(
     chat_details: List[ValidationDetail],
     model: Optional[str],
     api_key: Optional[str],
-    timeout: float,
+    request_timeout: float,
     validation_mode: str,
     skip_tls_verify: bool,
 ) -> List[ValidationDetail]:
@@ -639,7 +639,7 @@ async def _probe_llm_responses_api(
         endpoint=url,
         task_type="llm",
         api_key=api_key,
-        timeout=timeout,
+        timeout=request_timeout,
         validation_mode=validation_mode,
         skip_tls_verify=skip_tls_verify,
         payload=payload,
@@ -657,6 +657,43 @@ async def _probe_llm_responses_api(
         return details
     return _prefixed(chat_details, f"Chat Completions API ({_LLM_CHAT_COMPLETIONS_PATH})") + _prefixed(
         details, f"Responses API ({_LLM_RESPONSES_PATH})"
+    )
+
+
+def _response_shape_details(
+    inference_result: ValidationDetail,
+    response_body: Any,
+    payload_kind: str,
+    *,
+    task_type: str,
+    expected_response_schema: Optional[Dict[str, Any]],
+    probe_endpoint: str,
+) -> List[ValidationDetail]:
+    """The response-shape check of a passed probe, as a one-item list, or []
+    when there is no shape to check against (see ``validate_endpoint``)."""
+    default_shape = get_expected_response_shape(task_type) if payload_kind == "ulca" else None
+    effective_expected_schema = expected_response_schema or default_shape
+    if inference_result.status != ValidationStatus.PASSED or not effective_expected_schema:
+        return []
+    shape_result = validate_response_shape(response_body, effective_expected_schema)
+    _log_if_passed(
+        shape_result,
+        "Response-shape validation [%s] for %s: %s",
+        shape_result.status.value,
+        probe_endpoint,
+        shape_result.message,
+    )
+    return [shape_result]
+
+
+def _needs_responses_api_probe(task_type: str, use_async: bool, probe_details: List[ValidationDetail]) -> bool:
+    """Whether a failed sync llm probe should be retried at /v1/responses:
+    only when the server answered (an unreachable one would fail again)."""
+    return (
+        task_type == "llm"
+        and not use_async
+        and any(d.status == ValidationStatus.FAILED for d in probe_details)
+        and not _is_unreachable(probe_details[0])
     )
 
 
@@ -792,27 +829,20 @@ async def validate_endpoint(
             inference_result.message,
         )
 
-        default_shape = get_expected_response_shape(task_type) if payload_kind == "ulca" else None
-        effective_expected_schema = expected_response_schema or default_shape
-        if inference_result.status == ValidationStatus.PASSED and effective_expected_schema:
-            shape_result = validate_response_shape(response_body, effective_expected_schema)
-            probe_details.append(shape_result)
-            _log_if_passed(
-                shape_result,
-                "Response-shape validation [%s] for %s: %s",
-                shape_result.status.value,
-                probe_endpoint,
-                shape_result.message,
-            )
+        probe_details.extend(_response_shape_details(
+            inference_result, response_body, payload_kind,
+            task_type=task_type,
+            expected_response_schema=expected_response_schema,
+            probe_endpoint=probe_endpoint,
+        ))
 
-        chat_failed = any(d.status == ValidationStatus.FAILED for d in probe_details)
-        if task_type == "llm" and not use_async and chat_failed and not _is_unreachable(inference_result):
+        if _needs_responses_api_probe(task_type, use_async, probe_details):
             probe_details = await _probe_llm_responses_api(
                 endpoint,
                 chat_details=probe_details,
                 model=_probe_model(task_type, request_schema, triton_schema, model_name),
                 api_key=api_key,
-                timeout=timeout,
+                request_timeout=timeout,
                 validation_mode=validation_mode,
                 skip_tls_verify=skip_tls_verify,
             )

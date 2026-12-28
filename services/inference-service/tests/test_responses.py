@@ -251,7 +251,8 @@ def test_caller_tags_are_not_sent_to_the_model(harness):
         "model": "gemma", "input": "hi", "user": "u-1", "metadata": {"team": "a"},
     })
     sent = upstream.sent()
-    assert "user" not in sent and "metadata" not in sent
+    assert "user" not in sent
+    assert "metadata" not in sent
 
 
 def test_background_reply_returned_unchanged(harness):
@@ -261,7 +262,8 @@ def test_background_reply_returned_unchanged(harness):
     assert resp.status_code == 200
     assert resp.json() == queued
     assert upstream.sent()["background"] is True
-    assert spans[0]["input_tokens"] == 0 and spans[0]["output_tokens"] == 0
+    assert spans[0]["input_tokens"] == 0
+    assert spans[0]["output_tokens"] == 0
 
 
 def test_upstream_auth_token_sent(harness):
@@ -289,8 +291,10 @@ def test_failed_upstream_call_bills_nothing(harness):
     client, _, spans = harness({"gemma": _service()}, _json(error, 400))
     client.post("/api/v1/responses", json={"model": "gemma", "input": "hi"})
     (span,) = spans
-    assert span.get("input_tokens", 0) == 0 and span.get("output_tokens", 0) == 0
-    assert span["status"] == "failure" and span["status_code"] == 400
+    assert span.get("input_tokens", 0) == 0
+    assert span.get("output_tokens", 0) == 0
+    assert span["status"] == "failure"
+    assert span["status_code"] == 400
 
 
 # ── Errors: OpenAI-shaped ────────────────────────────────────────────────────
@@ -366,7 +370,8 @@ def test_fallback_serves_when_primary_down(harness):
         "http://down-host:8000/v1/responses", "http://llm-host:8000/v1/responses",
     ]
     assert upstream.sent(1)["model"] == "backup-model"
-    assert spans[-1]["is_fallback"] is True and spans[-1]["input_tokens"] == 36
+    assert spans[-1]["is_fallback"] is True
+    assert spans[-1]["input_tokens"] == 36
 
 
 def test_all_services_down_503(harness):

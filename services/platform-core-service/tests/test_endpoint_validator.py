@@ -1068,5 +1068,6 @@ class TestLlmResponsesApiFallback:
 
     def test_endpoint_with_responses_path_rejected(self):
         detail = ev._llm_endpoint_has_extra_path("http://model.example.com:8080/v1/responses/", "llm")
-        assert detail is not None and detail.status == ValidationStatus.FAILED
+        assert detail is not None
+        assert detail.status == ValidationStatus.FAILED
         assert "/v1/responses" in detail.message

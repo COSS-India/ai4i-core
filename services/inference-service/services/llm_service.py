@@ -262,6 +262,7 @@ def _upstream_model_name(service_info: Dict[str, Any]) -> str:
         or ""
     )
 
+
 # OpenAI Responses API (POST /v1/responses), for llm services. It runs the
 # chat flow unchanged: request preparation, Tier gate, fallbacks, PII
 # guardrail, spans and token billing. The request goes to the model as sent
@@ -303,39 +304,57 @@ def _sse_event(event: Dict[str, Any]) -> str:
     return f"event: {event.get('type', '')}\ndata: {json.dumps(event)}\n\n"
 
 
+def _replayed_part_events(ids: Dict[str, Any], part: Any) -> List[Dict[str, Any]]:
+    """The events of one content part of a message: added / done, with the
+    whole output_text sent as one delta in between."""
+    if not (isinstance(part, dict) and part.get("type") == "output_text"):
+        return [
+            {"type": "response.content_part.added", **ids, "part": part},
+            {"type": "response.content_part.done", **ids, "part": part},
+        ]
+    text = part.get("text") or ""
+    return [
+        {"type": "response.content_part.added", **ids, "part": {**part, "text": ""}},
+        {"type": "response.output_text.delta", **ids, "delta": text, "logprobs": []},
+        {"type": "response.output_text.done", **ids, "text": text, "logprobs": []},
+        {"type": "response.content_part.done", **ids, "part": part},
+    ]
+
+
+def _replayed_item_events(index: int, item: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The events of one output item: added / done, with a message's content
+    parts in between. Other items (function calls, reasoning) are sent whole."""
+    parts = item.get("content") if item.get("type") == "message" else None
+    if not isinstance(parts, list):
+        return [
+            {"type": "response.output_item.added", "output_index": index, "item": item},
+            {"type": "response.output_item.done", "output_index": index, "item": item},
+        ]
+    events: List[Dict[str, Any]] = [{
+        "type": "response.output_item.added", "output_index": index,
+        "item": {**item, "content": [], "status": "in_progress"},
+    }]
+    for part_index, part in enumerate(parts):
+        ids = {"item_id": item.get("id"), "output_index": index, "content_index": part_index}
+        events.extend(_replayed_part_events(ids, part))
+    events.append({"type": "response.output_item.done", "output_index": index, "item": item})
+    return events
+
+
 def _replayed_response_events(created: Optional[Dict[str, Any]], final: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The events of a Responses stream rebuilt from its final Response
     object, for a stream buffered by the PII guardrail (masking needs the
-    whole text): response.created as the model sent it, then for each output
-    item the added / content part / output_text / done events, then the
-    terminal event. Each output_text arrives as one delta. Numbered afresh,
-    as only these events are sent."""
+    whole text): response.created as the model sent it, then each output
+    item's events, then the terminal event. Numbered afresh, as only these
+    events are sent."""
     response = final.get("response") or {}
     events: List[Dict[str, Any]] = [created] if created is not None else []
     for index, item in enumerate(response.get("output") or []):
-        if not isinstance(item, dict):
-            continue
-        parts = item.get("content") if item.get("type") == "message" else None
-        if not isinstance(parts, list):
-            events.append({"type": "response.output_item.added", "output_index": index, "item": item})
-            events.append({"type": "response.output_item.done", "output_index": index, "item": item})
-            continue
-        events.append({
-            "type": "response.output_item.added", "output_index": index,
-            "item": {**item, "content": [], "status": "in_progress"},
-        })
-        for part_index, part in enumerate(parts):
-            ids = {"item_id": item.get("id"), "output_index": index, "content_index": part_index}
-            is_text = isinstance(part, dict) and part.get("type") == "output_text"
-            events.append({"type": "response.content_part.added", **ids, "part": {**part, "text": ""} if is_text else part})
-            if is_text:
-                text = part.get("text") or ""
-                events.append({"type": "response.output_text.delta", **ids, "delta": text, "logprobs": []})
-                events.append({"type": "response.output_text.done", **ids, "text": text, "logprobs": []})
-            events.append({"type": "response.content_part.done", **ids, "part": part})
-        events.append({"type": "response.output_item.done", "output_index": index, "item": item})
+        if isinstance(item, dict):
+            events.extend(_replayed_item_events(index, item))
     events.append(final)
     return [{**event, "sequence_number": number} for number, event in enumerate(events)]
+
 
 # /audio/speech passes task_type TTS through the chat flow (as
 # /audio/transcriptions passes ASR through the multipart one): spans stamped
