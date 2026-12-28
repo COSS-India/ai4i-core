@@ -1,0 +1,47 @@
+# The Python tool runner (app/python_runner/): its own image, with only the
+# modules the runner imports and none of harness's dependencies. Build from the
+# repository root:
+#   docker build -f services/harness-service/Dockerfile.runner .
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /app
+
+COPY services/harness-service/requirements.txt services/harness-service/requirements-runner.txt ./
+RUN pip install --no-cache-dir -r requirements-runner.txt \
+    && pip install --no-cache-dir --no-deps "$(grep -E '^ai4i-core==' requirements.txt)" \
+    && rm requirements.txt requirements-runner.txt
+
+# Only the runner's modules (tests/gateway/test_runner_image.py checks the list).
+COPY services/harness-service/runner_main.py ./
+COPY services/harness-service/app/__init__.py app/
+COPY services/harness-service/app/core/__init__.py \
+     services/harness-service/app/core/body_limit.py \
+     services/harness-service/app/core/egress_config.py \
+     services/harness-service/app/core/limits.py \
+     app/core/
+COPY services/harness-service/app/gateway/__init__.py app/gateway/
+COPY services/harness-service/app/gateway/services/__init__.py \
+     services/harness-service/app/gateway/services/egress.py \
+     app/gateway/services/
+COPY services/harness-service/app/gateway/services/python_tools/__init__.py \
+     services/harness-service/app/gateway/services/python_tools/parser.py \
+     services/harness-service/app/gateway/services/python_tools/wire.py \
+     app/gateway/services/python_tools/
+COPY services/harness-service/app/python_runner/ app/python_runner/
+
+# Fails the build if a module the runner imports is missing from the image.
+RUN python -c "import app.python_runner.app"
+
+# The code stays owned by root: the runner can read it, not change it.
+RUN useradd --no-create-home --shell /bin/false appuser
+USER appuser
+
+EXPOSE 8097
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f\"http://localhost:{os.environ.get('PORT', '8097')}/health\", timeout=5)"
+
+ENTRYPOINT ["python", "runner_main.py"]

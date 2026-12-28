@@ -1,0 +1,9 @@
+# Dockerfile.runner's build context is the repository root; send only this service.
+**
+!services/harness-service/**
+**/.env
+**/.env.*
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
