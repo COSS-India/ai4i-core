@@ -556,11 +556,13 @@ class TestTaskTypeDefaultShape:
     async def test_llm_default_rejects_a_ulca_shaped_response(self, monkeypatch):
         """Inverse of the above: a ULCA-shaped {"output": [...]}"} response
         (the OLD default) must now FAIL against the llm default, since a
-        conformant response no longer looks like that."""
+        conformant response no longer looks like that. The /v1/responses
+        retry gets the same ULCA reply, which is no Response object either."""
         monkeypatch.setattr(ev, "is_safe_host", _async_true)
+        ulca = {"output": [{"target": "hi"}]}
         _patch_client(
             monkeypatch,
-            _FakeAsyncClient([_FakeResponse(200, json_body={"output": [{"target": "hi"}]})]),
+            _FakeAsyncClient([_FakeResponse(200, json_body=ulca), _FakeResponse(200, json_body=ulca)]),
         )
         result = await validate_endpoint(
             endpoint="http://model.example.com/infer",
@@ -919,3 +921,152 @@ async def _async_true(_hostname):
 
 async def _async_false(_hostname):
     return False
+
+
+# ── LLM: chat completions first, then the OpenAI Responses API ───────────────
+# A model server may serve only /v1/responses. An llm endpoint is valid when
+# either probe passes; it is rejected only when both fail, with both reasons.
+
+_CHAT_OK = {"choices": [{"message": {"content": "hi"}}]}
+_RESPONSE_OK = {
+    "id": "resp_1",
+    "object": "response",
+    "status": "completed",
+    "output": [{"type": "message", "content": [{"type": "output_text", "text": "hi"}]}],
+}
+_CHAT_URL = "http://model.example.com:8080/v1/chat/completions"
+_RESPONSES_URL = "http://model.example.com:8080/v1/responses"
+
+
+class _ScriptedAsyncClient(_FakeAsyncClient):
+    """_FakeAsyncClient whose queue may hold exceptions to raise."""
+
+    async def post(self, url, json=None, headers=None, timeout=None):
+        self.post_calls.append(url)
+        self.post_bodies.append(json)
+        item = self._responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+async def _validate_llm(monkeypatch, client, **kwargs):
+    monkeypatch.setattr(ev, "is_safe_host", _async_true)
+    _patch_client(monkeypatch, client)
+    return await validate_endpoint(endpoint="http://model.example.com:8080", task_type="llm", **kwargs)
+
+
+class TestLlmResponsesApiFallback:
+    @pytest.mark.asyncio
+    async def test_chat_server_validated_with_one_probe(self, monkeypatch):
+        client = _ScriptedAsyncClient([_FakeResponse(200, json_body=_CHAT_OK)])
+        result = await _validate_llm(monkeypatch, client)
+        assert result.is_valid is True
+        assert client.post_calls == [_CHAT_URL]
+
+    @pytest.mark.asyncio
+    async def test_responses_only_server_is_valid(self, monkeypatch):
+        """No chat completions route (404): /v1/responses is probed and passes."""
+        client = _ScriptedAsyncClient([
+            _FakeResponse(404, json_body={"detail": "Not Found"}),
+            _FakeResponse(200, json_body=_RESPONSE_OK),
+        ])
+        result = await _validate_llm(monkeypatch, client, model_name="google/gemma-4-31B-it")
+        assert result.is_valid is True, result.details
+        assert client.post_calls == [_CHAT_URL, _RESPONSES_URL]
+        assert client.post_bodies[1] == {"model": "google/gemma-4-31B-it", "input": "test"}
+
+    @pytest.mark.asyncio
+    async def test_chat_reply_without_choices_falls_back_to_responses(self, monkeypatch):
+        client = _ScriptedAsyncClient([
+            _FakeResponse(200, json_body={"error": "unsupported"}),
+            _FakeResponse(200, json_body=_RESPONSE_OK),
+        ])
+        result = await _validate_llm(monkeypatch, client)
+        assert result.is_valid is True, result.details
+
+    @pytest.mark.asyncio
+    async def test_queued_background_response_is_accepted(self, monkeypatch):
+        client = _ScriptedAsyncClient([
+            _FakeResponse(404, json_body={"detail": "Not Found"}),
+            _FakeResponse(200, json_body={"id": "resp_1", "object": "response", "status": "queued", "output": []}),
+        ])
+        result = await _validate_llm(monkeypatch, client)
+        assert result.is_valid is True, result.details
+
+    @pytest.mark.asyncio
+    async def test_both_fail_rejected_with_both_reasons(self, monkeypatch):
+        client = _ScriptedAsyncClient([
+            _FakeResponse(404, json_body={"detail": "Not Found"}),
+            _FakeResponse(404, json_body={"detail": "Not Found"}),
+        ])
+        result = await _validate_llm(monkeypatch, client)
+        assert result.is_valid is False
+        failed = [d.message for d in result.details if d.status == ValidationStatus.FAILED]
+        assert any(m.startswith("Chat Completions API (/v1/chat/completions):") and "choices" in m for m in failed)
+        assert any(m.startswith("Responses API (/v1/responses):") and "Response object" in m for m in failed)
+
+    @pytest.mark.asyncio
+    async def test_responses_reply_that_is_not_a_response_object_rejected(self, monkeypatch):
+        client = _ScriptedAsyncClient([
+            _FakeResponse(404, json_body={"detail": "Not Found"}),
+            _FakeResponse(200, json_body={"output": [{"target": "hi"}]}),
+        ])
+        result = await _validate_llm(monkeypatch, client)
+        assert result.is_valid is False
+
+    @pytest.mark.asyncio
+    async def test_responses_5xx_rejected(self, monkeypatch):
+        client = _ScriptedAsyncClient([
+            _FakeResponse(404, json_body={"detail": "Not Found"}),
+            _FakeResponse(500, json_body={"error": "boom"}),
+        ])
+        result = await _validate_llm(monkeypatch, client)
+        assert result.is_valid is False
+        assert any("Responses API" in d.message and "HTTP 500" in d.message for d in result.details)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("exc_factory", [
+        lambda httpx: httpx.ConnectError("refused"),
+        lambda httpx: httpx.ReadTimeout("slow"),
+    ])
+    async def test_unreachable_server_is_not_probed_twice(self, monkeypatch, exc_factory):
+        import httpx
+
+        client = _ScriptedAsyncClient([exc_factory(httpx)])
+        result = await _validate_llm(monkeypatch, client)
+        assert result.is_valid is False
+        assert client.post_calls == [_CHAT_URL]
+
+    @pytest.mark.asyncio
+    async def test_non_llm_task_is_not_probed_at_responses(self, monkeypatch):
+        monkeypatch.setattr(ev, "is_safe_host", _async_true)
+        client = _ScriptedAsyncClient([_FakeResponse(200, json_body={"wrong": True})])
+        _patch_client(monkeypatch, client)
+        result = await validate_endpoint(endpoint="http://model.example.com:8080", task_type="asr")
+        assert result.is_valid is False
+        assert client.post_calls == ["http://model.example.com:8080"]
+
+    @pytest.mark.asyncio
+    async def test_async_llm_is_not_probed_at_responses(self, monkeypatch):
+        monkeypatch.setattr(ev, "is_safe_host", _async_true)
+        client = _ScriptedAsyncClient([
+            _FakeResponse(200, json_body={"requestId": "job-1"}),
+            _FakeResponse(200, json_body={"wrong": True}),
+        ])
+        _patch_client(monkeypatch, client)
+        result = await validate_endpoint(
+            endpoint="http://model.example.com:8080",
+            task_type="llm",
+            is_sync_api=False,
+            polling_url="http://model.example.com:8080/status",
+            poll_interval_ms=1,
+            max_poll_attempts=1,
+        )
+        assert result.is_valid is False
+        assert _RESPONSES_URL not in client.post_calls
+
+    def test_endpoint_with_responses_path_rejected(self):
+        detail = ev._llm_endpoint_has_extra_path("http://model.example.com:8080/v1/responses/", "llm")
+        assert detail is not None and detail.status == ValidationStatus.FAILED
+        assert "/v1/responses" in detail.message

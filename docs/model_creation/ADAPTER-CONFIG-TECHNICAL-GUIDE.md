@@ -37,7 +37,9 @@ This document is the reference for the `adapterConfig` block of a model JSON. It
 
 ### 2.3 LLM path
 
-Task `llm` never reaches `GenericTritonMapper`. `OpenAIProxyService` (`services/llm_service.py`) forwards OpenAI-compatible requests to `callbackUrl` + `/v1/...` and uses **only** `adapterConfig.model_name` as the upstream `model`. The `inputs` and `outputs` keys must still be present, because the create-time field validator checks for them, but their contents are not used.
+Task `llm` never reaches `GenericTritonMapper`. `OpenAIProxyService` (`services/llm_service.py`) forwards OpenAI-compatible requests to `callbackUrl` + `/v1/...`. The upstream `model` is `adapterConfig.model_name`, or the service's `inferenceEndPoint.inferenceModelId` when the model has no `adapterConfig.model_name`. So an LLM can be registered without an `adapterConfig`. If one is sent, the `inputs` and `outputs` keys must still be present, because the create-time field validator checks for them, but their contents are not used.
+
+When an LLM service is created, platform-core sends a test request to `callbackUrl` + `/v1/chat/completions` and expects `choices`. If that fails but the server answered, it tries `callbackUrl` + `/v1/responses` and expects a Response object (`"object": "response"` and an `output` array). The service is accepted if either works. It is rejected only when both fail, and the error gives both reasons. A server that cannot be reached is rejected after the first test.
 
 ## 3. Schema reference
 
