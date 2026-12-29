@@ -118,7 +118,7 @@ The following terms are used throughout this guide.
 
 - **Prerequisites:** AI4I Orchestrate has been deployed, and your Implementation team has shared your Adopter Admin credentials.
 
-- **Step 1** On the sign-in page, enter your email address and password, then click **Sign In**. If your admin account uses the same email address as your Google account, you can also click **Sign in with Google**.
+- **Step 1** On the sign-in page, enter your email address and password, then click **Sign In**.
 
 
 ![The AI4I Orchestrate sign-in page.](images/onboarding-adopter/image_1.png)
