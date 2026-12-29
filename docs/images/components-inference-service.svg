@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="480" viewBox="-12 -12 1024 480" font-family="-apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>Inside inference-service</title>
+<defs>
+<marker id="a1e3a5f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1e3a5f"/></marker>
+<marker id="a2563eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+<marker id="a4f46e5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker>
+<marker id="ac2410c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/></marker>
+<marker id="a0d9488" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0d9488"/></marker>
+<marker id="a0f766e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/></marker>
+<marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+<marker id="a334155" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+</defs>
+<rect x="-12" y="-12" width="1024" height="480" fill="#ffffff"/>
+<rect x="4" y="8" width="640" height="412" rx="14" fill="#f0fdfa" stroke="#0d9488" stroke-width="2"/>
+<text x="324" y="34" font-size="14" fill="#065f46" font-weight="bold" text-anchor="middle">INFERENCE-SERVICE  :8090</text>
+<rect x="24" y="52" width="600" height="56" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="324.0" y="76.7" font-size="15" fill="#065f46" font-weight="bold" text-anchor="middle">routes</text><text x="324.0" y="94.2" font-size="12.5" fill="#334155" font-weight="normal" text-anchor="middle">API endpoints</text>
+<rect x="24" y="148" width="600" height="56" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="324.0" y="172.7" font-size="15" fill="#065f46" font-weight="bold" text-anchor="middle">orchestrator</text><text x="324.0" y="190.2" font-size="12.5" fill="#334155" font-weight="normal" text-anchor="middle">picks the task service</text>
+<rect x="24" y="244" width="600" height="56" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="324.0" y="268.6" font-size="15" fill="#065f46" font-weight="bold" text-anchor="middle">services</text><text x="324.0" y="286.1" font-size="12.5" fill="#334155" font-weight="normal" text-anchor="middle">one per task</text>
+<rect x="24" y="348" width="280" height="56" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="164.0" y="372.6" font-size="15" fill="#065f46" font-weight="bold" text-anchor="middle">PII guardrail</text><text x="164.0" y="390.1" font-size="12.5" fill="#334155" font-weight="normal" text-anchor="middle">find and mask</text>
+<rect x="344" y="348" width="280" height="56" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="484.0" y="372.6" font-size="15" fill="#065f46" font-weight="bold" text-anchor="middle">resolver</text><text x="484.0" y="390.1" font-size="12.5" fill="#334155" font-weight="normal" text-anchor="middle">5 minute memory cache</text>
+<polyline points="324,108 324,145" fill="none" stroke="#0f766e" stroke-width="2.2" marker-end="url(#a0f766e)"/>
+<text x="334" y="132.0" font-size="12.5" fill="#065f46" font-weight="bold" text-anchor="start">calls</text>
+<polyline points="324,204 324,241" fill="none" stroke="#0f766e" stroke-width="2.2" marker-end="url(#a0f766e)"/>
+<text x="334" y="228.0" font-size="12.5" fill="#065f46" font-weight="bold" text-anchor="start">calls</text>
+<polyline points="164,300 164,345" fill="none" stroke="#0f766e" stroke-width="2.2" marker-end="url(#a0f766e)"/>
+<text x="174" y="328.0" font-size="12.5" fill="#065f46" font-weight="bold" text-anchor="start">chat only</text>
+<polyline points="484,300 484,345" fill="none" stroke="#0f766e" stroke-width="2.2" marker-end="url(#a0f766e)"/>
+<text x="494" y="328.0" font-size="12.5" fill="#065f46" font-weight="bold" text-anchor="start">find the service</text>
+<rect x="812" y="52" width="178" height="56" rx="8" fill="#ffffff" stroke="#c2410c" stroke-width="1.8"/><text x="901.0" y="85.6" font-size="15.5" fill="#9a3412" font-weight="bold" text-anchor="middle">Kafka</text>
+<rect x="812" y="244" width="178" height="56" rx="8" fill="#312e81" stroke="none" stroke-width="1.8"/><text x="901.0" y="268.8" font-size="15.5" fill="#ffffff" font-weight="bold" text-anchor="middle">Model servers</text><text x="901.0" y="286.3" font-size="12.5" fill="#c7d2fe" font-weight="normal" text-anchor="middle">external</text>
+<rect x="812" y="348" width="178" height="56" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="901.0" y="381.2" font-size="14.5" fill="#065f46" font-weight="bold" text-anchor="middle">platform-core-service</text>
+<polyline points="624,80 809,80" fill="none" stroke="#c2410c" stroke-width="2.2" marker-end="url(#ac2410c)"/>
+<text x="738" y="72" font-size="12.5" fill="#9a3412" font-weight="bold" text-anchor="middle">spans</text>
+<polyline points="624,272 809,272" fill="none" stroke="#4f46e5" stroke-width="2.2" marker-end="url(#a4f46e5)"/>
+<text x="738" y="264" font-size="12.5" fill="#312e81" font-weight="bold" text-anchor="middle">run, or try the</text>
+<text x="738" y="289" font-size="12.5" fill="#312e81" font-weight="bold" text-anchor="middle">fallback</text>
+<polyline points="624,376 809,376" fill="none" stroke="#0f766e" stroke-width="2.2" marker-end="url(#a0f766e)"/>
+<text x="738" y="368" font-size="12.5" fill="#065f46" font-weight="bold" text-anchor="middle">on a cache miss</text>
+<polyline points="164,404 164,446 901,446 901,407" fill="none" stroke="#0f766e" stroke-width="2.2" marker-end="url(#a0f766e)"/>
+<text x="738" y="438" font-size="12.5" fill="#065f46" font-weight="bold" text-anchor="middle">policies, audit rows</text>
+</svg>

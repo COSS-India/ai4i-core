@@ -17,70 +17,24 @@ Related pages:
 
 ## System diagram
 
-![System architecture: portal and client applications, the APISIX gateway, three services, background workers, and the data stores](../images/architecture.png)
+![System architecture: portal and client applications, the APISIX gateway, three services, background workers, and the data stores](../images/architecture.svg)
 
-<details>
-<summary>Mermaid source (architecture.mmd)</summary>
-
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-flowchart TB
-    Portal(["🖥️ Portal · Next.js · :3000"]):::client
-    App(["💻 Client applications"]):::client
-    GW{{"🚪 APISIX Gateway<br/><i>TLS, routing, rate limit</i>"}}:::gw
-
-    subgraph Services["Application Services · FastAPI"]
-        AUTH("🔐 auth-service · :8081<br/>users, institutions, API keys"):::svc
-        CORE("🧩 platform-core-service · :8095<br/>catalogue, tiers, policies, usage"):::svc
-        INF("⚙️ inference-service · :8090<br/>runs the model calls"):::svc
-    end
-
-    BK(["🤖 Model servers (external)<br/>Triton, OpenAI-compatible"]):::backend
-
-    KAFKA("📨 Kafka<br/>usage spans, notification events"):::obs
-
-    subgraph Workers["Background Workers"]
-        JOB("⏰ scheduled jobs<br/>usage roll-up, reminders, report"):::obs
-        PPU("💳 payperuse consumer<br/>bills each request"):::obs
-        NTF("🔔 notifications consumer<br/>sends notification emails"):::obs
-    end
-
-    subgraph Data["Data Plane"]
-        direction LR
-        RD[("⚡ Redis<br/>keys, limits, cache")]:::store
-        PG[("🗄️ PostgreSQL<br/>auth and core databases")]:::store
-    end
-    MAIL(["📧 SMTP mail server<br/>(external)"]):::backend
-
-    Portal -- "1. signed token (JWT)" --> GW
-    App -- "1. API key" --> GW
-    GW -- "2. may this caller proceed?" --> AUTH
-    GW -- "3. portal requests" --> CORE
-    GW -- "3. inference requests" --> INF
-    INF -- "4. find the service" --> CORE
-    INF -- "5. run the model" --> BK
-    INF -- "6. usage spans" --> KAFKA
-    Services -. "limits and cache" .-> RD
-    AUTH -- "read, write" --> PG
-    CORE -- "read, write" --> PG
-    KAFKA -- "7. spans" --> PPU
-    KAFKA -- "7. events" --> NTF
-    PPU -- "8. charges, usage" --> PG
-    JOB -- "read, write" --> PG
-    NTF -- "9. email" --> MAIL
-
-    classDef client  fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#4c1d95;
-    classDef gw      fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px,color:#312e81;
-    classDef svc     fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
-    classDef store   fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
-    classDef backend fill:#f1f5f9,stroke:#475569,stroke-width:1.5px,color:#1e293b;
-    classDef obs     fill:#ffedd5,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12;
-```
-
-</details>
-
-The numbers show the order of one inference request. The dotted line is Redis, which every
+The numbers show the order of one inference request. The dashed arrow is Redis, which every
 service uses for limits and cached values.
+
+Colours mean the same in every diagram of these pages:
+
+| Colour | Meaning |
+|--------|---------|
+| Blue | Callers |
+| Navy | Gateway |
+| Teal | AI Switch services |
+| Orange | Kafka and background work |
+| Indigo | Model servers |
+| Grey | Data stores. A dashed grey box is an external system |
+
+<!-- The diagrams are drawn by docs/images/source. Change them there, then run:
+     python3 docs/images/source/build.py -->
 
 ### Components
 
@@ -111,23 +65,7 @@ of monitoring.
 Every external request is checked at the gateway. The gateway calls auth-service
 `/auth/validate`, which returns identity headers that the target service trusts.
 
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-sequenceDiagram
-    autonumber
-    participant C as 🖥️ Portal or client application
-    participant GW as 🚪 APISIX gateway
-    participant A as 🔐 auth-service
-    participant S as 🧩 platform-core-service<br/>or ⚙️ inference-service
-
-    C->>GW: Request with a JWT or an API key
-    GW->>A: GET /auth/validate
-    note right of A: Identify the caller,<br/>check permission and limits
-    A-->>GW: 200 and identity headers
-    GW->>S: Request with identity headers
-    S-->>GW: Response
-    GW-->>C: Response
-```
+![Sequence of the check on every request: the gateway asks auth-service, then forwards the request with identity headers](../images/workflow-access-check.svg)
 
 Permissions are defined in one place, `services/auth-service/api_permissions.json`, which maps a
 method and path to a permission. auth-service and platform-core-service also check the caller's
@@ -207,49 +145,7 @@ inference-service has no database. Tables, columns and links between the two dat
 
 ## A note on observability scope
 
-![Observability pipeline: logs and spans go through Fluent Bit to OpenSearch, and metrics go to Prometheus](../images/observability.png)
-
-<details>
-<summary>Mermaid source (observability.mmd)</summary>
-
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-flowchart LR
-    ALL("🔐 auth-service<br/>🧩 platform-core-service<br/>⏰ consumers and jobs"):::svc
-    INF("⚙️ inference-service"):::svc
-
-    K("📨 Kafka<br/>kafka-topic-otel-trace"):::obs
-    FB("🔀 Fluent Bit"):::obs
-    PROM[("📈 Prometheus")]:::store
-    OSL[("🔎 OpenSearch<br/>logs-*")]:::store
-    OST[("🔎 OpenSearch<br/>traces-*")]:::store
-    AM("🔔 Alertmanager"):::ui
-    GRAF("📊 Grafana<br/>:3001"):::ui
-    DASH("📊 OpenSearch Dashboards<br/>:5601"):::ui
-    CORE("🧩 platform-core-service<br/>trace search,<br/>monitoring alerts"):::svc
-
-    ALL -- "logs" --> FB
-    INF -- "logs" --> FB
-    INF == "spans" ==> K
-    K == "spans" ==> FB
-    INF -. "metrics" .-> PROM
-
-    FB -- "logs" --> OSL
-    FB == "spans" ==> OST
-    PROM -. "charts" .-> GRAF
-    PROM -. "firing alerts" .-> AM
-    OSL -- "search" --> DASH
-    OST -- "search" --> DASH
-    OST == "trace search" ==> CORE
-    PROM -. "error rate, latency" .-> CORE
-
-    classDef svc   fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
-    classDef store fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
-    classDef obs   fill:#ffedd5,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12;
-    classDef ui    fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#4c1d95;
-```
-
-</details>
+![Observability pipeline: logs and spans go through Fluent Bit to OpenSearch, and metrics go to Prometheus](../images/observability.svg)
 
 1. **Logs:** every service writes structured logs. Fluent Bit ships them to OpenSearch `logs-*`.
 2. **Traces:** only inference-service creates spans. They go to Kafka, then Fluent Bit, then

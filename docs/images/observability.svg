@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="560" viewBox="-12 -12 1024 560" font-family="-apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>Logs, traces and metrics</title>
+<defs>
+<marker id="a1e3a5f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1e3a5f"/></marker>
+<marker id="a2563eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+<marker id="a4f46e5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker>
+<marker id="ac2410c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/></marker>
+<marker id="a0d9488" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0d9488"/></marker>
+<marker id="a0f766e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/></marker>
+<marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+<marker id="a334155" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+</defs>
+<rect x="-12" y="-12" width="1024" height="560" fill="#ffffff"/>
+<rect x="4" y="8" width="992" height="104" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="22" y="33" font-size="14.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">Logs, from every service and worker</text>
+<rect x="22.0" y="44.0" width="199.3" height="56" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="121.65" y="68.5" font-size="14" fill="#065f46" font-weight="bold" text-anchor="middle">Services and workers</text><text x="121.65" y="85.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">structured JSON logs</text>
+<rect x="251.3" y="44.0" width="199.3" height="56" rx="8" fill="#ffffff" stroke="#c2410c" stroke-width="1.8"/><text x="350.95000000000005" y="68.5" font-size="14" fill="#9a3412" font-weight="bold" text-anchor="middle">Fluent Bit</text><text x="350.95000000000005" y="85.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">ships the logs</text>
+<polyline points="221.3,72.0 248.3,72.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<rect x="480.7" y="44.0" width="199.3" height="56" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.8"/><text x="580.35" y="68.5" font-size="14" fill="#334155" font-weight="bold" text-anchor="middle">OpenSearch</text><text x="580.35" y="85.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">logs-*</text>
+<polyline points="450.7,72.0 477.7,72.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<polyline points="680,72.0 725,72.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<rect x="728" y="44.0" width="250" height="56" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.8"/><text x="853.0" y="68.5" font-size="14" fill="#1e293b" font-weight="bold" text-anchor="middle">OpenSearch Dashboards</text><text x="853.0" y="85.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">search  :5601</text>
+<rect x="4" y="126" width="992" height="164" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="22" y="151" font-size="14.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">Traces, from inference-service only</text>
+<rect x="22.0" y="192.0" width="142.0" height="56" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="93.0" y="216.5" font-size="14" fill="#065f46" font-weight="bold" text-anchor="middle">inference-service</text><text x="93.0" y="233.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">spans</text>
+<rect x="194.0" y="192.0" width="142.0" height="56" rx="8" fill="#ffffff" stroke="#c2410c" stroke-width="1.8"/><text x="265.0" y="216.5" font-size="14" fill="#9a3412" font-weight="bold" text-anchor="middle">Kafka</text><text x="265.0" y="233.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">kafka-topic-otel-trace</text>
+<polyline points="164.0,220.0 191.0,220.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<rect x="366.0" y="192.0" width="142.0" height="56" rx="8" fill="#ffffff" stroke="#c2410c" stroke-width="1.8"/><text x="437.0" y="216.5" font-size="14" fill="#9a3412" font-weight="bold" text-anchor="middle">Fluent Bit</text><text x="437.0" y="233.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">ships the spans</text>
+<polyline points="336.0,220.0 363.0,220.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<rect x="538.0" y="192.0" width="142.0" height="56" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.8"/><text x="609.0" y="216.5" font-size="14" fill="#334155" font-weight="bold" text-anchor="middle">OpenSearch</text><text x="609.0" y="233.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">traces-*</text>
+<polyline points="508.0,220.0 535.0,220.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<polyline points="680,220.0 696,220.0 696,190.0 725,190.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<rect x="728" y="166.0" width="250" height="48" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="853.0" y="186.5" font-size="14" fill="#065f46" font-weight="bold" text-anchor="middle">platform-core-service</text><text x="853.0" y="203.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">trace search</text>
+<polyline points="680,220.0 696,220.0 696,250.0 725,250.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<rect x="728" y="226.0" width="250" height="48" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.8"/><text x="853.0" y="246.5" font-size="14" fill="#1e293b" font-weight="bold" text-anchor="middle">OpenSearch Dashboards</text><text x="853.0" y="263.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">search  :5601</text>
+<rect x="4" y="304" width="992" height="224" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="22" y="329" font-size="14.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">Metrics, from inference-service only</text>
+<rect x="22.0" y="400.0" width="314.0" height="56" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="179.0" y="424.5" font-size="14" fill="#065f46" font-weight="bold" text-anchor="middle">inference-service</text><text x="179.0" y="441.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">/enterprise/metrics</text>
+<rect x="366.0" y="400.0" width="314.0" height="56" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.8"/><text x="523.0" y="424.5" font-size="14" fill="#334155" font-weight="bold" text-anchor="middle">Prometheus</text><text x="523.0" y="441.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">collects and stores</text>
+<polyline points="336.0,428.0 363.0,428.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<polyline points="680,428.0 696,428.0 696,368.0 725,368.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<rect x="728" y="344.0" width="250" height="48" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.8"/><text x="853.0" y="364.5" font-size="14" fill="#1e293b" font-weight="bold" text-anchor="middle">Grafana</text><text x="853.0" y="381.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">charts  :3001</text>
+<polyline points="680,428.0 725,428.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<rect x="728" y="404.0" width="250" height="48" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.8"/><text x="853.0" y="424.5" font-size="14" fill="#1e293b" font-weight="bold" text-anchor="middle">Alertmanager</text><text x="853.0" y="441.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">firing alerts</text>
+<polyline points="680,428.0 696,428.0 696,488.0 725,488.0" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<rect x="728" y="464.0" width="250" height="48" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="853.0" y="484.5" font-size="14" fill="#065f46" font-weight="bold" text-anchor="middle">platform-core-service</text><text x="853.0" y="501.5" font-size="12" fill="#334155" font-weight="normal" text-anchor="middle">error rate and latency alerts</text>
+</svg>

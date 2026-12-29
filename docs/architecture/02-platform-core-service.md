@@ -54,26 +54,7 @@ shared configuration.
 
 ## Component layout
 
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-flowchart LR
-    R["routes<br/>API endpoints"] -- "calls" --> S["services<br/>catalogue, policies, usage,<br/>alerts, notifications"]
-    S -- "reads, writes" --> P["repositories<br/>data access"]
-    P -- "SQL" --> PG[("🗄️ core database")]
-    P -- "SQL, read only" --> AD[("🗄️ auth database")]
-    S -- "cache" --> RD[("⚡ Redis")]
-    S -- "search traces" --> OS[("🔎 OpenSearch")]
-    S -- "read metrics,<br/>write alert rules" --> PR["📈 Prometheus,<br/>Alertmanager"]
-    S -- "events" --> K("📨 Kafka")
-
-    classDef svc     fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
-    classDef store   fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
-    classDef backend fill:#f1f5f9,stroke:#475569,stroke-width:1.5px,color:#1e293b;
-    classDef obs     fill:#ffedd5,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12;
-    class R,S,P svc
-    class PG,AD,RD,OS,PR store
-    class K obs
-```
+![Layers inside platform-core-service, and the stores and services they use](../images/components-platform-core-service.svg)
 
 | Layer | Modules |
 |-------|---------|

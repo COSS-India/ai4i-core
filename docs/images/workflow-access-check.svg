@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="498" viewBox="-12 -12 1024 498" font-family="-apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>How every request is checked</title>
+<defs>
+<marker id="a1e3a5f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1e3a5f"/></marker>
+<marker id="a2563eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+<marker id="a4f46e5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker>
+<marker id="ac2410c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/></marker>
+<marker id="a0d9488" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0d9488"/></marker>
+<marker id="a0f766e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/></marker>
+<marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+<marker id="a334155" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+</defs>
+<rect x="-12" y="-12" width="1024" height="498" fill="#ffffff"/>
+<line x1="130" y1="70" x2="130" y2="470" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<line x1="380" y1="70" x2="380" y2="470" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<line x1="630" y1="70" x2="630" y2="470" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<line x1="880" y1="70" x2="880" y2="470" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<rect x="237.1" y="84" width="62.9" height="19" fill="#ffffff"/>
+<rect x="215.5" y="114.5" width="106.0" height="17.5" fill="#ffffff"/>
+<rect x="459.6" y="144" width="117.8" height="19" fill="#ffffff"/>
+<rect x="462.0" y="174.5" width="113.0" height="17.5" fill="#ffffff"/>
+<rect x="475.7" y="252" width="31.5" height="19" fill="#ffffff"/>
+<rect x="431.5" y="282.5" width="120.0" height="17.5" fill="#ffffff"/>
+<rect x="473.6" y="312" width="62.9" height="19" fill="#ffffff"/>
+<rect x="424.0" y="342.5" width="162.0" height="17.5" fill="#ffffff"/>
+<rect x="719.6" y="368" width="70.7" height="19" fill="#ffffff"/>
+<rect x="206.1" y="416" width="70.7" height="19" fill="#ffffff"/>
+<rect x="35.0" y="8" width="190" height="62" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/><text x="130.0" y="35.4" font-size="15" fill="#1e3a5f" font-weight="bold" text-anchor="middle">Caller</text><text x="130.0" y="53.4" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">portal or client application</text>
+<rect x="305.0" y="8" width="150" height="62" rx="8" fill="#1e3a5f" stroke="none" stroke-width="1.8"/><text x="380.0" y="35.4" font-size="15" fill="#ffffff" font-weight="bold" text-anchor="middle">APISIX</text><text x="380.0" y="53.4" font-size="13" fill="#cbd5e1" font-weight="normal" text-anchor="middle">gateway</text>
+<rect x="550.0" y="8" width="160" height="62" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="630.0" y="35.4" font-size="15" fill="#065f46" font-weight="bold" text-anchor="middle">auth-service</text><text x="630.0" y="53.4" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">:8081</text>
+<rect x="785.0" y="8" width="190" height="62" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="880.0" y="35.4" font-size="15" fill="#065f46" font-weight="bold" text-anchor="middle">Target service</text><text x="880.0" y="53.4" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">platform-core or inference</text>
+<polyline points="130,108 377,108" fill="none" stroke="#2563eb" stroke-width="2.2" marker-end="url(#a2563eb)"/>
+<circle cx="146" cy="108" r="10.5" fill="#2563eb"/><text x="146" y="112.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">1</text>
+<text x="268.5" y="97" font-size="14" fill="#1e3a5f" font-weight="bold" text-anchor="middle">request</text>
+<text x="268.5" y="126" font-size="12.5" fill="#0f172a" font-weight="normal" text-anchor="middle">JWT or API key</text>
+<polyline points="380,168 627,168" fill="none" stroke="#2563eb" stroke-width="2.2" marker-end="url(#a2563eb)"/>
+<circle cx="396" cy="168" r="10.5" fill="#2563eb"/><text x="396" y="172.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">2</text>
+<text x="518.5" y="157" font-size="14" fill="#1e3a5f" font-weight="bold" text-anchor="middle">/auth/validate</text>
+<text x="518.5" y="186" font-size="12.5" fill="#0f172a" font-weight="normal" text-anchor="middle">method and path</text>
+<rect x="439.5" y="204" width="381.0" height="30" rx="6" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="630" y="224" font-size="13" fill="#065f46" font-weight="bold" text-anchor="middle">identifies the caller, checks permission and limits</text>
+<polyline points="630,276 383,276" fill="none" stroke="#0d9488" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#a0d9488)"/>
+<circle cx="614" cy="276" r="10.5" fill="#0d9488"/><text x="614" y="280.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">3</text>
+<text x="491.5" y="265" font-size="14" fill="#065f46" font-weight="bold" text-anchor="middle">200</text>
+<text x="491.5" y="294" font-size="12.5" fill="#0f172a" font-weight="normal" text-anchor="middle">identity headers</text>
+<polyline points="380,336 877,336" fill="none" stroke="#2563eb" stroke-width="2.2" marker-end="url(#a2563eb)"/>
+<circle cx="396" cy="336" r="10.5" fill="#2563eb"/><text x="396" y="340.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">4</text>
+<text x="505" y="325" font-size="14" fill="#1e3a5f" font-weight="bold" text-anchor="middle">request</text>
+<text x="505" y="354" font-size="12.5" fill="#0f172a" font-weight="normal" text-anchor="middle">identity headers added</text>
+<polyline points="880,392 383,392" fill="none" stroke="#0d9488" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#a0d9488)"/>
+<circle cx="864" cy="392" r="10.5" fill="#0d9488"/><text x="864" y="396.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">5</text>
+<text x="755" y="381" font-size="14" fill="#065f46" font-weight="bold" text-anchor="middle">response</text>
+<polyline points="380,440 133,440" fill="none" stroke="#0d9488" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#a0d9488)"/>
+<circle cx="364" cy="440" r="10.5" fill="#0d9488"/><text x="364" y="444.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">6</text>
+<text x="241.5" y="429" font-size="14" fill="#065f46" font-weight="bold" text-anchor="middle">response</text>
+</svg>

@@ -63,12 +63,12 @@ Any national, state, or institutional entity that takes AI4I-Orchestrate and run
 The platform is **three application microservices** behind an APISIX gateway, with a set of
 background workers that bill usage and send notifications. They share PostgreSQL, Redis and Kafka.
 
-![Architecture overview: portal and client applications, the APISIX gateway, three services, background workers and the data stores](./docs/images/architecture.png)
+![Architecture overview: portal and client applications, the APISIX gateway, three services, background workers and the data stores](./docs/images/architecture.svg)
 
-<!-- Source: docs/images/architecture.mmd — regenerate with:
-     npx @mermaid-js/mermaid-cli -i docs/images/architecture.mmd -o docs/images/architecture.png -b white -s 2 -->
+<!-- Source: docs/images/source/system.py. Regenerate with:
+     python3 docs/images/source/build.py -->
 
-> The numbers show the order of one inference request. The dotted line is Redis (limits and cache).
+> The numbers show the order of one inference request. The dashed arrow is Redis (limits and cache).
 > Full description: **[docs/architecture/00-overview.md](./docs/architecture/00-overview.md)**, start
 > here.
 > Every external request is authorized at the gateway via auth-service `/auth/validate`
@@ -311,16 +311,16 @@ New versions are published as a PyPI package (`ai4i-core`). Release notes are on
   **Kafka (`kafka-topic-otel-trace`) → Fluent Bit → OpenSearch `traces-*`**, queried via
   platform-core's `/telemetry/traces/search`.
 
-![Observability pipeline: logs from all services and spans from inference-service go through Fluent Bit into OpenSearch, metrics go to Prometheus](./docs/images/observability.png)
+![Observability pipeline: logs from all services and spans from inference-service go through Fluent Bit into OpenSearch, metrics go to Prometheus](./docs/images/observability.svg)
 
-<!-- Source: docs/images/observability.mmd — regenerate with:
-     npx @mermaid-js/mermaid-cli -i docs/images/observability.mmd -o docs/images/observability.png -b white -s 2 -->
+<!-- Source: docs/images/source/system.py. Regenerate with:
+     python3 docs/images/source/build.py -->
 
-> **Logs** (thin arrows): every service writes structured JSON to stdout → **Fluent Bit**
-> tails it → OpenSearch **`logs-*`**. **Traces** (thick arrows): inference-service spans →
+> **Logs** (top row): every service writes structured JSON to stdout → **Fluent Bit**
+> tails it → OpenSearch **`logs-*`**. **Traces** (middle row): inference-service spans →
 > **Kafka** → Fluent Bit (`in_kafka`, lifts the span payload) → OpenSearch **`traces-*`**.
 > Both are viewable in **OpenSearch Dashboards**; platform-core reads `traces-*` for the
-> trace API. **Metrics** (dotted arrows) go to Prometheus, then to Grafana, Alertmanager and
+> trace API. **Metrics** (bottom row) go to Prometheus, then to Grafana, Alertmanager and
 > platform-core's monitoring alerts.
 
 ## 📄 License

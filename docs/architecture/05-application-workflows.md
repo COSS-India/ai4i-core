@@ -6,34 +6,7 @@ The main flows of AI Switch, from sign-in to billing. The components are describ
 
 ## Setting up an institution
 
-![Setup flow: the Adopter Admin sets up models, services, tiers and the institution, the Institution Admin sets up users, Applications and API keys, and the client application calls the APIs](../images/workflow-admin-setup.png)
-
-<details>
-<summary>Mermaid source (workflow-admin-setup.mmd)</summary>
-
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-flowchart TB
-    subgraph PA["🛠️ Adopter Admin"]
-        direction LR
-        P1["1. Register the model"]:::svc -- "then" --> P2["2. Create the service,<br/>test it, publish it"]:::svc -- "then" --> P3["3. Create a tier:<br/>quotas and rate limit"]:::svc -- "then" --> P4["4. Create the institution,<br/>assign tier and budget"]:::svc
-    end
-    subgraph IA["🏛️ Institution Admin"]
-        direction LR
-        I1["5. Open the setup link,<br/>set a password"]:::client -- "then" --> I2["6. Add users"]:::client -- "then" --> I3["7. Create an Application:<br/>PII policies, fallbacks"]:::client -- "then" --> I4["8. Create an API key<br/>with a budget share"]:::client
-    end
-    subgraph CA["💻 Client application"]
-        direction LR
-        C1["9. Call the inference APIs<br/>with the API key"]:::client
-    end
-    PA -- "setup link by email" --> IA
-    IA -- "API key" --> CA
-
-    classDef client fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#4c1d95;
-    classDef svc    fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
-```
-
-</details>
+![Setup flow: the Adopter Admin sets up models, services, tiers and the institution, the Institution Admin sets up users, Applications and API keys, and the client application calls the APIs](../images/workflow-admin-setup.svg)
 
 1. The Adopter Admin registers a model, then creates a service that runs it. The endpoint is tested
    before the service is saved. Publishing the service makes it available.
@@ -48,46 +21,7 @@ flowchart TB
 
 ## Signing in to the portal
 
-![Sequence of a portal sign-in, and of the check made on every request after it](../images/workflow-sign-in.png)
-
-<details>
-<summary>Mermaid source (workflow-sign-in.mmd)</summary>
-
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-sequenceDiagram
-    autonumber
-    actor U as User
-    participant P as 🖥️ Portal
-    participant GW as 🚪 APISIX gateway
-    participant A as 🔐 auth-service
-    participant R as ⚡ Redis
-    participant S as 🧩 Target service
-
-    note over U,S: Signing in
-    U->>P: Email and password
-    P->>GW: POST /auth/login
-    GW->>A: Forward (no token needed)
-    note right of A: Check the account and institution<br/>status, then the password
-    A-->>P: Access token (60 min), refresh token (7 days)
-
-    note over U,S: Every request after that
-    P->>GW: Request with the access token
-    GW->>A: GET /auth/validate
-    note right of A: Check signature (RS256) and expiry
-    A->>R: Has this user signed out?
-    note right of A: Check that the role holds the permission
-    alt allowed
-        A-->>GW: 200 and identity headers
-        GW->>S: Request with identity headers
-        S-->>P: Response
-    else refused
-        A-->>GW: 401 or 403
-        GW-->>P: Error, the service is not called
-    end
-```
-
-</details>
+![Sequence of a portal sign-in, and of the check made on every request after it](../images/workflow-sign-in.svg)
 
 Other ways to get an account or a session:
 
@@ -140,45 +74,7 @@ not billed.
 
 ## An inference request
 
-![Sequence of one inference request from the client, through the gateway and the services, to the model server and back](../images/workflow-api-request.png)
-
-<details>
-<summary>Mermaid source (workflow-api-request.mmd)</summary>
-
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-sequenceDiagram
-    autonumber
-    actor C as Client application
-    participant GW as 🚪 APISIX gateway
-    participant A as 🔐 auth-service
-    participant I as ⚙️ inference-service
-    participant PC as 🧩 platform-core-service
-    participant M as 🤖 Model server
-    participant K as 📨 Kafka
-
-    C->>GW: Request with API key
-    GW->>A: Validate key, method and path
-    A-->>GW: 200 and identity headers
-    note over GW: Count the rate limit
-    GW->>I: Request with identity headers
-    opt service record not in memory
-        I->>PC: Look up the service
-        PC-->>I: Endpoint and settings
-    end
-    note over I: Check published status and tier
-    note over I: Chat with a PII policy:<br/>mask the prompt
-    I->>M: Run the model
-    opt timeout, no connection or 5xx
-        I->>M: Try the next fallback service
-    end
-    M-->>I: Result
-    note over I: Chat with a PII policy:<br/>restore or mask the reply
-    I-->>C: Response
-    I-)K: Usage and trace spans (after the reply)
-```
-
-</details>
+![Sequence of one inference request from the client, through the gateway and the services, to the model server and back](../images/workflow-api-request.svg)
 
 1. The gateway checks the API key and the limits, then forwards the request with identity headers.
 2. inference-service finds the service named in the request. The record comes from its memory, or from
@@ -194,41 +90,7 @@ sequenceDiagram
 
 ## Billing and limits
 
-![Sequence of billing: a usage span becomes a charge, a limit flag when a budget or quota is used up, and an email when an alert level is crossed](../images/workflow-billing.png)
-
-<details>
-<summary>Mermaid source (workflow-billing.mmd)</summary>
-
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-sequenceDiagram
-    autonumber
-    participant I as ⚙️ inference-service
-    participant K as 📨 Kafka
-    participant B as 💳 payperuse consumer
-    participant PG as 🗄️ PostgreSQL (core)
-    participant A as 🔐 auth-service
-    participant R as ⚡ Redis
-    participant N as 🔔 notifications consumer
-    actor U as Institution users
-
-    I-)K: Span with units used
-    K->>B: Read the span
-    note over B: Price the units
-    B->>PG: Add to key budget, monthly quota and usage row
-    opt budget or quota used up
-        B->>A: Mark the limit as reached
-        A->>R: Set the flag on the key
-        note over R: The next request gets 429
-    end
-    opt alert level crossed
-        B-)K: Notification event
-        K->>N: Read the event
-        N->>U: Email
-    end
-```
-
-</details>
+![Sequence of billing: a usage span becomes a charge, a limit flag when a budget or quota is used up, and an email when an alert level is crossed](../images/workflow-billing.svg)
 
 1. The payperuse consumer reads the span and prices the units with the price of the service that
    answered.

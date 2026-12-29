@@ -1,0 +1,223 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="717" viewBox="-12 -12 1024 717" font-family="-apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>Catalogue, tier and usage tables of ai4iplatform_core</title>
+<defs>
+<marker id="a1e3a5f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1e3a5f"/></marker>
+<marker id="a2563eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+<marker id="a4f46e5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker>
+<marker id="ac2410c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/></marker>
+<marker id="a0d9488" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0d9488"/></marker>
+<marker id="a0f766e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/></marker>
+<marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+<marker id="a334155" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+</defs>
+<rect x="-12" y="-12" width="1024" height="717" fill="#ffffff"/>
+<polyline points="290,160.5 340,160.5 340,65.5 352,65.5" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a334155)"/><text x="298" y="155.5" font-size="11" fill="#334155" font-weight="bold" text-anchor="start">n</text>
+<polyline points="290,179.5 326,179.5 326,320.5 352,320.5" fill="none" stroke="#0f766e" stroke-width="1.8" marker-end="url(#a0f766e)"/><text x="298" y="174.5" font-size="11" fill="#0f766e" font-weight="bold" text-anchor="start">n</text>
+<polyline points="290,141.5 312,141.5 312,486.5 352,486.5" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#a64748b)"/><text x="298" y="136.5" font-size="11" fill="#64748b" font-weight="bold" text-anchor="start">n</text>
+<polyline points="290,456.5 340,456.5 340,65.5 352,65.5" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a334155)"/><text x="298" y="451.5" font-size="11" fill="#334155" font-weight="bold" text-anchor="start">n</text>
+<polyline points="290,475.5 326,475.5 326,320.5 352,320.5" fill="none" stroke="#0f766e" stroke-width="1.8" marker-end="url(#a0f766e)"/><text x="298" y="470.5" font-size="11" fill="#0f766e" font-weight="bold" text-anchor="start">n</text>
+<polyline points="290,437.5 312,437.5 312,486.5 352,486.5" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#a64748b)"/><text x="298" y="432.5" font-size="11" fill="#64748b" font-weight="bold" text-anchor="start">n</text>
+<polyline points="710,323.5 676,323.5 676,320.5 648,320.5" fill="none" stroke="#0f766e" stroke-width="1.8" marker-end="url(#a0f766e)"/><text x="702" y="318.5" font-size="11" fill="#0f766e" font-weight="bold" text-anchor="end">n</text>
+<polyline points="710,304.5 662,304.5 662,486.5 648,486.5" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#a64748b)"/><text x="702" y="299.5" font-size="11" fill="#64748b" font-weight="bold" text-anchor="end">n</text>
+<polyline points="710,510.5 676,510.5 676,320.5 648,320.5" fill="none" stroke="#0f766e" stroke-width="1.8" marker-end="url(#a0f766e)"/><text x="702" y="505.5" font-size="11" fill="#0f766e" font-weight="bold" text-anchor="end">n</text>
+<polyline points="710,491.5 662,491.5 662,486.5 648,486.5" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#a64748b)"/><text x="702" y="486.5" font-size="11" fill="#64748b" font-weight="bold" text-anchor="end">n</text>
+<polyline points="645,103.5 676,103.5 676,65.5 707,65.5" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a334155)"/><text x="653" y="98.5" font-size="11" fill="#334155" font-weight="bold" text-anchor="start">n</text>
+<rect x="0" y="4" width="290" height="266" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<path d="M0.9,34 v-21.1 a7,7 0 0 1 7,-7 h274.2 a7,7 0 0 1 7,7 v21.1 z" fill="#f0fdfa"/>
+<line x1="0" y1="34" x2="290" y2="34" stroke="#0d9488" stroke-width="1"/>
+<text x="12" y="24" font-size="12.8" fill="#065f46" font-weight="bold" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">usage_events</text>
+<text x="12" y="50.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">PK</text>
+<text x="34" y="50.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">correlation_id</text>
+<text x="278" y="50.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="12" y="69.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">PK</text>
+<text x="34" y="69.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">occurred_at</text>
+<text x="278" y="69.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">timestamptz</text>
+<text x="34" y="88.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tenant_id</text>
+<text x="278" y="88.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int, auth: tenants.id</text>
+<text x="34" y="107.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">application_id</text>
+<text x="278" y="107.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int, auth: applications.id</text>
+<text x="34" y="126.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">api_key_id</text>
+<text x="278" y="126.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int, auth: api_key.id</text>
+<text x="12" y="145.5" font-size="10.5" fill="#9a3412" font-weight="bold" text-anchor="start">FK</text>
+<text x="34" y="145.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tier_id</text>
+<text x="278" y="145.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">uuid</text>
+<text x="12" y="164.5" font-size="10.5" fill="#9a3412" font-weight="bold" text-anchor="start">FK</text>
+<text x="34" y="164.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">service_id</text>
+<text x="278" y="164.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="12" y="183.5" font-size="10.5" fill="#9a3412" font-weight="bold" text-anchor="start">FK</text>
+<text x="34" y="183.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">inference_type_id</text>
+<text x="278" y="183.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int</text>
+<text x="34" y="202.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">status_code</text>
+<text x="278" y="202.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">smallint</text>
+<text x="34" y="221.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">total_units</text>
+<text x="278" y="221.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">numeric</text>
+<text x="34" y="240.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">total_cost</text>
+<text x="278" y="240.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">numeric</text>
+<text x="34" y="259.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">response_time_ms</text>
+<text x="278" y="259.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int</text>
+<rect x="0" y="300" width="290" height="247" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<path d="M0.9,330 v-21.1 a7,7 0 0 1 7,-7 h274.2 a7,7 0 0 1 7,7 v21.1 z" fill="#f0fdfa"/>
+<line x1="0" y1="330" x2="290" y2="330" stroke="#0d9488" stroke-width="1"/>
+<text x="12" y="320" font-size="12.8" fill="#065f46" font-weight="bold" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">daily_usage</text>
+<text x="12" y="346.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">PK</text>
+<text x="34" y="346.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">id</text>
+<text x="278" y="346.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">bigint</text>
+<text x="12" y="365.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">PK</text>
+<text x="34" y="365.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">usage_date</text>
+<text x="278" y="365.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">date</text>
+<text x="34" y="384.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tenant_id</text>
+<text x="278" y="384.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int, auth: tenants.id</text>
+<text x="34" y="403.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">application_id</text>
+<text x="278" y="403.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int, auth: applications.id</text>
+<text x="34" y="422.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">api_key_id</text>
+<text x="278" y="422.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int, auth: api_key.id</text>
+<text x="12" y="441.5" font-size="10.5" fill="#9a3412" font-weight="bold" text-anchor="start">FK</text>
+<text x="34" y="441.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tier_id</text>
+<text x="278" y="441.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">uuid</text>
+<text x="12" y="460.5" font-size="10.5" fill="#9a3412" font-weight="bold" text-anchor="start">FK</text>
+<text x="34" y="460.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">service_id</text>
+<text x="278" y="460.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="12" y="479.5" font-size="10.5" fill="#9a3412" font-weight="bold" text-anchor="start">FK</text>
+<text x="34" y="479.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">inference_type_id</text>
+<text x="278" y="479.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int</text>
+<text x="34" y="498.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">request_count</text>
+<text x="278" y="498.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">bigint</text>
+<text x="34" y="517.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">total_units</text>
+<text x="278" y="517.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">numeric</text>
+<text x="34" y="536.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">cost</text>
+<text x="278" y="536.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">numeric</text>
+<rect x="355" y="4" width="290" height="247" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<path d="M355.9,34 v-21.1 a7,7 0 0 1 7,-7 h274.2 a7,7 0 0 1 7,7 v21.1 z" fill="#f0fdfa"/>
+<line x1="355" y1="34" x2="645" y2="34" stroke="#0d9488" stroke-width="1"/>
+<text x="367" y="24" font-size="12.8" fill="#065f46" font-weight="bold" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">mm_services</text>
+<text x="367" y="50.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">PK</text>
+<text x="389" y="50.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">id</text>
+<text x="633" y="50.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">uuid</text>
+<text x="367" y="69.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">UK</text>
+<text x="389" y="69.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">service_id</text>
+<text x="633" y="69.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="389" y="88.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">name</text>
+<text x="633" y="88.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="367" y="107.5" font-size="10.5" fill="#9a3412" font-weight="bold" text-anchor="start">FK</text>
+<text x="389" y="107.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">model_id</text>
+<text x="633" y="107.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="389" y="126.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">model_version</text>
+<text x="633" y="126.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="389" y="145.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">endpoint</text>
+<text x="633" y="145.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="389" y="164.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">inference_server_type</text>
+<text x="633" y="164.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="389" y="183.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">llm_auth_token</text>
+<text x="633" y="183.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">text, encrypted</text>
+<text x="389" y="202.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">is_published</text>
+<text x="633" y="202.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">bool</text>
+<text x="389" y="221.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tier_ids</text>
+<text x="633" y="221.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar[], tiers.id</text>
+<text x="389" y="240.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">cost_per_unit</text>
+<text x="633" y="240.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">numeric</text>
+<rect x="355" y="278" width="290" height="133" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<path d="M355.9,308 v-21.1 a7,7 0 0 1 7,-7 h274.2 a7,7 0 0 1 7,7 v21.1 z" fill="#f0fdfa"/>
+<line x1="355" y1="308" x2="645" y2="308" stroke="#0d9488" stroke-width="1"/>
+<text x="367" y="298" font-size="12.8" fill="#065f46" font-weight="bold" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">inference_types</text>
+<text x="367" y="324.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">PK</text>
+<text x="389" y="324.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">id</text>
+<text x="633" y="324.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int</text>
+<text x="389" y="343.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">name</text>
+<text x="633" y="343.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="389" y="362.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">endpoint_patterns</text>
+<text x="633" y="362.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">text[]</text>
+<text x="389" y="381.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">unit</text>
+<text x="633" y="381.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="389" y="400.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">pricing</text>
+<text x="633" y="400.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<rect x="355" y="444" width="290" height="133" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<path d="M355.9,474 v-21.1 a7,7 0 0 1 7,-7 h274.2 a7,7 0 0 1 7,7 v21.1 z" fill="#f0fdfa"/>
+<line x1="355" y1="474" x2="645" y2="474" stroke="#0d9488" stroke-width="1"/>
+<text x="367" y="464" font-size="12.8" fill="#065f46" font-weight="bold" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tiers</text>
+<text x="367" y="490.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">PK</text>
+<text x="389" y="490.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">id</text>
+<text x="633" y="490.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">uuid</text>
+<text x="389" y="509.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">name</text>
+<text x="633" y="509.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="389" y="528.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">status</text>
+<text x="633" y="528.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">enum</text>
+<text x="389" y="547.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">rate_limit</text>
+<text x="633" y="547.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int</text>
+<text x="389" y="566.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">is_active</text>
+<text x="633" y="566.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">bool</text>
+<rect x="710" y="4" width="290" height="209" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<path d="M710.9,34 v-21.1 a7,7 0 0 1 7,-7 h274.2 a7,7 0 0 1 7,7 v21.1 z" fill="#f0fdfa"/>
+<line x1="710" y1="34" x2="1000" y2="34" stroke="#0d9488" stroke-width="1"/>
+<text x="722" y="24" font-size="12.8" fill="#065f46" font-weight="bold" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">mm_models</text>
+<text x="722" y="50.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">PK</text>
+<text x="744" y="50.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">id</text>
+<text x="988" y="50.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">uuid</text>
+<text x="722" y="69.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">UK</text>
+<text x="744" y="69.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">model_id</text>
+<text x="988" y="69.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="744" y="88.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">version</text>
+<text x="988" y="88.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="744" y="107.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">version_status</text>
+<text x="988" y="107.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">enum</text>
+<text x="744" y="126.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">name</text>
+<text x="988" y="126.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="744" y="145.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">task</text>
+<text x="988" y="145.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">jsonb</text>
+<text x="744" y="164.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">languages</text>
+<text x="988" y="164.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">jsonb</text>
+<text x="744" y="183.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">inference_endpoint</text>
+<text x="988" y="183.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">jsonb</text>
+<text x="744" y="202.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">submitter</text>
+<text x="988" y="202.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">jsonb</text>
+<rect x="710" y="243" width="290" height="133" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<path d="M710.9,273 v-21.1 a7,7 0 0 1 7,-7 h274.2 a7,7 0 0 1 7,7 v21.1 z" fill="#f0fdfa"/>
+<line x1="710" y1="273" x2="1000" y2="273" stroke="#0d9488" stroke-width="1"/>
+<text x="722" y="263" font-size="12.8" fill="#065f46" font-weight="bold" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tier_quotas</text>
+<text x="722" y="289.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">PK</text>
+<text x="744" y="289.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">id</text>
+<text x="988" y="289.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">uuid</text>
+<text x="722" y="308.5" font-size="10.5" fill="#9a3412" font-weight="bold" text-anchor="start">FK</text>
+<text x="744" y="308.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tier_id</text>
+<text x="988" y="308.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">uuid</text>
+<text x="722" y="327.5" font-size="10.5" fill="#9a3412" font-weight="bold" text-anchor="start">FK</text>
+<text x="744" y="327.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">inference_type_id</text>
+<text x="988" y="327.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int</text>
+<text x="744" y="346.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">monthly_quota</text>
+<text x="988" y="346.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">numeric</text>
+<text x="744" y="365.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">pending_monthly_quota</text>
+<text x="988" y="365.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">numeric</text>
+<rect x="710" y="392" width="290" height="171" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<path d="M710.9,422 v-21.1 a7,7 0 0 1 7,-7 h274.2 a7,7 0 0 1 7,7 v21.1 z" fill="#f0fdfa"/>
+<line x1="710" y1="422" x2="1000" y2="422" stroke="#0d9488" stroke-width="1"/>
+<text x="722" y="412" font-size="12.8" fill="#065f46" font-weight="bold" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">quota_usage</text>
+<text x="722" y="438.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">PK</text>
+<text x="744" y="438.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">id</text>
+<text x="988" y="438.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">uuid</text>
+<text x="744" y="457.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tenant_id</text>
+<text x="988" y="457.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar, auth: tenants.id</text>
+<text x="744" y="476.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">billing_month</text>
+<text x="988" y="476.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">varchar</text>
+<text x="722" y="495.5" font-size="10.5" fill="#9a3412" font-weight="bold" text-anchor="start">FK</text>
+<text x="744" y="495.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tier_id</text>
+<text x="988" y="495.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">uuid</text>
+<text x="722" y="514.5" font-size="10.5" fill="#9a3412" font-weight="bold" text-anchor="start">FK</text>
+<text x="744" y="514.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">inference_type_id</text>
+<text x="988" y="514.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int</text>
+<text x="744" y="533.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">monthly_quota_snap</text>
+<text x="988" y="533.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">numeric</text>
+<text x="744" y="552.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">monthly_quota_used</text>
+<text x="988" y="552.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">numeric</text>
+<rect x="0" y="575" width="290" height="114" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<path d="M0.9,605 v-21.1 a7,7 0 0 1 7,-7 h274.2 a7,7 0 0 1 7,7 v21.1 z" fill="#f0fdfa"/>
+<line x1="0" y1="605" x2="290" y2="605" stroke="#0d9488" stroke-width="1"/>
+<text x="12" y="595" font-size="12.8" fill="#065f46" font-weight="bold" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">budget_usage</text>
+<text x="12" y="621.5" font-size="10.5" fill="#1e3a5f" font-weight="bold" text-anchor="start">PK</text>
+<text x="34" y="621.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">id</text>
+<text x="278" y="621.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">uuid</text>
+<text x="34" y="640.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">api_key_id</text>
+<text x="278" y="640.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">int, auth: api_key.id</text>
+<text x="34" y="659.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">api_key_budget_snap</text>
+<text x="278" y="659.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">numeric</text>
+<text x="34" y="678.5" font-size="11.8" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">api_key_budget_used</text>
+<text x="278" y="678.5" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="end">numeric</text>
+</svg>

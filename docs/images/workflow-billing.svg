@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="536" viewBox="-12 -12 1024 536" font-family="-apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>Billing and limits</title>
+<defs>
+<marker id="a1e3a5f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1e3a5f"/></marker>
+<marker id="a2563eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+<marker id="a4f46e5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker>
+<marker id="ac2410c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/></marker>
+<marker id="a0d9488" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0d9488"/></marker>
+<marker id="a0f766e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/></marker>
+<marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+<marker id="a334155" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+</defs>
+<rect x="-12" y="-12" width="1024" height="536" fill="#ffffff"/>
+<rect x="4" y="41" width="160" height="66" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="84.0" y="70.6" font-size="15.5" fill="#065f46" font-weight="bold" text-anchor="middle">inference-service</text><text x="84.0" y="88.6" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">runs the request</text>
+<rect x="278" y="41" width="120" height="66" rx="8" fill="#ffffff" stroke="#c2410c" stroke-width="1.8"/><text x="338.0" y="70.6" font-size="15.5" fill="#9a3412" font-weight="bold" text-anchor="middle">Kafka</text><text x="338.0" y="88.6" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">usage spans</text>
+<rect x="500" y="14" width="205" height="120" rx="12" fill="#fffbeb" stroke="#c2410c" stroke-width="2"/>
+<text x="602" y="40" font-size="15.5" fill="#9a3412" font-weight="bold" text-anchor="middle">payperuse consumer</text>
+<text x="602" y="64" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">price the units</text>
+<text x="602" y="83" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">add to budget and quota</text>
+<text x="602" y="102" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">write the usage row</text>
+<text x="602" y="121" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">compare with the limits</text>
+<rect x="790" y="14" width="206" height="120" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="1.8"/>
+<text x="893" y="40" font-size="15.5" fill="#334155" font-weight="bold" text-anchor="middle">PostgreSQL, core</text>
+<text x="804" y="68" font-size="12.5" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">budget_usage</text>
+<text x="982" y="68" font-size="12.5" fill="#334155" font-weight="normal" text-anchor="end">per key</text>
+<text x="804" y="92" font-size="12.5" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">quota_usage</text>
+<text x="982" y="92" font-size="12.5" fill="#334155" font-weight="normal" text-anchor="end">per month</text>
+<text x="804" y="116" font-size="12.5" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">usage_events</text>
+<text x="982" y="116" font-size="12.5" fill="#334155" font-weight="normal" text-anchor="end">per request</text>
+<polyline points="164,74 275,74" fill="none" stroke="#c2410c" stroke-width="2.2" marker-end="url(#ac2410c)"/>
+<circle cx="180" cy="74" r="10.5" fill="#c2410c"/><text x="180" y="78.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">1</text>
+<text x="233" y="62" font-size="13" fill="#9a3412" font-weight="bold" text-anchor="middle">units used</text>
+<polyline points="398,74 497,74" fill="none" stroke="#c2410c" stroke-width="2.2" marker-end="url(#ac2410c)"/>
+<circle cx="414" cy="74" r="10.5" fill="#c2410c"/><text x="414" y="78.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">2</text>
+<text x="455" y="62" font-size="13" fill="#9a3412" font-weight="bold" text-anchor="middle">read</text>
+<polyline points="705,74 787,74" fill="none" stroke="#c2410c" stroke-width="2.2" marker-end="url(#ac2410c)"/>
+<circle cx="721" cy="74" r="10.5" fill="#c2410c"/><text x="721" y="78.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">3</text>
+<text x="756" y="62" font-size="13" fill="#9a3412" font-weight="bold" text-anchor="middle">charge</text>
+<rect x="4" y="192" width="486" height="312" rx="14" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.8"/>
+<text x="22" y="217" font-size="13.5" fill="#065f46" font-weight="bold" text-anchor="start">A BUDGET OR QUOTA IS USED UP</text>
+<rect x="510" y="192" width="486" height="312" rx="14" fill="#fffbeb" stroke="#c2410c" stroke-width="1.8"/>
+<text x="528" y="217" font-size="13.5" fill="#9a3412" font-weight="bold" text-anchor="start">AN ALERT LEVEL IS CROSSED</text>
+<polyline points="560,134 560,162 330,162 330,235" fill="none" stroke="#c2410c" stroke-width="2.2" marker-end="url(#ac2410c)"/>
+<circle cx="330" cy="180" r="10.5" fill="#c2410c"/><text x="330" y="184.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">4</text>
+<text x="313" y="181" font-size="13" fill="#9a3412" font-weight="bold" text-anchor="end">mark the limit</text>
+<polyline points="645,134 645,162 836,162 836,235" fill="none" stroke="#c2410c" stroke-width="2.2" marker-end="url(#ac2410c)"/>
+<circle cx="836" cy="180" r="10.5" fill="#c2410c"/><text x="836" y="184.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">6</text>
+<text x="853" y="181" font-size="13" fill="#9a3412" font-weight="bold" text-anchor="start">event</text>
+<rect x="22" y="238" width="450" height="52" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/><text x="247.0" y="260.6" font-size="15" fill="#065f46" font-weight="bold" text-anchor="middle">auth-service</text><text x="247.0" y="278.1" font-size="12.5" fill="#334155" font-weight="normal" text-anchor="middle">internal API</text>
+<polyline points="330,290 330,337" fill="none" stroke="#0f766e" stroke-width="2.2" marker-end="url(#a0f766e)"/>
+<circle cx="330" cy="305" r="10.5" fill="#0f766e"/><text x="330" y="309.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">5</text>
+<text x="347" y="316" font-size="13" fill="#065f46" font-weight="bold" text-anchor="start">set the flag</text>
+<rect x="22" y="340" width="450" height="52" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.8"/><text x="247.0" y="362.4" font-size="15" fill="#334155" font-weight="bold" text-anchor="middle">Redis</text><text x="247.0" y="380.4" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">the key&#x27;s record</text>
+<polyline points="330,392 330,439" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a334155)"/>
+<text x="347" y="418" font-size="13" fill="#334155" font-weight="bold" text-anchor="start">next request</text>
+<rect x="22" y="442" width="450" height="44" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.8"/><text x="247.0" y="469.4" font-size="15" fill="#1e293b" font-weight="bold" text-anchor="middle">Refused with a 429</text>
+<rect x="528" y="238" width="450" height="52" rx="8" fill="#ffffff" stroke="#c2410c" stroke-width="1.8"/><text x="753.0" y="260.6" font-size="15" fill="#9a3412" font-weight="bold" text-anchor="middle">Kafka</text><text x="753.0" y="278.1" font-size="12.5" fill="#334155" font-weight="normal" text-anchor="middle" font-family="Menlo, 'SF Mono', Consolas, monospace">notification.events</text>
+<polyline points="836,290 836,337" fill="none" stroke="#c2410c" stroke-width="2.2" marker-end="url(#ac2410c)"/>
+<circle cx="836" cy="305" r="10.5" fill="#c2410c"/><text x="836" y="309.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">7</text>
+<text x="853" y="316" font-size="13" fill="#9a3412" font-weight="bold" text-anchor="start">read</text>
+<rect x="528" y="340" width="450" height="52" rx="8" fill="#ffffff" stroke="#c2410c" stroke-width="1.8"/><text x="753.0" y="362.4" font-size="15" fill="#9a3412" font-weight="bold" text-anchor="middle">notifications consumer</text><text x="753.0" y="380.4" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">sends the email</text>
+<polyline points="836,392 836,439" fill="none" stroke="#64748b" stroke-width="2.2" marker-end="url(#a64748b)"/>
+<circle cx="836" cy="407" r="10.5" fill="#64748b"/><text x="836" y="411.5" font-size="12" fill="#ffffff" font-weight="bold" text-anchor="middle">8</text>
+<text x="853" y="418" font-size="13" fill="#334155" font-weight="bold" text-anchor="start">email</text>
+<rect x="528" y="442" width="450" height="44" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/><text x="753.0" y="469.4" font-size="15" fill="#1e3a5f" font-weight="bold" text-anchor="middle">Institution users</text>
+</svg>

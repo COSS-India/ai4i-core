@@ -284,7 +284,7 @@ databases/
 | OpenSearch | `docker-compose/config/opensearch/` | Trace spans + container logs |
 | Fluent Bit | `docker-compose/config/fluent-bit/` | Ships logs and spans to OpenSearch |
 
-Full observability architecture diagram: [`docs/images/observability.mmd`](images/observability.mmd).
+Full observability architecture diagram: [`docs/images/observability.svg`](images/observability.svg).
 
 ---
 
