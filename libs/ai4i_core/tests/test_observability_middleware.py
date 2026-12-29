@@ -383,13 +383,13 @@ class TestEndpointLabels:
     def test_default_is_the_url_path_for_both(self):
         from ai4i_core.observability.middleware import _endpoint_labels
 
-        request = SimpleNamespace(state=SimpleNamespace())
+        request = SimpleNamespace(scope={}, state=SimpleNamespace())
         assert _endpoint_labels(request, "/api/v1/chat") == ("/api/v1/chat", "/api/v1/chat")
 
     def test_route_overrides(self):
         from ai4i_core.observability.middleware import _endpoint_labels
 
-        request = SimpleNamespace(state=SimpleNamespace(
+        request = SimpleNamespace(scope={}, state=SimpleNamespace(
             metrics_endpoint="/api/v1/responses/{response_id}", billed_endpoint="/api/v1/responses",
         ))
         assert _endpoint_labels(request, "/api/v1/responses/resp_1") == (
@@ -399,7 +399,7 @@ class TestEndpointLabels:
     def test_billed_defaults_to_the_metrics_endpoint(self):
         from ai4i_core.observability.middleware import _endpoint_labels
 
-        request = SimpleNamespace(state=SimpleNamespace(metrics_endpoint="/api/v1/x/{id}"))
+        request = SimpleNamespace(scope={}, state=SimpleNamespace(metrics_endpoint="/api/v1/x/{id}"))
         assert _endpoint_labels(request, "/api/v1/x/1") == ("/api/v1/x/{id}", "/api/v1/x/{id}")
 
     @pytest.mark.asyncio
@@ -423,3 +423,18 @@ class TestEndpointLabels:
             TestClient(app).post("/api/v1/nmt/inference", json={})
         assert schedule.call_args.kwargs["path"] == "/api/v1/nmt/{id}"
         assert schedule.call_args.kwargs["billed_path"] == "/api/v1/nmt/{id}"
+
+    def test_a_request_rejected_before_its_handler_is_labelled_by_route_pattern(self):
+        """A bad parameter fails validation before the handler can set
+        metrics_endpoint: the route pattern is used, never the raw id."""
+        app = FastAPI()
+        app.add_middleware(ObservabilityMiddleware, metrics_collector=MagicMock(), config=PluginConfig(enabled=True))
+
+        @app.get("/api/v1/responses/{response_id}/input_items")
+        async def items(response_id: str, limit: int = 20):
+            return {}
+
+        with patch.object(ObservabilityMiddleware, "_schedule_metrics") as schedule:
+            TestClient(app).get("/api/v1/responses/resp_secret/input_items?limit=abc")
+        assert schedule.call_args.kwargs["status_code"] == 422
+        assert schedule.call_args.kwargs["path"] == "/api/v1/responses/{response_id}/input_items"

@@ -58,8 +58,12 @@ def _endpoint_labels(request: Request, path: str) -> "tuple[str, str]":
     units). Both are the URL path unless the route set ``metrics_endpoint`` /
     ``billed_endpoint`` on request.state, e.g. a route whose path carries an
     id (one series per id otherwise) and whose units belong to another
-    endpoint (GET /responses/{id} bills a background POST /responses)."""
-    request_path = getattr(request.state, "metrics_endpoint", "") or path
+    endpoint (GET /responses/{id} bills a background POST /responses).
+    Without metrics_endpoint, a matched route's pattern is used rather than
+    the raw path, so a request rejected before its handler runs (a 4xx on a
+    bad parameter) still never labels by id."""
+    route = request.scope.get("route")
+    request_path = getattr(request.state, "metrics_endpoint", "") or getattr(route, "path", "") or path
     return request_path, getattr(request.state, "billed_endpoint", "") or request_path
 
 

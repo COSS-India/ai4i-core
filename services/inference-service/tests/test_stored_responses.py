@@ -281,6 +281,31 @@ def test_finished_response_billed_by_post_is_not_billed_again(harness, caller):
     assert len(_billed(spans)) == 1
 
 
+
+def test_an_error_reply_is_never_billed_even_with_usage(harness, caller):
+    """A 5xx reply that looks finished (status and usage) neither bills nor
+    takes the billed marker: the real finished response still bills once."""
+    model = _Model(_queued(), routes={("GET", "/v1/responses/resp_123"): (500, _reply(status="failed"))})
+    client, _, spans = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    assert client.get("/api/v1/responses/resp_123").status_code == 500
+    assert _billed(spans) == []
+    del model.routes[("GET", "/v1/responses/resp_123")]
+    model.created = _reply()
+    client.get("/api/v1/responses/resp_123")
+    assert len(_billed(spans)) == 1
+
+
+def test_a_failed_primary_with_usage_is_not_billed_beside_its_fallback(harness, caller):
+    def handler(request):
+        if request.url.host == "llm-host":
+            return httpx.Response(500, json=_reply(status="failed"))
+        return httpx.Response(200, json=_reply())
+    services = {"gemma": _service(), "backup": _service(base_endpoint="http://backup:8000", endpoint="http://backup:8000")}
+    client, _, spans = harness(services, handler, fallbacks=["backup"])
+    assert _post(client).status_code == 200
+    assert [s["service_id"] for s in _billed(spans)] == ["backup"]
+
 def test_cancel_forwards_and_bills_the_cancelled_response(harness, caller):
     cancelled = _reply(status="cancelled")
     model = _Model(_queued(), routes={("POST", "/v1/responses/resp_123/cancel"): (200, cancelled)})

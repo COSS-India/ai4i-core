@@ -1006,8 +1006,10 @@ class OpenAIProxyService:
                     infer_attrs["input_tokens"] = characters
                     set_llm_usage_input_tokens(characters)
                     set_llm_usage_model_name(model_attrs["model_name"])
-                elif isinstance(body, dict) and not speech and (
-                    # A retrieved response is billed once, when first seen finished.
+                elif isinstance(body, dict) and not speech and status_code < 400 and (
+                    # Never an error body (a /v1/responses one is kept, usage
+                    # and all). A retrieved response is billed once, when
+                    # first seen finished.
                     payload is not None or await response_store.claim_billing_of(body)
                 ):
                     input_tokens, output_tokens = get_llm_usage(body)
