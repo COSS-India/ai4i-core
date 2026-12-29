@@ -195,7 +195,6 @@ def test_every_parameter_reaches_the_model_unchanged(harness):
         "tool_choice": "auto",
         "text": {"format": {"type": "json_schema", "name": "answer", "schema": {"type": "object"}}},
         "reasoning": {"effort": "low", "summary": "auto"},
-        "previous_response_id": "resp_000",
         "store": True,
         "background": False,
         "include": ["reasoning.encrypted_content"],
@@ -533,12 +532,17 @@ def test_mask_payload_keeps_chat_behaviour_and_non_message_items():
         responses, _ = guardrail._mask_payload({"input": [
             {"type": "function_call_output", "call_id": "c1", "output": "Alice"},
             {"role": "user", "content": "Alice"},
+            {"type": "function_call_output", "call_id": "c2", "output": [{"type": "input_text", "text": "Alice"}]},
+            {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{}"},
         ]}, [MagicMock()])
         no_messages = guardrail._mask_for_audit_payload({"model": "gemma"}, [MagicMock()])
     assert chat["messages"][0]["content"] == "I am <PERSON_1>"
     assert chat["messages"][1]["content"] == [{"type": "text", "text": "Alice"}]
     assert chat_map == {"<PERSON_1>": "Alice"}
-    assert responses["input"][0] == {"type": "function_call_output", "call_id": "c1", "output": "Alice"}
+    # A tool result is masked like chat's tool message content.
+    assert responses["input"][0] == {"type": "function_call_output", "call_id": "c1", "output": "<PERSON_1>"}
     assert responses["input"][1]["content"] == "<PERSON_1>"
+    assert responses["input"][2]["output"] == [{"type": "input_text", "text": "<PERSON_1>"}]
+    assert responses["input"][3] == {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{}"}
     assert "instructions" not in responses
     assert no_messages == {"model": "gemma"}

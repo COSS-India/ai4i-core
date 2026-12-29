@@ -8,13 +8,14 @@ stubbed resolver, recorded ai-inference spans) and the in-memory Redis that
 conftest.py gives every test. ``caller`` sets who is calling, as the
 gateway's headers would.
 """
+import json
 from typing import Any, Dict, List
 from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
 
-from services import guardrail, response_store
+from services import guardrail, llm_service, response_store
 from services.guardrail import GuardrailContext
 from test_responses import _fake_mask, _reply, _service, _sse, _stream_events, harness  # noqa: F401
 
@@ -68,6 +69,43 @@ def _post(client, **body):
 def _billed(spans) -> List[Dict[str, Any]]:
     """The ai-inference spans that bill tokens."""
     return [s for s in spans if s.get("input_tokens")]
+
+
+# ── POST /responses: caller-chosen ids ───────────────────────────────────────
+
+def test_a_body_request_id_is_not_sent_to_the_model(harness, caller):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client, request_id="resp_someone_elses")
+    assert "request_id" not in json.loads(model.calls[0].content)
+
+
+def test_previous_response_id_of_the_caller_reaches_the_model(harness, caller):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    assert _post(client, previous_response_id="resp_123").status_code == 200
+    assert json.loads(model.calls[-1].content)["previous_response_id"] == "resp_123"
+
+
+@pytest.mark.parametrize("change", [{"tenant": "2"}, {"app": "11"}])
+def test_previous_response_id_of_someone_else_is_404_without_calling_a_model(harness, caller, change):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    caller.update(change)
+    _assert_not_found(_post(client, previous_response_id="resp_123"))
+    _assert_not_found(_post(client, previous_response_id="resp_unknown"), "resp_unknown")
+    assert len(model.calls) == 1
+
+
+def test_previous_response_id_with_redis_down_is_503(harness, caller, response_store_redis):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    response_store_redis.fail = True
+    resp = _post(client, previous_response_id="resp_123")
+    assert resp.status_code == 503
+    assert model.calls == []
 
 
 # ── Retrieve ─────────────────────────────────────────────────────────────────
@@ -382,6 +420,45 @@ def test_streamed_post_is_recorded_and_billed_by_its_own_stream(harness, caller)
     assert len(_billed(spans)) == 1                   # not billed twice
 
 
+def _stream_handler(events):
+    def handler(request):
+        if request.method == "POST":
+            return httpx.Response(200, content=_sse(events), headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json=_reply())
+    return handler
+
+
+def test_a_stream_whose_response_a_get_billed_first_is_not_billed_again(harness, caller, response_store_redis):
+    """A slow stream reader polling GET: the GET billed it, the stream's
+    terminal event must not bill it a second time."""
+    client, _, spans = harness({"gemma": _service()}, _stream_handler(_stream_events()))
+    response_store_redis.data["inference:responses:resp_123:billed"] = "1"
+    with client.stream("POST", "/api/v1/responses", json={"model": "gemma", "input": "hi", "stream": True}) as resp:
+        resp.read()
+    assert _billed(spans) == []
+
+
+def test_a_store_false_stream_is_billed_without_the_marker(harness, caller, response_store_redis):
+    client, _, spans = harness({"gemma": _service()}, _stream_handler(_stream_events()))
+    response_store_redis.fail = True
+    body = {"model": "gemma", "input": "hi", "stream": True, "store": False}
+    with client.stream("POST", "/api/v1/responses", json=body) as resp:
+        resp.read()
+    assert len(_billed(spans)) == 1
+
+
+def test_a_buffered_stream_is_recorded_at_response_created(harness, caller, response_store_redis):
+    """Under a PII policy the stream is buffered: a background stream the
+    client leaves before its end is still retrievable."""
+    ctx = GuardrailContext(applied_policy_ids=[7], policy_types=[MagicMock()], scopes=["input"])
+    events = _stream_events()[:3]                     # cut before the terminal event
+    with patch.object(guardrail, "_mask", new=_fake_mask):
+        client, _, _ = harness({"gemma": _service()}, _stream_handler(events), guardrail_ctx=ctx)
+        with client.stream("POST", "/api/v1/responses", json={"model": "gemma", "input": "hi", "stream": True}) as resp:
+            resp.read()
+    assert "inference:responses:resp_123" in response_store_redis.data
+
+
 def test_retrieve_drops_stream_and_returns_json(harness, caller):
     model = _Model(_reply())
     client, _, _ = harness({"gemma": _service()}, model)
@@ -400,6 +477,21 @@ def test_retrieved_output_is_masked_under_an_output_policy(harness, caller):
         _post(client, background=True)
         resp = client.get("/api/v1/responses/resp_123")
     assert resp.json()["output"][1]["content"][0]["text"] == "Ask <PERSON_1>"
+
+
+def test_polls_with_no_output_write_no_audit_row(harness, caller):
+    ctx = GuardrailContext(applied_policy_ids=[7], policy_types=[MagicMock()], scopes=["output"])
+    model = _Model(_queued(), states=[_queued(), _queued(), _reply("Ask Alice")])
+    with patch.object(guardrail, "_mask", new=_fake_mask):
+        client, _, _ = harness({"gemma": _service()}, model, guardrail_ctx=ctx)
+        _post(client, background=True)
+        audit = llm_service.schedule_audit_log
+        posted = audit.call_count
+        client.get("/api/v1/responses/resp_123")
+        client.get("/api/v1/responses/resp_123")
+        assert audit.call_count == posted             # queued: no row
+        client.get("/api/v1/responses/resp_123")
+        assert audit.call_count == posted + 1         # finished, with output
 
 
 # ── Store helpers ────────────────────────────────────────────────────────────
@@ -425,3 +517,10 @@ async def test_claim_billing_is_false_when_redis_fails(response_store_redis):
 async def test_claim_billing_succeeds_once(response_store_redis):
     assert await response_store.claim_billing("resp_1") is True
     assert await response_store.claim_billing("resp_1") is False
+
+
+def test_the_store_ttl_must_be_positive():
+    from pydantic import ValidationError
+    from config import Settings
+    with pytest.raises(ValidationError):
+        Settings(RESPONSES_STORE_TTL_SECONDS=0)

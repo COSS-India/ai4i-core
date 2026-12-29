@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     # (30 days, OpenAI's own retention). The model server decides how long it
     # keeps the response itself.
     RESPONSES_STORE_TTL_SECONDS: int = Field(
-        2592000, description="Seconds a /responses response id stays retrievable through this service"
+        2592000, gt=0, description="Seconds a /responses response id stays retrievable through this service"
     )
 
     # Model Management Service

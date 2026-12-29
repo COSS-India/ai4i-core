@@ -796,6 +796,19 @@ async def responses(
 ) -> Response:
     """OpenAI Responses API, proxied to the upstream LLM (minus `user`/`metadata`)."""
     response_store.set_caller(request)
+    # vLLM takes a body `request_id` as the response id: a caller must not
+    # choose it (someone else's record or billed marker).
+    payload.pop("request_id", None)
+    # The model loads a previous response by id alone: only its owner may
+    # continue it, with the same 404 as GET /responses/{id}.
+    previous_id = payload.get("previous_response_id")
+    if previous_id:
+        try:
+            stored = await response_store.lookup(str(previous_id))
+        except response_store.ResponseStoreError:
+            return JSONResponse(status_code=503, content=openai_error_body(503, {"detail": "Response store unavailable"}))
+        if stored is None:
+            return JSONResponse(status_code=404, content=response_store.not_found_body(str(previous_id)))
     return await _run_llm_chat(request, payload, path=RESPONSES_PATH)
 
 
@@ -809,10 +822,10 @@ async def _run_stored_response(
     request: Request, response_id: str, *, method: str, suffix: str = "",
 ) -> Response:
     request.state.service_id = ""
-    # Metric labels: the route pattern, not the id (one series per id), and
-    # the tokens of a background response under the POST that made it.
-    request.state.metrics_endpoint = request.scope["route"].path
-    request.state.billed_endpoint = request.scope["route"].path.split("/{response_id}")[0]
+    # Metric labels: the middleware names the id segment (one series per id
+    # otherwise); the tokens of a background response count under the POST
+    # that made it.
+    request.state.billed_endpoint = request.url.path.split(f"/{response_id}")[0]
     response_store.set_caller(request)
     try:
         stored = await response_store.lookup(response_id)

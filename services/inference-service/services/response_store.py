@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 import redis.asyncio as aioredis
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 
 from ai4i_core.context import get_application_id, get_tenant_id
 from config import settings
@@ -56,10 +58,11 @@ def _get_redis() -> aioredis.Redis:
             port=settings.REDIS_PORT,
             password=settings.REDIS_PASSWORD,
             db=settings.REDIS_DB,
-            socket_timeout=settings.REDIS_TIMEOUT,
             # Written on every /responses reply: a Redis outage must not add
-            # REDIS_TIMEOUT to each of them.
+            # seconds to each of them (redis-py retries 10 times by default).
+            socket_timeout=2,
             socket_connect_timeout=2,
+            retry=Retry(NoBackoff(), 1),
             decode_responses=True,
         )
     return _redis

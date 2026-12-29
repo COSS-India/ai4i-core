@@ -888,6 +888,10 @@ class OpenAIProxyService:
                 logger.error("Guardrail response processing failed, blocking response", exc_info=True)
                 schedule_audit_log(ctx=guardrail_ctx, trace_id=get_trace_id(), model_request=payload, response={}, app_id=app_id, status_code=500)
                 return body, (500, {"error": {"message": "Response blocked: PII policy enforcement failed", "type": "guardrail_error"}})
+        if not payload and not (isinstance(body, dict) and body.get("output")):
+            # A call on a stored response with nothing to audit (a poll that
+            # returns it queued): no row per poll.
+            return body, None
         schedule_audit_log(
             ctx=guardrail_ctx,
             trace_id=get_trace_id(),
@@ -1386,7 +1390,7 @@ class OpenAIProxyService:
                 record = responses and _stores(payload)
                 if not guardrail_ctx.active:
                     async for line in result:
-                        self._record_stream_usage(line, infer_attrs)
+                        await self._record_responses_stream_usage(line, infer_attrs, stored=record)
                         if record:
                             await self._remember_stream_response(line, service_id)
                         yield line
@@ -1482,14 +1486,18 @@ class OpenAIProxyService:
         created: Optional[Dict[str, Any]] = None
         final: Optional[Dict[str, Any]] = None
         errors: List[Dict[str, Any]] = []
+        stored = _stores(payload)
         async for line in result:
-            self._record_stream_usage(line, infer_attrs)
+            await self._record_responses_stream_usage(line, infer_attrs, stored=stored)
             event = _sse_json(line)
             if not isinstance(event, dict):
                 continue
             kind = event.get("type")
             if kind == "response.created":
                 created = event
+                # Recorded now, as unbuffered: a background stream the client
+                # leaves is still retrievable (and billed by its GET).
+                await _remember_response(RESPONSES_PATH, 200, payload, event.get("response"), service_id)
             elif kind in _RESPONSES_TERMINAL_EVENTS and isinstance(event.get("response"), dict):
                 final = event
             elif kind == "error":
@@ -1513,6 +1521,18 @@ class OpenAIProxyService:
             ctx=guardrail_ctx, trace_id=get_trace_id(),
             model_request=payload, response=response, app_id=app_id, status_code=200,
         )
+
+    async def _record_responses_stream_usage(self, line: str, infer_attrs: Dict[str, Any], *, stored: bool) -> None:
+        """_record_stream_usage for a /v1/responses stream. A stored response
+        is retrievable from response.created on, so a GET polling it may bill
+        it first: its terminal event is billed only if it claims billing."""
+        if stored and '"usage"' in line:
+            event = _sse_json(line)
+            response = event.get("response") if isinstance(event, dict) else None
+            if isinstance(response, dict) and isinstance(response.get("usage"), dict):
+                if not await response_store.claim_billing_of(response):
+                    return
+        self._record_stream_usage(line, infer_attrs)
 
     @staticmethod
     def _record_stream_usage(line: str, infer_attrs: Dict[str, Any]) -> None:

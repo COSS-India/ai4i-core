@@ -412,14 +412,16 @@ _TEXT_PART_TYPES = ("input_text", "output_text")
 
 
 def _map_item_content(item: Any, fn) -> Any:
-    """``item`` with ``fn`` applied to its string content and text parts."""
+    """``item`` with ``fn`` applied to its string content and text parts:
+    `content`, or `output` for a tool result (function_call_output)."""
     if not isinstance(item, dict):
         return item
-    content = item.get("content")
+    key = "output" if item.get("type") == "function_call_output" else "content"
+    content = item.get(key)
     if isinstance(content, str) and content:
-        return {**item, "content": fn(content)}
+        return {**item, key: fn(content)}
     if isinstance(content, list):
-        return {**item, "content": [_map_text_part(part, fn) for part in content]}
+        return {**item, key: [_map_text_part(part, fn) for part in content]}
     return item
 
 
