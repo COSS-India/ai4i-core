@@ -2,7 +2,6 @@ import { Box, Center, Flex, HStack, Text, Tooltip } from "@chakra-ui/react";
 import React from "react";
 import { formatModelTaskTypeLabel } from "../../config/constants";
 import { useNearingExhaustionPct } from "../../hooks/useNearingExhaustionPct";
-import { formatPercent } from "../../utils/meteringFormatters";
 import {
   USAGE_SPEND_ACCENT,
   USAGE_SPEND_DANGER,
@@ -217,26 +216,14 @@ export function TenantAvatar({
   );
 }
 
-/** Share of a token total or of usage cost, as on the parent drill-down mocks. */
-export function TokenShareBar({
-  pct,
-  decimals,
-}: Readonly<{
-  pct: number;
-  /** Rounded decimals for the label (Model tab: 1). Unset keeps the 2-decimal Usage & Spend format. */
-  decimals?: number;
-}>) {
+/** A thin bar for a share of a token total; the caller shows the figure. */
+export function TokenShareBar({ pct }: Readonly<{ pct: number }>) {
   const fill = Math.min(Math.max(pct, 0), 100);
   const visualFill = fill > 0 && fill < 2 ? 2 : fill;
   return (
-    <HStack spacing={3} flex="1" minW={0}>
-      <Box flex="1" h="6px" borderRadius="full" bg="gray.200" overflow="hidden">
-        <Box h="100%" w={`${visualFill}%`} bg={USAGE_SPEND_ACCENT} borderRadius="full" />
-      </Box>
-      <Text fontSize="sm" color="gray.600" minW="58px" textAlign="right">
-        {decimals == null ? `${pct.toFixed(2)}%` : formatPercent(pct, decimals)}
-      </Text>
-    </HStack>
+    <Box h="4px" borderRadius="full" bg="gray.200" overflow="hidden">
+      <Box h="100%" w={`${visualFill}%`} bg={USAGE_SPEND_ACCENT} borderRadius="full" />
+    </Box>
   );
 }
 

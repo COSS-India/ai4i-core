@@ -37,10 +37,11 @@ describe('formatInr', () => {
 });
 
 describe('formatPct', () => {
-  it('drops a trailing .0, as in the design', () => {
+  it('always shows one decimal place', () => {
     expect(formatPct(59.1)).toBe('59.1%');
-    expect(formatPct(100)).toBe('100%');
-    expect(formatPct(0)).toBe('0%');
+    expect(formatPct(100)).toBe('100.0%');
+    expect(formatPct(50)).toBe('50.0%');
+    expect(formatPct(0)).toBe('0.0%');
     expect(formatPct(null)).toBe('—');
   });
 });

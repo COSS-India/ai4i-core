@@ -361,7 +361,8 @@ export const METERING = {
       FILTER_CLEAR_ALL: "Clear all",
       /** Expandable LLM rows: input / cached input / output tokens. */
       TOGGLE_TOKEN_BREAKDOWN: "Toggle token breakdown for",
-      TOKEN_SHARE_SUFFIX: "% of tokens",
+      /** Hover text for a token category's share: "8.3% of native units". */
+      TOKEN_SHARE_SUFFIX: "of native units",
       TOOLTIPS: {
         TASK_TYPE:
           "The kind of work this model does, such as translation or speech to text, as recorded in the Model Registry.",

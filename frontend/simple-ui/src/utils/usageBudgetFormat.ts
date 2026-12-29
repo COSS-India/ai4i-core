@@ -42,10 +42,10 @@ export function formatInrFull(n: number | null | undefined): string {
   return `${sign}₹${Number.isInteger(a) ? grouped(a) : grouped(a, 2)}`;
 }
 
-/** 59.1% · 100% · 0% (one decimal, no trailing .0). */
+/** 59.1% · 100.0% · 0.0% (always one decimal). */
 export function formatPct(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return DASH;
-  return `${n.toFixed(1).replace(/\.0$/, "")}%`;
+  return `${n.toFixed(1)}%`;
 }
 
 /** Whole counts with Indian grouping. */
