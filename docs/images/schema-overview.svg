@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="680" viewBox="-12 -12 1024 680" font-family="-apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>The two databases and the IDs that link them</title>
+<defs>
+<marker id="a1e3a5f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1e3a5f"/></marker>
+<marker id="a2563eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+<marker id="a4f46e5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker>
+<marker id="ac2410c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/></marker>
+<marker id="a0d9488" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0d9488"/></marker>
+<marker id="a0f766e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/></marker>
+<marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+<marker id="a334155" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+</defs>
+<rect x="-12" y="-12" width="1024" height="680" fill="#ffffff"/>
+<rect x="4" y="8" width="375" height="640" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="191" y="34" font-size="15.5" fill="#1e3a5f" font-weight="bold" text-anchor="middle" font-family="Menlo, 'SF Mono', Consolas, monospace">ai4iplatform_auth</text>
+<text x="191" y="54" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">12 tables, owned by auth-service</text>
+<rect x="600" y="8" width="396" height="640" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="798" y="34" font-size="15.5" fill="#1e3a5f" font-weight="bold" text-anchor="middle" font-family="Menlo, 'SF Mono', Consolas, monospace">ai4iplatform_core</text>
+<text x="798" y="54" font-size="13" fill="#334155" font-weight="normal" text-anchor="middle">26 tables, owned by platform-core-service</text>
+<rect x="21" y="70" width="341" height="106" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<text x="35" y="92" font-size="14" fill="#065f46" font-weight="bold" text-anchor="start">Users and roles</text>
+<text x="35" y="113" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">users, user_credentials</text>
+<text x="35" y="132" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">roles, permissions</text>
+<text x="35" y="151" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">user_role, role_permission</text>
+<rect x="21" y="192" width="341" height="350" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<text x="35" y="214" font-size="14" fill="#065f46" font-weight="bold" text-anchor="start">Institutions and keys</text>
+<text x="35" y="234" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tenants</text>
+<text x="350" y="234" font-size="12.2" fill="#334155" font-weight="normal" text-anchor="end" font-family="Menlo, 'SF Mono', Consolas, monospace">id</text>
+<text x="35" y="312" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace"></text>
+<text x="350" y="312" font-size="12.2" fill="#334155" font-weight="normal" text-anchor="end" font-family="Menlo, 'SF Mono', Consolas, monospace">tier_id</text>
+<text x="35" y="356" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">api_key</text>
+<text x="350" y="356" font-size="12.2" fill="#334155" font-weight="normal" text-anchor="end" font-family="Menlo, 'SF Mono', Consolas, monospace">id</text>
+<text x="35" y="418" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">applications</text>
+<text x="350" y="418" font-size="12.2" fill="#334155" font-weight="normal" text-anchor="end" font-family="Menlo, 'SF Mono', Consolas, monospace">service_fallbacks</text>
+<text x="35" y="494" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace"></text>
+<text x="350" y="494" font-size="12.2" fill="#334155" font-weight="normal" text-anchor="end" font-family="Menlo, 'SF Mono', Consolas, monospace">policy_id</text>
+<text x="35" y="526" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tenant_plans</text>
+<text x="350" y="526" font-size="12.2" fill="#334155" font-weight="normal" text-anchor="end" font-family="Menlo, 'SF Mono', Consolas, monospace"></text>
+<rect x="21" y="558" width="341" height="74" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<text x="35" y="580" font-size="14" fill="#065f46" font-weight="bold" text-anchor="start">Sessions</text>
+<text x="35" y="601" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">refresh, token_verification</text>
+<rect x="617" y="70" width="362" height="56" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<text x="631" y="92" font-size="14" fill="#065f46" font-weight="bold" text-anchor="start">Platform</text>
+<text x="631" y="113" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">configs, audit_logs</text>
+<rect x="617" y="140" width="362" height="129" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<text x="631" y="162" font-size="14" fill="#065f46" font-weight="bold" text-anchor="start">Notifications</text>
+<text x="631" y="183" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">configs_notification_alert</text>
+<text x="631" y="202" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">notification_alert_threshold</text>
+<text x="631" y="221" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tenant_notification_subscription</text>
+<text x="631" y="240" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">ledger_notification_alert</text>
+<text x="631" y="259" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">notification_alert_failure_log</text>
+<rect x="617" y="283" width="362" height="91" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<text x="631" y="305" font-size="14" fill="#065f46" font-weight="bold" text-anchor="start">Tiers and usage</text>
+<text x="631" y="326" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">tiers, tier_quotas, inference_types</text>
+<text x="631" y="345" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">quota_usage, budget_usage</text>
+<text x="631" y="364" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">usage_events, daily_usage</text>
+<rect x="617" y="388" width="362" height="53" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<text x="631" y="410" font-size="14" fill="#065f46" font-weight="bold" text-anchor="start">Catalogue</text>
+<text x="631" y="431" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">mm_models, mm_services</text>
+<rect x="617" y="455" width="362" height="72" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<text x="631" y="477" font-size="14" fill="#065f46" font-weight="bold" text-anchor="start">PII policies</text>
+<text x="631" y="498" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">category, sub_category, policy</text>
+<text x="631" y="517" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">policy_type, audit_log</text>
+<rect x="617" y="541" width="362" height="91" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<text x="631" y="563" font-size="14" fill="#065f46" font-weight="bold" text-anchor="start">Alert rules</text>
+<text x="631" y="584" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">alert_definitions, alert_annotations</text>
+<text x="631" y="603" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">alert_history, notification_receivers</text>
+<text x="631" y="622" font-size="12.2" fill="#1e293b" font-weight="normal" text-anchor="start" font-family="Menlo, 'SF Mono', Consolas, monospace">routing_rules</text>
+<polyline points="617,98 365,98" fill="none" stroke="#64748b" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#a64748b)"/>
+<rect x="444.0" y="78.5" width="92.0" height="17.5" fill="#ffffff"/><text x="490" y="90" font-size="12.5" fill="#334155" font-weight="bold" text-anchor="middle">performed_by</text>
+<polyline points="617,158 365,158" fill="none" stroke="#64748b" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#a64748b)"/>
+<rect x="451.0" y="138.5" width="78.0" height="17.5" fill="#ffffff"/><text x="490" y="150" font-size="12.5" fill="#334155" font-weight="bold" text-anchor="middle">recipients</text>
+<polyline points="617,230 365,230" fill="none" stroke="#64748b" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#a64748b)"/>
+<rect x="454.5" y="210.5" width="71.0" height="17.5" fill="#ffffff"/><text x="490" y="222" font-size="12.5" fill="#334155" font-weight="bold" text-anchor="middle">tenant_id</text>
+<polyline points="362,308 614,308" fill="none" stroke="#64748b" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#a64748b)"/>
+<rect x="461.5" y="288.5" width="57.0" height="17.5" fill="#ffffff"/><text x="490" y="300" font-size="12.5" fill="#334155" font-weight="bold" text-anchor="middle">tier_id</text>
+<polyline points="617,352 365,352" fill="none" stroke="#64748b" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#a64748b)"/>
+<rect x="388.0" y="332.5" width="204.0" height="17.5" fill="#ffffff"/><text x="490" y="344" font-size="12.5" fill="#334155" font-weight="bold" text-anchor="middle">tenant, application, key IDs</text>
+<polyline points="362,414 614,414" fill="none" stroke="#64748b" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#a64748b)"/>
+<rect x="426.5" y="394.5" width="127.0" height="17.5" fill="#ffffff"/><text x="490" y="406" font-size="12.5" fill="#334155" font-weight="bold" text-anchor="middle">service_fallbacks</text>
+<polyline points="362,490 614,490" fill="none" stroke="#64748b" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#a64748b)"/>
+<rect x="454.5" y="470.5" width="71.0" height="17.5" fill="#ffffff"/><text x="490" y="482" font-size="12.5" fill="#334155" font-weight="bold" text-anchor="middle">policy_id</text>
+</svg>

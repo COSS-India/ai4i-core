@@ -17,41 +17,12 @@ key.
 
 ## How the two databases fit together
 
-![The two databases, their table groups, and the IDs that link them](../images/schema-overview.png)
+![The two databases, their table groups, and the IDs that link them](../images/schema-overview.svg)
 
-<details>
-<summary>Mermaid source (schema-overview.mmd)</summary>
+In the table diagrams below, an arrow goes from a column to the table it points to. `n` means that many
+rows can point to the same row, and `0..1` means at most one.
 
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-flowchart LR
-    subgraph AUTHDB["🗄️ ai4iplatform_auth: 12 tables, owned by auth-service"]
-        direction TB
-        A1["Users and roles<br/>users, user_credentials, roles,<br/>permissions, user_role, role_permission"]:::store
-        A2["Sessions<br/>refresh, token_verification"]:::store
-        A3["Institutions and keys<br/>tenants, tenant_plans,<br/>applications, api_key"]:::store
-    end
-    subgraph COREDB["🗄️ ai4iplatform_core: 26 tables, owned by platform-core-service"]
-        direction TB
-        C6["Platform<br/>configs, audit_logs"]:::store
-        C1["Catalogue<br/>mm_models, mm_services"]:::store
-        C2["Tiers and usage<br/>inference_types, tiers, tier_quotas,<br/>quota_usage, budget_usage,<br/>usage_events, daily_usage"]:::store
-        C3["PII policies<br/>category, sub_category, policy,<br/>policy_type, audit_log"]:::store
-        C4["Notifications<br/>configs_notification_alert,<br/>notification_alert_threshold,<br/>tenant_notification_subscription,<br/>ledger_notification_alert,<br/>notification_alert_failure_log"]:::store
-        C5["Alert rules<br/>alert_definitions, alert_annotations,<br/>alert_history, notification_receivers,<br/>routing_rules"]:::store
-    end
-    A1 -. "performed_by" .- C6
-    A3 -. "service_fallbacks" .- C1
-    A3 -. "tier_id, tenant_id,<br/>application_id, api_key_id" .- C2
-    A3 -. "policy_id" .- C3
-    A3 -. "tenant_id" .- C4
-
-    classDef store fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
-```
-
-</details>
-
-A solid line inside the diagrams below is a real foreign key. PostgreSQL cannot enforce a foreign key
+A solid arrow is a real foreign key. PostgreSQL cannot enforce a foreign key
 between two databases, so the links between them are IDs that the services check in code.
 
 | Column | Points to |
@@ -68,129 +39,14 @@ between two databases, so the links between them are IDs that the services check
 
 Some links inside the core database are lists of IDs, which also cannot be foreign keys:
 `mm_services.tier_ids`, `policy.policy_type_id` and `audit_log.policy_id`. The diagrams show them as
-dotted lines or as a note on the column.
+dashed arrows or as a note on the column.
 
 ## ai4iplatform_auth
 
 Users, roles, institutions, Applications and API keys. Owned by auth-service. An institution is called
 a `tenant` in the schema.
 
-![Entity diagram of the 12 tables in ai4iplatform_auth](../images/schema-auth.png)
-
-<details>
-<summary>Mermaid source (schema-auth.mmd)</summary>
-
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-erDiagram
-    tenants ||--o{ tenant_plans : "has"
-    tenants ||--o{ applications : "owns"
-    applications ||--o{ api_key : "issues"
-    tenants ||--o{ users : "has"
-    users ||--o| user_credentials : "signs in with"
-    users ||--o| refresh : "holds"
-    users ||--o{ user_role : "is given"
-    roles ||--o{ user_role : "given to"
-    roles ||--o{ role_permission : "grants"
-    permissions ||--o{ role_permission : "granted by"
-
-    tenants {
-        int id PK
-        varchar name
-        varchar organisation
-        text email "encrypted"
-        text phone_number "encrypted"
-        enum status
-        uuid tier_id "core: tiers.id"
-        numeric allocated_budget
-        timestamptz budget_effective_from
-        timestamptz budget_effective_to
-    }
-    tenant_plans {
-        uuid id PK
-        int tenant_id FK
-        uuid plan_id
-        varchar plan_name
-        jsonb quota_config
-        jsonb rate_limit_config
-        jsonb allowed_services
-    }
-    applications {
-        int id PK
-        int tenant_id FK
-        varchar name
-        varchar domain
-        enum status
-        numeric allocated_percentage
-        numeric allocated_budget
-        int_array policy_id "core: policy.id"
-        jsonb service_fallbacks "core: mm_services"
-    }
-    api_key {
-        int id PK
-        int application_id FK
-        varchar key_name
-        varchar api_key
-        json permissions
-        bool is_active
-        timestamptz expires_at
-        numeric allocated_budget
-        varchar rotated_key
-        timestamptz rotated_key_expires_at
-    }
-    users {
-        uuid id PK
-        int tenant_id FK
-        text email "encrypted"
-        varchar username
-        varchar full_name
-        text phone_number "encrypted"
-        bool is_active
-        bool is_delete
-        enum creation_type
-        timestamptz last_login
-    }
-    user_credentials {
-        int id PK
-        uuid user_id FK
-        varchar password_hash
-        varchar password_salt
-    }
-    refresh {
-        int id PK
-        uuid user_id FK
-        varchar refresh_token
-    }
-    user_role {
-        int id PK
-        uuid user_id FK
-        int role_id FK
-    }
-    roles {
-        int id PK
-        varchar name
-        text description
-    }
-    role_permission {
-        int id PK
-        int role_id FK
-        int permission_id FK
-    }
-    permissions {
-        int id PK
-        varchar name
-        varchar resource
-        varchar action
-    }
-    token_verification {
-        int id PK
-        text token
-        bool is_active
-        timestamptz expires_at
-    }
-```
-
-</details>
+![Entity diagram of the 12 tables in ai4iplatform_auth](../images/schema-auth.svg)
 
 | Table | What it holds |
 |-------|---------------|
@@ -214,116 +70,7 @@ Models, services, tiers, usage, policies, notifications and alerts. Owned by pla
 
 ### Catalogue, tiers and usage
 
-![Entity diagram of the model, service, tier, quota, budget and usage tables](../images/schema-core-catalogue-usage.png)
-
-<details>
-<summary>Mermaid source (schema-core-catalogue-usage.mmd)</summary>
-
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-erDiagram
-    mm_models ||--o{ mm_services : "is served by"
-    mm_services ||--o{ usage_events : "used in"
-    mm_services ||--o{ daily_usage : "used in"
-    inference_types ||--o{ usage_events : "classifies"
-    inference_types ||--o{ daily_usage : "classifies"
-    tiers ||--o{ usage_events : "charged under"
-    tiers ||--o{ daily_usage : "charged under"
-    inference_types ||--o{ quota_usage : "counted for"
-    tiers ||--o{ quota_usage : "counted under"
-    inference_types ||--o{ tier_quotas : "limited by"
-    tiers ||--o{ tier_quotas : "sets"
-
-    mm_models {
-        uuid id PK
-        varchar model_id UK
-        varchar version
-        enum version_status
-        varchar name
-        jsonb task
-        jsonb languages
-        jsonb inference_endpoint
-        jsonb submitter
-    }
-    mm_services {
-        uuid id PK
-        varchar service_id UK
-        varchar name
-        varchar model_id FK
-        varchar model_version
-        varchar endpoint
-        varchar inference_server_type
-        text llm_auth_token "encrypted"
-        bool is_published
-        varchar_array tier_ids "tiers.id"
-        numeric cost_per_unit
-    }
-    inference_types {
-        int id PK
-        varchar name
-        text_array endpoint_patterns
-        varchar unit
-        varchar pricing
-    }
-    tiers {
-        uuid id PK
-        varchar name
-        enum status
-        int rate_limit
-        bool is_active
-    }
-    usage_events {
-        varchar correlation_id PK
-        timestamptz occurred_at PK
-        int tenant_id "auth: tenants.id"
-        int application_id "auth: applications.id"
-        int api_key_id "auth: api_key.id"
-        uuid tier_id FK
-        varchar service_id FK
-        int inference_type_id FK
-        smallint status_code
-        numeric total_units
-        numeric total_cost
-        int response_time_ms
-    }
-    daily_usage {
-        bigint id PK
-        date usage_date PK
-        int tenant_id "auth: tenants.id"
-        int application_id "auth: applications.id"
-        int api_key_id "auth: api_key.id"
-        uuid tier_id FK
-        varchar service_id FK
-        int inference_type_id FK
-        bigint request_count
-        numeric total_units
-        numeric cost
-    }
-    quota_usage {
-        uuid id PK
-        varchar tenant_id "auth: tenants.id"
-        varchar billing_month
-        uuid tier_id FK
-        int inference_type_id FK
-        numeric monthly_quota_snap
-        numeric monthly_quota_used
-    }
-    tier_quotas {
-        uuid id PK
-        uuid tier_id FK
-        int inference_type_id FK
-        numeric monthly_quota
-        numeric pending_monthly_quota
-    }
-    budget_usage {
-        uuid id PK
-        int api_key_id "auth: api_key.id"
-        numeric api_key_budget_snap
-        numeric api_key_budget_used
-    }
-```
-
-</details>
+![Entity diagram of the model, service, tier, quota, budget and usage tables](../images/schema-core-catalogue-usage.svg)
 
 | Table | What it holds |
 |-------|---------------|
@@ -339,73 +86,7 @@ erDiagram
 
 ### PII policies and platform settings
 
-![Entity diagram of the PII policy tables, the configuration table and the audit log](../images/schema-core-policies-platform.png)
-
-<details>
-<summary>Mermaid source (schema-core-policies-platform.mmd)</summary>
-
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-erDiagram
-    category ||--o{ sub_category : "contains"
-    sub_category ||--o{ policy : "contains"
-    policy_type }o..o{ policy : "defines the fields of"
-    policy }o..o{ audit_log : "applied in"
-
-    category {
-        int id PK
-        varchar name
-        bool is_active
-    }
-    sub_category {
-        int id PK
-        int category_id FK
-        varchar name
-        bool is_active
-    }
-    policy {
-        int id PK
-        varchar policy_id UK
-        varchar name
-        int sub_category_id FK
-        int_array policy_type_id "policy_type.id"
-        enum guardrail_scope
-        bool is_global
-        bool is_active
-    }
-    policy_type {
-        int id PK
-        varchar policy_type
-        jsonb policy_fields
-    }
-    audit_log {
-        int id PK
-        int_array policy_id "policy.id"
-        varchar trace_id
-        jsonb model_request
-        jsonb response
-        jsonb guardrail_info
-        timestamptz created_at
-    }
-    configs {
-        int id PK
-        varchar type
-        jsonb data
-        bool is_default
-    }
-    audit_logs {
-        bigint id PK
-        varchar entity_name
-        varchar entity_id
-        varchar action
-        jsonb previous_state
-        jsonb new_state
-        uuid performed_by "auth: users.id"
-        timestamptz created_at
-    }
-```
-
-</details>
+![Entity diagram of the PII policy tables, the configuration table and the audit log](../images/schema-core-policies-platform.svg)
 
 | Table | What it holds |
 |-------|---------------|
@@ -422,64 +103,7 @@ administrator changes.
 
 ### Notifications
 
-![Entity diagram of the notification tables](../images/schema-core-notifications.png)
-
-<details>
-<summary>Mermaid source (schema-core-notifications.mmd)</summary>
-
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-erDiagram
-    configs_notification_alert ||--o{ notification_alert_threshold : "has levels"
-    configs_notification_alert ||--o{ tenant_notification_subscription : "subscribed through"
-    configs_notification_alert ||--o{ ledger_notification_alert : "sent once through"
-    configs_notification_alert ||--o{ notification_alert_failure_log : "failures of"
-
-    configs_notification_alert {
-        bigint id PK
-        enum name
-        enum type
-        enum module
-        enum_array channels
-        enum scope
-        jsonb recipient_roles
-    }
-    notification_alert_threshold {
-        bigint id PK
-        bigint notification_id FK
-        numeric band_value
-        enum unit
-        enum severity
-        bool active
-    }
-    tenant_notification_subscription {
-        bigint id PK
-        bigint notification_id FK
-        varchar tenant_id "auth: tenants.id"
-        bool subscribed
-        varchar_array recipients "auth: users.id"
-    }
-    ledger_notification_alert {
-        bigint id PK
-        bigint notification_id FK
-        varchar tenant_id "auth: tenants.id"
-        jsonb subject
-        numeric current_band
-        bool triggered
-        timestamptz triggered_at
-    }
-    notification_alert_failure_log {
-        bigint id PK
-        bigint notification_id FK
-        varchar notification_name
-        varchar tenant_id "auth: tenants.id"
-        varchar producer
-        enum stage
-        varchar error_code
-    }
-```
-
-</details>
+![Entity diagram of the notification tables](../images/schema-core-notifications.svg)
 
 | Table | What it holds |
 |-------|---------------|
@@ -491,60 +115,7 @@ erDiagram
 
 ### Alert rules
 
-![Entity diagram of the alert rule tables](../images/schema-core-alerts.png)
-
-<details>
-<summary>Mermaid source (schema-core-alerts.mmd)</summary>
-
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
-erDiagram
-    alert_definitions ||--o{ alert_annotations : "described by"
-    notification_receivers ||--o{ routing_rules : "receives through"
-
-    alert_definitions {
-        int id PK
-        varchar name
-        text promql_expr
-        varchar category
-        varchar severity
-        bool enabled
-    }
-    alert_annotations {
-        int id PK
-        int alert_definition_id FK
-        varchar annotation_key
-        text annotation_value
-    }
-    notification_receivers {
-        int id PK
-        varchar receiver_name
-        varchar category
-        varchar severity
-        text_array email_to
-        bool enabled
-    }
-    routing_rules {
-        int id PK
-        varchar rule_name
-        int receiver_id FK
-        varchar match_severity
-        varchar match_category
-        int priority
-        bool enabled
-    }
-    alert_history {
-        bigint id PK
-        varchar alert_name
-        varchar severity
-        varchar status
-        timestamptz triggered_at
-        timestamptz resolved_at
-        jsonb labels
-    }
-```
-
-</details>
+![Entity diagram of the alert rule tables](../images/schema-core-alerts.svg)
 
 | Table | What it holds |
 |-------|---------------|
