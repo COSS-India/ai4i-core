@@ -10,7 +10,6 @@ flowchart TB
         INF("⚙️ inference-service · :8090<br/>runs the model calls"):::svc
     end
 
-    IDP(["🔑 Google sign-in<br/>(external, optional)"]):::backend
     BK(["🤖 Model servers (external)<br/>Triton, OpenAI-compatible"]):::backend
 
     KAFKA("📨 Kafka<br/>usage spans, notification events"):::obs
@@ -36,7 +35,6 @@ flowchart TB
     INF -- "4. find the service" --> CORE
     INF -- "5. run the model" --> BK
     INF -- "6. usage spans" --> KAFKA
-    AUTH -- "sign-in" --> IDP
     Services -. "limits and cache" .-> RD
     AUTH -- "read, write" --> PG
     CORE -- "read, write" --> PG
