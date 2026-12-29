@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import BaseModel
 
-from app.utils.probe_payloads import LLM_RESPONSES_PROBE, build_probe_payload, get_expected_response_shape
+from app.utils.probe_payloads import build_probe_payload, get_expected_response_shape
 from app.utils.security import (
     is_safe_host,
     json_body_for_log,
@@ -158,10 +158,6 @@ async def _check_host_is_safe(url: str, *, label: str) -> List[ValidationDetail]
 # catches it first with a clear message, instead of letting a broken config
 # validate green and only fail later in production.
 _LLM_CHAT_COMPLETIONS_PATH = "/v1/chat/completions"
-# A model server that serves only the OpenAI Responses API (no chat
-# completions) is still a valid llm endpoint: when the chat probe fails, the
-# probe is retried at this path (see _probe_llm_responses_api).
-_LLM_RESPONSES_PATH = "/v1/responses"
 
 
 def _llm_endpoint_has_extra_path(endpoint: str, task_type: Optional[str]) -> Optional[ValidationDetail]:
@@ -177,18 +173,17 @@ def _llm_endpoint_has_extra_path(endpoint: str, task_type: Optional[str]) -> Opt
     """
     if task_type != "llm":
         return None
-    for path in (_LLM_CHAT_COMPLETIONS_PATH, _LLM_RESPONSES_PATH):
-        if endpoint.rstrip("/").endswith(path):
-            return ValidationDetail(
-                level=ValidationLevel.URL_FORMAT,
-                status=ValidationStatus.FAILED,
-                message=(
-                    "For LLM services, endpoint must be host:port only, with no "
-                    f"path — '{path}' is attached "
-                    f"automatically. Got: '{endpoint}', which already includes "
-                    "the path and would be double-appended at inference time."
-                ),
-            )
+    if endpoint.rstrip("/").endswith(_LLM_CHAT_COMPLETIONS_PATH):
+        return ValidationDetail(
+            level=ValidationLevel.URL_FORMAT,
+            status=ValidationStatus.FAILED,
+            message=(
+                "For LLM services, endpoint must be host:port only, with no "
+                f"path — '{_LLM_CHAT_COMPLETIONS_PATH}' is attached "
+                f"automatically. Got: '{endpoint}', which already includes "
+                "the path and would be double-appended at inference time."
+            ),
+        )
     return None
 
 
@@ -300,26 +295,14 @@ def _infer_fail(message: str) -> Tuple[ValidationDetail, None]:
     )
 
 
-_CONNECT_ERROR_PREFIX = "Could not connect to endpoint"
-_TIMEOUT_PREFIX = "Request timed out after"
-
-
 def _transport_error_message(exc: Exception, url: str, timeout: float, *, prefix: str = "Inference") -> str:
     """Translate a transport-layer exception into the same message text
     regardless of which probe (sync/async) raised it."""
     if isinstance(exc, httpx.ConnectError):
-        return f"{_CONNECT_ERROR_PREFIX}: {url}"
+        return f"Could not connect to endpoint: {url}"
     if isinstance(exc, httpx.TimeoutException):
-        return f"{_TIMEOUT_PREFIX} {timeout}s: {url}"
+        return f"Request timed out after {timeout}s: {url}"
     return f"{prefix} test error: {exc}"
-
-
-def _is_unreachable(detail: ValidationDetail) -> bool:
-    """True when a probe failed because the server could not be reached or
-    did not answer in time — trying another path on it would only wait again."""
-    return detail.status == ValidationStatus.FAILED and detail.message.startswith(
-        (_CONNECT_ERROR_PREFIX, _TIMEOUT_PREFIX)
-    )
 
 
 def _build_probe_headers(api_key: Optional[str]) -> Dict[str, str]:
@@ -566,108 +549,6 @@ def _log_if_passed(detail: ValidationDetail, message: str, *args: Any) -> None:
         logger.info(message, *args)
 
 
-# ── LLM: OpenAI Responses API probe ──
-
-
-def _probe_model(
-    task_type: str,
-    request_schema: Optional[Dict[str, Any]],
-    triton_schema: Optional[Dict[str, Any]],
-    model_name: Optional[str],
-) -> Optional[str]:
-    """The ``model`` the chat probe sends, reused by the Responses probe."""
-    payload, _ = build_probe_payload(task_type, request_schema, triton_schema, model_name)
-    model = payload.get("model") if isinstance(payload, dict) else None
-    return model if isinstance(model, str) and model else None
-
-
-def _prefixed(details: List[ValidationDetail], label: str) -> List[ValidationDetail]:
-    return [d.model_copy(update={"message": f"{label}: {d.message}"}) for d in details]
-
-
-async def _probe_llm_responses_api(
-    endpoint: str,
-    *,
-    chat_details: List[ValidationDetail],
-    model: Optional[str],
-    api_key: Optional[str],
-    request_timeout: float,
-    validation_mode: str,
-    skip_tls_verify: bool,
-) -> List[ValidationDetail]:
-    """Probe an llm endpoint's /v1/responses after its chat-completions probe
-    failed: a model server may serve only the OpenAI Responses API. Returns
-    the Responses probe's details when it passes (the endpoint is valid);
-    otherwise both probes' failures, each labelled with its API, so the
-    rejection says why each one failed."""
-    url = endpoint.rstrip("/") + _LLM_RESPONSES_PATH
-    # The probe body and expected shape are probe_payloads' LLM_RESPONSES_PROBE
-    # entries, as the chat probe's are its "llm" ones.
-    inference_result, response_body, payload_kind = await test_inference(
-        endpoint=url,
-        task_type=LLM_RESPONSES_PROBE,
-        api_key=api_key,
-        timeout=request_timeout,
-        validation_mode=validation_mode,
-        skip_tls_verify=skip_tls_verify,
-        model_name=model,
-    )
-    details = [inference_result, *_response_shape_details(
-        inference_result, response_body, payload_kind,
-        task_type=LLM_RESPONSES_PROBE,
-        expected_response_schema=None,
-        probe_endpoint=sanitize_url_for_log(url),
-    )]
-    if all(d.status == ValidationStatus.PASSED for d in details):
-        logger.info(
-            "Endpoint validation for %s: chat completions probe failed, "
-            "OpenAI Responses API probe passed (%s)",
-            sanitize_url_for_log(url),
-            "; ".join(d.message for d in chat_details if d.status == ValidationStatus.FAILED),
-        )
-        return details
-    return _prefixed(chat_details, f"Chat Completions API ({_LLM_CHAT_COMPLETIONS_PATH})") + _prefixed(
-        details, f"Responses API ({_LLM_RESPONSES_PATH})"
-    )
-
-
-def _response_shape_details(
-    inference_result: ValidationDetail,
-    response_body: Any,
-    payload_kind: str,
-    *,
-    task_type: str,
-    expected_response_schema: Optional[Dict[str, Any]],
-    probe_endpoint: str,
-) -> List[ValidationDetail]:
-    """The response-shape check of a passed probe, as a one-item list, or []
-    when there is no shape to check against (see ``validate_endpoint``)."""
-    default_shape = get_expected_response_shape(task_type) if payload_kind == "ulca" else None
-    effective_expected_schema = expected_response_schema or default_shape
-    if inference_result.status != ValidationStatus.PASSED or not effective_expected_schema:
-        return []
-    shape_result = validate_response_shape(response_body, effective_expected_schema)
-    _log_if_passed(
-        shape_result,
-        "Response-shape validation [%s] for %s: %s",
-        shape_result.status.value,
-        probe_endpoint,
-        shape_result.message,
-    )
-    return [shape_result]
-
-
-def _needs_responses_api_probe(task_type: str, use_async: bool, probe_details: List[ValidationDetail]) -> bool:
-    """Whether a failed sync llm probe should be retried at /v1/responses:
-    only when the server answered (an unreachable one would fail again)."""
-    return (
-        task_type == "llm"
-        and not use_async
-        and any(d.status == ValidationStatus.FAILED for d in probe_details)
-        and not _is_unreachable(probe_details[0])
-    )
-
-
 # ── Orchestrator ──
 
 
@@ -727,12 +608,6 @@ async def validate_endpoint(
     carries that path is rejected outright (see
     ``_llm_endpoint_has_extra_path``) rather than silently accepted — that
     exact stored value would double-append and 404 at real inference time.
-
-    A sync llm endpoint whose chat-completions probe fails (but that was
-    reachable) is probed again at ``/v1/responses``: a model server may serve
-    only the OpenAI Responses API. It is valid if either probe passes, and
-    the rejection lists both failures when neither does (see
-    ``_probe_llm_responses_api``).
     """
     details: List[ValidationDetail] = []
 
@@ -788,7 +663,7 @@ async def validate_endpoint(
                 triton_schema=triton_schema,
                 model_name=model_name,
             )
-        probe_details = [inference_result]
+        details.append(inference_result)
         _log_if_passed(
             inference_result,
             "Endpoint validation [%s] for %s (task=%s, async=%s, payload=%s): %s",
@@ -800,24 +675,18 @@ async def validate_endpoint(
             inference_result.message,
         )
 
-        probe_details.extend(_response_shape_details(
-            inference_result, response_body, payload_kind,
-            task_type=task_type,
-            expected_response_schema=expected_response_schema,
-            probe_endpoint=probe_endpoint,
-        ))
-
-        if _needs_responses_api_probe(task_type, use_async, probe_details):
-            probe_details = await _probe_llm_responses_api(
-                endpoint,
-                chat_details=probe_details,
-                model=_probe_model(task_type, request_schema, triton_schema, model_name),
-                api_key=api_key,
-                request_timeout=timeout,
-                validation_mode=validation_mode,
-                skip_tls_verify=skip_tls_verify,
+        default_shape = get_expected_response_shape(task_type) if payload_kind == "ulca" else None
+        effective_expected_schema = expected_response_schema or default_shape
+        if inference_result.status == ValidationStatus.PASSED and effective_expected_schema:
+            shape_result = validate_response_shape(response_body, effective_expected_schema)
+            details.append(shape_result)
+            _log_if_passed(
+                shape_result,
+                "Response-shape validation [%s] for %s: %s",
+                shape_result.status.value,
+                probe_endpoint,
+                shape_result.message,
             )
-        details.extend(probe_details)
     elif run_inference_test:
         details.append(
             ValidationDetail(

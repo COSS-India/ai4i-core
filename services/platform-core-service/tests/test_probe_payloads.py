@@ -234,25 +234,3 @@ class TestAdapterConfigModelNameOverride:
         )
         assert kind == "ulca"
         assert payload["model"] == "google/gemma-4-31B-it"
-
-
-class TestLlmResponsesProbe:
-    """The OpenAI Responses API probe of an llm endpoint lives here with the
-    chat one: its body and its expected Response-object shape."""
-
-    def test_payload_gets_model_name_like_llm(self):
-        from app.utils.probe_payloads import LLM_RESPONSES_PROBE, build_probe_payload
-
-        payload, kind = build_probe_payload(LLM_RESPONSES_PROBE, model_name="google/gemma-4-31B-it")
-        assert payload == {"input": "Hello", "model": "google/gemma-4-31B-it"}
-        assert kind == "ulca"
-
-    def test_payload_without_model_name(self):
-        from app.utils.probe_payloads import LLM_RESPONSES_PROBE, build_probe_payload
-
-        assert build_probe_payload(LLM_RESPONSES_PROBE)[0] == {"input": "Hello"}
-
-    def test_expected_shape_is_a_response_object(self):
-        from app.utils.probe_payloads import LLM_RESPONSES_PROBE
-
-        assert get_expected_response_shape(LLM_RESPONSES_PROBE) == {"object": "response", "output": []}

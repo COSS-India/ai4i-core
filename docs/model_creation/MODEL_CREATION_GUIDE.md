@@ -33,5 +33,5 @@ Both files are annotated with comments that explain every field.
 - `schema` has all four of `model_name`, `taskType`, `request` and `response`.
 - `adapterConfig` has `version` and at least one entry in both `inputs` and `outputs`.
 - `classInstance` is set to the value for your model type (for example `NMTTaskService`). Only LLM models use `null`.
-- For LLM models, `adapterConfig.model_name` exactly matches the model name on the AI server, and `callbackUrl` is the base address only (no `/v1/chat/completions` or `/v1/responses`). When the service is registered, the server must answer either the Chat Completions API or the OpenAI Responses API.
+- For LLM models, `adapterConfig.model_name` exactly matches the model name on the AI server, and `callbackUrl` is the base address only (no `/v1/chat/completions`).
 - Each `dtype` matches the model's Triton config exactly (`TYPE_STRING` becomes `BYTES`; drop the `TYPE_` prefix for the others).
