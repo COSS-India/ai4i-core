@@ -11,7 +11,7 @@
 The platform consists of three backend services (auth-service, platform-core-service, inference-service), a web frontend, and supporting infrastructure (PostgreSQL, Redis, Kafka, OpenSearch, Prometheus).
 
 - **Direct PII stored:** email addresses, usernames, full names, phone numbers, avatar URLs, tenant contact details, and notification recipient emails — all in PostgreSQL.
-- **Content is not stored.**
+- **Content is not stored, except in the PII policy audit log (row 17).**
 - **Indirect / technical identifiers** (user UUIDs, tenant UUIDs, client IP addresses, API key IDs) appear in application logs, OpenTelemetry traces, and Prometheus metrics.
 - **The privacy policy is in** [`docs/legal/privacy-policy.md`](../legal/privacy-policy.md). See also the "Regulatory Compliance & Privacy" section of `docs/architecture/00-overview.md`.
 - **Users can delete their own account; there is no self-service data export.** Deletion is a soft delete, so permanent erasure and other data-subject rights (GDPR / DPDPA) must be handled by the operator.
@@ -37,7 +37,7 @@ The platform consists of three backend services (auth-service, platform-core-ser
 | 13 | Telemetry traces | Trace/span data with `userId`, `tenantId`, endpoint, token counts (no prompt text) | Inference requests | Kafka → OpenSearch `traces-*` | Kafka: 7 days; **OpenSearch: no expiry configured** |
 | 14 | Metrics | Aggregates labelled by tenant UUID, service, endpoint (no raw content) | All requests | Prometheus TSDB | 15 days (configurable) |
 | 15 | Last login / behavioural | `users.last_login` timestamp | Login events | Postgres `users` | Indefinite |
-| 16 | User-generated content (may embed PII) | Translation text, chat/LLM prompts, audio, images, OCR documents | Inference API requests | Content is not stored | Transient (request lifetime) |
+| 16 | User-generated content (may embed PII) | Translation text, chat/LLM prompts, audio, images, OCR documents | Inference API requests | Content is not stored, except in the PII policy audit log (row 17) | Transient (request lifetime) |
 | 17 | PII policy audit rows | Policy IDs, trace ID, the chat request and reply after the policy's masking, and guardrail details | Chat requests where a PII policy applies | Postgres `audit_log` | Indefinite |
 | 18 | Alert history | Alert names, tenant org names, label/annotation JSON | Alertmanager webhooks | Postgres `alert_history` | Indefinite (append-only) |
 | 19 | Anonymous session ID | Random UUID for unauthenticated "try it" usage | Generated client-side | Browser sessionStorage; sent as `X-Anonymous-Session-Id` header | Browser session |
