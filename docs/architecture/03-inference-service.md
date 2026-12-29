@@ -212,6 +212,6 @@ The inference-service processes three primary content modalities, routed by `tas
 | **Image / Document** | `OCR` | `image[].imageContent` | Base64-encoded; `imageFormat` (png, jpg, …) declared per item |
 | **LLM chat** | — | OpenAI-compatible message array | JSON via `/chat/completions` endpoint |
 
-Content is not stored, except in the PII policy audit log.
+Content is not stored, except for chat requests under a PII policy. These are saved in the policy audit log.
 
 Language coverage spans Indic and international scripts. NMT, ASR, TTS, transliteration, and NER back-ends serve multiple Indic scripts (Devanagari, Tamil, Telugu, and others); exact language pairs depend on the models registered in platform-core.
