@@ -250,20 +250,6 @@ _TASK_TYPE_LLM = "LLM"
 _SSE_DATA_PREFIX = "data:"
 
 
-def _upstream_model_name(service_info: Dict[str, Any]) -> str:
-    """The model name the model server expects, sent as the request's `model`
-    in place of the service id the client sent: the model's
-    adapter_config.model_name, else the service's inferenceModelId. Model
-    registration no longer accepts an adapter_config without Triton
-    inputs/outputs, so an LLM registered today has its name only on the
-    service. "" when neither is set (the client's value is then kept)."""
-    return (
-        (service_info.get("adapter_config") or {}).get("model_name")
-        or service_info.get("inference_model_id")
-        or ""
-    )
-
-
 # OpenAI Responses API (POST /v1/responses), for llm services. It runs the
 # chat flow unchanged: request preparation, Tier gate, fallbacks, PII
 # guardrail, spans and token billing. The request goes to the model as sent
@@ -667,7 +653,7 @@ class OpenAIProxyService:
         # vLLM actually expects. Resolved here — before the tier gate, which
         # can itself raise — so a 403 rejection still carries the real model
         # name on its LLMProxyError instead of losing it to "unknown".
-        model_name = _upstream_model_name(service_info) if payload is None or isinstance(payload, dict) else ""
+        model_name = (service_info.get("adapter_config") or {}).get("model_name", "") if payload is None or isinstance(payload, dict) else ""
 
         if task_type == _TASK_TYPE_TTS:
             self._check_speech_service(service_id, service_info, model_name)
@@ -1599,7 +1585,7 @@ class OpenAIProxyService:
         # here, before the tier gate, so a 403 rejection's model span still
         # carries it instead of "unknown" (service_info already has it;
         # mirrors _prepare_request's ordering for the JSON entry points).
-        model_name = _upstream_model_name(service_info)
+        model_name = (service_info.get("adapter_config") or {}).get("model_name", "")
 
         tier_err = self._check_multipart_tier(service_id, model_name, service_info, request, task_type=task_type)
         if tier_err is not None:

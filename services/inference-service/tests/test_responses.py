@@ -210,41 +210,6 @@ def test_every_parameter_reaches_the_model_unchanged(harness):
     assert upstream.sent() == {**body, "model": "google/gemma-4-31B-it"}
 
 
-@pytest.mark.parametrize("path", ["/api/v1/responses", "/api/v1/chat/completions"])
-@pytest.mark.parametrize(
-    "adapter_config, inference_model_id, sent_model",
-    [
-        # adapter_config.model_name wins when both are set.
-        ({"model_name": "google/gemma-4-31B-it"}, "other/id", "google/gemma-4-31B-it"),
-        # Registered today: no adapter_config, the name is only on the service.
-        (None, "google/gemma-4-31B-it", "google/gemma-4-31B-it"),
-        ({}, "google/gemma-4-31B-it", "google/gemma-4-31B-it"),
-        # Neither set: the client's value is kept.
-        (None, None, "gemma"),
-    ],
-)
-def test_upstream_model_name(harness, path, adapter_config, inference_model_id, sent_model):
-    service = _service(adapter_config=adapter_config, inference_model_id=inference_model_id)
-    client, upstream, _ = harness({"gemma": service}, _json(_reply()))
-    body = {"model": "gemma", "input": "hi"} if "responses" in path else {
-        "model": "gemma", "messages": [{"role": "user", "content": "hi"}]}
-    client.post(path, json=body)
-    assert upstream.sent()["model"] == sent_model
-
-
-def test_resolver_reads_inference_model_id_from_the_service():
-    from inference.inference_server_resolver import _normalize_mms_data
-
-    data = {
-        "serviceId": "gemma", "endpoint": "http://llm-host:8000", "task": {"type": "llm"},
-        "inferenceEndPoint": {"callbackUrl": "http://llm-host:8000", "inferenceModelId": "google/gemma-4-31B-it"},
-        "model": {"modelId": "m1", "task": {"type": "llm"}},
-    }
-    assert _normalize_mms_data(data, "gemma")["inference_model_id"] == "google/gemma-4-31B-it"
-    data["inferenceEndPoint"].pop("inferenceModelId")
-    assert _normalize_mms_data(data, "gemma")["inference_model_id"] is None
-
-
 def test_caller_tags_are_not_sent_to_the_model(harness):
     client, upstream, _ = harness({"gemma": _service()}, _json(_reply()))
     client.post("/api/v1/responses", json={
