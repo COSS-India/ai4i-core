@@ -974,7 +974,8 @@ class TestLlmResponsesApiFallback:
         result = await _validate_llm(monkeypatch, client, model_name="google/gemma-4-31B-it")
         assert result.is_valid is True, result.details
         assert client.post_calls == [_CHAT_URL, _RESPONSES_URL]
-        assert client.post_bodies[1] == {"model": "google/gemma-4-31B-it", "input": "test"}
+        # probe_payloads' LLM_RESPONSES_PROBE body, with the real model name.
+        assert client.post_bodies[1] == {"model": "google/gemma-4-31B-it", "input": "Hello"}
 
     @pytest.mark.asyncio
     async def test_chat_reply_without_choices_falls_back_to_responses(self, monkeypatch):
@@ -1004,7 +1005,7 @@ class TestLlmResponsesApiFallback:
         assert result.is_valid is False
         failed = [d.message for d in result.details if d.status == ValidationStatus.FAILED]
         assert any(m.startswith("Chat Completions API (/v1/chat/completions):") and "choices" in m for m in failed)
-        assert any(m.startswith("Responses API (/v1/responses):") and "Response object" in m for m in failed)
+        assert any(m.startswith("Responses API (/v1/responses):") and "response.object" in m for m in failed)
 
     @pytest.mark.asyncio
     async def test_responses_reply_that_is_not_a_response_object_rejected(self, monkeypatch):

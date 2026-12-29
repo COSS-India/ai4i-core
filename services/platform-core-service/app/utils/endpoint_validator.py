@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import BaseModel
 
-from app.utils.probe_payloads import build_probe_payload, get_expected_response_shape
+from app.utils.probe_payloads import LLM_RESPONSES_PROBE, build_probe_payload, get_expected_response_shape
 from app.utils.security import (
     is_safe_host,
     json_body_for_log,
@@ -283,31 +283,6 @@ def validate_response_shape(response_body: Any, expected_schema: Dict[str, Any])
     )
 
 
-def validate_responses_api_shape(response_body: Any) -> ValidationDetail:
-    """Check a reply is an OpenAI Responses API Response object: a JSON object
-    with ``"object": "response"`` and an ``output`` array (empty for a queued
-    background reply). The ``object`` value is checked, not only the keys, so
-    a ULCA ``{"output": [...]}`` reply is not mistaken for one."""
-    if (
-        isinstance(response_body, dict)
-        and response_body.get("object") == "response"
-        and isinstance(response_body.get("output"), list)
-    ):
-        return ValidationDetail(
-            level=ValidationLevel.RESPONSE_SHAPE,
-            status=ValidationStatus.PASSED,
-            message="Response is an OpenAI Responses API Response object.",
-        )
-    return ValidationDetail(
-        level=ValidationLevel.RESPONSE_SHAPE,
-        status=ValidationStatus.FAILED,
-        message=(
-            "Response is not an OpenAI Responses API Response object "
-            '(expected "object": "response" and an "output" array).'
-        ),
-    )
-
-
 # ── Shared result/error helpers (keeps the two probes below DRY) ──
 
 
@@ -382,7 +357,6 @@ async def test_inference(
     skip_tls_verify: bool = False,
     triton_schema: Optional[Dict[str, Any]] = None,
     model_name: Optional[str] = None,
-    payload: Optional[Dict[str, Any]] = None,
 ) -> Tuple[ValidationDetail, Optional[Any], str]:
     """POST a probe payload and check the response status.
 
@@ -394,17 +368,12 @@ async def test_inference(
     per-task-type default response shape even applies — it's a ULCA
     convention and never matches a raw Triton response. *model_name* is the
     model card's authoritative ``adapterConfig.model_name`` (see
-    ``build_ulca_payload``). *payload*, when given, is sent as-is instead of
-    the built one (payload_kind "openai_responses"; used by the Responses
-    API probe).
+    ``build_ulca_payload``).
     """
     fail_threshold = _VALIDATION_MODE_THRESHOLDS.get(
         validation_mode, _VALIDATION_MODE_THRESHOLDS["lenient"]
     )
-    if payload is not None:
-        payload_kind = "openai_responses"
-    else:
-        payload, payload_kind = build_probe_payload(task_type, request_schema, triton_schema, model_name)
+    payload, payload_kind = build_probe_payload(task_type, request_schema, triton_schema, model_name)
     headers = _build_probe_headers(api_key)
 
     safe_endpoint = sanitize_url_for_log(endpoint)
@@ -632,21 +601,23 @@ async def _probe_llm_responses_api(
     otherwise both probes' failures, each labelled with its API, so the
     rejection says why each one failed."""
     url = endpoint.rstrip("/") + _LLM_RESPONSES_PATH
-    payload: Dict[str, Any] = {"input": "test"}
-    if model:
-        payload["model"] = model
-    inference_result, response_body, _ = await test_inference(
+    # The probe body and expected shape are probe_payloads' LLM_RESPONSES_PROBE
+    # entries, as the chat probe's are its "llm" ones.
+    inference_result, response_body, payload_kind = await test_inference(
         endpoint=url,
-        task_type="llm",
+        task_type=LLM_RESPONSES_PROBE,
         api_key=api_key,
         timeout=request_timeout,
         validation_mode=validation_mode,
         skip_tls_verify=skip_tls_verify,
-        payload=payload,
+        model_name=model,
     )
-    details = [inference_result]
-    if inference_result.status == ValidationStatus.PASSED:
-        details.append(validate_responses_api_shape(response_body))
+    details = [inference_result, *_response_shape_details(
+        inference_result, response_body, payload_kind,
+        task_type=LLM_RESPONSES_PROBE,
+        expected_response_schema=None,
+        probe_endpoint=sanitize_url_for_log(url),
+    )]
     if all(d.status == ValidationStatus.PASSED for d in details):
         logger.info(
             "Endpoint validation for %s: chat completions probe failed, "

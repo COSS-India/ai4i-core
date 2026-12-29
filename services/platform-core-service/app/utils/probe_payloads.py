@@ -177,6 +177,13 @@ def build_triton_v2_payload(
 # ── ULCA ──
 
 
+# Not a task type: the key of the OpenAI Responses API probe of an llm
+# endpoint, in both tables below.
+LLM_RESPONSES_PROBE = "llm-responses"
+
+# Probe keys whose payload gets the real model name as "model" (OpenAI specs).
+_OPENAI_PROBE_TYPES = frozenset({"llm", LLM_RESPONSES_PROBE})
+
 _ULCA_DUMMY_PAYLOADS: Dict[str, Dict[str, Any]] = {
     "nmt": {
         "input": [{"source": "Hello, how are you?"}],
@@ -194,6 +201,10 @@ _ULCA_DUMMY_PAYLOADS: Dict[str, Dict[str, Any]] = {
     # round-trip against a real OpenAI-compatible server. "model" is added
     # by build_ulca_payload below when model_name is available.
     "llm": {"messages": [{"role": "user", "content": "Hello"}]},
+    # The OpenAI Responses API (POST /v1/responses), probed for an llm
+    # endpoint when its chat-completions probe fails (a model server may serve
+    # only this API); "model" is added the same way as for "llm".
+    LLM_RESPONSES_PROBE: {"input": "Hello"},
     "transliteration": {
         "input": [{"source": "namaste"}],
         "config": {"language": {"sourceLanguage": "hi", "targetLanguage": "en"}},
@@ -237,6 +248,9 @@ _ULCA_DUMMY_PAYLOADS: Dict[str, Dict[str, Any]] = {
 _ULCA_EXPECTED_SHAPES: Dict[str, Dict[str, Any]] = {
     "nmt": {"output": [{"target": "sample translated text"}]},
     "llm": {"choices": [{"message": {"content": "sample generated text"}}]},
+    # A Response object: "object" ("response"; ULCA replies have no such key)
+    # and an "output" array, which is empty for a queued background reply.
+    LLM_RESPONSES_PROBE: {"object": "response", "output": []},
     "transliteration": {"output": [{"target": "sample transliterated text"}]},
     "asr": {"output": [{"source": "sample transcript"}]},
     "ocr": {"output": [{"source": "sample extracted text"}]},
@@ -323,7 +337,7 @@ def build_ulca_payload(
         # injection below never mutates a shared _ULCA_DUMMY_PAYLOADS entry.
         payload = dict(_ULCA_DUMMY_PAYLOADS.get(task_type, {"input": [{"source": "test"}]}))
 
-    if task_type == "llm" and model_name:
+    if task_type in _OPENAI_PROBE_TYPES and model_name:
         model_key = next(
             (k for k in payload if _normalize_key(k) in _PRESERVE_VERBATIM_KEYS),
             "model",
