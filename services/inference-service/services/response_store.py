@@ -18,12 +18,13 @@ this service); while reading, it is a 503.
 
 import json
 import logging
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 import redis.asyncio as aioredis
 
-from ai4i_core.context import get_application_id, get_tenant_id, get_user_id
+from ai4i_core.context import get_application_id, get_tenant_id
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -64,23 +65,41 @@ def _get_redis() -> aioredis.Redis:
     return _redis
 
 
+# The caller's platform user (X-User-ID), what identifies a JWT caller (no
+# Application). Kept here, not in ai4i_core's user context: spans report that
+# one as userId, and the key creator must not show up there as the end user.
+_user_id: ContextVar[str] = ContextVar("responses_caller_user_id", default="")
+
+
+def set_caller(request: Any) -> None:
+    """Note the current request's X-User-ID as the caller's user."""
+    _user_id.set((request.headers.get("X-User-ID") or "").strip())
+
+
+def _caller_user_id() -> str:
+    return _user_id.get()
+
+
 def _owner() -> Dict[str, str]:
     """The current caller, from the gateway's headers."""
     return {
         "tenant_id": get_tenant_id() or "",
         "application_id": get_application_id() or "",
-        "user_id": get_user_id() or "",
+        "user_id": _caller_user_id(),
     }
 
 
 def _is_owner(record: Dict[str, Any], caller: Dict[str, str]) -> bool:
     """Same tenant, and the same Application; the same user for a response
-    made without one (JWT)."""
-    if record.get("tenant_id", "") != caller["tenant_id"]:
+    made without one (JWT). A response recorded without a tenant, or without
+    an Application and a user, is nobody's: empty never matches empty."""
+    tenant_id = record.get("tenant_id") or ""
+    if not tenant_id or tenant_id != caller["tenant_id"]:
         return False
     if record.get("application_id"):
         return record["application_id"] == caller["application_id"]
-    return record.get("user_id", "") == caller["user_id"]
+    user_id = record.get("user_id") or ""
+    return bool(user_id) and user_id == caller["user_id"]
 
 
 def response_id_of(body: Any) -> Optional[str]:

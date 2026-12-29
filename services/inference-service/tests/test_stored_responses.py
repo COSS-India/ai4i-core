@@ -27,7 +27,7 @@ def caller(monkeypatch):
     who = {"tenant": "1", "app": "10", "user": "u-1"}
     monkeypatch.setattr(response_store, "get_tenant_id", lambda: who["tenant"])
     monkeypatch.setattr(response_store, "get_application_id", lambda: who["app"])
-    monkeypatch.setattr(response_store, "get_user_id", lambda: who["user"])
+    monkeypatch.setattr(response_store, "_caller_user_id", lambda: who["user"])
     return who
 
 
@@ -175,6 +175,38 @@ def test_without_an_application_only_the_same_user_can_read_it(harness, caller):
     caller["user"] = "u-2"
     _assert_not_found(client.get("/api/v1/responses/resp_123"))
 
+
+
+
+def test_jwt_owner_is_the_x_user_id_header(harness, monkeypatch):
+    """No Application (JWT): the X-User-ID header the request carried decides
+    the owner, read for real rather than patched."""
+    monkeypatch.setattr(response_store, "get_tenant_id", lambda: "1")
+    monkeypatch.setattr(response_store, "get_application_id", lambda: "")
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    client.post("/api/v1/responses", json={"model": "gemma", "input": "hi"}, headers={"X-User-ID": "u-1"})
+    _assert_not_found(client.get("/api/v1/responses/resp_123", headers={"X-User-ID": "u-2"}))
+    _assert_not_found(client.get("/api/v1/responses/resp_123"))
+    assert client.get("/api/v1/responses/resp_123", headers={"X-User-ID": "u-1"}).status_code == 200
+
+@pytest.mark.parametrize("recorded_as, reader", [
+    # Without a user id, JWT callers of a tenant would all be the same caller.
+    ({"app": "", "user": ""}, {"app": "", "user": ""}),
+    ({"app": "", "user": ""}, {"app": "", "user": "u-2"}),
+    # Without a tenant, callers with no identity headers would share responses.
+    ({"tenant": "", "app": "", "user": ""}, {"tenant": "", "app": "", "user": ""}),
+    ({"tenant": ""}, {"tenant": ""}),
+])
+def test_a_response_recorded_without_an_identity_is_nobodys(harness, caller, recorded_as, reader):
+    caller.update(recorded_as)
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    caller.update(reader)
+    _assert_not_found(client.get("/api/v1/responses/resp_123"))
+    _assert_not_found(client.delete("/api/v1/responses/resp_123"))
+    assert model.gets() == []
 
 def test_deleted_service_is_404(harness, caller):
     services = {"gemma": _service()}

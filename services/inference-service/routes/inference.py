@@ -795,6 +795,7 @@ async def responses(
     payload: Dict[str, Any] = Body(..., examples=[_RESPONSES_EXAMPLE]),
 ) -> Response:
     """OpenAI Responses API, proxied to the upstream LLM (minus `user`/`metadata`)."""
+    response_store.set_caller(request)
     return await _run_llm_chat(request, payload, path=RESPONSES_PATH)
 
 
@@ -812,6 +813,7 @@ async def _run_stored_response(
     # the tokens of a background response under the POST that made it.
     request.state.metrics_endpoint = request.scope["route"].path
     request.state.billed_endpoint = request.scope["route"].path.split("/{response_id}")[0]
+    response_store.set_caller(request)
     try:
         stored = await response_store.lookup(response_id)
     except response_store.ResponseStoreError:
