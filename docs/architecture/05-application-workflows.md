@@ -95,7 +95,6 @@ Other ways to get an account or a session:
 |-----|--------------|
 | Self-registration | Register with an email, then confirm it with a link valid for 48 hours. The account gets the `USER` role |
 | Added by an administrator | The user gets a setup link by email, valid for 48 hours, and sets a password |
-| Google sign-in | Used when the operator turns it on. The portal swaps a one-time code, valid for 2 minutes, for the tokens |
 | Guest | One shared account with a short list of tasks |
 | Forgotten password | A reset link by email, valid for 30 minutes and for one use |
 

@@ -149,7 +149,7 @@ The full flows (sign-in, access checks, inference, billing, admin setup) are in
 | Gateway to services | Services trust the identity headers, so they must be reachable only through the gateway. The gateway must drop identity headers sent by a caller |
 | Service to service | Direct HTTP on the private network under `/internal`. The gateway must not route `/internal`. Calls that return credentials also need a shared token (`X-Internal-Service-Token`) |
 | Services to data stores | Private network, with a username and password per store |
-| Platform to outside | Model servers, the SMTP mail server, and Google sign-in when it is turned on |
+| Platform to outside | Model servers and the SMTP mail server |
 
 ## Infrastructure inventory
 

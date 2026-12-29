@@ -69,7 +69,6 @@ Handles everything authentication- and authorisation-related:
 - API key generation and validation
 - Multi-tenancy: tenant lifecycle (create, suspend, activate), tenant plans
 - RBAC: roles, permissions, the `/auth/validate` forward-auth endpoint
-- OAuth2 provider integration
 
 **Internal layout:**
 

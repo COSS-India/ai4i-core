@@ -250,7 +250,7 @@ Other support: [GitHub Issues](https://github.com/COSS-India/ai4i-core/issues)
 
 ### Architecture (code-anchored)
 - [docs/architecture/00-overview.md](./docs/architecture/00-overview.md) — system overview (**start here**)
-- [docs/architecture/01-auth-service.md](./docs/architecture/01-auth-service.md) — auth/RBAC, tenants, API keys, OAuth2, JWT
+- [docs/architecture/01-auth-service.md](./docs/architecture/01-auth-service.md) — auth/RBAC, tenants, API keys, JWT
 - [docs/architecture/02-platform-core-service.md](./docs/architecture/02-platform-core-service.md) — model/service catalogue, tiers, policies, usage, alerts, telemetry query
 - [docs/architecture/03-inference-service.md](./docs/architecture/03-inference-service.md) — inference orchestration over Triton/LLM
 - [docs/architecture/04-roles-and-permissions.md](./docs/architecture/04-roles-and-permissions.md): the six roles and what each can do

@@ -9,8 +9,8 @@ may this caller proceed?
 
 ## Capabilities
 
-1. **Registration and sign-in.** Email and password with email verification, Google sign-in
-   (optional), and a shared guest account for trials.
+1. **Registration and sign-in.** Email and password with email verification, and a shared
+   guest account for trials.
 2. **Tokens.** RS256 access tokens (60 minutes) and refresh tokens (7 days). Signing out makes the
    access token unusable at once.
 3. **Password lifecycle.** Set, change, forgot and reset. Reset links work once, for 30 minutes.
@@ -63,8 +63,8 @@ flowchart LR
 
 | Layer | Modules |
 |-------|---------|
-| Routes | auth, oauth, user, role, permission, tenants, application, api_key, allocations, audit_logs, validation, internal, health |
-| Services | auth, oauth, token, user, role, tenant, tenant_lifecycle, application, api_key, allocation, authorization, budget_usage, notification_events, and small caches for roles, tiers and names |
+| Routes | auth, user, role, permission, tenants, application, api_key, allocations, audit_logs, validation, internal, health |
+| Services | auth, token, user, role, tenant, tenant_lifecycle, application, api_key, allocation, authorization, budget_usage, notification_events, and small caches for roles, tiers and names |
 | Repositories | user, credentials, role, tenant, application, api_key, refresh_token, verification |
 
 ## API endpoints
@@ -89,15 +89,6 @@ All paths start with `/api/v1`. Source: `services/auth-service/app/routes/`.
 | GET | `/auth/set-password/status` | Check whether a setup link is still valid |
 | POST | `/auth/set-password` | Set the first password from a setup link |
 | POST | `/auth/resend-setup-link` | Ask for a new setup link |
-
-### Google sign-in
-
-| Method | Path | Purpose |
-|--------|------|---------|
-| GET | `/auth/oauth2/providers` | List the configured providers |
-| GET | `/auth/oauth2/{provider}/authorize` | Redirect to the provider |
-| GET | `/auth/oauth2/{provider}/callback` | Return from the provider |
-| POST | `/auth/oauth2/exchange` | Swap the one-time code for the token pair |
 
 ### Users, roles and permissions
 
@@ -196,7 +187,6 @@ The 12 tables, their columns and links are in
 | Signing keys | `RS256_KEY_DIRECTORY`, `RS256_MIN_KEY_COUNT`, `RS256_ACTIVE_KEY_INDEX`, `JWT_ISSUER`, `JWT_AUDIENCE` |
 | Expiry times | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS`, `API_KEY_EXPIRE_DAYS`, `SETUP_TOKEN_EXPIRE_HOURS`, `RESET_TOKEN_EXPIRE_MINUTES` |
 | Encryption and hashing | `PII_ENCRYPTION_KEY`, `ARGON2_TIME_COST`, `ARGON2_MEMORY_COST`, `ARGON2_PARALLELISM`, `PASSWORD_HASH_MAX_WORKERS` |
-| Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_REDIRECT_BASE_URL`, `OAUTH_ALLOWED_REDIRECT_URIS`, `OAUTH_STATE_TTL_SECONDS`, `OAUTH_EXCHANGE_CODE_TTL_SECONDS` |
 | Email | `EMAIL_PROVIDER`, `EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_USE_TLS`, `SETUP_LINK_BASE_URL`, `VERIFY_LINK_BASE_URL`, `RESET_LINK_BASE_URL` |
 | Other | `GUEST_EMAIL`, `GUEST_PASSWORD`, `PLATFORM_CORE_URL`, `PLATFORM_NAME` |
 
@@ -236,11 +226,11 @@ only reaches data of their own institution. A request for another institution's 
 
 ### Self-registered users
 
-A user who registers by email or with Google can only hold the `USER` role.
+A user who registers without an administrator can only hold the `USER` role.
 
 ### Secrets handling
 
-Database passwords, SMTP details, OAuth client secrets, encryption keys and the signing key path are
+Database passwords, SMTP details, encryption keys and the signing key path are
 passed in as environment variables and are not kept in source.
 
 ### Transport security
