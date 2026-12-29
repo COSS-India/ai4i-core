@@ -182,8 +182,8 @@ in `model`.
    fallback services.
 4. **Model servers** run the models. For audio and image links in a request, private network addresses
    are refused unless the operator allows them.
-5. **Kafka** receives the spans. If Kafka is not available, requests still work, and spans go to the
-   log only.
+5. **Kafka** receives the spans. If Kafka is not available, requests still work, but their spans are
+   lost. Those requests do not appear in traces and are not charged.
 
 ## Key environment variables
 
@@ -207,11 +207,11 @@ The inference-service processes three primary content modalities, routed by `tas
 
 | Modality | Task types | Input field | Format |
 |----------|-----------|-------------|--------|
-| **Text** | `NMT`, `NER`, `TRANSLITERATION`, `LANGUAGE_DETECTION`, `PII` | `input[].source` | Plain text string; multi-item arrays supported |
-| **Audio** | `ASR`, `TTS`, `AUDIO_LANGUAGE_DETECTION`, `SPEAKER_DIARIZATION`, `LANGUAGE_DIARIZATION` | `audio[].audioContent` | Base64-encoded; `audioFormat` (wav, mp3, …) declared per item |
+| **Text** | `NMT`, `NER`, `TRANSLITERATION`, `LANGUAGE_DETECTION`, `PII`, `TTS` | `input[].source` | Plain text string; multi-item arrays supported |
+| **Audio** | `ASR`, `AUDIO_LANGUAGE_DETECTION`, `SPEAKER_DIARIZATION`, `LANGUAGE_DIARIZATION` | `audio[].audioContent` | Base64-encoded; `audioFormat` (wav, mp3, …) declared per item |
 | **Image / Document** | `OCR` | `image[].imageContent` | Base64-encoded; `imageFormat` (png, jpg, …) declared per item |
 | **LLM chat** | — | OpenAI-compatible message array | JSON via `/chat/completions` endpoint |
 
-Content is **not persisted** by the inference-service — payloads are forwarded to the backend (Triton or LLM proxy) and the response is returned immediately to the caller. The only data written is **OpenTelemetry spans** (tenant ID + task type, no payload content) exported to the Kafka trace topic (`kafka-topic-otel-trace`).
+Content is not stored.
 
 Language coverage spans Indic and international scripts. NMT, ASR, TTS, transliteration, and NER back-ends serve multiple Indic scripts (Devanagari, Tamil, Telugu, and others); exact language pairs depend on the models registered in platform-core.

@@ -13,8 +13,8 @@ may this caller proceed?
    (optional), and a shared guest account for trials.
 2. **Tokens.** RS256 access tokens (60 minutes) and refresh tokens (7 days). Signing out makes the
    access token unusable at once.
-3. **Password lifecycle.** Set, change, forgot and reset. Reset links work once, for 30 minutes,
-   and are limited to 3 requests per hour for each email.
+3. **Password lifecycle.** Set, change, forgot and reset. Reset links work once, for 30 minutes.
+   The gateway limits how many reset requests one client can send.
 4. **Users and roles.** Six roles: `ADMIN`, `MODERATOR`, `TENANT ADMIN`, `USER`, `USAGE VIEWER` and
    `GUEST`. See [Roles and permissions](./04-roles-and-permissions.md).
 5. **Institutions.** Create, update, change status, assign a tier and a budget, and manage users.
@@ -194,7 +194,7 @@ The 12 tables, their columns and links are in
 | Redis | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DB`, `REDIS_TIMEOUT` |
 | Kafka | `KAFKA_ENABLED`, `KAFKA_SERVER`, `TOPIC_NOTIFICATION`, `NOTIFICATION_TIMEZONE` |
 | Signing keys | `RS256_KEY_DIRECTORY`, `RS256_MIN_KEY_COUNT`, `RS256_ACTIVE_KEY_INDEX`, `JWT_ISSUER`, `JWT_AUDIENCE` |
-| Expiry times | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS`, `API_KEY_EXPIRE_DAYS`, `SETUP_TOKEN_EXPIRE_HOURS`, `RESET_TOKEN_EXPIRE_MINUTES`, `RESET_REQUEST_LIMIT_PER_HOUR` |
+| Expiry times | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS`, `API_KEY_EXPIRE_DAYS`, `SETUP_TOKEN_EXPIRE_HOURS`, `RESET_TOKEN_EXPIRE_MINUTES` |
 | Encryption and hashing | `PII_ENCRYPTION_KEY`, `ARGON2_TIME_COST`, `ARGON2_MEMORY_COST`, `ARGON2_PARALLELISM`, `PASSWORD_HASH_MAX_WORKERS` |
 | Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_REDIRECT_BASE_URL`, `OAUTH_ALLOWED_REDIRECT_URIS`, `OAUTH_STATE_TTL_SECONDS`, `OAUTH_EXCHANGE_CODE_TTL_SECONDS` |
 | Email | `EMAIL_PROVIDER`, `EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_USE_TLS`, `SETUP_LINK_BASE_URL`, `VERIFY_LINK_BASE_URL`, `RESET_LINK_BASE_URL` |

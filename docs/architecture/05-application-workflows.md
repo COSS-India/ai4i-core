@@ -68,7 +68,7 @@ sequenceDiagram
     U->>P: Email and password
     P->>GW: POST /auth/login
     GW->>A: Forward (no token needed)
-    note right of A: Check the password (Argon2id)<br/>and the account status
+    note right of A: Check the account and institution<br/>status, then the password
     A-->>P: Access token (60 min), refresh token (7 days)
 
     note over U,S: Every request after that
@@ -116,8 +116,11 @@ the first one that fails decides the answer.
 | 5 | The budget period has not ended | API keys | 403 `BUDGET_EXPIRED` |
 | 6 | The budget is not used up | API keys | 429 `BUDGET_EXHAUSTED` |
 | 7 | The monthly quota for this inference type is not used up | API keys | 429 `QUOTA_EXCEEDED` |
-| 8 | The rate limit of the tier is not reached (checked by the gateway) | API keys | 429 |
+| 8 | The rate limit is not reached (checked by the gateway) | Signed-in users and API keys, on inference requests | 429 |
 | 9 | The service is published, and the tier may use it (checked by inference-service) | Inference requests | 403 or 404 |
+
+Checks 3 to 7 apply only to API keys, and so does the tier part of check 9. A service with no tier set
+is open to every tier.
 
 When the checks pass, auth-service returns identity headers. They carry the user or API key, the
 Application, the institution, the tier and the rate limit. The target service reads who the caller is
@@ -131,9 +134,10 @@ from these headers.
 | Allowed services | Tier | No |
 | Budget (INR) | Institution, split across Applications, then across keys | No. It ends on its end date, or when it is raised |
 | Monthly quota | Tier, for each inference type | On the 1st of each month |
-| Rate limit | Tier, requests per minute | Every minute |
+| Rate limit | Tier, requests per minute. The gateway default applies when there is no tier limit. One count covers all inference requests of the same caller | Every minute |
 
-Portal users are checked by role only. Their playground requests are not billed.
+Portal users are checked by role and by the gateway's default rate limit. Their playground requests are
+not billed.
 
 ## An inference request
 
@@ -230,6 +234,8 @@ sequenceDiagram
 1. The payperuse consumer reads the span and prices the units with the price of the service that
    answered.
 2. It adds the cost to the budget of the key, the units to the monthly quota, and one usage row.
+   If a service has no price, or the cost is zero, budget and quota do not change. The request is still
+   recorded with zero units and zero cost.
 3. When a budget or quota is used up, auth-service sets a flag on the affected keys. The next request
    is refused with a 429.
 4. When usage crosses an alert level, an email goes to the recipients the institution chose.
