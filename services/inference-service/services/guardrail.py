@@ -374,22 +374,24 @@ def _mask_messages(
 def _mask_payload(
     payload: Dict[str, Any], policy_types: List[PolicyType]
 ) -> Tuple[Dict[str, Any], Dict[str, str]]:
-    """``payload`` with its text masked by _mask_messages: a chat request's
-    `messages`, or a Responses request's `instructions` and `input`. Both
-    Responses fields go through _mask_messages together, as messages, so
-    they share one entity_mapping; `input` keeps its shape (a string or a
-    list of items)."""
-    if not is_responses_payload(payload):
-        masked, token_to_original = _mask_messages(payload.get("messages") or [], policy_types)
-        return {**payload, "messages": masked}, token_to_original
+    """``payload`` with its text masked by _mask_messages: chat's `messages`
+    and the Responses API's `instructions` and `input`, whichever it has,
+    in one pass so they share one entity_mapping. `input` keeps its shape (a
+    string or a list of items); a field the payload lacks is not added."""
+    messages = payload.get("messages") if isinstance(payload.get("messages"), list) else []
     input_ = payload.get("input")
     items = input_ if isinstance(input_, list) else [{"content": input_}]
     masked, token_to_original = _mask_messages(
-        [{"content": payload.get("instructions")}, *items], policy_types,
+        [*messages, {"content": payload.get("instructions")}, *items], policy_types,
     )
-    out = {**payload, "input": masked[1:] if isinstance(input_, list) else masked[1]["content"]}
+    out = dict(payload)
+    if "messages" in payload:
+        out["messages"] = masked[:len(messages)]
     if "instructions" in payload:
-        out["instructions"] = masked[0]["content"]
+        out["instructions"] = masked[len(messages)]["content"]
+    if "input" in payload:
+        rest = masked[len(messages) + 1:]
+        out["input"] = rest if isinstance(input_, list) else rest[0]["content"]
     return out, token_to_original
 
 
@@ -407,11 +409,6 @@ def _unmask(text: str, token_to_original: Dict[str, str]) -> str:
 # text in the `output_text` parts of its `message` output items.
 
 _TEXT_PART_TYPES = ("input_text", "output_text")
-
-
-def is_responses_payload(payload: Any) -> bool:
-    """A Responses API request: it has `input` and no chat `messages`."""
-    return isinstance(payload, dict) and "messages" not in payload and "input" in payload
 
 
 def _map_item_content(item: Any, fn) -> Any:
@@ -449,7 +446,7 @@ def map_responses_output(body: Any, fn) -> Any:
 
 def _mask_for_audit_payload(payload: Dict, policy_types: List[PolicyType]) -> Dict:
     """Mask all message content in payload for audit, regardless of guardrail scope."""
-    if not is_responses_payload(payload) and not payload.get("messages"):
+    if not any(payload.get(field) for field in ("messages", "instructions", "input")):
         return payload
     return _mask_payload(payload, policy_types)[0]
 

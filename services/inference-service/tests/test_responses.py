@@ -501,15 +501,19 @@ def test_guardrail_output_scope_masks_model_output(harness):
 
 # ── Guardrail helpers ────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("payload, expected", [
-    ({"input": "hi"}, True),
-    ({"input": [{"role": "user", "content": "hi"}]}, True),
-    ({"messages": [], "input": "hi"}, False),
-    ({"messages": []}, False),
-    ("not-a-dict", False),
+@pytest.mark.parametrize("payload, masked", [
+    # A follow-up turn: instructions only, no input.
+    ({"instructions": "Alice", "previous_response_id": "resp_1"},
+     {"instructions": "<PERSON_1>", "previous_response_id": "resp_1"}),
+    # A stray `messages` must not hide `input`.
+    ({"input": "Alice", "messages": []}, {"input": "<PERSON_1>", "messages": []}),
+    # Fields the payload lacks are not added.
+    ({"input": "Alice"}, {"input": "<PERSON_1>"}),
 ])
-def test_is_responses_payload(payload, expected):
-    assert guardrail.is_responses_payload(payload) is expected
+def test_mask_payload_masks_every_text_field_it_has(payload, masked):
+    with patch.object(guardrail, "_mask", new=_fake_mask):
+        assert guardrail._mask_payload(payload, [MagicMock()])[0] == masked
+        assert guardrail._mask_for_audit_payload(payload, [MagicMock()]) == masked
 
 
 def test_audit_masks_responses_request_and_reply():
