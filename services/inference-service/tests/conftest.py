@@ -8,6 +8,67 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import pytest
 
 
+class FakeRedis:
+    """In-memory stand-in for the async Redis calls response_store makes
+    (get / set with nx / delete / a pipeline of sets). Expiry is recorded
+    but not enforced."""
+
+    def __init__(self):
+        self.data = {}
+        self.ttl = {}
+        self.fail = False
+
+    def _check(self):
+        if self.fail:
+            raise ConnectionError("redis down")
+
+    async def get(self, key):
+        self._check()
+        return self.data.get(key)
+
+    async def set(self, key, value, ex=None, nx=False):
+        self._check()
+        if nx and key in self.data:
+            return None
+        self.data[key] = value
+        self.ttl[key] = ex
+        return True
+
+    async def delete(self, *keys):
+        self._check()
+        return sum(1 for k in keys if self.data.pop(k, None) is not None)
+
+    def pipeline(self, transaction=True):
+        return _FakePipeline(self)
+
+
+class _FakePipeline:
+    def __init__(self, redis):
+        self.redis, self.ops = redis, []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def set(self, *args, **kwargs):
+        self.ops.append((args, kwargs))
+
+    async def execute(self):
+        return [await self.redis.set(*a, **k) for a, k in self.ops]
+
+
+@pytest.fixture(autouse=True)
+def response_store_redis(monkeypatch):
+    """Every test gets its own in-memory Redis for the Responses API store,
+    so no test ever writes to a real Redis."""
+    from services import response_store
+    fake = FakeRedis()
+    monkeypatch.setattr(response_store, "_get_redis", lambda: fake)
+    return fake
+
+
 @pytest.fixture
 def asr_service():
     from services.asr_service import ASRTaskService

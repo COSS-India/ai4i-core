@@ -5,6 +5,7 @@ Integrates orchestration, factory, and telemetry.
 """
 import logging
 import os
+from urllib.parse import quote, urlencode
 from typing import Any, Dict, List, Optional, Tuple
 
 from ai4i_core.context import (
@@ -16,7 +17,7 @@ from ai4i_core.context import (
     set_request_tags,
 )
 from fastapi import (
-    APIRouter, Body, Depends, File, Form, HTTPException, Request, Response, UploadFile,
+    APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile,
 )
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
@@ -26,6 +27,7 @@ from config import settings
 from models.common import ChatCompletionResponse, GenericInferenceResponse
 from orchestrator import Orchestrator
 from services.llm_service import RESPONSES_PATH, OpenAIProxyService, SpeechAudio, openai_error_body
+from services import response_store
 from services.service_fallback import fallback_span_attrs
 from trace.request_span import traced_span, get_context_attributes
 from utils.failover import AllServicesUnavailableError
@@ -566,7 +568,8 @@ def _llm_error_description(status_code: int, body: Any) -> str:
 
 
 async def _run_llm_chat_consolidated(
-    request: Request, payload: Dict[str, Any], path: str, task_type: str = "LLM",
+    request: Request, payload: Optional[Dict[str, Any]], path: str, task_type: str = "LLM",
+    *, method: str = "POST", service_id: Optional[str] = None,
 ) -> Response:
     """``task_type`` classifies the spans and billing (default "LLM",
     unchanged for the chat routes); /audio/speech passes "TTS" and gets the
@@ -576,6 +579,7 @@ async def _run_llm_chat_consolidated(
 
         status_code, body = await OpenAIProxyService().proxy_traced(
             path=path, payload=payload, request=request, task_type=task_type,
+            method=method, service_id=service_id,
         )
         # A configured fallback may have answered (request.state.service_id
         # is updated by proxy_traced): the request span names the service
@@ -595,7 +599,7 @@ async def _run_llm_chat_consolidated(
 
     if isinstance(body, SpeechAudio):
         return Response(content=body.content, status_code=status_code, headers=body.headers)
-    if (task_type == "TTS" or path == RESPONSES_PATH) and status_code >= 400:
+    if (task_type == "TTS" or path.startswith(RESPONSES_PATH)) and status_code >= 400:
         # /audio/speech and /responses follow OpenAI: errors are {"error": {...}}.
         body = openai_error_body(status_code, body)
     return JSONResponse(status_code=status_code, content=body)
@@ -792,6 +796,87 @@ async def responses(
 ) -> Response:
     """OpenAI Responses API, proxied to the upstream LLM (minus `user`/`metadata`)."""
     return await _run_llm_chat(request, payload, path=RESPONSES_PATH)
+
+
+# Calls on a stored response: proxy_traced, as POST /responses, sent to the
+# service recorded for the response (response_store), for the caller who made
+# it. The query string is passed to the model as sent (bar `stream`: replies
+# are JSON); the declared parameters only document it. A finished background
+# response is billed by the first GET or cancel that returns it.
+
+async def _run_stored_response(
+    request: Request, response_id: str, *, method: str, suffix: str = "",
+) -> Response:
+    request.state.service_id = ""
+    try:
+        stored = await response_store.lookup(response_id)
+    except response_store.ResponseStoreError:
+        return JSONResponse(status_code=503, content=openai_error_body(503, {"detail": "Response store unavailable"}))
+    if stored is None:
+        return JSONResponse(status_code=404, content=response_store.not_found_body(response_id))
+    request.state.service_id = stored.service_id
+    query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "stream"])
+    path = f"{RESPONSES_PATH}/{quote(response_id, safe='')}{suffix}" + (f"?{query}" if query else "")
+    response = await _run_llm_chat_consolidated(
+        request, None, path, method=method, service_id=stored.service_id,
+    )
+    if method == "DELETE" and response.status_code < 400:
+        await response_store.forget(response_id)
+    return response
+
+
+@router.get(
+    "/responses/{response_id}",
+    summary="Retrieve a response",
+    description=(
+        "Returns a response made through POST /responses, from the model server that made it. "
+        "Poll a background response until its status is final."
+    ),
+)
+async def retrieve_response(
+    request: Request,
+    response_id: str,
+    include: Optional[List[str]] = Query(None, description="Additional output data to include"),
+) -> Response:
+    """OpenAI retrieve response, proxied to the service that made it."""
+    return await _run_stored_response(request, response_id, method="GET")
+
+
+@router.post(
+    "/responses/{response_id}/cancel",
+    summary="Cancel a response",
+    description="Cancels a background response that is still queued or in progress.",
+)
+async def cancel_response(request: Request, response_id: str) -> Response:
+    """OpenAI cancel response, proxied to the service that made it."""
+    return await _run_stored_response(request, response_id, method="POST", suffix="/cancel")
+
+
+@router.delete(
+    "/responses/{response_id}",
+    summary="Delete a response",
+    description="Deletes a response from the model server that made it.",
+)
+async def delete_response(request: Request, response_id: str) -> Response:
+    """OpenAI delete response, proxied to the service that made it."""
+    return await _run_stored_response(request, response_id, method="DELETE")
+
+
+@router.get(
+    "/responses/{response_id}/input_items",
+    summary="List a response's input items",
+    description="Returns the input items of a response, from the model server that made it.",
+)
+async def list_response_input_items(
+    request: Request,
+    response_id: str,
+    after: Optional[str] = Query(None, description="List items after this item id"),
+    limit: Optional[int] = Query(None, description="Number of items to return (1-100)"),
+    order: Optional[str] = Query(None, description="asc or desc"),
+    include: Optional[List[str]] = Query(None, description="Additional fields to include"),
+) -> Response:
+    """OpenAI list input items, proxied to the service that made the response."""
+    return await _run_stored_response(request, response_id, method="GET", suffix="/input_items")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

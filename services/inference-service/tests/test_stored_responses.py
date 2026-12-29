@@ -1,0 +1,370 @@
+"""
+Unit tests for the calls on a stored OpenAI Responses API response
+(proxy_traced with the service recorded by POST /responses):
+GET / cancel / DELETE /responses/{id} and GET /responses/{id}/input_items.
+
+Uses the POST /responses harness of test_responses.py (mocked upstream,
+stubbed resolver, recorded ai-inference spans) and the in-memory Redis that
+conftest.py gives every test. ``caller`` sets who is calling, as the
+gateway's headers would.
+"""
+from typing import Any, Dict, List
+from unittest.mock import MagicMock, patch
+
+import httpx
+import pytest
+
+from services import guardrail, response_store
+from services.guardrail import GuardrailContext
+from test_responses import _fake_mask, _reply, _service, _sse, _stream_events, harness  # noqa: F401
+
+_BASE = "http://llm-host:8000/v1/responses"
+
+
+@pytest.fixture
+def caller(monkeypatch):
+    """The caller response_store sees; change its keys to switch caller."""
+    who = {"tenant": "1", "app": "10", "user": "u-1"}
+    monkeypatch.setattr(response_store, "get_tenant_id", lambda: who["tenant"])
+    monkeypatch.setattr(response_store, "get_application_id", lambda: who["app"])
+    monkeypatch.setattr(response_store, "get_user_id", lambda: who["user"])
+    return who
+
+
+class _Model:
+    """A model server that keeps responses: POST makes one, GET returns its
+    current state (``states`` in order, the last one repeated), cancel and
+    DELETE answer as OpenAI's do."""
+
+    def __init__(self, created: Dict[str, Any], states: List[Dict[str, Any]] = (), routes=None):
+        self.created, self.states, self.routes = created, list(states), routes or {}
+        self.calls: List[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(request)
+        key = (request.method, request.url.path)
+        if key in self.routes:
+            status, body = self.routes[key]
+            return httpx.Response(status, json=body)
+        if request.method == "POST" and request.url.path == "/v1/responses":
+            return httpx.Response(200, json=self.created)
+        if request.method == "GET" and request.url.path == f"/v1/responses/{self.created['id']}":
+            state = self.states.pop(0) if len(self.states) > 1 else (self.states or [self.created])[0]
+            return httpx.Response(200, json=state)
+        return httpx.Response(404, json={"error": {"message": "not found", "type": "invalid_request_error"}})
+
+    def gets(self) -> List[httpx.Request]:
+        return [c for c in self.calls if c.method == "GET"]
+
+
+def _queued() -> Dict[str, Any]:
+    return _reply(status="queued", output=[], usage=None, background=True)
+
+
+def _post(client, **body):
+    return client.post("/api/v1/responses", json={"model": "gemma", "input": "hi", **body})
+
+
+def _billed(spans) -> List[Dict[str, Any]]:
+    """The ai-inference spans that bill tokens."""
+    return [s for s in spans if s.get("input_tokens")]
+
+
+# ── Retrieve ─────────────────────────────────────────────────────────────────
+
+def test_retrieve_returns_the_models_response_unchanged(harness, caller):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    resp = client.get("/api/v1/responses/resp_123")
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == _reply()
+    assert str(model.gets()[0].url) == f"{_BASE}/resp_123"
+
+
+def test_retrieve_passes_the_query_string_to_the_model(harness, caller):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    client.get("/api/v1/responses/resp_123?include=message.output_text.logprobs&include=reasoning.encrypted_content")
+    assert model.gets()[0].url.params.get_list("include") == [
+        "message.output_text.logprobs", "reasoning.encrypted_content",
+    ]
+
+
+def test_retrieve_goes_to_the_fallback_that_made_the_response(harness, caller):
+    def handler(request):
+        if request.url.host == "llm-host":
+            return httpx.Response(500, json={"error": {"message": "down", "type": "api_error"}})
+        return httpx.Response(200, json=_reply())
+
+    services = {"gemma": _service(), "backup": _service(base_endpoint="http://backup:8000", endpoint="http://backup:8000")}
+    client, upstream, _ = harness(services, handler, fallbacks=["backup"])
+    assert _post(client).status_code == 200
+    client.get("/api/v1/responses/resp_123")
+    assert str(upstream.requests[-1].url) == "http://backup:8000/v1/responses/resp_123"
+
+
+def test_retrieve_sends_the_services_auth_token(harness, caller):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service(llm_auth_token="secret")}, model)
+    _post(client)
+    client.get("/api/v1/responses/resp_123")
+    assert model.gets()[0].headers["authorization"] == "Bearer secret"
+
+
+def test_upstream_error_is_returned_unchanged(harness, caller):
+    error = {"error": {"message": "Response with id 'resp_123' not found.", "type": "invalid_request_error",
+                       "param": "response_id", "code": 404}}
+    model = _Model(_reply(), routes={("GET", "/v1/responses/resp_123"): (404, error)})
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    resp = client.get("/api/v1/responses/resp_123")
+    assert (resp.status_code, resp.json()) == (404, error)
+
+
+# ── Not found / ownership ────────────────────────────────────────────────────
+
+def _assert_not_found(resp, response_id="resp_123"):
+    assert resp.status_code == 404
+    assert resp.json()["error"]["message"] == f"Response with id '{response_id}' not found."
+    assert resp.json()["error"]["type"] == "invalid_request_error"
+
+
+def test_unknown_id_is_404_without_calling_a_model(harness, caller):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _assert_not_found(client.get("/api/v1/responses/resp_unknown"), "resp_unknown")
+    assert model.calls == []
+
+
+def test_store_false_is_not_recorded(harness, caller):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client, store=False)
+    _assert_not_found(client.get("/api/v1/responses/resp_123"))
+    assert model.gets() == []
+
+
+@pytest.mark.parametrize("change", [{"tenant": "2"}, {"app": "11"}])
+def test_another_tenant_or_application_gets_404(harness, caller, change):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    caller.update(change)
+    _assert_not_found(client.get("/api/v1/responses/resp_123"))
+    _assert_not_found(client.post("/api/v1/responses/resp_123/cancel"))
+    _assert_not_found(client.delete("/api/v1/responses/resp_123"))
+    assert model.gets() == []
+
+
+def test_another_user_of_the_same_application_can_read_it(harness, caller):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    caller["user"] = "u-2"
+    assert client.get("/api/v1/responses/resp_123").status_code == 200
+
+
+def test_without_an_application_only_the_same_user_can_read_it(harness, caller):
+    caller["app"] = ""
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    assert client.get("/api/v1/responses/resp_123").status_code == 200
+    caller["user"] = "u-2"
+    _assert_not_found(client.get("/api/v1/responses/resp_123"))
+
+
+def test_deleted_service_is_404(harness, caller):
+    services = {"gemma": _service()}
+    client, _, _ = harness(services, _Model(_reply()))
+    _post(client)
+    del services["gemma"]
+    resp = client.get("/api/v1/responses/resp_123")
+    assert resp.status_code == 404
+    assert resp.json()["error"]["message"] == "Service 'gemma' not found"
+
+
+def test_tier_gate_applies(harness, caller):
+    client, _, _ = harness({"gemma": _service(tier_ids=["gold"])}, _Model(_reply()))
+    _post(client)
+    resp = client.get("/api/v1/responses/resp_123", headers={"X-Tier-ID": "silver"})
+    assert resp.status_code == 403
+    assert "error" in resp.json()
+
+
+def test_redis_down_on_read_is_503(harness, caller, response_store_redis):
+    client, _, _ = harness({"gemma": _service()}, _Model(_reply()))
+    _post(client)
+    response_store_redis.fail = True
+    resp = client.get("/api/v1/responses/resp_123")
+    assert resp.status_code == 503
+    assert resp.json()["error"]["message"] == "Response store unavailable"
+
+
+def test_redis_down_on_write_does_not_fail_the_post(harness, caller, response_store_redis):
+    response_store_redis.fail = True
+    client, _, _ = harness({"gemma": _service()}, _Model(_reply()))
+    resp = _post(client)
+    assert resp.status_code == 200
+    assert resp.json() == _reply()
+
+
+def test_record_expires_after_the_configured_ttl(harness, caller, response_store_redis, monkeypatch):
+    monkeypatch.setattr(response_store.settings, "RESPONSES_STORE_TTL_SECONDS", 3600)
+    client, _, _ = harness({"gemma": _service()}, _Model(_reply()))
+    _post(client)
+    assert response_store_redis.ttl["inference:responses:resp_123"] == 3600
+
+
+# ── Background mode and billing ──────────────────────────────────────────────
+
+def test_background_response_is_billed_once_when_first_returned_finished(harness, caller):
+    finished = _reply()
+    model = _Model(_queued(), states=[_reply(status="in_progress", output=[], usage=None), finished])
+    client, _, spans = harness({"gemma": _service()}, model)
+
+    resp = _post(client, background=True)
+    assert resp.json()["status"] == "queued"
+    assert _billed(spans) == []                       # POST: no usage yet
+
+    assert client.get("/api/v1/responses/resp_123").json()["status"] == "in_progress"
+    assert _billed(spans) == []                       # still running
+
+    assert client.get("/api/v1/responses/resp_123").json() == finished
+    (bill,) = _billed(spans)
+    assert (bill["input_tokens"], bill["output_tokens"], bill["cached_input_tokens"]) == (36, 87, 16)
+    assert bill["service_id"] == "gemma"
+
+    client.get("/api/v1/responses/resp_123")          # polled again
+    assert len(_billed(spans)) == 1
+
+
+def test_finished_response_billed_by_post_is_not_billed_again(harness, caller):
+    client, _, spans = harness({"gemma": _service()}, _Model(_reply()))
+    _post(client)
+    assert len(_billed(spans)) == 1                   # the POST
+    client.get("/api/v1/responses/resp_123")
+    assert len(_billed(spans)) == 1
+
+
+def test_cancel_forwards_and_bills_the_cancelled_response(harness, caller):
+    cancelled = _reply(status="cancelled")
+    model = _Model(_queued(), routes={("POST", "/v1/responses/resp_123/cancel"): (200, cancelled)})
+    client, _, spans = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    resp = client.post("/api/v1/responses/resp_123/cancel")
+    assert (resp.status_code, resp.json()) == (200, cancelled)
+    assert str(model.calls[-1].url) == f"{_BASE}/resp_123/cancel"
+    assert len(_billed(spans)) == 1
+
+
+def test_delete_forwards_then_forgets_the_response(harness, caller):
+    deleted = {"id": "resp_123", "object": "response.deleted", "deleted": True}
+    model = _Model(_reply(), routes={("DELETE", "/v1/responses/resp_123"): (200, deleted)})
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    resp = client.delete("/api/v1/responses/resp_123")
+    assert (resp.status_code, resp.json()) == (200, deleted)
+    assert model.calls[-1].content == b""             # no body
+    _assert_not_found(client.get("/api/v1/responses/resp_123"))
+
+
+def test_stored_calls_do_not_go_to_fallbacks(harness, caller):
+    def handler(request):
+        if request.method == "POST":
+            return httpx.Response(200, json=_reply())
+        return httpx.Response(500, json={"error": {"message": "down", "type": "api_error"}})
+
+    services = {"gemma": _service(), "backup": _service(base_endpoint="http://backup:8000", endpoint="http://backup:8000")}
+    client, upstream, _ = harness(services, handler, fallbacks=["backup"])
+    _post(client)
+    assert client.get("/api/v1/responses/resp_123").status_code == 500
+    assert all(r.url.host == "llm-host" for r in upstream.requests)
+
+
+def test_delete_the_model_does_not_support_keeps_the_record(harness, caller):
+    model = _Model(_reply(), routes={("DELETE", "/v1/responses/resp_123"): (405, {"detail": "Method Not Allowed"})})
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    resp = client.delete("/api/v1/responses/resp_123")
+    assert resp.status_code == 405
+    assert resp.json()["error"]["message"] == "Method Not Allowed"
+    assert client.get("/api/v1/responses/resp_123").status_code == 200
+
+
+def test_input_items_are_returned_unchanged_and_not_billed(harness, caller):
+    items = {"object": "list", "data": [{"id": "msg_0", "type": "message", "role": "user",
+                                         "content": [{"type": "input_text", "text": "hi"}]}],
+             "first_id": "msg_0", "last_id": "msg_0", "has_more": False}
+    model = _Model(_queued(), routes={("GET", "/v1/responses/resp_123/input_items"): (200, items)})
+    client, _, spans = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    resp = client.get("/api/v1/responses/resp_123/input_items?limit=5&order=asc")
+    assert (resp.status_code, resp.json()) == (200, items)
+    assert dict(model.calls[-1].url.params) == {"limit": "5", "order": "asc"}
+    assert _billed(spans) == []
+
+
+# ── Streaming ────────────────────────────────────────────────────────────────
+
+def test_streamed_post_is_recorded_and_billed_by_its_own_stream(harness, caller):
+    events = _stream_events()
+
+    def handler(request):
+        if request.method == "POST":
+            return httpx.Response(200, content=_sse(events), headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json=_reply())
+
+    client, _, spans = harness({"gemma": _service()}, handler)
+    with client.stream("POST", "/api/v1/responses", json={"model": "gemma", "input": "hi", "stream": True}) as resp:
+        resp.read()
+    assert len(_billed(spans)) == 1                   # the stream
+    assert client.get("/api/v1/responses/resp_123").status_code == 200
+    assert len(_billed(spans)) == 1                   # not billed twice
+
+
+def test_retrieve_drops_stream_and_returns_json(harness, caller):
+    model = _Model(_reply())
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client)
+    resp = client.get("/api/v1/responses/resp_123?stream=true&include=reasoning.encrypted_content")
+    assert resp.json() == _reply()
+    assert dict(model.gets()[0].url.params) == {"include": "reasoning.encrypted_content"}
+
+
+# ── PII guardrail ────────────────────────────────────────────────────────────
+
+def test_retrieved_output_is_masked_under_an_output_policy(harness, caller):
+    ctx = GuardrailContext(applied_policy_ids=[7], policy_types=[MagicMock()], scopes=["output"])
+    with patch.object(guardrail, "_mask", new=_fake_mask):
+        client, _, _ = harness({"gemma": _service()}, _Model(_queued(), states=[_reply("Ask Alice")]), guardrail_ctx=ctx)
+        _post(client, background=True)
+        resp = client.get("/api/v1/responses/resp_123")
+    assert resp.json()["output"][1]["content"][0]["text"] == "Ask <PERSON_1>"
+
+
+# ── Store helpers ────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("body, expected", [
+    ({"object": "response", "id": "resp_1"}, "resp_1"),
+    ({"object": "response", "id": ""}, None),
+    ({"object": "response.deleted", "id": "resp_1"}, None),
+    ({"id": "resp_1"}, None),
+    ("text", None),
+])
+def test_response_id_of(body, expected):
+    assert response_store.response_id_of(body) == expected
+
+
+@pytest.mark.asyncio
+async def test_claim_billing_is_false_when_redis_fails(response_store_redis):
+    response_store_redis.fail = True
+    assert await response_store.claim_billing("resp_1") is False
+
+
+@pytest.mark.asyncio
+async def test_claim_billing_succeeds_once(response_store_redis):
+    assert await response_store.claim_billing("resp_1") is True
+    assert await response_store.claim_billing("resp_1") is False

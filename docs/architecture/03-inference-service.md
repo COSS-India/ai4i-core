@@ -108,6 +108,10 @@ All under the `/api/v1` prefix (`API_PREFIX`). Source:
 | POST | `/ocr/inference` | Optical character recognition |
 | POST | `/chat`, `/chat/completions` | OpenAI-compatible LLM proxy |
 | POST | `/responses` | OpenAI Responses API for LLM services (proxied to the model's `/v1/responses`, streaming included) |
+| GET | `/responses/{id}` | Retrieve a response (JSON); bills a finished background response once |
+| POST | `/responses/{id}/cancel` | Cancel a background response |
+| DELETE | `/responses/{id}` | Delete a response |
+| GET | `/responses/{id}/input_items` | List a response's input items |
 | GET | `/inference/tasks` | List available inference tasks |
 | GET | `/inference/health` | Health check |
 
@@ -155,6 +159,23 @@ into the Feedback API without a second lookup. LLM (`/chat/completions`, `/chat`
 OpenAI-compatible passthrough) and Pipeline (not yet implemented) don't go through this envelope,
 so they never carry this block.
 
+### Stored responses (background mode)
+
+Only the model server that made a response keeps it. `POST /responses` therefore records,
+in Redis (`inference:responses:{id}`, kept `RESPONSES_STORE_TTL_SECONDS`, default 30 days),
+the service that answered (a fallback included) and the caller (tenant, Application, or
+user when there is no Application). The four calls above go to that service, and only for
+that caller: anyone else gets the same 404 as for an unknown id. A request with
+`store: false` is not recorded. Each call runs the chat flow (`proxy_traced`: Tier gate,
+spans, guardrail) without a request body or fallbacks.
+
+A `background: true` response comes back `queued`, without usage. The first GET or cancel
+that returns it finished bills its usage once, from an ai-inference span like the POST's
+(`inference:responses:{id}:billed` marks it). A response nobody fetches stays unbilled. The PII
+guardrail masks the output of a retrieved response; input placeholders are not restored,
+as their mapping is never stored. The model server must keep responses (vLLM:
+`VLLM_ENABLE_RESPONSES_API_STORE=1`); otherwise its own 404 / 400 is returned unchanged.
+
 ## Integration
 
 - **Gateway** authenticates upstream; inference-service trusts `X-Tenant-Id` and does no
@@ -176,6 +197,7 @@ so they never carry this block.
 | LLM proxy | `LLM_DEFAULT_ENDPOINT`, `LLM_MODEL_ENDPOINTS` (JSON map), `LLM_INFERENCE_TIMEOUT` |
 | Backend | `DEFAULT_TRITON_TIMEOUT` |
 | Cache / DB | `REDIS_URL`, `REDIS_PASSWORD`, `CACHE_TTL_SECONDS`; `DATABASE_URL`, `POSTGRES_*` (optional) |
+| Responses API | `RESPONSES_STORE_TTL_SECONDS` (how long a response id stays retrievable, default 2592000) |
 | Telemetry | `ENABLE_TELEMETRY`, `KAFKA_ENABLED`, `KAFKA_SERVER`, `KAFKA_TOPIC_OTEL_TRACE` |
 | Kafka (trace export) | `KAFKA_TOPIC_OTEL_TRACE`, `KAFKA_SERVER` — read directly in `trace/setup.py`, not in `config.py` |
 

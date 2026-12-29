@@ -54,6 +54,13 @@ class Settings(BaseSettings):
     REDIS_PASSWORD: Optional[str] = Field(None, description="Redis password")
     REDIS_DB: int = Field(0, description="Redis logical DB; must match platform-core")
     REDIS_TIMEOUT: int = Field(10, description="Redis socket timeout in seconds")
+    # OpenAI Responses API: how long the owner and serving service of a
+    # response are kept, so GET / cancel / DELETE /responses/{id} can reach it
+    # (30 days, OpenAI's own retention). The model server decides how long it
+    # keeps the response itself.
+    RESPONSES_STORE_TTL_SECONDS: int = Field(
+        2592000, description="Seconds a /responses response id stays retrievable through this service"
+    )
 
     # Model Management Service
     MODEL_MANAGEMENT_SERVICE_URL: Optional[str] = Field(
