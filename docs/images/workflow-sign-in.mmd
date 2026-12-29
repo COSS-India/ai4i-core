@@ -1,12 +1,12 @@
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','noteBkgColor':'#fff7ed','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','signalColor':'#475569','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#94a3b8','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 sequenceDiagram
     autonumber
     actor U as User
-    participant P as Portal
-    participant GW as APISIX gateway
-    participant A as auth-service
-    participant R as Redis
-    participant S as Target service
+    participant P as 🖥️ Portal
+    participant GW as 🚪 APISIX gateway
+    participant A as 🔐 auth-service
+    participant R as ⚡ Redis
+    participant S as 🧩 Target service
 
     note over U,S: Signing in
     U->>P: Email and password
