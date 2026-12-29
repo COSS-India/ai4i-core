@@ -1,0 +1,20 @@
+%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+flowchart TB
+    subgraph PA["Adopter Admin"]
+        direction LR
+        P1["1. Register the model"]:::svc -- "then" --> P2["2. Create the service,<br/>test it, publish it"]:::svc -- "then" --> P3["3. Create a tier:<br/>quotas and rate limit"]:::svc -- "then" --> P4["4. Create the institution,<br/>assign tier and budget"]:::svc
+    end
+    subgraph IA["Institution Admin"]
+        direction LR
+        I1["5. Open the setup link,<br/>set a password"]:::client -- "then" --> I2["6. Add users"]:::client -- "then" --> I3["7. Create an Application:<br/>PII policies, fallbacks"]:::client -- "then" --> I4["8. Create an API key<br/>with a budget share"]:::client
+    end
+    subgraph CA["Client application"]
+        direction LR
+        C1["9. Call the inference APIs<br/>with the API key"]:::store
+    end
+    PA -- "setup link by email" --> IA
+    IA -- "API key" --> CA
+
+    classDef client fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#4c1d95;
+    classDef svc    fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
+    classDef store  fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;

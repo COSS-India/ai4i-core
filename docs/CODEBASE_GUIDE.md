@@ -340,6 +340,7 @@ Each service also has its own unit and integration test suite:
    - [`docs/architecture/01-auth-service.md`](architecture/01-auth-service.md)
    - [`docs/architecture/02-platform-core-service.md`](architecture/02-platform-core-service.md)
    - [`docs/architecture/03-inference-service.md`](architecture/03-inference-service.md)
+   - [`docs/architecture/05-application-workflows.md`](architecture/05-application-workflows.md) for the flows across services
 
 5. **Find the entry point** — every service follows the same startup pattern:
    - `main.py` (or `app/main.py`) — application factory and lifespan context
@@ -362,7 +363,10 @@ Each service also has its own unit and integration test suite:
 |----------|---------------|
 | [`docs/architecture/00-overview.md`](architecture/00-overview.md) | System diagram, request-flow sequence, infrastructure inventory, licence audit |
 | [`docs/architecture/01-auth-service.md`](architecture/01-auth-service.md) | Auth service deep-dive: JWT, RBAC, multi-tenancy, data privacy |
-| [`docs/architecture/02-platform-core-service.md`](architecture/02-platform-core-service.md) | Model registry, alerting, PII, billing |
+| [`docs/architecture/02-platform-core-service.md`](architecture/02-platform-core-service.md) | Model and service catalogue, tiers, usage, PII policies, alerts |
 | [`docs/architecture/03-inference-service.md`](architecture/03-inference-service.md) | Inference orchestration, task services, OpenTelemetry tracing |
+| [`docs/architecture/04-roles-and-permissions.md`](architecture/04-roles-and-permissions.md) | The six roles and what each can do |
+| [`docs/architecture/05-application-workflows.md`](architecture/05-application-workflows.md) | Sign-in, access checks, inference, billing, notifications |
+| [`docs/database-schema/README.md`](database-schema/README.md) | Tables of each service, with diagrams |
 | [`docker-compose/SETUP-GUIDE.md`](../docker-compose/SETUP-GUIDE.md) | Step-by-step local development setup |
 | [`CONTRIBUTING.md`](../CONTRIBUTING.md) | Contribution workflow, branching strategy, PR checklist |

@@ -1,182 +1,310 @@
 # Overall Architecture
 
-`ai4i-core` is a multi-tenant AI inference platform. A web **Portal** talks to a set of
-**FastAPI microservices** through an **APISIX** gateway; the services persist business data in
-**PostgreSQL** and use **Redis** for caching and rate-limit/session state. Observability
-data (trace spans, logs, metrics) flows out on a separate lane through **Kafka**,
-**Fluent Bit**, **OpenSearch**, **Prometheus**, and **Grafana**.
+AI Switch (`ai4i-core`) is a multi-tenant AI inference platform. Institutions call language,
+speech, vision and chat models through one set of APIs. The platform checks who is calling,
+applies their limits, runs the model, and records what was used.
 
-> ### Where Kafka actually sits
-> The mental model is *Portal → Microservice → Kafka → Database*. In the real code,
-> **Kafka is on the telemetry path, not the business-data path.** Business writes go
-> straight to PostgreSQL. Kafka carries **OpenTelemetry trace spans** emitted by the
-> `inference-service` to topic `kafka-topic-otel-trace`
-> (`services/inference-service/trace/setup.py:17`), which Fluent Bit forwards to the
-> OpenSearch `traces-*` index. The diagrams below keep these two lanes visually separate
-> so the distinction is explicit.
+It has a web portal, three FastAPI services, a set of background workers, and shared data stores.
+
+Related pages:
+
+1. [auth-service](./01-auth-service.md)
+2. [platform-core-service](./02-platform-core-service.md)
+3. [inference-service](./03-inference-service.md)
+4. [Roles and permissions](./04-roles-and-permissions.md)
+5. [Application workflows](./05-application-workflows.md)
+6. [Database schema](../database-schema/README.md)
 
 ## System diagram
 
+![System architecture: portal and client applications, the APISIX gateway, three services, background workers, and the data stores](../images/architecture.png)
+
+<details>
+<summary>Mermaid source (architecture.mmd)</summary>
+
 ```mermaid
+%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
 flowchart TB
-    Portal["Portal (Next.js)"] --> GW["APISIX Gateway"]
+    Portal(["Portal (Next.js) :3000"]):::client
+    App(["Client applications"]):::client
+    GW{{"APISIX gateway<br/>TLS, routing, rate limit"}}:::gw
 
-    GW --> AUTH["auth-service"]
-    GW --> CORE["platform-core-service"]
-    GW --> INF["inference-service"]
+    subgraph Services["Application services (FastAPI)"]
+        AUTH("auth-service :8081<br/>users, institutions, API keys"):::svc
+        CORE("platform-core-service :8095<br/>catalogue, tiers, policies, usage"):::svc
+        INF("inference-service :8090<br/>runs the model calls"):::svc
+    end
 
-    AUTH --> PG[("PostgreSQL")]
-    CORE --> PG
-    AUTH -.-> REDIS[("Redis")]
-    CORE -.-> REDIS
-    INF -.-> REDIS
+    IDP(["Google sign-in<br/>(external, optional)"]):::backend
+    BK(["Model servers (external)<br/>Triton, OpenAI-compatible"]):::backend
 
-    INF -- "resolve serviceId" --> CORE
-    INF --> BK["Triton / LLM backends"]
+    RD[("Redis<br/>keys, limits, cache")]:::store
+    KAFKA[["Kafka<br/>usage spans, notification events"]]:::store
 
-    INF -. "trace spans" .-> OBS["Kafka → Fluent Bit → OpenSearch"]
+    subgraph Workers["Background workers"]
+        JOB("scheduled jobs<br/>usage roll-up, reminders, report"):::obs
+        PPU("payperuse consumer<br/>bills each request"):::obs
+        NTF("notifications consumer<br/>sends notification emails"):::obs
+    end
+
+    PG[("PostgreSQL<br/>auth and core databases")]:::store
+    MAIL(["SMTP mail server<br/>(external)"]):::backend
+
+    Portal -- "1. signed token (JWT)" --> GW
+    App -- "1. API key" --> GW
+    GW -- "2. may this caller proceed?" --> AUTH
+    GW -- "3. portal requests" --> CORE
+    GW -- "3. inference requests" --> INF
+    INF -- "4. find the service" --> CORE
+    INF -- "5. run the model" --> BK
+    INF -- "6. usage spans" --> KAFKA
+    AUTH -- "sign-in" --> IDP
+    Services -. "limits and cache" .-> RD
+    AUTH -- "read, write" --> PG
+    CORE -- "read, write" --> PG
+    KAFKA -- "7. spans" --> PPU
+    KAFKA -- "7. events" --> NTF
+    PPU -- "8. charges, usage" --> PG
+    JOB -- "read, write" --> PG
+    NTF -- "9. email" --> MAIL
+
+    classDef client  fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#4c1d95;
+    classDef gw      fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px,color:#312e81;
+    classDef svc     fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
+    classDef store   fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
+    classDef backend fill:#f1f5f9,stroke:#475569,stroke-width:1.5px,color:#1e293b;
+    classDef obs     fill:#ffedd5,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12;
 ```
 
-> Request path: **Portal → APISIX → service → PostgreSQL** (Redis for cache/state). The
-> telemetry lane (dotted) is separate: inference-service spans flow **Kafka → Fluent Bit →
-> OpenSearch**. Metrics (Prometheus/Grafana) and alerts (Alertmanager) are listed in the
-> [infrastructure inventory](#infrastructure-inventory) rather than drawn here.
+</details>
+
+The numbers show the order of one inference request. The dotted line is Redis, which every
+service uses for limits and cached values.
+
+### Components
+
+| Component | What it does |
+|-----------|--------------|
+| Portal (`frontend/simple-ui`) | Next.js web app for administrators, institutions and trial users |
+| APISIX gateway | The public entry point. Ends TLS, routes requests, asks auth-service whether a caller may proceed, and applies the rate limit |
+| auth-service | Sign-in, users, roles, institutions, Applications, API keys and budgets |
+| platform-core-service | Model and service catalogue, tiers, PII policies, usage reports, alerts and notification settings |
+| inference-service | Runs the model calls, with PII masking for chat and fallback services |
+| payperuse consumer | Reads usage spans from Kafka, prices them, and updates budgets, quotas and usage rows |
+| notifications consumer | Reads notification events from Kafka and sends the emails |
+| Scheduled jobs (`services/pyjob`) | Daily usage roll-up, monthly partitions, API key expiry reminders, and the periodic usage report |
+| Shared library (`libs/ai4i_core`) | Logging, metrics, tracing, email, encryption and audit helpers used by all services |
+
+### What Kafka carries
+
+| Topic | Written by | Read by |
+|-------|------------|---------|
+| `kafka-topic-otel-trace` | inference-service | payperuse consumer (billing) and Fluent Bit (trace storage) |
+| `notification.events` | auth-service, platform-core-service, payperuse consumer, scheduled jobs | notifications consumer |
+
+Usage spans are the source of billing data, so Kafka is part of the business flow and not only
+of monitoring.
 
 ## Request path (sequence)
 
-Every external request is authenticated/authorized at the gateway by calling the
-auth-service `/auth/validate` endpoint, which returns identity headers the downstream
-service trusts.
+Every external request is checked at the gateway. The gateway calls auth-service
+`/auth/validate`, which returns identity headers that the target service trusts.
 
 ```mermaid
 sequenceDiagram
-    participant P as Portal
-    participant GW as APISIX Gateway
+    autonumber
+    participant C as Portal or client application
+    participant GW as APISIX gateway
     participant A as auth-service
-    participant S as platform-core / inference
-    participant DB as PostgreSQL
+    participant S as platform-core-service or inference-service
 
-    P->>GW: Request + Bearer JWT or API key
-    GW->>A: GET /auth/validate (forward-auth)
-    A->>A: Verify JWT (RS256) / API key + resolve RBAC permission
-    A-->>GW: 200 + X-User-ID, X-Tenant-ID
-    GW->>S: Forward request + X-User-ID / X-Tenant-ID
-    S->>DB: Read / write (tenant-scoped)
-    DB-->>S: Rows
+    C->>GW: Request with a JWT or an API key
+    GW->>A: GET /auth/validate
+    note right of A: Identify the caller,<br/>check permission and limits
+    A-->>GW: 200 and identity headers
+    GW->>S: Request with identity headers
     S-->>GW: Response
-    GW-->>P: Response
+    GW-->>C: Response
 ```
 
-Permission enforcement is centralized: auth-service loads `api_permissions.json`
-(`METHOD:PATH → permission_id`) and the gateway calls `/auth/validate` on every request.
-Downstream services do **not** re-check permissions in-process
-(`services/auth-service/app/routes/__init__.py`).
+Permissions are defined in one place, `services/auth-service/api_permissions.json`, which maps a
+method and path to a permission. auth-service and platform-core-service also check the caller's
+role and institution inside the endpoints that need it, for example to keep an Institution Admin
+inside their own institution.
 
-> The gateway is **APISIX** in **production** / deployed environments. Local
-> Docker Compose does **not** include APISIX, etcd, or a `gateway` profile —
-> that resource is production-only. `/auth/validate` is still the forward-auth
-> contract (`GET`), and auth-service returns `X-User-ID` / `X-Tenant-ID`
-> headers that a gateway would inject
-> (`services/auth-service/app/routes/validation.py`). Local UI work uses
-> Simple UI’s Next.js proxy for that same pattern.
+The full flows (sign-in, access checks, inference, billing, admin setup) are in
+[Application workflows](./05-application-workflows.md).
+
+> **Local development has no APISIX.** The portal's Next.js proxy
+> (`frontend/simple-ui/src/pages/api/v1/[...proxy].ts`) does the same check against
+> `/auth/validate`.
+
+## Trust boundaries
+
+| Boundary | How it is protected |
+|----------|---------------------|
+| Internet to gateway | TLS. Callers present a signed token (JWT) or an API key |
+| Gateway to services | Services trust the identity headers, so they must be reachable only through the gateway. The gateway must drop identity headers sent by a caller |
+| Service to service | Direct HTTP on the private network under `/internal`. The gateway must not route `/internal`. Calls that return credentials also need a shared token (`X-Internal-Service-Token`) |
+| Services to data stores | Private network, with a username and password per store |
+| Platform to outside | Model servers, the SMTP mail server, and Google sign-in when it is turned on |
 
 ## Infrastructure inventory
 
-Defined in [`docker-compose/docker-compose.yml`](../../docker-compose/docker-compose.yml).
-Network: `ai4i-network`. Application services and the portal run **natively** on
-the host (not as Compose app containers). See
+Defined in [`docker-compose/docker-compose.yml`](../../docker-compose/docker-compose.yml), on the
+network `ai4i-network`. The application services and the portal run **natively** on the host in
+local development, not as Compose containers. See
 [`docker-compose/SETUP-GUIDE.md`](../../docker-compose/SETUP-GUIDE.md).
 
 | Component | Container | Host port | Role | Profile |
 |-----------|-----------|-----------|------|---------|
-| PostgreSQL 18 | `ai4i-postgres` | 5432 | Primary relational store (SCRAM-SHA-256) | core |
-| Redis 8 | `ai4i-redis` | 6379 | Cache, rate-limit state, OAuth state, resolution cache | core |
-| Kafka (KRaft) | `ai4i-kafka` | 9092 | OTEL span transport; apps use `KAFKA_SERVER=localhost:9092` | optional tracing / logging |
-| Prometheus | `ai4i-prometheus` | 9090 | Metrics scrape + time-series store | `monitoring` |
+| PostgreSQL 18 | `ai4i-postgres` | 5432 | Main relational store (SCRAM-SHA-256) | core |
+| Redis 8 | `ai4i-redis` | 6379 | API key records, limit flags, cached policies and services, sign-in state | core |
+| Kafka 4.3 (KRaft) | `ai4i-kafka` | 9092 | Usage spans and notification events | core |
+| Prometheus | `ai4i-prometheus` | 9090 | Collects and stores metrics | `monitoring` |
+| Alertmanager | `ai4i-alertmanager` | 9095 | Routes alerts | `monitoring` |
 | Grafana | `ai4i-grafana` | 3001 | Dashboards | `monitoring` |
-| Alertmanager | `ai4i-alertmanager` | 9095 | Alert routing / notifications | `monitoring` |
 | Node Exporter | `ai4i-node-exporter` | 9100 | Host metrics | `monitoring` |
-| OpenSearch | `ai4i-opensearch` | 9200 | Trace (`traces-*`) + log storage | `logging` |
-| OpenSearch Dashboards | `ai4i-opensearch-dashboards` | 5601 | Trace/log visualization | `logging` |
-| Fluent Bit | `ai4i-fluent-bit` | — | Log/span shipper → OpenSearch | `logging` |
+| Kafka Exporter | `ai4i-kafka-exporter` | 9308 | Kafka metrics | `monitoring` |
+| OpenSearch | `ai4i-opensearch` | 9200 | Stores logs (`logs-*`) and traces (`traces-*`) | `logging` |
+| OpenSearch Dashboards | `ai4i-opensearch-dashboards` | 5601 | Search logs and traces | `logging` |
+| Fluent Bit | `ai4i-fluent-bit` | none | Ships logs and spans to OpenSearch | `logging` |
 
-Migrations: `./scripts/migrate.sh` on the host (not a Compose service).
+Database migrations run from the host with `./scripts/migrate.sh`.
+
+| Application | Port |
+|-------------|------|
+| Portal | 3000 |
+| auth-service | 8081 |
+| inference-service | 8090 |
+| platform-core-service | 8095 |
 
 ## Databases
 
-| Database | Owner service | Stores |
-|----------|---------------|--------|
-| `ai4iplatform_auth` | auth-service | users, credentials, tenants, tenant_plans, roles, permissions, API keys, refresh & verification tokens |
-| `ai4iplatform_core` | platform-core-service | models, services, alert definitions/history |
+| Store | Owner | What it holds |
+|-------|-------|---------------|
+| `ai4iplatform_auth` (PostgreSQL) | auth-service | Users, credentials, roles, permissions, institutions, Applications, API keys, tokens |
+| `ai4iplatform_core` (PostgreSQL) | platform-core-service | Models, services, tiers, usage, PII policies, notification settings, alert rules, audit logs |
+| Redis | shared | API key records and limit flags, cached policies and service access, rate limits, sign-in state |
+| OpenSearch | shared | Logs and traces |
 
-**Redis** holds: JWT/API-key validation cache & revocation, per-email reset rate limits,
-OAuth state & exchange codes (auth-service); model/service resolution cache (platform-core);
-service-resolution cache (inference-service).
+inference-service has no database. Tables, columns and links between the two databases are in
+[Database schema](../database-schema/README.md).
 
-**OpenSearch** holds: `traces-*` (OTEL spans from inference-service) and container logs.
-platform-core-service queries `traces-*` via its `/telemetry/traces/search` endpoint.
+### Who reads and writes what
+
+| Component | auth database | core database | Redis | Kafka | OpenSearch |
+|-----------|---------------|---------------|-------|-------|------------|
+| auth-service | read, write | read; write budgets, audit log and notification records | read, write | write events | none |
+| platform-core-service | read | read, write | read, write | write events | read traces |
+| inference-service | none | none | read; write cached policies | write spans | none |
+| payperuse consumer | read | read, write | read, write | read spans, write events | none |
+| notifications consumer | none | write failures | read, write | read events | none |
+| Scheduled jobs | read | read, write | read, write | write events | none |
+| Fluent Bit | none | none | none | read spans | write |
 
 ## A note on observability scope
 
-Only **inference-service** wires up OpenTelemetry tracing and the Kafka span exporter
-(`services/inference-service/app_factory.py` → `trace/setup.py`). The auth-service and
-platform-core-service are explicitly **logging-only** — see the module docstrings in
-`services/auth-service/app/main.py` and `services/platform-core-service/app/main.py`
-("No tracing or observability — logging only"). All three still emit structured logs
-(via `ai4i_core.logging`) that Fluent Bit ships to OpenSearch. Only
-**inference-service** exposes a Prometheus scrape endpoint (`/enterprise/metrics`);
-platform-core and auth-service do not.
+![Observability pipeline: logs and spans go through Fluent Bit to OpenSearch, and metrics go to Prometheus](../images/observability.png)
 
-Distributed traces are stored in and queried from the **OpenSearch `traces-*` index**:
-`inference-service/trace/setup.py` installs a `LoggerSpanExporter` →
-logs + Kafka (`kafka-topic-otel-trace`) → Fluent Bit → OpenSearch `traces-*`. Trace reads
-go through `platform-core` `/telemetry/traces/search` and the frontend
-`observabilityService.ts`, both of which query OpenSearch.
+<details>
+<summary>Mermaid source (observability.mmd)</summary>
+
+```mermaid
+%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+flowchart LR
+    ALL("auth-service<br/>platform-core-service<br/>consumers and jobs"):::svc
+    INF("inference-service"):::svc
+
+    K[["Kafka<br/>kafka-topic-otel-trace"]]:::obs
+    FB("Fluent Bit"):::obs
+    PROM[("Prometheus")]:::store
+    OSL[("OpenSearch<br/>logs-*")]:::store
+    OST[("OpenSearch<br/>traces-*")]:::store
+    AM("Alertmanager"):::ui
+    GRAF("Grafana<br/>:3001"):::ui
+    DASH("OpenSearch Dashboards<br/>:5601"):::ui
+    CORE("platform-core-service<br/>trace search,<br/>monitoring alerts"):::svc
+
+    ALL -- "logs" --> FB
+    INF -- "logs" --> FB
+    INF == "spans" ==> K
+    K == "spans" ==> FB
+    INF -. "metrics" .-> PROM
+
+    FB -- "logs" --> OSL
+    FB == "spans" ==> OST
+    PROM -. "charts" .-> GRAF
+    PROM -. "firing alerts" .-> AM
+    OSL -- "search" --> DASH
+    OST -- "search" --> DASH
+    OST == "trace search" ==> CORE
+    PROM -. "error rate, latency" .-> CORE
+
+    classDef svc   fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
+    classDef store fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
+    classDef obs   fill:#ffedd5,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12;
+    classDef ui    fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#4c1d95;
+```
+
+</details>
+
+1. **Logs:** every service writes structured logs. Fluent Bit ships them to OpenSearch `logs-*`.
+2. **Traces:** only inference-service creates spans. They go to Kafka, then Fluent Bit, then
+   OpenSearch `traces-*`. platform-core-service searches them through `/telemetry/traces/search`.
+3. **Metrics:** only inference-service exposes a Prometheus endpoint (`/enterprise/metrics`).
+   Prometheus feeds Grafana and Alertmanager, and platform-core-service reads it to raise error
+   rate and latency alerts.
+4. **Correlation ID:** each request carries an `X-Correlation-ID`, which appears in the logs, the
+   spans and the usage row, so one request can be followed across services.
 
 ## Dependency license audit
 
-All infrastructure and runtime dependencies are open source. No proprietary dependencies.
-
-| Dependency | Package / Image | License |
+| Dependency | Package or image | License |
 |---|---|---|
-| **Triton Inference Server client** | `tritonclient[http]>=2.40.0` (`libs/ai4i_core/pyproject.toml`) | BSD-3-Clause |
-| **Ollama** | HTTP backend only — no pip package; called via REST | MIT |
-| **PostgreSQL** | `postgres:15-alpine` + `asyncpg`, `psycopg2-binary` | PostgreSQL License (OSI-approved) |
-| **Redis** | `redis:7-alpine` + `redis>=5.0.0` | BSD-3-Clause |
-| **Kafka** | `confluentinc/cp-kafka:7.4.0` + `kafka-python` | Apache 2.0 (Kafka broker); Confluent Community License for cp-kafka extras — swap to `bitnami/kafka` if full Apache 2.0 is required |
-| **OpenSearch** | `opensearchproject/opensearch:2.11.0` + `opensearch-py` | Apache 2.0 |
+| **Triton Inference Server client** | `tritonclient[http]` | BSD-3-Clause |
+| **PostgreSQL** | `postgres:18.6-alpine`, `asyncpg`, `psycopg2-binary` | PostgreSQL License; Apache 2.0 (`asyncpg`); LGPL (`psycopg2`) |
+| **Redis** | `redis:8.10.3`, `redis` client | RSALv2, SSPLv1 or AGPLv3 (server); MIT (client) |
+| **Kafka** | `apache/kafka:4.3.1`, `kafka-python`, `aiokafka` | Apache 2.0 |
+| **OpenSearch** | `opensearchproject/opensearch:2.11.0`, `opensearch-py` | Apache 2.0 |
 | **OpenTelemetry** | `opentelemetry-*` packages | Apache 2.0 |
-| **FastAPI / Uvicorn** | `fastapi`, `uvicorn[standard]` | MIT |
-| **Prometheus / Grafana** | `prom/prometheus`, `grafana/grafana`, `prom/alertmanager` | Apache 2.0 |
+| **FastAPI, Uvicorn** | `fastapi`, `uvicorn[standard]` | MIT; BSD-3-Clause |
+| **Prometheus, Alertmanager, exporters** | `quay.io/prometheus/prometheus`, `quay.io/prometheus/alertmanager`, `prom/node-exporter`, `danielqsj/kafka-exporter` | Apache 2.0 |
+| **Grafana** | `grafana/grafana` | AGPLv3 |
 | **Fluent Bit** | `fluent/fluent-bit` | Apache 2.0 |
-| **Nginx** | `nginx:alpine` | BSD-2-Clause |
 
-> **Note on `confluentinc/cp-kafka`:** The Kafka broker itself is Apache 2.0. Confluent's
-> cp-kafka image bundles additional Confluent Platform components under the Confluent
-> Community License. If a fully Apache 2.0 stack is required, replace the image with
-> `bitnami/kafka` or `apache/kafka` — both are drop-in compatible with the existing
-> `KAFKA_SERVER` configuration.
+The full list of packages is in [Third-party licenses](../THIRD_PARTY_LICENSES.md).
 
 ## Regulatory Compliance & Privacy
 
-This is a **self-hosted, open-source** platform — the operator (the organisation deploying it) is the data controller and is responsible for regulatory compliance in their jurisdiction. The architecture provides the following built-in controls:
+This is a **self-hosted, open-source** platform. The organisation that deploys it is the data
+controller and is responsible for meeting the regulations that apply to it. The platform provides
+these controls:
 
-| Control | Implementation |
-|---------|----------------|
-| Password security | Argon2id hashing with per-user salt (auth-service `app/core/security.py`) |
-| Token signing | RS256 JWTs with ≥ 10-key rotation and JWKS endpoint (auth-service) |
-| Data isolation | Per-tenant schema isolation; `TENANT_ADMIN` role scoped to its own tenant |
-| PII handling | Configurable domain-specific redaction policies — `REDACT`, `MASK`, `REDACT_TAG` — for healthcare, financial, logistics, education contexts |
-| Secrets management | All credentials injected via environment variables; no secrets in source |
-| Transport security | TLS at the APISIX gateway; internal services communicate on an isolated bridge network |
-| Audit trail | Structured JSON logs (all services) + OpenTelemetry trace spans (inference-service) shipped to OpenSearch |
+| Control | How it works |
+|---------|--------------|
+| Password security | Argon2id hashing with a salt per user (`services/auth-service/app/core/security.py`) |
+| Token signing | RS256 tokens, with a pool of at least 10 keys |
+| Contact details | Emails and phone numbers of users and institutions are encrypted in the database |
+| Model access tokens | Encrypted in the database |
+| Data isolation | Institutions share tables. Rows carry the institution ID, and access is limited by role and institution |
+| PII handling | PII policies detect and mask personal data in chat requests and replies |
+| Secrets | Passed in as environment variables, never kept in source |
+| Transport security | TLS ends at the gateway; the services sit on a private network |
+| Audit trail | Structured logs, trace spans, an audit log for institution status changes, and an audit row for each PII check |
 
 ### Applicable regulations
 
 Operators deploying this platform in India should assess compliance with:
 
-- **Digital Personal Data Protection Act, 2023 (DPDPA)** — data minimisation, purpose limitation, and grievance redressal. The PII redaction capability and per-tenant isolation support these obligations; a full Data Protection Impact Assessment (DPIA) remains the operator's responsibility.
-- **IT Act, 2000 / SPDI Rules, 2011** — requirements for sensitive personal data (passwords, financial data). Argon2id hashing and TLS-in-transit address storage and transmission safeguards.
-- **GDPR** (if EU data subjects are involved) — data-subject rights (erasure, portability) must be implemented at the application layer by the operator; the per-tenant isolation model provides the necessary data-scope boundary.
+1. **Digital Personal Data Protection Act, 2023 (DPDPA):** data minimisation, purpose limitation
+   and grievance redressal. PII masking and institution isolation support these duties. A Data
+   Protection Impact Assessment remains the operator's responsibility.
+2. **IT Act, 2000 and SPDI Rules, 2011:** requirements for sensitive personal data such as
+   passwords. Argon2id hashing, encrypted contact details and TLS address storage and
+   transmission.
+3. **GDPR**, if EU data subjects are involved: the operator must provide erasure and portability.
 
-For detailed security implementation see [docs/architecture/01-auth-service.md — Data Privacy & Security](./01-auth-service.md#data-privacy--security).
+See also the [privacy policy](../legal/privacy-policy.md), the
+[PII data inventory](../compliance/PII_DATA_INVENTORY.md), and
+[auth-service: Data Privacy & Security](./01-auth-service.md#data-privacy--security).
