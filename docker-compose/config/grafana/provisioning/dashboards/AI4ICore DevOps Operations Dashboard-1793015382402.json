@@ -95,7 +95,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(\n  0.5,\n  sum by (le) (\n    rate(telemetry_obsv_request_duration_seconds_bucket{tenant=~\"$tenant\", service=\"inference-service\",\n      exported_endpoint=~\"/.*inference.*|/api/v1/chat|/api/v1/chat/completions\"}[$__range])\n  )\n)",
+          "expr": "histogram_quantile(\n  0.5,\n  sum by (le) (\n    rate(telemetry_obsv_request_duration_seconds_bucket{tenant=~\"$tenant\", service=\"inference-service\",\n      exported_endpoint=~\"/.*inference.*|/api/v1/chat|/api/v1/chat/completions|/api/v1/responses\"}[$__range])\n  )\n)",
           "hide": false,
           "legendFormat": "Median Latency",
           "range": true,
@@ -194,7 +194,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(\n  0.5,\n  sum by (le) (\n    rate(telemetry_obsv_request_duration_seconds_bucket{tenant=~\"$tenant\", service=\"inference-service\",\n      exported_endpoint=~\"/.*inference.*|/api/v1/chat|/api/v1/chat/completions\"}[$__range])\n  )\n)",
+          "expr": "histogram_quantile(\n  0.5,\n  sum by (le) (\n    rate(telemetry_obsv_request_duration_seconds_bucket{tenant=~\"$tenant\", service=\"inference-service\",\n      exported_endpoint=~\"/.*inference.*|/api/v1/chat|/api/v1/chat/completions|/api/v1/responses\"}[$__range])\n  )\n)",
           "hide": false,
           "legendFormat": "Median Latency",
           "range": true,
@@ -429,7 +429,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(\n  0.5,\n  sum by (le, exported_endpoint) (\n    rate(telemetry_obsv_request_duration_seconds_bucket{tenant=~\"$tenant\", service=\"inference-service\",\n      exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions\"}[$__range])\n  )\n)",
+          "expr": "histogram_quantile(\n  0.5,\n  sum by (le, exported_endpoint) (\n    rate(telemetry_obsv_request_duration_seconds_bucket{tenant=~\"$tenant\", service=\"inference-service\",\n      exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions|/api/v1/responses\"}[$__range])\n  )\n)",
           "hide": false,
           "legendFormat": "{{exported_endpoint}}",
           "range": true,
@@ -1454,7 +1454,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(\n  0.5,\n  sum by (le, exported_endpoint) (\n    rate(telemetry_obsv_llm_tokens_processed_bucket{tenant=~\"$tenant\", token_type=\"prompt\", exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions\"}[$__range])\n  )\n)",
+          "expr": "histogram_quantile(\n  0.5,\n  sum by (le, exported_endpoint) (\n    rate(telemetry_obsv_llm_tokens_processed_bucket{tenant=~\"$tenant\", token_type=\"prompt\", exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions|/api/v1/responses\"}[$__range])\n  )\n)",
           "hide": false,
           "legendFormat": "{{exported_endpoint}}",
           "range": true,
@@ -1887,7 +1887,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "100 * (\n  sum(rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", status_code!~\"200|201\", exported_endpoint=~\"/.*inference.*|/api/v1/chat|/api/v1/chat/completions\"}[$__range]))\n  /\n  sum(rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", exported_endpoint=~\"/.*inference.*|/api/v1/chat|/api/v1/chat/completions\"}[$__range]))\n)",
+          "expr": "100 * (\n  sum(rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", status_code!~\"200|201\", exported_endpoint=~\"/.*inference.*|/api/v1/chat|/api/v1/chat/completions|/api/v1/responses\"}[$__range]))\n  /\n  sum(rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", exported_endpoint=~\"/.*inference.*|/api/v1/chat|/api/v1/chat/completions|/api/v1/responses\"}[$__range]))\n)",
           "hide": false,
           "legendFormat": "Error Rate",
           "range": true,
@@ -2251,7 +2251,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "100 * (\n  sum(rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", status_code!~\"200|201\", service=\"inference-service\", exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions\"}[$__range]))\n  /\n  sum(rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", service=\"inference-service\", exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions\"}[$__range]))\n)",
+          "expr": "100 * (\n  sum(rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", status_code!~\"200|201\", service=\"inference-service\", exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions|/api/v1/responses\"}[$__range]))\n  /\n  sum(rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", service=\"inference-service\", exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions|/api/v1/responses\"}[$__range]))\n)",
           "hide": false,
           "legendFormat": "{{endpoint}}",
           "range": true,
@@ -2324,7 +2324,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "100 * sum by (status_code) (\n  rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", status_code!~\"200|201\", service=\"inference-service\", exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions\"}[$__range])\n)\n/ scalar(\n  sum(rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", status_code!~\"200|201\", service=\"inference-service\", exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions\"}[$__range]))\n)",
+          "expr": "100 * sum by (status_code) (\n  rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", status_code!~\"200|201\", service=\"inference-service\", exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions|/api/v1/responses\"}[$__range])\n)\n/ scalar(\n  sum(rate(telemetry_obsv_requests_total{tenant=~\"$tenant\", status_code!~\"200|201\", service=\"inference-service\", exported_endpoint=~\"/api/v1/chat|/api/v1/chat/completions|/api/v1/responses\"}[$__range]))\n)",
           "hide": false,
           "legendFormat": "__auto",
           "range": true,
