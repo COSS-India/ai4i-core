@@ -21,7 +21,7 @@ institution and can be limited to certain inference tasks.
 1. **Permission.** Most protected endpoints are listed with their permission in
    `services/auth-service/api_permissions.json`. Some need only a valid sign-in. The gateway
    asks auth-service, which checks that the caller's role or API key holds it. Sign-in, token refresh,
-   Google sign-in, health and public trial endpoints need no permission.
+   health and public trial endpoints need no permission.
 2. **Institution.** A role that works inside one institution only reaches that institution's data.
    Services also check the institution inside the endpoints that return institution data.
 3. **Limits.** API keys also need an active tier, budget and quota. See
@@ -111,7 +111,7 @@ The list of published chat models is public.
 1. The last `ADMIN` of the platform's default organisation cannot be removed, suspended or deleted.
 2. The last Institution Admin of an institution cannot be deleted or changed to the User role.
 3. An Institution Admin cannot deactivate their own account.
-4. Users who register themselves, by email or with Google, can only hold the `USER` role.
+4. Users who register themselves can only hold the `USER` role.
 5. Users can be added only to an institution that is `ACTIVE`.
 6. Suspending an institution blocks its users and pauses its API keys. The same keys work again when it
    is active again.

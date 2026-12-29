@@ -22,13 +22,13 @@ The platform consists of three backend services (auth-service, platform-core-ser
 
 | # | PII type | Examples | Collected from | Stored in | Retention (default) |
 |---|----------|----------|----------------|-----------|---------------------|
-| 1 | Email address | Registration, login, Google OAuth, tenant contact, alert recipients | Registration/login forms, OAuth, admin tenant forms | Postgres `users.email` and `tenants.email` (encrypted), `notification_receivers.email_to`; browser sessionStorage; Alertmanager YAML on disk | Indefinite (soft delete only) |
+| 1 | Email address | Registration, login, tenant contact, alert recipients | Registration/login forms, admin tenant forms | Postgres `users.email` and `tenants.email` (encrypted), `notification_receivers.email_to`; browser sessionStorage; Alertmanager YAML on disk | Indefinite (soft delete only) |
 | 2 | Username | Derived from email local-part or chosen | Registration | Postgres `users.username`; sessionStorage | Indefinite |
-| 3 | Full name | Registration, profile, Google OAuth | Forms / OAuth | Postgres `users.full_name`, `tenants.name`; sessionStorage | Indefinite |
+| 3 | Full name | Registration, profile | Forms | Postgres `users.full_name`, `tenants.name`; sessionStorage | Indefinite |
 | 4 | Phone number | Optional at registration / profile / tenant creation | Forms | Postgres `users.phone_number`, `tenants.phone_number` (encrypted) | Indefinite |
-| 5 | Avatar / profile image URL | Google OAuth, profile update | OAuth / forms | Postgres `users.avatar_url` | Indefinite |
+| 5 | Avatar / profile image URL | Profile update | Forms | Postgres `users.avatar_url` | Indefinite |
 | 6 | Password | Registration, login, reset | Forms | Postgres `user_credentials` as **Argon2id hash + per-user salt** (never plaintext) | Until changed; row removed on user hard delete (cascade) |
-| 7 | Authentication tokens | Refresh tokens, email-verification / setup / password-reset tokens (JWTs; setup/verify/reset tokens embed the email claim) | Issued by auth-service | Postgres `refresh`, `token_verification`; Redis (OAuth exchange); sessionStorage (encrypted) | Refresh: 7 days; setup/verify: 48 h; reset: 30 min; rows deactivated but not purged |
+| 7 | Authentication tokens | Refresh tokens, email-verification / setup / password-reset tokens (JWTs; setup/verify/reset tokens embed the email claim) | Issued by auth-service | Postgres `refresh`, `token_verification`; sessionStorage (encrypted) | Refresh: 7 days; setup/verify: 48 h; reset: 30 min; rows deactivated but not purged |
 | 8 | API keys | 32-char hex secrets linked to an Application of an institution | Generated on request | Postgres `api_key` (plaintext), Redis cache | 365 days (configurable); revocable |
 | 9 | Organisation / tenant data | Org name, contact name, contact email/phone | Tenant onboarding forms | Postgres `tenants` | Indefinite |
 | 10 | Submitter / team names | Model registry metadata: person names, "about me" text, OAuth IDs | Model submission API | Postgres `mm_models.submitter` (JSONB); Redis cache | Indefinite |
@@ -79,8 +79,6 @@ The platform consists of three backend services (auth-service, platform-core-ser
 | Keys | PII content | TTL |
 |------|-------------|-----|
 | `auth:apikey:{key}` | API key, application_id, tenant_id, permissions, limit flags | Matches key expiry |
-| `auth:oauth_exchange:{code}` | Full login response incl. access + refresh tokens | 2 minutes |
-| `auth:oauth_state:{state}` | OAuth redirect metadata | 10 minutes |
 | `policy:{id}`, `global:policy_ids` | PII policy rules (no personal data) | Short-lived cache |
 | `auth:logout:{user_id}` | user UUID and sign-out time | Matches access token expiry |
 | Rate-limit counters | caller identifiers only | Short-lived |
@@ -97,7 +95,7 @@ The platform consists of three backend services (auth-service, platform-core-ser
 
 | System | PII content | Retention |
 |--------|-------------|-----------|
-| Application logs (stdout → Fluent Bit → OpenSearch `logs-*`) | client IP, user UUID, tenant UUID, request paths; emails appear in a few specific log lines (OAuth user creation, tenant provisioning, dev email provider) | **No index lifecycle/delete policy configured** |
+| Application logs (stdout → Fluent Bit → OpenSearch `logs-*`) | client IP, user UUID, tenant UUID, request paths; emails appear in a few specific log lines (tenant provisioning, dev email provider) | **No index lifecycle/delete policy configured** |
 | Traces (Kafka → OpenSearch `traces-*`) | userId, tenantId, endpoint, token counts; no prompt/response text in inference spans | Kafka topic: 7 days; OpenSearch: no expiry |
 | Prometheus metrics | tenant UUID labels, aggregates only | 15 days (configurable) |
 | Grafana / OpenSearch Dashboards | Visualise the above | Per source |
@@ -114,7 +112,6 @@ The platform consists of three backend services (auth-service, platform-core-ser
 | Recipient | Data sent | Purpose |
 |-----------|-----------|---------|
 | Email provider (SMTP, operator-configured) | Recipient email, display name, token URLs (verification/setup/reset links), notification and usage report content | Transactional email; TLS in transit |
-| Google OAuth (if enabled) | OAuth flow; platform **receives** email, name, picture; Google tokens are **not stored** | Social login |
 | Model backends (Triton / LLM endpoints, operator-configured) | Full inference payloads (text, audio, images, chat messages) | Inference; not stored by the platform |
 
 ---
@@ -130,7 +127,6 @@ The platform consists of three backend services (auth-service, platform-core-ser
 | Email verification / setup token | 48 hours | JWT expiry; DB row deactivated, **not deleted** |
 | Password reset token | 30 minutes | JWT expiry; single-use |
 | API keys | 365 days (configurable) | Expiry + revocation; not hashed at rest |
-| OAuth exchange code (Redis) | 2 minutes | Redis TTL |
 | Per-request usage rows (`usage_events`) | 3 closed days by default | Removed by the nightly job after the daily roll-up |
 | Daily usage, budget and quota records | **Indefinite** | No archival/purge |
 | PII policy audit rows (`audit_log`) | **Indefinite** | No purge |
@@ -156,7 +152,7 @@ Access is enforced in two layers: the API gateway maps each endpoint to a requir
 | **USAGE_VIEWER** | Own profile; usage of all institutions; institution list with contact details masked; no access to user data |
 | **ADMIN** | Users of all institutions, with the same masking. Institution contact details are shown in full only for editing. All audit logs and traces |
 | **Platform operator (infrastructure access)** | Direct access to PostgreSQL, Redis, OpenSearch, Prometheus, Docker logs — i.e., all stored PII. The local OpenSearch configuration has the security plugin **disabled**, so log/trace data is unprotected at that layer in default local deployments |
-| **Third parties** | Email provider sees recipient addresses; Google sees OAuth flow; model backends see inference payloads in transit |
+| **Third parties** | Email provider sees recipient addresses; model backends see inference payloads in transit |
 
 ---
 
