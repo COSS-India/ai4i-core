@@ -6,6 +6,49 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
 
+## [2.14.0] - 2026-12-29
+
+> Institution Admin Overview tab, Usage Dashboard fixes, updated onboarding guides and refreshed architecture docs release, 8 PRs merged
+
+### Added
+- Overview tab on the Usage Dashboard for Institution Admins, in place of the Institution tab. It groups the request figures into Request Activity and Request Outcomes, shows how requests were served (primary model or after fallback), and adds Monthly Quota Utilisation. The Adopter Admin view keeps its Institution tab (#2016, AI4IDS-3978)
+- Monthly Quota Utilisation shows quota, used and remaining per task type for the current Tier, with a dropdown for other Tiers used this month. An alert appears once a quota of the current Tier reaches 80%. Quotas follow the calendar month in UTC, not the period selected on the dashboard (#2016, AI4IDS-3978)
+- `percentageRemaining` in each task type's `quota` on `GET /api/v1/pay-per-use/usage-tenant` and `GET /api/v1/pay-per-use/usage-tenants`. It is negative when the quota is exceeded (#2013, AI4IDS-3824)
+- Architecture docs for roles and permissions and for the main workflows, and a database schema reference with diagrams (#2036, AI4IDS-4038)
+
+### Changed
+- Applications tab: Fallback Requests and Fallback Rate are one Fallback column, with the count above the rate. It sorts on the count, and sorting by rate is gone (#2002, AI4IDS-3915)
+- Applications and API Key Performance tables show a single dash for rows with no requests in the period (#2012, AI4IDS-3938)
+- Usage Dashboard cards keep their values aligned when a label wraps, and more than four cards share one row only on screens at least 1536px wide (#2012)
+- Request Volume & Health tooltips show only the date on daily bars. Hourly bars still show the time (#2002)
+- Input, select and textarea borders are light grey instead of near-black, with one soft ring on focus (#2002)
+- Adopter Admin and Institution Admin onboarding guides are updated, with a new layout. The Institution Admin guide uses the current navigation names, has new screenshots and adds a section on service fallbacks. Screenshots now load separately, so the guide pages drop from 23 MB and 11 MB to about 0.1 MB each (#2010, #2022, AI4IDS-3942)
+- Architecture pages, diagrams and the PII data inventory are rewritten from the current code (#2036, AI4IDS-4038)
+
+### Fixed
+- Revoked and expired API keys with requests or spend in the period were missing from an application's API Key Performance table, so the rows did not add up to the application's totals. They are now listed with a Revoked or Expired badge (#1984, AI4IDS-3929)
+
+### Upgrade notes
+- No migrations, no gateway route changes, no new configuration, and `ai4i-core` stays at 1.0.60. Since 2.13.5, only platform-core and simple-ui have code changes, and they can be deployed in any order
+- Known limitation: the overview API sends counts of 1,000 or more in rounded form, such as `1.2K`. Once a count reaches that size, the Overview tab hides how requests were served, including successful and failed fallbacks, and shows a dash for the fallback share. The totals and the success and failure percentages are still shown
+
+---
+
+## [2.13.5] - 2026-12-24
+
+> Hotfix on the 2.13 line, 1 PR merged, built on 2.13.4. Tagged as `v2.13.5-hotfix`
+
+### Fixed
+- OpenAI-compatible services are reached at exactly one `/v1`, whether the service is registered as `http://host:port` or `http://host:port/v1`. Before this, an LLM service registered with `/v1` was called at `/v1/v1/chat/completions`, and an audio service registered without `/v1` was called at `/audio/transcriptions`, `/audio/translations` or `/audio/speech` with no `/v1`, so both failed (#2028)
+- `/audio/speech` accepts a TTS service registered as `http://host:port`. Before this it was rejected with a 400 unless the endpoint ended in `/v1`. An endpoint with any other path, such as a Triton `/v2/...` one, is still rejected before any call (#2028)
+
+### Upgrade notes
+- No migrations, no gateway route changes, no env changes, and `ai4i-core` stays at 1.0.60. Only inference-service changes
+- A service registered with a path prefix other than `/v1`, such as `http://gw/openai`, now has `/v1` added on the audio routes (`http://gw/openai/v1/audio/transcriptions`). If its upstream serves audio without `/v1`, those calls now fail. Chat completions to such a service are unchanged
+- After a rollback to 2.13.4, an LLM service registered with `/v1`, or an audio service registered without it, fails again
+
+---
+
 ## [2.13.4] - 2026-12-24
 
 > Hotfix on the 2.13 line, 3 commits pushed to the hotfix branch with no PRs, built on 2.13.2. 2.13.3 was not released. Tagged as `v2.13.4-hotfix`
@@ -834,7 +877,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.13.4-hotfix...HEAD
+[Unreleased]: https://github.com/COSS-India/ai4i-core/compare/v2.14...HEAD
+[2.14.0]: https://github.com/COSS-India/ai4i-core/compare/v2.13.5-hotfix...v2.14
+[2.13.5]: https://github.com/COSS-India/ai4i-core/compare/v2.13.4-hotfix...v2.13.5-hotfix
 [2.13.4]: https://github.com/COSS-India/ai4i-core/compare/v2.13.2-hotfix...v2.13.4-hotfix
 [2.13.2]: https://github.com/COSS-India/ai4i-core/compare/v2.13.1-hotfix...v2.13.2-hotfix
 [2.13.1]: https://github.com/COSS-India/ai4i-core/compare/v2.12...v2.13.1-hotfix
