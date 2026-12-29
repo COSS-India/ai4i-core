@@ -11,7 +11,7 @@
 The platform consists of three backend services (auth-service, platform-core-service, inference-service), a web frontend, and supporting infrastructure (PostgreSQL, Redis, Kafka, OpenSearch, Prometheus).
 
 - **Direct PII stored:** email addresses, usernames, full names, phone numbers, avatar URLs, tenant contact details, and notification recipient emails — all in PostgreSQL.
-- **Conversation history / model inputs and outputs are NOT persisted.** The inference service is stateless; user text, audio, and images are processed in memory and forwarded to model backends. The PII guardrail for chat runs inside the inference service and writes one audit row per check (see row 17).
+- **Content is not stored.**
 - **Indirect / technical identifiers** (user UUIDs, tenant UUIDs, client IP addresses, API key IDs) appear in application logs, OpenTelemetry traces, and Prometheus metrics.
 - **The privacy policy is in** [`docs/legal/privacy-policy.md`](../legal/privacy-policy.md). See also the "Regulatory Compliance & Privacy" section of `docs/architecture/00-overview.md`.
 - **Users can delete their own account; there is no self-service data export.** Deletion is a soft delete, so permanent erasure and other data-subject rights (GDPR / DPDPA) must be handled by the operator.
@@ -37,7 +37,7 @@ The platform consists of three backend services (auth-service, platform-core-ser
 | 13 | Telemetry traces | Trace/span data with `userId`, `tenantId`, endpoint, token counts (no prompt text) | Inference requests | Kafka → OpenSearch `traces-*` | Kafka: 7 days; **OpenSearch: no expiry configured** |
 | 14 | Metrics | Aggregates labelled by tenant UUID, service, endpoint (no raw content) | All requests | Prometheus TSDB | 15 days (configurable) |
 | 15 | Last login / behavioural | `users.last_login` timestamp | Login events | Postgres `users` | Indefinite |
-| 16 | User-generated content (may embed PII) | Translation text, chat/LLM prompts, audio, images, OCR documents | Inference API requests | **Not persisted** — processed in memory, forwarded to model backends, returned in response | Transient (request lifetime) |
+| 16 | User-generated content (may embed PII) | Translation text, chat/LLM prompts, audio, images, OCR documents | Inference API requests | Content is not stored | Transient (request lifetime) |
 | 17 | PII policy audit rows | Policy IDs, trace ID, the chat request and reply after the policy's masking, and guardrail details | Chat requests where a PII policy applies | Postgres `audit_log` | Indefinite |
 | 18 | Alert history | Alert names, tenant org names, label/annotation JSON | Alertmanager webhooks | Postgres `alert_history` | Indefinite (append-only) |
 | 19 | Anonymous session ID | Random UUID for unauthenticated "try it" usage | Generated client-side | Browser sessionStorage; sent as `X-Anonymous-Session-Id` header | Browser session |
@@ -124,7 +124,7 @@ The platform consists of three backend services (auth-service, platform-core-ser
 | Data | Default retention | Mechanism |
 |------|-------------------|-----------|
 | User accounts and profile PII | **Indefinite** | Soft delete only (`is_delete=True`); no purge job |
-| Password hashes | Until password change / user removal | Cascade delete with user row |
+| Password hashes | Until the password is changed | Kept after a user is deleted, because deletion is a soft delete |
 | Access JWT | 60 minutes | Token expiry |
 | Refresh token | 7 days | Token expiry; row deleted on logout/reset |
 | Email verification / setup token | 48 hours | JWT expiry; DB row deactivated, **not deleted** |
@@ -151,10 +151,10 @@ Access is enforced in two layers: the API gateway maps each endpoint to a requir
 |------|---------------|
 | **End user (USER)** | Own profile only (`GET/PUT /auth/me`); can update name/phone/timezone/avatar (not email) |
 | **GUEST** | Own minimal profile; limited inference; no access to other users' data |
-| **TENANT_ADMIN** | Full PII (email, name, phone) of users **within their own tenant only**; tenant-scoped traces; cross-tenant access blocked |
+| **TENANT_ADMIN** | Names of users **within their own tenant only**, with email and phone masked. The phone is shown in full only for editing; tenant-scoped traces; cross-tenant access blocked |
 | **MODERATOR** | All-tenant telemetry; institution list with contact details masked; **blocked from tenant user listings and individual user PII reads** |
 | **USAGE_VIEWER** | Own profile; usage of all institutions; institution list with contact details masked; no access to user data |
-| **ADMIN** | All users, all tenants, all PII, all audit logs and traces |
+| **ADMIN** | Users of all institutions, with the same masking. Institution contact details are shown in full only for editing. All audit logs and traces |
 | **Platform operator (infrastructure access)** | Direct access to PostgreSQL, Redis, OpenSearch, Prometheus, Docker logs — i.e., all stored PII. The local OpenSearch configuration has the security plugin **disabled**, so log/trace data is unprotected at that layer in default local deployments |
 | **Third parties** | Email provider sees recipient addresses; Google sees OAuth flow; model backends see inference payloads in transit |
 

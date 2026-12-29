@@ -1,6 +1,6 @@
 # Database Schema
 
-The PostgreSQL schema behind the AI Switch services: 38 tables in two databases.
+The PostgreSQL schema behind the AI Switch services: 38 tables in use, in two databases.
 
 | Service | Database | Tables | Access |
 |---------|----------|--------|--------|
@@ -210,6 +210,7 @@ erDiagram
 ## ai4iplatform_core
 
 Models, services, tiers, usage, policies, notifications and alerts. Owned by platform-core-service.
+`audit_logs` is written and read by auth-service only.
 
 ### Catalogue, tiers and usage
 
@@ -414,7 +415,7 @@ erDiagram
 | `policy` | A policy: its types, its scope (prompt, reply or both), and whether it is global |
 | `audit_log` | One row per PII check on a chat request |
 | `configs` | Lists and settings used by the portal |
-| `audit_logs` | Changes made by administrators, with the old and new values |
+| `audit_logs` | Changes made by administrators, with the old and new values. Written and read by auth-service only |
 
 `audit_log` and `audit_logs` are two different tables: the first is about PII checks, the second about
 administrator changes.
@@ -555,13 +556,13 @@ erDiagram
 
 ## Tables that are not in use
 
-A database upgraded from an older version can also hold these. No service reads or writes them.
+The migrations also create these. No service reads or writes them.
 
 | Database | Tables |
 |----------|--------|
 | `ai4iplatform_auth` | `audit` |
 | `ai4iplatform_core` | `quota_usage_premerge` |
-| `ai4i_platform` | The whole database, from an earlier version of the policy feature |
+| `ai4i_platform_db` | The whole database, from an earlier version of the policy feature |
 
 Each database also has an `alembic_version` table, which records the last migration that ran.
 

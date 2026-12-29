@@ -94,7 +94,7 @@ All paths start with `/api/v1`. Source: `services/platform-core-service/app/rout
 | GET, DELETE | `/models/list/{model_id}` | Read or delete a model version |
 | GET, POST, PATCH | `/services` | List, create, update or publish services |
 | GET, DELETE | `/services/{service_id}` | Read or delete a service |
-| GET | `/services/try-it-service-list` | Services offered for public trial |
+| GET | `/services/try-it-service-list` | Services offered for public trial. Open through a public gateway route with a rate limit |
 | GET, POST | `/inference-types` | List or create inference types |
 | GET, PUT, DELETE | `/inference-types/{name}` | Read, update or delete an inference type |
 

@@ -12,7 +12,7 @@ sequenceDiagram
     U->>P: Email and password
     P->>GW: POST /auth/login
     GW->>A: Forward (no token needed)
-    note right of A: Check the password (Argon2id)<br/>and the account status
+    note right of A: Check the account and institution<br/>status, then the password
     A-->>P: Access token (60 min), refresh token (7 days)
 
     note over U,S: Every request after that
