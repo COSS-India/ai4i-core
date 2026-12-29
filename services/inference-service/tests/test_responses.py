@@ -553,3 +553,23 @@ def test_audit_masks_responses_request_and_reply():
         reply = guardrail._mask_for_audit_response(_reply("Hi Alice"), [MagicMock()])
     assert request == {"input": "<PERSON_1>", "instructions": "<PERSON_1>"}
     assert reply["output"][1]["content"][0]["text"] == "Hi <PERSON_1>"
+
+
+def test_mask_payload_keeps_chat_behaviour_and_non_message_items():
+    with patch.object(guardrail, "_mask", new=_fake_mask):
+        chat, chat_map = guardrail._mask_payload({"messages": [
+            {"role": "user", "content": "I am Alice"},
+            {"role": "user", "content": [{"type": "text", "text": "Alice"}]},   # chat multimodal: unchanged
+        ]}, [MagicMock()])
+        responses, _ = guardrail._mask_payload({"input": [
+            {"type": "function_call_output", "call_id": "c1", "output": "Alice"},
+            {"role": "user", "content": "Alice"},
+        ]}, [MagicMock()])
+        no_messages = guardrail._mask_for_audit_payload({"model": "gemma"}, [MagicMock()])
+    assert chat["messages"][0]["content"] == "I am <PERSON_1>"
+    assert chat["messages"][1]["content"] == [{"type": "text", "text": "Alice"}]
+    assert chat_map == {"<PERSON_1>": "Alice"}
+    assert responses["input"][0] == {"type": "function_call_output", "call_id": "c1", "output": "Alice"}
+    assert responses["input"][1]["content"] == "<PERSON_1>"
+    assert "instructions" not in responses
+    assert no_messages == {"model": "gemma"}
