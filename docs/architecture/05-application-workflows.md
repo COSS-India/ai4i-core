@@ -12,26 +12,25 @@ The main flows of AI Switch, from sign-in to billing. The components are describ
 <summary>Mermaid source (workflow-admin-setup.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 flowchart TB
-    subgraph PA["Adopter Admin"]
+    subgraph PA["🛠️ Adopter Admin"]
         direction LR
         P1["1. Register the model"]:::svc -- "then" --> P2["2. Create the service,<br/>test it, publish it"]:::svc -- "then" --> P3["3. Create a tier:<br/>quotas and rate limit"]:::svc -- "then" --> P4["4. Create the institution,<br/>assign tier and budget"]:::svc
     end
-    subgraph IA["Institution Admin"]
+    subgraph IA["🏛️ Institution Admin"]
         direction LR
         I1["5. Open the setup link,<br/>set a password"]:::client -- "then" --> I2["6. Add users"]:::client -- "then" --> I3["7. Create an Application:<br/>PII policies, fallbacks"]:::client -- "then" --> I4["8. Create an API key<br/>with a budget share"]:::client
     end
-    subgraph CA["Client application"]
+    subgraph CA["💻 Client application"]
         direction LR
-        C1["9. Call the inference APIs<br/>with the API key"]:::store
+        C1["9. Call the inference APIs<br/>with the API key"]:::client
     end
     PA -- "setup link by email" --> IA
     IA -- "API key" --> CA
 
     classDef client fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#4c1d95;
     classDef svc    fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
-    classDef store  fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
 ```
 
 </details>
@@ -55,15 +54,15 @@ flowchart TB
 <summary>Mermaid source (workflow-sign-in.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','noteBkgColor':'#fff7ed','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','signalColor':'#475569','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#94a3b8','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 sequenceDiagram
     autonumber
     actor U as User
-    participant P as Portal
-    participant GW as APISIX gateway
-    participant A as auth-service
-    participant R as Redis
-    participant S as Target service
+    participant P as 🖥️ Portal
+    participant GW as 🚪 APISIX gateway
+    participant A as 🔐 auth-service
+    participant R as ⚡ Redis
+    participant S as 🧩 Target service
 
     note over U,S: Signing in
     U->>P: Email and password
@@ -144,16 +143,16 @@ Portal users are checked by role only. Their playground requests are not billed.
 <summary>Mermaid source (workflow-api-request.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','noteBkgColor':'#fff7ed','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','signalColor':'#475569','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#94a3b8','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 sequenceDiagram
     autonumber
     actor C as Client application
-    participant GW as APISIX gateway
-    participant A as auth-service
-    participant I as inference-service
-    participant PC as platform-core-service
-    participant M as Model server
-    participant K as Kafka
+    participant GW as 🚪 APISIX gateway
+    participant A as 🔐 auth-service
+    participant I as ⚙️ inference-service
+    participant PC as 🧩 platform-core-service
+    participant M as 🤖 Model server
+    participant K as 📨 Kafka
 
     C->>GW: Request with API key
     GW->>A: Validate key, method and path
@@ -198,16 +197,16 @@ sequenceDiagram
 <summary>Mermaid source (workflow-billing.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','noteBkgColor':'#fff7ed','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','signalColor':'#475569','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#94a3b8','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 sequenceDiagram
     autonumber
-    participant I as inference-service
-    participant K as Kafka
-    participant B as payperuse consumer
-    participant PG as PostgreSQL (core)
-    participant A as auth-service
-    participant R as Redis
-    participant N as notifications consumer
+    participant I as ⚙️ inference-service
+    participant K as 📨 Kafka
+    participant B as 💳 payperuse consumer
+    participant PG as 🗄️ PostgreSQL (core)
+    participant A as 🔐 auth-service
+    participant R as ⚡ Redis
+    participant N as 🔔 notifications consumer
     actor U as Institution users
 
     I-)K: Span with units used

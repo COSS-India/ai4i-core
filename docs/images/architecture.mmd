@@ -1,29 +1,32 @@
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 flowchart TB
-    Portal(["Portal (Next.js) :3000"]):::client
-    App(["Client applications"]):::client
-    GW{{"APISIX gateway<br/>TLS, routing, rate limit"}}:::gw
+    Portal(["🖥️ Portal · Next.js · :3000"]):::client
+    App(["💻 Client applications"]):::client
+    GW{{"🚪 APISIX Gateway<br/><i>TLS, routing, rate limit</i>"}}:::gw
 
-    subgraph Services["Application services (FastAPI)"]
-        AUTH("auth-service :8081<br/>users, institutions, API keys"):::svc
-        CORE("platform-core-service :8095<br/>catalogue, tiers, policies, usage"):::svc
-        INF("inference-service :8090<br/>runs the model calls"):::svc
+    subgraph Services["Application Services · FastAPI"]
+        AUTH("🔐 auth-service · :8081<br/>users, institutions, API keys"):::svc
+        CORE("🧩 platform-core-service · :8095<br/>catalogue, tiers, policies, usage"):::svc
+        INF("⚙️ inference-service · :8090<br/>runs the model calls"):::svc
     end
 
-    IDP(["Google sign-in<br/>(external, optional)"]):::backend
-    BK(["Model servers (external)<br/>Triton, OpenAI-compatible"]):::backend
+    IDP(["🔑 Google sign-in<br/>(external, optional)"]):::backend
+    BK(["🤖 Model servers (external)<br/>Triton, OpenAI-compatible"]):::backend
 
-    RD[("Redis<br/>keys, limits, cache")]:::store
-    KAFKA[["Kafka<br/>usage spans, notification events"]]:::store
+    KAFKA("📨 Kafka<br/>usage spans, notification events"):::obs
 
-    subgraph Workers["Background workers"]
-        JOB("scheduled jobs<br/>usage roll-up, reminders, report"):::obs
-        PPU("payperuse consumer<br/>bills each request"):::obs
-        NTF("notifications consumer<br/>sends notification emails"):::obs
+    subgraph Workers["Background Workers"]
+        JOB("⏰ scheduled jobs<br/>usage roll-up, reminders, report"):::obs
+        PPU("💳 payperuse consumer<br/>bills each request"):::obs
+        NTF("🔔 notifications consumer<br/>sends notification emails"):::obs
     end
 
-    PG[("PostgreSQL<br/>auth and core databases")]:::store
-    MAIL(["SMTP mail server<br/>(external)"]):::backend
+    subgraph Data["Data Plane"]
+        direction LR
+        RD[("⚡ Redis<br/>keys, limits, cache")]:::store
+        PG[("🗄️ PostgreSQL<br/>auth and core databases")]:::store
+    end
+    MAIL(["📧 SMTP mail server<br/>(external)"]):::backend
 
     Portal -- "1. signed token (JWT)" --> GW
     App -- "1. API key" --> GW

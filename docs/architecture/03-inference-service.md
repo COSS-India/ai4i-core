@@ -28,15 +28,24 @@ model server behind it, and returns the result. It works with **Triton** and wit
 ## Component layout
 
 ```mermaid
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 flowchart LR
     R["routes<br/>API endpoints"] -- "calls" --> O["orchestrator<br/>picks the task service"]
     O -- "calls" --> T["services<br/>one per task"]
     T -- "chat only" --> G["PII guardrail<br/>find and mask"]
     T -- "find the service" --> L["resolver<br/>5 minute memory cache"]
-    L -- "on a cache miss" --> PC["platform-core-service"]
+    L -- "on a cache miss" --> PC["🧩 platform-core-service"]
     G -- "policies, audit rows" --> PC
-    T -- "run, or try the fallback" --> M(["Model servers"])
-    R -- "spans" --> K[["Kafka"]]
+    T -- "run, or try the fallback" --> M(["🤖 Model servers"])
+    R -- "spans" --> K("📨 Kafka")
+
+    classDef svc     fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
+    classDef store   fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
+    classDef backend fill:#f1f5f9,stroke:#475569,stroke-width:1.5px,color:#1e293b;
+    classDef obs     fill:#ffedd5,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12;
+    class R,O,T,G,L,PC svc
+    class K obs
+    class M backend
 ```
 
 | Folder | What it holds |
@@ -56,16 +65,16 @@ flowchart LR
 <summary>Mermaid source (workflow-api-request.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','noteBkgColor':'#fff7ed','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','signalColor':'#475569','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#94a3b8','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 sequenceDiagram
     autonumber
     actor C as Client application
-    participant GW as APISIX gateway
-    participant A as auth-service
-    participant I as inference-service
-    participant PC as platform-core-service
-    participant M as Model server
-    participant K as Kafka
+    participant GW as 🚪 APISIX gateway
+    participant A as 🔐 auth-service
+    participant I as ⚙️ inference-service
+    participant PC as 🧩 platform-core-service
+    participant M as 🤖 Model server
+    participant K as 📨 Kafka
 
     C->>GW: Request with API key
     GW->>A: Validate key, method and path

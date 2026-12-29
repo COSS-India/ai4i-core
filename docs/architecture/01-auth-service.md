@@ -40,15 +40,25 @@ may this caller proceed?
 ## Component layout
 
 ```mermaid
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 flowchart LR
     R["routes<br/>API endpoints"] -- "calls" --> D["dependencies<br/>caller, role and<br/>institution checks"]
     R -- "calls" --> S["services<br/>business rules"]
     S -- "uses" --> C["core<br/>keys, hashing, config"]
     S -- "reads, writes" --> P["repositories<br/>data access"]
-    P -- "SQL" --> PG[("PostgreSQL")]
-    S -- "keys, flags, cache" --> RD[("Redis")]
-    S -- "events" --> K[["Kafka"]]
-    S -- "account emails" --> M(["SMTP mail server"])
+    P -- "SQL" --> PG[("🗄️ PostgreSQL")]
+    S -- "keys, flags, cache" --> RD[("⚡ Redis")]
+    S -- "events" --> K("📨 Kafka")
+    S -- "account emails" --> M(["📧 SMTP mail server"])
+
+    classDef svc     fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
+    classDef store   fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
+    classDef backend fill:#f1f5f9,stroke:#475569,stroke-width:1.5px,color:#1e293b;
+    classDef obs     fill:#ffedd5,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12;
+    class R,D,S,C,P svc
+    class PG,RD store
+    class K obs
+    class M backend
 ```
 
 | Layer | Modules |

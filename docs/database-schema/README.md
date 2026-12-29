@@ -23,15 +23,15 @@ key.
 <summary>Mermaid source (schema-overview.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'14px','lineColor':'#64748b','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#0f172a','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 flowchart LR
-    subgraph AUTHDB["ai4iplatform_auth: 12 tables, owned by auth-service"]
+    subgraph AUTHDB["🗄️ ai4iplatform_auth: 12 tables, owned by auth-service"]
         direction TB
-        A1["Users and roles<br/>users, user_credentials, roles,<br/>permissions, user_role, role_permission"]:::svc
-        A2["Sessions<br/>refresh, token_verification"]:::svc
-        A3["Institutions and keys<br/>tenants, tenant_plans,<br/>applications, api_key"]:::svc
+        A1["Users and roles<br/>users, user_credentials, roles,<br/>permissions, user_role, role_permission"]:::store
+        A2["Sessions<br/>refresh, token_verification"]:::store
+        A3["Institutions and keys<br/>tenants, tenant_plans,<br/>applications, api_key"]:::store
     end
-    subgraph COREDB["ai4iplatform_core: 26 tables, owned by platform-core-service"]
+    subgraph COREDB["🗄️ ai4iplatform_core: 26 tables, owned by platform-core-service"]
         direction TB
         C6["Platform<br/>configs, audit_logs"]:::store
         C1["Catalogue<br/>mm_models, mm_services"]:::store
@@ -46,7 +46,6 @@ flowchart LR
     A3 -. "policy_id" .- C3
     A3 -. "tenant_id" .- C4
 
-    classDef svc   fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
     classDef store fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
 ```
 
@@ -82,7 +81,7 @@ a `tenant` in the schema.
 <summary>Mermaid source (schema-auth.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'14px','lineColor':'#64748b','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#0f172a','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 erDiagram
     tenants ||--o{ tenant_plans : "has"
     tenants ||--o{ applications : "owns"
@@ -220,7 +219,7 @@ Models, services, tiers, usage, policies, notifications and alerts. Owned by pla
 <summary>Mermaid source (schema-core-catalogue-usage.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'14px','lineColor':'#64748b','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#0f172a','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 erDiagram
     mm_models ||--o{ mm_services : "is served by"
     mm_services ||--o{ usage_events : "used in"
@@ -345,7 +344,7 @@ erDiagram
 <summary>Mermaid source (schema-core-policies-platform.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'14px','lineColor':'#64748b','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#0f172a','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 erDiagram
     category ||--o{ sub_category : "contains"
     sub_category ||--o{ policy : "contains"
@@ -428,7 +427,7 @@ administrator changes.
 <summary>Mermaid source (schema-core-notifications.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'14px','lineColor':'#64748b','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#0f172a','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 erDiagram
     configs_notification_alert ||--o{ notification_alert_threshold : "has levels"
     configs_notification_alert ||--o{ tenant_notification_subscription : "subscribed through"
@@ -497,7 +496,7 @@ erDiagram
 <summary>Mermaid source (schema-core-alerts.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'14px','lineColor':'#64748b','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#0f172a','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 erDiagram
     alert_definitions ||--o{ alert_annotations : "described by"
     notification_receivers ||--o{ routing_rules : "receives through"

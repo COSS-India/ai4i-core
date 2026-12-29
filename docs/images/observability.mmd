@@ -1,17 +1,17 @@
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 flowchart LR
-    ALL("auth-service<br/>platform-core-service<br/>consumers and jobs"):::svc
-    INF("inference-service"):::svc
+    ALL("🔐 auth-service<br/>🧩 platform-core-service<br/>⏰ consumers and jobs"):::svc
+    INF("⚙️ inference-service"):::svc
 
-    K[["Kafka<br/>kafka-topic-otel-trace"]]:::obs
-    FB("Fluent Bit"):::obs
-    PROM[("Prometheus")]:::store
-    OSL[("OpenSearch<br/>logs-*")]:::store
-    OST[("OpenSearch<br/>traces-*")]:::store
-    AM("Alertmanager"):::ui
-    GRAF("Grafana<br/>:3001"):::ui
-    DASH("OpenSearch Dashboards<br/>:5601"):::ui
-    CORE("platform-core-service<br/>trace search,<br/>monitoring alerts"):::svc
+    K("📨 Kafka<br/>kafka-topic-otel-trace"):::obs
+    FB("🔀 Fluent Bit"):::obs
+    PROM[("📈 Prometheus")]:::store
+    OSL[("🔎 OpenSearch<br/>logs-*")]:::store
+    OST[("🔎 OpenSearch<br/>traces-*")]:::store
+    AM("🔔 Alertmanager"):::ui
+    GRAF("📊 Grafana<br/>:3001"):::ui
+    DASH("📊 OpenSearch Dashboards<br/>:5601"):::ui
+    CORE("🧩 platform-core-service<br/>trace search,<br/>monitoring alerts"):::svc
 
     ALL -- "logs" --> FB
     INF -- "logs" --> FB

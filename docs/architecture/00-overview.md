@@ -23,32 +23,35 @@ Related pages:
 <summary>Mermaid source (architecture.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 flowchart TB
-    Portal(["Portal (Next.js) :3000"]):::client
-    App(["Client applications"]):::client
-    GW{{"APISIX gateway<br/>TLS, routing, rate limit"}}:::gw
+    Portal(["🖥️ Portal · Next.js · :3000"]):::client
+    App(["💻 Client applications"]):::client
+    GW{{"🚪 APISIX Gateway<br/><i>TLS, routing, rate limit</i>"}}:::gw
 
-    subgraph Services["Application services (FastAPI)"]
-        AUTH("auth-service :8081<br/>users, institutions, API keys"):::svc
-        CORE("platform-core-service :8095<br/>catalogue, tiers, policies, usage"):::svc
-        INF("inference-service :8090<br/>runs the model calls"):::svc
+    subgraph Services["Application Services · FastAPI"]
+        AUTH("🔐 auth-service · :8081<br/>users, institutions, API keys"):::svc
+        CORE("🧩 platform-core-service · :8095<br/>catalogue, tiers, policies, usage"):::svc
+        INF("⚙️ inference-service · :8090<br/>runs the model calls"):::svc
     end
 
-    IDP(["Google sign-in<br/>(external, optional)"]):::backend
-    BK(["Model servers (external)<br/>Triton, OpenAI-compatible"]):::backend
+    IDP(["🔑 Google sign-in<br/>(external, optional)"]):::backend
+    BK(["🤖 Model servers (external)<br/>Triton, OpenAI-compatible"]):::backend
 
-    RD[("Redis<br/>keys, limits, cache")]:::store
-    KAFKA[["Kafka<br/>usage spans, notification events"]]:::store
+    KAFKA("📨 Kafka<br/>usage spans, notification events"):::obs
 
-    subgraph Workers["Background workers"]
-        JOB("scheduled jobs<br/>usage roll-up, reminders, report"):::obs
-        PPU("payperuse consumer<br/>bills each request"):::obs
-        NTF("notifications consumer<br/>sends notification emails"):::obs
+    subgraph Workers["Background Workers"]
+        JOB("⏰ scheduled jobs<br/>usage roll-up, reminders, report"):::obs
+        PPU("💳 payperuse consumer<br/>bills each request"):::obs
+        NTF("🔔 notifications consumer<br/>sends notification emails"):::obs
     end
 
-    PG[("PostgreSQL<br/>auth and core databases")]:::store
-    MAIL(["SMTP mail server<br/>(external)"]):::backend
+    subgraph Data["Data Plane"]
+        direction LR
+        RD[("⚡ Redis<br/>keys, limits, cache")]:::store
+        PG[("🗄️ PostgreSQL<br/>auth and core databases")]:::store
+    end
+    MAIL(["📧 SMTP mail server<br/>(external)"]):::backend
 
     Portal -- "1. signed token (JWT)" --> GW
     App -- "1. API key" --> GW
@@ -111,12 +114,13 @@ Every external request is checked at the gateway. The gateway calls auth-service
 `/auth/validate`, which returns identity headers that the target service trusts.
 
 ```mermaid
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 sequenceDiagram
     autonumber
-    participant C as Portal or client application
-    participant GW as APISIX gateway
-    participant A as auth-service
-    participant S as platform-core-service or inference-service
+    participant C as 🖥️ Portal or client application
+    participant GW as 🚪 APISIX gateway
+    participant A as 🔐 auth-service
+    participant S as 🧩 platform-core-service<br/>or ⚙️ inference-service
 
     C->>GW: Request with a JWT or an API key
     GW->>A: GET /auth/validate
@@ -211,20 +215,20 @@ inference-service has no database. Tables, columns and links between the two dat
 <summary>Mermaid source (observability.mmd)</summary>
 
 ```mermaid
-%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
 flowchart LR
-    ALL("auth-service<br/>platform-core-service<br/>consumers and jobs"):::svc
-    INF("inference-service"):::svc
+    ALL("🔐 auth-service<br/>🧩 platform-core-service<br/>⏰ consumers and jobs"):::svc
+    INF("⚙️ inference-service"):::svc
 
-    K[["Kafka<br/>kafka-topic-otel-trace"]]:::obs
-    FB("Fluent Bit"):::obs
-    PROM[("Prometheus")]:::store
-    OSL[("OpenSearch<br/>logs-*")]:::store
-    OST[("OpenSearch<br/>traces-*")]:::store
-    AM("Alertmanager"):::ui
-    GRAF("Grafana<br/>:3001"):::ui
-    DASH("OpenSearch Dashboards<br/>:5601"):::ui
-    CORE("platform-core-service<br/>trace search,<br/>monitoring alerts"):::svc
+    K("📨 Kafka<br/>kafka-topic-otel-trace"):::obs
+    FB("🔀 Fluent Bit"):::obs
+    PROM[("📈 Prometheus")]:::store
+    OSL[("🔎 OpenSearch<br/>logs-*")]:::store
+    OST[("🔎 OpenSearch<br/>traces-*")]:::store
+    AM("🔔 Alertmanager"):::ui
+    GRAF("📊 Grafana<br/>:3001"):::ui
+    DASH("📊 OpenSearch Dashboards<br/>:5601"):::ui
+    CORE("🧩 platform-core-service<br/>trace search,<br/>monitoring alerts"):::svc
 
     ALL -- "logs" --> FB
     INF -- "logs" --> FB
