@@ -1,0 +1,30 @@
+%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','noteBkgColor':'#fff7ed','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','signalColor':'#475569','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#94a3b8','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
+sequenceDiagram
+    autonumber
+    actor C as Client application
+    participant GW as APISIX gateway
+    participant A as auth-service
+    participant I as inference-service
+    participant PC as platform-core-service
+    participant M as Model server
+    participant K as Kafka
+
+    C->>GW: Request with API key
+    GW->>A: Validate key, method and path
+    A-->>GW: 200 and identity headers
+    note over GW: Count the rate limit
+    GW->>I: Request with identity headers
+    opt service record not in memory
+        I->>PC: Look up the service
+        PC-->>I: Endpoint and settings
+    end
+    note over I: Check published status and tier
+    note over I: Chat with a PII policy:<br/>mask the prompt
+    I->>M: Run the model
+    opt timeout, no connection or 5xx
+        I->>M: Try the next fallback service
+    end
+    M-->>I: Result
+    note over I: Chat with a PII policy:<br/>restore or mask the reply
+    I-->>C: Response
+    I-)K: Usage and trace spans (after the reply)

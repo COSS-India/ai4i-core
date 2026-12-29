@@ -1,28 +1,32 @@
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
+%%{init: {'theme':'base','fontFamily':'Arial, sans-serif','themeVariables':{'fontFamily':'Arial, sans-serif','fontSize':'15px','lineColor':'#64748b','clusterBkg':'#f8fafc','clusterBorder':'#cbd5e1','edgeLabelBackground':'#ffffff'}}}%%
 flowchart LR
-    subgraph Apps["Services"]
-        direction TB
-        AUTH("🔐 auth-service"):::svc
-        CORE("🧩 platform-core-service"):::svc
-        INF("⚙️ inference-service"):::svc
-    end
+    ALL("auth-service<br/>platform-core-service<br/>consumers and jobs"):::svc
+    INF("inference-service"):::svc
 
-    K("📨 Kafka<br/>kafka-topic-otel-trace"):::obs
-    FB("🔀 Fluent Bit"):::obs
+    K[["Kafka<br/>kafka-topic-otel-trace"]]:::obs
+    FB("Fluent Bit"):::obs
+    PROM[("Prometheus")]:::store
+    OSL[("OpenSearch<br/>logs-*")]:::store
+    OST[("OpenSearch<br/>traces-*")]:::store
+    AM("Alertmanager"):::ui
+    GRAF("Grafana<br/>:3001"):::ui
+    DASH("OpenSearch Dashboards<br/>:5601"):::ui
+    CORE("platform-core-service<br/>trace search,<br/>monitoring alerts"):::svc
 
-    AUTH -- "logs (stdout)" --> FB
-    CORE -- "logs (stdout)" --> FB
-    INF  -- "logs (stdout)" --> FB
+    ALL -- "logs" --> FB
+    INF -- "logs" --> FB
+    INF == "spans" ==> K
+    K == "spans" ==> FB
+    INF -. "metrics" .-> PROM
 
-    INF == "OTel spans" ==> K
-    K == "in_kafka" ==> FB
-
-    FB -- "logs-*" --> OSL[("🔎 OpenSearch<br/>logs-*")]:::store
-    FB == "traces-*" ==> OST[("🔎 OpenSearch<br/>traces-*")]:::store
-
-    OSL --> DASH("📊 OpenSearch Dashboards · :5602"):::ui
-    OST --> DASH
-    CORE -- "GET /telemetry/traces/search" --> OST
+    FB -- "logs" --> OSL
+    FB == "spans" ==> OST
+    PROM -. "charts" .-> GRAF
+    PROM -. "firing alerts" .-> AM
+    OSL -- "search" --> DASH
+    OST -- "search" --> DASH
+    OST == "trace search" ==> CORE
+    PROM -. "error rate, latency" .-> CORE
 
     classDef svc   fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
     classDef store fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
