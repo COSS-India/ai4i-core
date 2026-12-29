@@ -430,22 +430,27 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
         service_id: str,
         status_code: int,
         duration: float,
-        application_id: str = "",
-        auth_type: str = "",
-        billed_input: Optional[float] = None,
-        billed_output: Optional[float] = None,
-        billed_cached_input: Optional[float] = 0,
-        source_lang: str = "",
-        target_lang: str = "",
-        model: str = "",
-        model_id: str = "",
-        billed_path: str = "",
+        **optional: Any,
     ) -> None:
         """Emit Prometheus metrics out-of-band, using the already-billed count.
 
         Every value comes from request.state (set once by the route handler /
         orchestrator — see dispatch()); the request body is never read here.
+        *optional* holds the values a request may lack, each defaulted below:
+        application_id, auth_type, billed_input, billed_output,
+        billed_cached_input, source_lang, target_lang, model, model_id,
+        billed_path.
         """
+        application_id: str = optional.get("application_id", "")
+        auth_type: str = optional.get("auth_type", "")
+        billed_input: Optional[float] = optional.get("billed_input")
+        billed_output: Optional[float] = optional.get("billed_output")
+        billed_cached_input: Optional[float] = optional.get("billed_cached_input", 0)
+        source_lang: str = optional.get("source_lang", "")
+        target_lang: str = optional.get("target_lang", "")
+        model: str = optional.get("model", "")
+        model_id: str = optional.get("model_id", "")
+        billed_path: str = optional.get("billed_path", "")
         try:
             # Request count + duration fire for every request, regardless of
             # whether a billed unit was recorded. auth_type ("api_key" for

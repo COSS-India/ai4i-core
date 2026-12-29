@@ -297,6 +297,16 @@ def _normalize_key(key: str) -> str:
     return key.strip().lower().replace("-", "").replace("_", "")
 
 
+def _sample_value(key: str, value: Any) -> Any:
+    """The test value for one *request_schema* field: strings become "test"
+    (identifier-like keys keep theirs), an empty list ["test"], the rest as is."""
+    if isinstance(value, str):
+        return value if _normalize_key(key) in _PRESERVE_VERBATIM_KEYS else "test"
+    if isinstance(value, list):
+        return value if value else ["test"]
+    return value
+
+
 def build_ulca_payload(
     task_type: str,
     request_schema: Optional[Dict[str, Any]] = None,
@@ -317,20 +327,7 @@ def build_ulca_payload(
     where the built-in dummy for "llm" also has none — gets ``"model"``
     added fresh.
     """
-    payload: Dict[str, Any] = {}
-    if request_schema:
-        for key, value in request_schema.items():
-            if isinstance(value, str):
-                if _normalize_key(key) in _PRESERVE_VERBATIM_KEYS:
-                    payload[key] = value
-                else:
-                    payload[key] = "test"
-            elif isinstance(value, dict):
-                payload[key] = value
-            elif isinstance(value, list):
-                payload[key] = value if value else ["test"]
-            else:
-                payload[key] = value
+    payload = {key: _sample_value(key, value) for key, value in (request_schema or {}).items()}
 
     if not payload:
         # dict(...) copies the module-level template so the model_name
