@@ -59,12 +59,21 @@ def _endpoint_labels(request: Request, path: str) -> "tuple[str, str]":
     ``billed_endpoint`` on request.state, e.g. a route whose path carries an
     id (one series per id otherwise) and whose units belong to another
     endpoint (GET /responses/{id} bills a background POST /responses).
-    Without metrics_endpoint, a matched route's pattern is used rather than
-    the raw path, so a request rejected before its handler runs (a 4xx on a
-    bad parameter) still never labels by id."""
-    route = request.scope.get("route")
-    request_path = getattr(request.state, "metrics_endpoint", "") or getattr(route, "path", "") or path
+    Without metrics_endpoint, the path's parameter segments are replaced by
+    their names, so a request rejected before its handler runs (a 4xx on a
+    bad parameter) still never labels by id. The URL path is the base, not
+    the route's pattern, which lacks the include_router prefix."""
+    request_path = getattr(request.state, "metrics_endpoint", "") or _path_pattern(request, path)
     return request_path, getattr(request.state, "billed_endpoint", "") or request_path
+
+
+def _path_pattern(request: Request, path: str) -> str:
+    """The URL path with each path parameter's segment replaced by
+    ``{name}``: /api/v1/responses/resp_1 -> /api/v1/responses/{response_id}."""
+    names = {str(value): name for name, value in (request.scope.get("path_params") or {}).items()}
+    if not names:
+        return path
+    return "/".join("{%s}" % names[s] if s in names else s for s in unquote(path).split("/"))
 
 
 def _tenant_label(request: Request) -> str:

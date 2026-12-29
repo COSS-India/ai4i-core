@@ -12,7 +12,7 @@ Covers the specific divergences the ticket flagged:
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from starlette.requests import Request as StarletteRequest
 from starlette.testclient import TestClient
 
@@ -438,3 +438,26 @@ class TestEndpointLabels:
             TestClient(app).get("/api/v1/responses/resp_secret/input_items?limit=abc")
         assert schedule.call_args.kwargs["status_code"] == 422
         assert schedule.call_args.kwargs["path"] == "/api/v1/responses/{response_id}/input_items"
+
+    def test_a_prefixed_router_keeps_its_prefix_in_the_label(self):
+        """include_router(prefix=...) is not in the route's own pattern: the
+        label is still the full path, parameters named."""
+        inner = APIRouter()
+
+        @inner.get("/responses/{response_id}")
+        async def get(response_id: str):
+            return {}
+
+        @inner.post("/chat/completions")
+        async def chat():
+            return {}
+
+        app = FastAPI()
+        app.add_middleware(ObservabilityMiddleware, metrics_collector=MagicMock(), config=PluginConfig(enabled=True))
+        app.include_router(inner, prefix="/api/v1")
+        client = TestClient(app)
+        with patch.object(ObservabilityMiddleware, "_schedule_metrics") as schedule:
+            client.get("/api/v1/responses/resp_secret")
+            assert schedule.call_args.kwargs["path"] == "/api/v1/responses/{response_id}"
+            client.post("/api/v1/chat/completions", json={})
+            assert schedule.call_args.kwargs["path"] == "/api/v1/chat/completions"
