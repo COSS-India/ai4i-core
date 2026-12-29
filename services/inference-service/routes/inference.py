@@ -808,6 +808,10 @@ async def _run_stored_response(
     request: Request, response_id: str, *, method: str, suffix: str = "",
 ) -> Response:
     request.state.service_id = ""
+    # Metric labels: the route pattern, not the id (one series per id), and
+    # the tokens of a background response under the POST that made it.
+    request.state.metrics_endpoint = request.scope["route"].path
+    request.state.billed_endpoint = request.scope["route"].path.split("/{response_id}")[0]
     try:
         stored = await response_store.lookup(response_id)
     except response_store.ResponseStoreError:

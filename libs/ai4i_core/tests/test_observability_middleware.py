@@ -373,3 +373,53 @@ def test_detect_service_type_audio_speech_is_tts(path, expected):
 def test_detect_service_type_responses_is_llm(path):
     # /responses serves llm models only: metrics wait for the streamed usage.
     assert ObservabilityMiddleware._detect_service_type(path) == "llm"
+
+
+class TestEndpointLabels:
+    """A route may set metrics_endpoint / billed_endpoint on request.state:
+    e.g. GET /responses/{id} counts under its route pattern (not one series
+    per id) and bills a background response's tokens under /responses."""
+
+    def test_default_is_the_url_path_for_both(self):
+        from ai4i_core.observability.middleware import _endpoint_labels
+
+        request = SimpleNamespace(state=SimpleNamespace())
+        assert _endpoint_labels(request, "/api/v1/chat") == ("/api/v1/chat", "/api/v1/chat")
+
+    def test_route_overrides(self):
+        from ai4i_core.observability.middleware import _endpoint_labels
+
+        request = SimpleNamespace(state=SimpleNamespace(
+            metrics_endpoint="/api/v1/responses/{response_id}", billed_endpoint="/api/v1/responses",
+        ))
+        assert _endpoint_labels(request, "/api/v1/responses/resp_1") == (
+            "/api/v1/responses/{response_id}", "/api/v1/responses",
+        )
+
+    def test_billed_defaults_to_the_metrics_endpoint(self):
+        from ai4i_core.observability.middleware import _endpoint_labels
+
+        request = SimpleNamespace(state=SimpleNamespace(metrics_endpoint="/api/v1/x/{id}"))
+        assert _endpoint_labels(request, "/api/v1/x/1") == ("/api/v1/x/{id}", "/api/v1/x/{id}")
+
+    @pytest.mark.asyncio
+    async def test_tokens_use_billed_path_and_requests_use_path(self):
+        mw = _middleware()
+        await mw._record_metrics(
+            path="/api/v1/responses/{response_id}", billed_path="/api/v1/responses",
+            method="GET", service_type="llm", tenant="t1", tenant_id="", service_id="s1",
+            status_code=200, duration=0.1, billed_input=10, billed_output=5,
+        )
+        assert mw.metrics_collector.track_request.call_args.kwargs["endpoint"] == "/api/v1/responses/{response_id}"
+        assert mw.metrics_collector.track_llm_tokens.call_args.kwargs["endpoint"] == "/api/v1/responses"
+
+    def test_dispatch_reads_the_route_labels(self):
+        def setter(request):
+            request.state.metrics_endpoint = "/api/v1/nmt/{id}"
+            set_billed_state(request, billed_input=5)
+
+        app = _app_with_middleware(setter)
+        with patch.object(ObservabilityMiddleware, "_schedule_metrics") as schedule:
+            TestClient(app).post("/api/v1/nmt/inference", json={})
+        assert schedule.call_args.kwargs["path"] == "/api/v1/nmt/{id}"
+        assert schedule.call_args.kwargs["billed_path"] == "/api/v1/nmt/{id}"

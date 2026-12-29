@@ -53,6 +53,16 @@ from .metrics import MetricsCollector
 logger = logging.getLogger(__name__)
 
 
+def _endpoint_labels(request: Request, path: str) -> "tuple[str, str]":
+    """The ``endpoint`` labels of a request: (request count / duration, billed
+    units). Both are the URL path unless the route set ``metrics_endpoint`` /
+    ``billed_endpoint`` on request.state, e.g. a route whose path carries an
+    id (one series per id otherwise) and whose units belong to another
+    endpoint (GET /responses/{id} bills a background POST /responses)."""
+    request_path = getattr(request.state, "metrics_endpoint", "") or path
+    return request_path, getattr(request.state, "billed_endpoint", "") or request_path
+
+
 def _tenant_label(request: Request) -> str:
     """Read the ``tenant`` metric label from the gateway-injected
     X-Tenant-Name header (organisation name, set by auth-service /validate).
@@ -277,10 +287,12 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
         target_lang = getattr(request.state, "target_lang", "") or ""
         model = getattr(request.state, "model", "") or ""
         model_id = getattr(request.state, "model_id", "") or ""
+        metrics_path, billed_path = _endpoint_labels(request, path)
 
         # Fire-and-forget: emit metrics WITHOUT blocking the response.
         self._schedule_metrics(
-            path=path,
+            path=metrics_path,
+            billed_path=billed_path,
             method=method,
             service_type=service_type,
             tenant=tenant_label,
@@ -339,8 +351,10 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
             tenant_id_label = _tenant_id_label(request)
             application_id_label = _application_id_label(request)
             service_id = getattr(request.state, "service_id", "") or ""
+            metrics_path, billed_path = _endpoint_labels(request, path)
             self._schedule_metrics(
-                path=path,
+                path=metrics_path,
+                billed_path=billed_path,
                 method=method,
                 service_type="llm",
                 tenant=tenant_label,
@@ -425,6 +439,7 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
         target_lang: str = "",
         model: str = "",
         model_id: str = "",
+        billed_path: str = "",
     ) -> None:
         """Emit Prometheus metrics out-of-band, using the already-billed count.
 
@@ -468,7 +483,7 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
                         tenant_id=tenant_id,
                         application_id=application_id,
                         service_id=service_id,
-                        endpoint=path,
+                        endpoint=billed_path or path,
                         model_id=model_id,
                         auth_type=auth_type,
                         cached_input_tokens=billed_cached_input or 0,
