@@ -23,31 +23,22 @@ interface OverviewKpiCardsProps {
   data: OverviewResponse;
   /** When false, omit the all-institutions helper on Total Requests. */
   isPlatformWide?: boolean;
-  /** Institution Admin only: show the Fallback Requests / Successful / Failed cards after Failed. */
-  showFallbackRequests?: boolean;
 }
 
 const KPI_KEYS = METERING.KPI.KEYS;
 
-// Value colour per KPI: successful = green, failed = red, fallback = orange, others neutral.
+// Value colour per KPI: successful = green, failed = red, others neutral.
 const KPI_VALUE_COLORS: Record<string, string> = {
   total_requests: "gray.800",
   successful: "green.500",
   failed: "red.500",
-  fallback_requests: "orange.500",
-  fallback_successful: "green.500",
-  fallback_failed: "red.500",
   avg_rps: "gray.800",
 };
 
 // An increase in these KPIs is bad, so their trend is shown red.
-const INVERTED_TREND_KPIS = new Set<string>([
-  KPI_KEYS.FAILED,
-  KPI_KEYS.FALLBACK_REQUESTS,
-  KPI_KEYS.FALLBACK_FAILED,
-]);
+const INVERTED_TREND_KPIS = new Set<string>([KPI_KEYS.FAILED]);
 
-// Fallback KPIs, in display order. Shown only to Institution Admins.
+// Fallback KPIs: the Institution Admin's Overview tab shows them its own way (usage-overview/).
 const FALLBACK_KPI_KEYS: readonly string[] = [
   KPI_KEYS.FALLBACK_REQUESTS,
   KPI_KEYS.FALLBACK_SUCCESSFUL,
@@ -57,27 +48,17 @@ const FALLBACK_KPI_KEYS: readonly string[] = [
 // Cards whose helper is a rate of Total Requests; a rate of nothing shows an em dash.
 const RATE_OF_TOTAL_KPIS = new Set<string>([KPI_KEYS.SUCCESSFUL, KPI_KEYS.FAILED]);
 
-/** Drop the fallback KPIs, or reposition them so they sit right after Failed. */
-function orderOverviewKpis(kpis: MeteringCell[], showFallbackRequests: boolean): MeteringCell[] {
-  const rest = kpis.filter((kpi) => !FALLBACK_KPI_KEYS.includes(kpi.key));
-  if (!showFallbackRequests) return rest;
-  const fallbacks = FALLBACK_KPI_KEYS.flatMap((key) => kpis.filter((kpi) => kpi.key === key));
-  if (fallbacks.length === 0) return rest;
-  const failedIndex = rest.findIndex((kpi) => kpi.key === KPI_KEYS.FAILED);
-  if (failedIndex === -1) return [...rest, ...fallbacks];
-  return [...rest.slice(0, failedIndex + 1), ...fallbacks, ...rest.slice(failedIndex + 1)];
+/** The KPIs without the fallback ones. */
+function withoutFallbackKpis(kpis: MeteringCell[]): MeteringCell[] {
+  return kpis.filter((kpi) => !FALLBACK_KPI_KEYS.includes(kpi.key));
 }
 
 /** Top-row summary KPI cards (Total, Successful, Failed, Average Requests per Second). */
 export const OverviewKpiCards: React.FC<OverviewKpiCardsProps> = ({
   data,
   isPlatformWide = true,
-  showFallbackRequests = false,
 }) => {
-  const kpis = useMemo(
-    () => orderOverviewKpis(data.kpis, showFallbackRequests),
-    [data.kpis, showFallbackRequests],
-  );
+  const kpis = useMemo(() => withoutFallbackKpis(data.kpis), [data.kpis]);
   // The API's "0.00% success rate" means nothing when there were no requests.
   const noRequests = useMemo(() => {
     const total = data.kpis.find((kpi) => kpi.key === KPI_KEYS.TOTAL_REQUESTS);
@@ -85,7 +66,11 @@ export const OverviewKpiCards: React.FC<OverviewKpiCardsProps> = ({
   }, [data.kpis]);
 
   return (
-    <SimpleGrid columns={{ base: 1, sm: 2, lg: Math.max(kpis.length, 4) }} spacing={4}>
+    <SimpleGrid
+      // More than four cards share one row only on wide screens; below that they wrap to two rows.
+      columns={kpis.length > 4 ? { base: 1, sm: 2, lg: 4, "2xl": kpis.length } : { base: 1, sm: 2, lg: 4 }}
+      spacing={4}
+    >
       {kpis.map((kpi) => {
         const fallbackHelper =
           kpi.key === KPI_KEYS.TOTAL_REQUESTS && !isPlatformWide

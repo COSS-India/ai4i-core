@@ -1,0 +1,26 @@
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
+sequenceDiagram
+    autonumber
+    participant I as ⚙️ inference-service
+    participant K as 📨 Kafka
+    participant B as 💳 payperuse consumer
+    participant PG as 🗄️ PostgreSQL (core)
+    participant A as 🔐 auth-service
+    participant R as ⚡ Redis
+    participant N as 🔔 notifications consumer
+    actor U as Institution users
+
+    I-)K: Span with units used
+    K->>B: Read the span
+    note over B: Price the units
+    B->>PG: Add to key budget, monthly quota and usage row
+    opt budget or quota used up
+        B->>A: Mark the limit as reached
+        A->>R: Set the flag on the key
+        note over R: The next request gets 429
+    end
+    opt alert level crossed
+        B-)K: Notification event
+        K->>N: Read the event
+        N->>U: Email
+    end

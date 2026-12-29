@@ -111,11 +111,10 @@ audio {
   animation: spin 1s linear infinite;
 }
 
-/* Focus styles for accessibility */
-button:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible {
+/* Focus styles for accessibility.
+   Form fields (input, textarea, select) get their focus style from the Chakra
+   theme (FIELD_FOCUS); an outline here as well drew a second ring around them. */
+button:focus-visible {
   outline: 2px solid #3182ce;
   outline-offset: 2px;
 }

@@ -50,6 +50,8 @@ export interface MeteringCell {
   previous?: number | string | null;
   pct_change?: number | null;
   helper?: string | null;        // optional dynamic sub-text (e.g. "97.40% success rate")
+  /** Exact count behind a compact `value` ("1.2K"); request-count KPIs only. */
+  count?: number | null;
 }
 
 export interface MeteringGraphPoint {

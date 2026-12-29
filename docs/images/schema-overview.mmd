@@ -1,0 +1,24 @@
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
+flowchart LR
+    subgraph AUTHDB["🗄️ ai4iplatform_auth: 12 tables, owned by auth-service"]
+        direction TB
+        A1["Users and roles<br/>users, user_credentials, roles,<br/>permissions, user_role, role_permission"]:::store
+        A2["Sessions<br/>refresh, token_verification"]:::store
+        A3["Institutions and keys<br/>tenants, tenant_plans,<br/>applications, api_key"]:::store
+    end
+    subgraph COREDB["🗄️ ai4iplatform_core: 26 tables, owned by platform-core-service"]
+        direction TB
+        C6["Platform<br/>configs, audit_logs"]:::store
+        C1["Catalogue<br/>mm_models, mm_services"]:::store
+        C2["Tiers and usage<br/>inference_types, tiers, tier_quotas,<br/>quota_usage, budget_usage,<br/>usage_events, daily_usage"]:::store
+        C3["PII policies<br/>category, sub_category, policy,<br/>policy_type, audit_log"]:::store
+        C4["Notifications<br/>configs_notification_alert,<br/>notification_alert_threshold,<br/>tenant_notification_subscription,<br/>ledger_notification_alert,<br/>notification_alert_failure_log"]:::store
+        C5["Alert rules<br/>alert_definitions, alert_annotations,<br/>alert_history, notification_receivers,<br/>routing_rules"]:::store
+    end
+    A1 -. "performed_by" .- C6
+    A3 -. "service_fallbacks" .- C1
+    A3 -. "tier_id, tenant_id,<br/>application_id, api_key_id" .- C2
+    A3 -. "policy_id" .- C3
+    A3 -. "tenant_id" .- C4
+
+    classDef store fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;

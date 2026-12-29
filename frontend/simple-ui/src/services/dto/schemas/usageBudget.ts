@@ -161,6 +161,8 @@ export const applicationUsageDetailSchema = z.object({
       keyName: z.string(),
       maskedKey: z.string(),
       isActive: z.boolean(),
+      /** Neither revoked nor expired. */
+      isCurrent: z.boolean().optional(),
       ...lifetimeBudgetFields,
       periodSpend: moneyPercentSchema,
     }),

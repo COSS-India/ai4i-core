@@ -324,7 +324,7 @@ describe('table filtering and sorting', () => {
 
   it('matches API Keys on the masked key too', () => {
     const keys = buildBudgetRows(
-      linesOf([{ kind: 'apiKey' as const, id: 'k', name: 'Production', maskedKey: 'ak_live_••••3f9c', isActive: true, budget: fig(10, 1) }]),
+      linesOf([{ kind: 'apiKey' as const, id: 'k', name: 'Production', maskedKey: 'ak_live_••••3f9c', isActive: true, isCurrent: true, budget: fig(10, 1) }]),
       NEARING,
     );
     expect(filterBudgetRows(keys, { search: '3f9c', status: null, tierId: null })).toHaveLength(1);

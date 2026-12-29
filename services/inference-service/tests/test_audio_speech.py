@@ -205,10 +205,12 @@ def test_non_tts_model_rejected(harness):
     assert upstream.requests == []
 
 
-@pytest.mark.parametrize("base", ["http://triton:8000", "http://triton:8000/", "http://h:8000/v2"])
-def test_tts_service_without_v1_base_rejected_without_calling_it(harness, base):
-    """A Triton service (registered as host:port) does not serve
-    /v1/audio/speech: a clear 400, not a 404 from a call that could never work."""
+@pytest.mark.parametrize("base", [
+    "http://h:8000/v2", "http://h:8000/v2/models/indic-tts/infer", "http://h:8000/api",
+])
+def test_tts_service_with_non_openai_path_rejected_without_calling_it(harness, base):
+    """An endpoint with a path other than /v1 (e.g. a Triton /v2 one) does not
+    serve /v1/audio/speech: a clear 400, not a 404 from a call that could never work."""
     client, upstream, spans = harness(
         {"triton-tts": _service(base_endpoint=base)}, _audio(_MP3, "audio/mpeg"),
     )
@@ -223,8 +225,10 @@ def test_tts_service_without_v1_base_rejected_without_calling_it(harness, base):
 
 
 @pytest.mark.parametrize("server_type", ["triton", "custom", None])
-@pytest.mark.parametrize("base", ["http://tts-host:8000/v1", "http://tts-host:8000/v1/"])
-def test_v1_base_tts_service_allowed_whatever_its_server_type(harness, base, server_type):
+@pytest.mark.parametrize("base", [
+    "http://tts-host:8000/v1", "http://tts-host:8000/v1/", "http://tts-host:8000", "http://tts-host:8000/",
+])
+def test_openai_base_tts_service_allowed_whatever_its_server_type(harness, base, server_type):
     """inferenceServerType defaults to "triton" for services the UI
     registers, so it must not block an OpenAI-compatible one."""
     client, upstream, _ = harness(

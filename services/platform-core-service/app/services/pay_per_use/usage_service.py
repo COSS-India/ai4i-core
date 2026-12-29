@@ -187,6 +187,7 @@ def _monthly_quota(quota_row, billing_month: str) -> Optional[MonthlyQuota]:
     return MonthlyQuota(
         billingMonth=billing_month, limit=float(limit), used=float(used),
         remaining=float(limit - used), percentageUsed=percentage,
+        percentageRemaining=float(round(100 - percentage, 2)),
     )
 
 

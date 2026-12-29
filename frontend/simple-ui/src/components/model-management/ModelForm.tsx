@@ -27,6 +27,7 @@ import type { ModelSampleKind } from "../../utils/sampleModelJson";
 import FieldHint from "../common/FieldHint";
 import FieldLabel from "../common/FieldLabel";
 import FormSection from "../common/FormSection";
+import { FIELD_FOCUS } from "../../theme";
 import ModelReview, { type ModelReviewSource } from "./ModelReview";
 
 type ModelFormProps = {
@@ -133,10 +134,7 @@ function ModelJsonUpload({
           borderRadius="md"
           bg="white"
           opacity={isBusy ? 0.6 : 1}
-          _focusWithin={{
-            borderColor: "blue.500",
-            boxShadow: "0 0 0 1px var(--chakra-colors-blue-500)",
-          }}
+          _focusWithin={FIELD_FOCUS}
         >
           <Input
             id="model-json-file"

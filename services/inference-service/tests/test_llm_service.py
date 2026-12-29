@@ -140,6 +140,44 @@ async def test_resolve_strips_trailing_slash_from_base_url(llm_service):
     assert url == "http://vllm:8000/v1/chat/completions"
 
 
+@pytest.mark.parametrize("endpoint", [
+    "http://host:8000", "http://host:8000/", "http://host:8000/v1", "http://host:8000/v1/",
+])
+@pytest.mark.parametrize("path, expected_route", [
+    ("/v1/chat/completions", "/v1/chat/completions"),
+    ("/audio/speech", "/v1/audio/speech"),
+    ("/audio/transcriptions", "/v1/audio/transcriptions"),
+])
+@pytest.mark.asyncio
+async def test_resolve_joins_exactly_one_v1_whatever_the_registration(
+    llm_service, endpoint, path, expected_route,
+):
+    """A service registered with or without /v1 is reached at host/v1/<route>
+    from every OpenAI route: never /v1/v1/<route>, never a missing /v1."""
+    service_info = {**_STUB_SERVICE_INFO, "endpoint": endpoint}
+    with patch("services.llm_service._resolver") as mock_resolver:
+        mock_resolver.resolve_service = AsyncMock(return_value=service_info)
+        url, _ = await llm_service.resolve_upstream_url("svc-1", path)
+    assert url == f"http://host:8000{expected_route}"
+
+
+@pytest.mark.parametrize("endpoint, expected", [
+    # A path prefix in front of /v1 is kept.
+    ("http://gw/openai/v1", "http://gw/openai/v1/chat/completions"),
+    ("http://gw/openai", "http://gw/openai/v1/chat/completions"),
+    # A host named v1 is not a /v1 path.
+    ("http://v1", "http://v1/v1/chat/completions"),
+    ("http://v1:8000", "http://v1:8000/v1/chat/completions"),
+])
+@pytest.mark.asyncio
+async def test_resolve_strips_only_a_trailing_v1_path(llm_service, endpoint, expected):
+    service_info = {**_STUB_SERVICE_INFO, "endpoint": endpoint}
+    with patch("services.llm_service._resolver") as mock_resolver:
+        mock_resolver.resolve_service = AsyncMock(return_value=service_info)
+        url, _ = await llm_service.resolve_upstream_url("svc-1", "/v1/chat/completions")
+    assert url == expected
+
+
 @pytest.mark.asyncio
 async def test_resolve_raises_lookup_error_when_service_not_found(llm_service):
     with patch("services.llm_service._resolver") as mock_resolver:

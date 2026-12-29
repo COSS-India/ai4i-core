@@ -1,0 +1,45 @@
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
+erDiagram
+    alert_definitions ||--o{ alert_annotations : "described by"
+    notification_receivers ||--o{ routing_rules : "receives through"
+
+    alert_definitions {
+        int id PK
+        varchar name
+        text promql_expr
+        varchar category
+        varchar severity
+        bool enabled
+    }
+    alert_annotations {
+        int id PK
+        int alert_definition_id FK
+        varchar annotation_key
+        text annotation_value
+    }
+    notification_receivers {
+        int id PK
+        varchar receiver_name
+        varchar category
+        varchar severity
+        text_array email_to
+        bool enabled
+    }
+    routing_rules {
+        int id PK
+        varchar rule_name
+        int receiver_id FK
+        varchar match_severity
+        varchar match_category
+        int priority
+        bool enabled
+    }
+    alert_history {
+        bigint id PK
+        varchar alert_name
+        varchar severity
+        varchar status
+        timestamptz triggered_at
+        timestamptz resolved_at
+        jsonb labels
+    }

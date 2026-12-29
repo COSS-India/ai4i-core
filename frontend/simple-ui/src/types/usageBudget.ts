@@ -76,7 +76,10 @@ export interface ApiKeyBudgetLine extends BudgetLineBase {
   kind: "apiKey";
   /** Display form only. The secret is never sent. */
   maskedKey: string;
+  /** false: revoked. */
   isActive: boolean;
+  /** Neither revoked nor expired. */
+  isCurrent: boolean;
 }
 
 export type BudgetLine = InstitutionBudgetLine | ApplicationBudgetLine | ApiKeyBudgetLine;

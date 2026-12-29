@@ -78,20 +78,13 @@ export function formatMeteringAxisLabel(ts: number, scale: MeteringChartScale): 
   return d.toLocaleDateString([], { day: "numeric", month: "short", timeZone: scale.timeZone });
 }
 
-/** Rich tooltip timestamp — includes time for multi-day windows. */
+/**
+ * Tooltip title for a bar: the time for hourly bars, the date only for daily or
+ * weekly bars. Those cover the whole day, so a time ("00:00") would misread as
+ * when the requests happened.
+ */
 export function formatMeteringTooltipLabel(ts: number, scale: MeteringChartScale): string {
-  const d = new Date(ts * 1000);
-  if (scale.intraday) {
-    return formatMeteringAxisLabel(ts, scale);
-  }
-  return d.toLocaleString([], {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: scale.timeZone,
-  });
+  return formatMeteringAxisLabel(ts, scale);
 }
 
 /** Map graph series points by timestamp for aligned multi-series charts. */

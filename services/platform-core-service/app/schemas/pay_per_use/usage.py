@@ -83,6 +83,7 @@ class MonthlyQuota(BaseModel):
     used: float
     remaining: float            # limit − used; negative when over quota
     percentageUsed: float
+    percentageRemaining: float  # 100 − percentageUsed; negative when over quota
 
 
 class CostShare(BaseModel):

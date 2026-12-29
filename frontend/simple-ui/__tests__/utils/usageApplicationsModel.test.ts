@@ -3,12 +3,14 @@ import {
   apiKeyBudgetStatus,
   applicationTag,
   buildActivityChartData,
-  currentApiKeys,
+  apiKeyLifecycle,
   filterApiKeys,
   formatMaskedKey,
   hasOnlyFailedRequests,
   isPartialBucket,
   kpiTrend,
+  nonCurrentKeys,
+  performanceApiKeys,
   resolveGraphStep,
 } from '../../src/utils/usageApplicationsModel';
 import type { ApiKeyUsageItem, ApplicationRequests } from '../../src/types/applicationUsage';
@@ -165,9 +167,29 @@ describe('API Keys', () => {
   const test = key({ keyId: 2, keyName: 'Testing Key', budgetStatus: 'WITHIN_LIMIT', allocatedBudget: money(500), spendBudget: money(50, 10) });
   const old = key({ keyId: 3, keyName: 'Old Key', isCurrent: false });
 
-  it('lists current keys only', () => {
-    expect(currentApiKeys([prod, test, old]).map((k) => k.keyId)).toEqual([1, 2]);
-    expect(currentApiKeys(undefined)).toEqual([]);
+  const revokedUsed = key({ keyId: 4, keyName: 'Revoked Key', isActive: false, isCurrent: false, requests: { count: 20, percentage: 100 } });
+  const expiredSpent = key({ keyId: 5, keyName: 'Expired Key', isCurrent: false, periodSpend: money(12) });
+  const revokedIdle = key({ keyId: 6, keyName: 'Revoked Idle', isActive: false, isCurrent: false });
+
+  it('tells revoked from expired, revoked first', () => {
+    expect(apiKeyLifecycle(prod)).toBe('current');
+    expect(apiKeyLifecycle(old)).toBe('expired');
+    expect(apiKeyLifecycle(revokedUsed)).toBe('revoked');
+    expect(apiKeyLifecycle({ isActive: false })).toBe('revoked');
+    expect(apiKeyLifecycle({ isActive: true })).toBe('current');
+  });
+
+  it('lists current keys, and revoked or expired keys with requests or spend in the period', () => {
+    expect(performanceApiKeys([prod, test, old, revokedUsed, expiredSpent, revokedIdle]).map((k) => k.keyId)).toEqual([1, 2, 4, 5]);
+    expect(performanceApiKeys([revokedUsed]).map((k) => k.keyId)).toEqual([4]);
+    expect(performanceApiKeys(undefined)).toEqual([]);
+  });
+
+  it('counts the listed revoked or expired keys', () => {
+    expect(nonCurrentKeys([prod, test])).toBeNull();
+    expect(nonCurrentKeys([prod, revokedUsed])).toEqual({ count: 1, kind: 'revoked' });
+    expect(nonCurrentKeys([expiredSpent])).toEqual({ count: 1, kind: 'expired' });
+    expect(nonCurrentKeys([revokedUsed, expiredSpent])).toEqual({ count: 2, kind: 'mixed' });
   });
 
   it("maps the API's budget status to the Budget tab's", () => {

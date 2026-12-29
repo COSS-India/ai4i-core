@@ -19,7 +19,7 @@ import { useApplicationDrilldown } from "../../hooks/useApplicationDrilldown";
 import type { ApplicationRequestPerformance } from "../../types/applicationUsage";
 import type { MeteringCell, MeteringPeriod } from "../../types/metering";
 import { formatPeriodTitle } from "../../utils/meteringFormatters";
-import { currentApiKeys, kpiTrend } from "../../utils/usageApplicationsModel";
+import { kpiTrend, performanceApiKeys } from "../../utils/usageApplicationsModel";
 import { formatCount, formatPct } from "../../utils/usageBudgetFormat";
 import { MeteringEmptyState } from "../metering/MeteringChartPanel";
 import MeteringSectionCard, { KpiCard } from "../metering/MeteringSectionCard";
@@ -105,7 +105,7 @@ const ApplicationDrilldownView: React.FC<ApplicationDrilldownViewProps> = ({
   const view = useApplicationDrilldown({ tenantId, applicationId, period, refreshNonce });
   const { detail, overview } = view;
   const perf = detail?.requestPerformance ?? null;
-  const apiKeys = useMemo(() => currentApiKeys(detail?.apiKeys), [detail?.apiKeys]);
+  const apiKeys = useMemo(() => performanceApiKeys(detail?.apiKeys), [detail?.apiKeys]);
   const name = detail?.applicationName ?? applicationName;
 
   if (view.detailError && !detail) {

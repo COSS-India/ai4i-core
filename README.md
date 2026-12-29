@@ -60,18 +60,17 @@ Any national, state, or institutional entity that takes AI4I-Orchestrate and run
 
 ## 🏗️ Architecture Overview
 
-The platform is **three application microservices** behind an APISIX gateway, sharing a
-PostgreSQL/Redis data plane. Inference trace spans flow out on a **separate observability
-lane** (dotted) so they never touch the business-data path.
+The platform is **three application microservices** behind an APISIX gateway, with a set of
+background workers that bill usage and send notifications. They share PostgreSQL, Redis and Kafka.
 
-![Architecture overview — Portal → APISIX → auth / platform-core / inference, with the telemetry lane to OpenSearch](./docs/images/architecture.png)
+![Architecture overview: portal and client applications, the APISIX gateway, three services, background workers and the data stores](./docs/images/architecture.png)
 
 <!-- Source: docs/images/architecture.mmd — regenerate with:
      npx @mermaid-js/mermaid-cli -i docs/images/architecture.mmd -o docs/images/architecture.png -b white -s 2 -->
 
-> **Solid** arrows = request / business-data path; **dotted** = cache and the telemetry
-> lane. Full diagrams (system, request sequence, telemetry lane) and code references:
-> **[docs/architecture/00-overview.md](./docs/architecture/00-overview.md)** — start here.
+> The numbers show the order of one inference request. The dotted line is Redis (limits and cache).
+> Full description: **[docs/architecture/00-overview.md](./docs/architecture/00-overview.md)**, start
+> here.
 > Every external request is authorized at the gateway via auth-service `/auth/validate`
 > (forward-auth), which returns identity headers (`X-User-ID`, `X-Tenant-ID`) the
 > downstream service trusts.
@@ -101,8 +100,8 @@ The AI/ML capabilities (NMT, ASR, TTS, NER, OCR, …) are **consolidated into a 
 
 | Service | Port | Database | Purpose | Docs |
 |---------|------|----------|---------|------|
-| **auth-service** | `8081` | PostgreSQL `ai4iplatform_auth` | AuthN/AuthZ, users, tenants, RBAC, API keys, OAuth2; issues & validates JWTs | [README](./services/auth-service/README.md) · [Architecture](./docs/architecture/01-auth-service.md) |
-| **platform-core-service** | `8095` | PostgreSQL `ai4iplatform_core` | Model & service registry, alerts, telemetry (trace) query | [README](./services/platform-core-service/README.md) · [Architecture](./docs/architecture/02-platform-core-service.md) |
+| **auth-service** | `8081` | PostgreSQL `ai4iplatform_auth` | Sign-in, users, roles, institutions, Applications, API keys, budgets; validates every request | [README](./services/auth-service/README.md) · [Architecture](./docs/architecture/01-auth-service.md) |
+| **platform-core-service** | `8095` | PostgreSQL `ai4iplatform_core` | Model and service catalogue, tiers, PII policies, usage, alerts and notifications, trace search | [README](./services/platform-core-service/README.md) · [Architecture](./docs/architecture/02-platform-core-service.md) |
 | **inference-service** | `8090` | stateless | Unified inference orchestration over Triton / OpenAI-compatible backends (tasks below) | [README](./services/inference-service/README.md) · [Architecture](./docs/architecture/03-inference-service.md) |
 
 > In local development all three application services run **natively** on the host;
@@ -235,7 +234,7 @@ and [Step 10](./docker-compose/SETUP-GUIDE.md#step-10--verify-nmt).
 | http://localhost:5601 | OpenSearch Dashboards (`--profile logging`) |
 
 ### Troubleshoot
-Common local-setup issues. Full table: [SETUP-GUIDE Troubleshooting](./docker-compose/SETUP-GUIDE.md#troubleshooting).
+Common local-setup issues. Full table: [SETUP-GUIDE Troubleshooting](./docker-compose/SETUP-GUIDE.md#ports--stop--troubleshoot).
 
 | Issue | Solution |
 |-------|----------|
@@ -251,9 +250,12 @@ Other support: [GitHub Issues](https://github.com/COSS-India/ai4i-core/issues)
 
 ### Architecture (code-anchored)
 - [docs/architecture/00-overview.md](./docs/architecture/00-overview.md) — system overview (**start here**)
-- [docs/architecture/01-auth-service.md](./docs/architecture/01-auth-service.md) — auth/RBAC, tenants, API keys, OAuth2, JWT
-- [docs/architecture/02-platform-core-service.md](./docs/architecture/02-platform-core-service.md) — model/service registry, alerts, telemetry query
+- [docs/architecture/01-auth-service.md](./docs/architecture/01-auth-service.md) — auth/RBAC, tenants, API keys, JWT
+- [docs/architecture/02-platform-core-service.md](./docs/architecture/02-platform-core-service.md) — model/service catalogue, tiers, policies, usage, alerts, telemetry query
 - [docs/architecture/03-inference-service.md](./docs/architecture/03-inference-service.md) — inference orchestration over Triton/LLM
+- [docs/architecture/04-roles-and-permissions.md](./docs/architecture/04-roles-and-permissions.md): the six roles and what each can do
+- [docs/architecture/05-application-workflows.md](./docs/architecture/05-application-workflows.md): sign-in, access checks, inference, billing and notifications
+- [docs/database-schema/README.md](./docs/database-schema/README.md): tables of each service, with diagrams
 
 ### Setup & deployment
 - [docker-compose/SETUP-GUIDE.md](./docker-compose/SETUP-GUIDE.md) — **canonical local setup** (Compose + native apps)
@@ -301,7 +303,7 @@ New versions are published as a PyPI package (`ai4i-core`). Release notes are on
 
 ## 📊 Monitoring & Observability
 
-- **Metrics** — services expose Prometheus metrics (scraped by **Prometheus**,
+- **Metrics** — **inference-service** exposes Prometheus metrics (scraped by **Prometheus**,
   visualized in **Grafana**, alerted via **Alertmanager**).
 - **Logs** — structured JSON logs (`ai4i_core.logging`) shipped by **Fluent Bit** to
   **OpenSearch**.
@@ -309,7 +311,7 @@ New versions are published as a PyPI package (`ai4i-core`). Release notes are on
   **Kafka (`kafka-topic-otel-trace`) → Fluent Bit → OpenSearch `traces-*`**, queried via
   platform-core's `/telemetry/traces/search`.
 
-![Observability pipeline — logs from all services and traces from inference flow through Fluent Bit into OpenSearch logs-* / traces-*](./docs/images/observability.png)
+![Observability pipeline: logs from all services and spans from inference-service go through Fluent Bit into OpenSearch, metrics go to Prometheus](./docs/images/observability.png)
 
 <!-- Source: docs/images/observability.mmd — regenerate with:
      npx @mermaid-js/mermaid-cli -i docs/images/observability.mmd -o docs/images/observability.png -b white -s 2 -->
@@ -318,7 +320,8 @@ New versions are published as a PyPI package (`ai4i-core`). Release notes are on
 > tails it → OpenSearch **`logs-*`**. **Traces** (thick arrows): inference-service spans →
 > **Kafka** → Fluent Bit (`in_kafka`, lifts the span payload) → OpenSearch **`traces-*`**.
 > Both are viewable in **OpenSearch Dashboards**; platform-core reads `traces-*` for the
-> trace API. Metrics go the separate Prometheus → Grafana/Alertmanager route.
+> trace API. **Metrics** (dotted arrows) go to Prometheus, then to Grafana, Alertmanager and
+> platform-core's monitoring alerts.
 
 ## 📄 License
 
