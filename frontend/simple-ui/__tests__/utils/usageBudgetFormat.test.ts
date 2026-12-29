@@ -44,6 +44,11 @@ describe('formatPct', () => {
     expect(formatPct(0)).toBe('0.0%');
     expect(formatPct(null)).toBe('—');
   });
+
+  it('rounds halves up', () => {
+    // 65.35 is stored as 65.3499…, which plain toFixed(1) shows as 65.3%.
+    expect(formatPct((1307 / 2000) * 100)).toBe('65.4%');
+  });
 });
 
 describe('formatInrAxis', () => {

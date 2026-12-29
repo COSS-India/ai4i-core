@@ -1,6 +1,7 @@
 import { METERING } from '../../src/config/meteringConstants';
 import {
   formatModelNativeUnits,
+  formatGrowthPct,
   formatPercent,
 } from '../../src/utils/meteringFormatters';
 
@@ -46,5 +47,18 @@ describe('formatModelNativeUnits', () => {
 
   it('shows the empty placeholder for missing values', () => {
     expect(formatModelNativeUnits(null)).toBe(METERING.GRAPH.EMPTY_VALUE);
+  });
+});
+
+describe('formatGrowthPct', () => {
+  it('always shows one decimal place, with a sign', () => {
+    expect(formatGrowthPct(5)).toBe('+5.0%');
+    expect(formatGrowthPct(12.5)).toBe('+12.5%');
+    expect(formatGrowthPct(-3)).toBe('-3.0%');
+    expect(formatGrowthPct(0)).toBe('0.0%');
+  });
+  it('shows an em dash when growth is not known', () => {
+    expect(formatGrowthPct(null)).toBe(METERING.GRAPH.EMPTY_VALUE);
+    expect(formatGrowthPct(undefined)).toBe(METERING.GRAPH.EMPTY_VALUE);
   });
 });

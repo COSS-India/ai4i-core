@@ -8,11 +8,13 @@ import type {
   OverviewResponse,
 } from "../../types/metering";
 import {
+  formatGrowthPct,
   formatMeteringKpiValue,
   formatTenantLabel,
   parseCompactTotal,
 } from "../../utils/meteringFormatters";
 import { meteringColorAt } from "../../utils/meteringColors";
+import { outcomeRateHelpers } from "../../utils/usageOverview";
 import { MeteringEmptyState } from "./MeteringChartPanel";
 import MeteringDonutChart, { DonutRankedLayout } from "./MeteringDonutChart";
 import MeteringSectionCard, { KpiCard } from "./MeteringSectionCard";
@@ -64,6 +66,7 @@ export const OverviewKpiCards: React.FC<OverviewKpiCardsProps> = ({
     const total = data.kpis.find((kpi) => kpi.key === KPI_KEYS.TOTAL_REQUESTS);
     return total?.value != null && parseCompactTotal(total.value) === 0;
   }, [data.kpis]);
+  const rateHelpers = useMemo(() => outcomeRateHelpers(data.kpis), [data.kpis]);
 
   return (
     <SimpleGrid
@@ -79,7 +82,7 @@ export const OverviewKpiCards: React.FC<OverviewKpiCardsProps> = ({
         const helper =
           noRequests && RATE_OF_TOTAL_KPIS.has(kpi.key)
             ? METERING.GRAPH.EMPTY_VALUE
-            : (kpi.helper ?? fallbackHelper);
+            : (rateHelpers[kpi.key] ?? kpi.helper ?? fallbackHelper);
         return (
           <KpiCard
             key={kpi.key}
@@ -168,6 +171,7 @@ export const ConsumptionOverviewSection: React.FC<ConsumptionOverviewSectionProp
               showTooltip
               centerPrimary={donutPrimary}
               centerSecondary={section.DONUT_SECONDARY}
+              percentDecimals={1}
             />
           }
           list={
@@ -178,6 +182,7 @@ export const ConsumptionOverviewSection: React.FC<ConsumptionOverviewSectionProp
                 formattedValue: row.formatted_requests,
                 percentage: row.percentage,
               }))}
+              percentDecimals={1}
             />
           }
         />
@@ -194,14 +199,6 @@ interface PlatformOverviewSectionProps {
 type PlatformOverviewCard =
   | (typeof METERING.SECTIONS.PLATFORM_OVERVIEW.INSTITUTION_CARDS)[number]
   | (typeof METERING.SECTIONS.PLATFORM_OVERVIEW.MODEL_CARDS)[number];
-
-function formatGrowthPct(value: number | null | undefined): string {
-  if (value == null) return METERING.GRAPH.EMPTY_VALUE;
-  const sign = value > 0 ? "+" : value < 0 ? "-" : "";
-  const abs = Math.abs(value);
-  const formatted = Number.isInteger(abs) ? abs.toFixed(0) : abs.toFixed(1);
-  return `${sign}${formatted}%`;
-}
 
 function platformMetricValueColor(
   key: string,

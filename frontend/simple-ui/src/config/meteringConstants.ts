@@ -80,6 +80,11 @@ export const METERING = {
       successful: "Of all requests",
       failed: "Of all requests",
     },
+    /** Follows the rate on the Successful and Failed cards: "95.6% success rate". */
+    RATE_SUFFIXES: {
+      successful: "success rate",
+      failed: "failure rate",
+    },
     TOOLTIPS: {
       total_requests:
         `Total AI Model requests across all models and ${INSTITUTIONS.toLowerCase()} in the selected window.`,

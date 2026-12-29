@@ -207,6 +207,13 @@ export function formatPercent(value?: number | null, decimals = 1): string {
   return `${rounded.toFixed(decimals)}%`;
 }
 
+/** Signed change, one decimal: "+5.0%", "-3.2%", "0.0%". */
+export function formatGrowthPct(value?: number | null): string {
+  if (value == null || !Number.isFinite(value)) return METERING.GRAPH.EMPTY_VALUE;
+  const sign = value > 0 ? "+" : value < 0 ? "-" : "";
+  return `${sign}${formatPercent(Math.abs(value))}`;
+}
+
 export function formatMeteringRefreshTime(iso?: string, nowMs = Date.now()): string {
   if (!iso) return METERING.REFRESH.JUST_NOW;
   const diff = Math.max(0, nowMs - new Date(iso).getTime());
