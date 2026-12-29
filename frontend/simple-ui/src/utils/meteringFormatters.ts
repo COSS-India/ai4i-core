@@ -210,7 +210,9 @@ export function formatPercent(value?: number | null, decimals = 1): string {
 /** Signed change, one decimal: "+5.0%", "-3.2%", "0.0%". */
 export function formatGrowthPct(value?: number | null): string {
   if (value == null || !Number.isFinite(value)) return METERING.GRAPH.EMPTY_VALUE;
-  const sign = value > 0 ? "+" : value < 0 ? "-" : "";
+  let sign = "";
+  if (value > 0) sign = "+";
+  else if (value < 0) sign = "-";
   return `${sign}${formatPercent(Math.abs(value))}`;
 }
 
