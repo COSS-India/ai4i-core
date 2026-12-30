@@ -39,12 +39,12 @@ class FakeRedis:
         self._check()
         return sum(1 for k in keys if self.data.pop(k, None) is not None)
 
-    async def zadd(self, key, mapping, nx=False):
+    async def zadd(self, key, mapping, nx=False, xx=False):
         self._check()
         zset = self.zsets.setdefault(key, {})
         added = 0
         for member, score in mapping.items():
-            if nx and member in zset:
+            if (nx and member in zset) or (xx and member not in zset):
                 continue
             added += member not in zset
             zset[member] = score

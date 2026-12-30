@@ -467,9 +467,13 @@ class OpenAIProxyService:
         seconds = float(getattr(settings, _AUDIO_TIMEOUT_SETTINGS[path]))
         return httpx.Timeout(seconds, connect=self._connect_timeout(seconds))
 
-    async def resolve_upstream_url(self, service_id: str, path: str) -> Tuple[str, Dict[str, Any]]:
+    async def resolve_upstream_url(
+        self, service_id: str, path: str, *, published_only: bool = True,
+    ) -> Tuple[str, Dict[str, Any]]:
         """
         Look up the service in MMS and return (upstream_url, service_info).
+        ``published_only=False`` also resolves an unpublished service (the
+        billing worker's fetch of a response it made while published).
 
         Raises:
             LookupError: service not found in MMS (→ 404)
@@ -478,7 +482,7 @@ class OpenAIProxyService:
         """
         service_info = await _resolver.resolve_service(service_id)
 
-        if not service_info.get("is_published", False):
+        if published_only and not service_info.get("is_published", False):
             raise LookupError(
                 f"Service '{service_id}' is not published and cannot be used for inference"
             )
@@ -613,6 +617,7 @@ class OpenAIProxyService:
         *,
         task_type: str = _TASK_TYPE_LLM,
         service_id: Optional[str] = None,
+        access_checks: bool = True,
     ) -> Tuple[str, str, str, Any, Dict[str, Any]]:
         """
         Shared pre-flight for both the buffered and the streaming proxy:
@@ -621,6 +626,9 @@ class OpenAIProxyService:
           2. Resolve endpoint + service_info from MMS (cached)
           3. Tier entitlement check — before any billing span is created
           4. Inject the real upstream model name into payload for vLLM
+
+        ``access_checks=False`` skips the publish and Tier checks: only for
+        the billing worker's fetch of a stored response (background_billing).
 
         Returns ``(url, service_id, model_name, payload, service_info)`` —
         callers pass ``service_info`` into ``forward()``/``open_stream()`` so
@@ -640,7 +648,9 @@ class OpenAIProxyService:
 
         # Resolve service from MMS (result is TTL-cached).
         try:
-            url, service_info = await self.resolve_upstream_url(service_id=service_id, path=path)
+            url, service_info = await self.resolve_upstream_url(
+                service_id=service_id, path=path, published_only=access_checks,
+            )
         except LookupError:
             logger.error("LLM service not found: %s", service_id)
             raise LLMProxyError(404, {"detail": f"Service '{service_id}' not found"}, service_id=service_id)
@@ -659,7 +669,8 @@ class OpenAIProxyService:
             self._check_speech_service(service_id, service_info, model_name)
 
         # Runs before creating billing spans so a 403 produces no ai-inference span.
-        self._enforce_tier_gate(service_id, service_info, request, model_name=model_name)
+        if access_checks:
+            self._enforce_tier_gate(service_id, service_info, request, model_name=model_name)
 
         if model_name and isinstance(payload, dict):
             payload = {**payload, "model": model_name}
@@ -726,6 +737,7 @@ class OpenAIProxyService:
         task_type: str = _TASK_TYPE_LLM,
         method: str = "POST",
         service_id: Optional[str] = None,
+        access_checks: bool = True,
     ) -> Tuple[int, Any]:
         """
         Full LLM proxy with MMS resolution, tier gate, and OTel spans.
@@ -747,6 +759,7 @@ class OpenAIProxyService:
         try:
             url, service_id, model_name, payload, service_info = await self._prepare_request(
                 path=path, payload=payload, request=request, task_type=task_type, service_id=service_id,
+                access_checks=access_checks,
             )
         except LLMProxyError as exc:
             # A rejection here (404/403/503) means resolution never reached
@@ -783,6 +796,10 @@ class OpenAIProxyService:
         status_code, body = await self._forward_traced(
             path, url, service_id, model_name, payload, service_info, method=method,
         )
+        if request is not None:
+            # The model server's own status, told apart from our rejections
+            # (the billing worker drops a response only on the model's 404).
+            request.state.upstream_status_code = status_code
         if payload is not None:
             status_code, body = await self._run_fallback_chain_llm(
                 path, payload, service_id, service_info, request, status_code, body
@@ -1525,12 +1542,13 @@ class OpenAIProxyService:
     async def _record_responses_stream_usage(self, line: str, infer_attrs: Dict[str, Any], *, stored: bool) -> None:
         """_record_stream_usage for a /v1/responses stream. A stored response
         is retrievable from response.created on, so a GET polling it may bill
-        it first: its terminal event is billed only if it claims billing."""
+        it first: its terminal event is not billed when that one did. When
+        Redis is down it is billed: no GET can bill it then (lookup is a 503)."""
         if stored and '"usage"' in line:
             event = _sse_json(line)
             response = event.get("response") if isinstance(event, dict) else None
             if isinstance(response, dict) and isinstance(response.get("usage"), dict):
-                if not await response_store.claim_billing_of(response):
+                if await response_store.claim_billing_of(response) is False:
                     return
         self._record_stream_usage(line, infer_attrs)
 

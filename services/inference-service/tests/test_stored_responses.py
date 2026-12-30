@@ -111,6 +111,35 @@ def test_previous_response_id_with_redis_down_is_503(harness, caller, response_s
     assert model.calls == []
 
 
+@pytest.fixture
+def finished_spans():
+    """The spans the routes emit, by a real tracer."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    import trace.request_span as request_span_module
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    with patch.object(request_span_module, "tracer", new=provider.get_tracer("test")):
+        yield exporter.get_finished_spans
+
+
+@pytest.mark.parametrize("redis_down, status", [(False, 404), (True, 503)])
+def test_a_previous_response_id_rejection_is_traced(harness, caller, response_store_redis, finished_spans,
+                                                    redis_down, status):
+    client, _, _ = harness({"gemma": _service()}, _Model(_reply()))
+    response_store_redis.fail = redis_down
+    assert _post(client, previous_response_id="resp_unknown").status_code == status
+    spans = {s.name: s for s in finished_spans()}
+    assert spans["request"].attributes["status"] == "failure"
+    assert spans["request"].attributes["status_code"] == status
+    assert spans["request"].attributes["service_id"] == "gemma"
+    assert spans["model"].attributes["status_code"] == status
+    assert "ai-inference" not in spans                # never billed
+
+
 # ── Retrieve ─────────────────────────────────────────────────────────────────
 
 def test_retrieve_returns_the_models_response_unchanged(harness, caller):
@@ -413,14 +442,21 @@ _GATEWAY = {"X-Tenant-Id": "1", "X-Tenant-Name": "Acme", "X-Application-ID": "10
             "X-Tier-ID": "gold", "X-Auth-Type": "api_key", "X-Correlation-ID": "corr-1"}
 
 
+@pytest.fixture(autouse=True)
+def internal_token(monkeypatch):
+    """The internal service token the billing worker's fetch carries."""
+    monkeypatch.setattr(background_billing.settings, "MODEL_MANAGEMENT_SERVICE_INTERNAL_TOKEN", "s3cret")
+
+
 def _poll(client, redis, sent=None):
-    """One billing worker turn, its GETs made through *client*."""
+    """One billing worker turn, its GETs made through *client*. *sent*
+    collects (path, headers as text) of each."""
     redis.data.pop(_LOCK, None)                       # a new interval
 
     async def get(path, headers):
         if sent is not None:
-            sent.append((path, headers))
-        return client.get(path, headers=headers).status_code
+            sent.append((path, {k: v.decode("latin-1") if isinstance(v, bytes) else v for k, v in headers.items()}))
+        return client.get(path, headers=headers)
 
     asyncio.run(background_billing.poll_once(get))
 
@@ -435,8 +471,9 @@ def test_a_background_response_nobody_fetches_is_billed_by_the_worker(harness, c
     sent = []
     _poll(client, response_store_redis, sent)
     assert len(_billed(spans)) == 1
-    # The caller's gateway headers and correlation id, as the POST had them.
-    assert sent == [("/api/v1/responses/resp_123", _GATEWAY)]
+    # The caller's gateway headers and correlation id, as the POST had them,
+    # and the worker's mark.
+    assert sent == [("/api/v1/responses/resp_123", {**_GATEWAY, background_billing.POLL_HEADER: "s3cret"})]
     assert response_store_redis.zsets[_PENDING] == {}
 
     _poll(client, response_store_redis)
@@ -498,7 +535,7 @@ def test_owner_and_worker_at_the_same_time_bill_once(harness, caller, response_s
     response_store_redis.data.pop(_LOCK, None)
 
     async def get(path, headers):
-        return client.get(path, headers=headers).status_code
+        return client.get(path, headers=headers)
 
     async def both():
         await asyncio.gather(
@@ -540,7 +577,7 @@ def test_one_worker_polls_per_interval(harness, caller, response_store_redis):
 
     async def get(path, headers):
         sent.append(path)
-        return client.get(path, headers=headers).status_code
+        return client.get(path, headers=headers)
 
     async def two_workers():
         await background_billing.poll_once(get)
@@ -567,13 +604,89 @@ def test_an_unreachable_model_keeps_the_response_pending(harness, caller, respon
     assert "resp_123" in response_store_redis.zsets[_PENDING]
 
 
-def test_a_pending_response_past_its_record_ttl_leaves_the_set(harness, caller, response_store_redis):
-    model = _Model(_queued(), states=[_reply(status="in_progress", output=[], usage=None)])
+def test_a_polled_response_goes_to_the_back_so_stuck_ones_never_block_the_rest(
+    harness, caller, response_store_redis, monkeypatch,
+):
+    monkeypatch.setattr(background_billing, "_BATCH", 1)
+    model = _Model(_queued(), routes={("GET", "/v1/responses/resp_123"): (502, {"error": {"message": "down"}})})
     client, _, _ = harness({"gemma": _service()}, model)
     _post(client, background=True)
-    response_store_redis.zsets[_PENDING]["resp_123"] -= response_store.settings.RESPONSES_STORE_TTL_SECONDS + 1
+    response_store_redis.zsets[_PENDING]["resp_new"] = response_store_redis.zsets[_PENDING]["resp_123"] + 0.001
+    response_store_redis.data["inference:responses:resp_new"] = response_store_redis.data["inference:responses:resp_123"]
+    sent = []
+    _poll(client, response_store_redis, sent)
+    _poll(client, response_store_redis, sent)
+    assert [path for path, _ in sent] == ["/api/v1/responses/resp_123", "/api/v1/responses/resp_new"]
+
+
+def test_a_job_whose_service_was_unpublished_is_still_billed(harness, caller, response_store_redis):
+    services = {"gemma": _service()}
+    client, _, spans = harness(services, _Model(_queued(), states=[_reply()]))
+    _post(client, background=True)
+    services["gemma"]["is_published"] = False
+    assert client.get("/api/v1/responses/resp_123").status_code == 404    # callers: unpublished
     _poll(client, response_store_redis)
+    assert len(_billed(spans)) == 1
     assert response_store_redis.zsets[_PENDING] == {}
+
+
+def test_a_job_whose_tier_changed_is_still_billed(harness, caller, response_store_redis):
+    services = {"gemma": _service(tier_ids=["gold"])}
+    client, _, spans = harness(services, _Model(_queued(), states=[_reply()]))
+    client.post("/api/v1/responses", json={"model": "gemma", "input": "hi", "background": True},
+                headers={"X-Tier-ID": "gold"})
+    services["gemma"]["tier_ids"] = ["platinum"]
+    _poll(client, response_store_redis)
+    assert len(_billed(spans)) == 1
+
+
+def test_our_own_404_keeps_the_job_pending(harness, caller, response_store_redis):
+    services = {"gemma": _service()}
+    client, _, _ = harness(services, _Model(_queued()))
+    _post(client, background=True)
+    del services["gemma"]                             # our lookup fails, not the model's
+    _poll(client, response_store_redis)
+    assert "resp_123" in response_store_redis.zsets[_PENDING]
+
+
+@pytest.mark.parametrize("sent", [None, "wrong"])
+def test_without_the_internal_token_the_checks_apply(harness, caller, sent):
+    services = {"gemma": _service()}
+    client, _, spans = harness(services, _Model(_queued(), states=[_reply()]))
+    _post(client, background=True)
+    services["gemma"]["is_published"] = False
+    headers = {background_billing.POLL_HEADER: sent} if sent else {}
+    resp = client.get("/api/v1/responses/resp_123", headers=headers)
+    assert resp.status_code == 404 and background_billing.UPSTREAM_STATUS_HEADER not in resp.headers
+    assert _billed(spans) == []
+
+
+def test_no_token_configured_never_trusts_the_mark(harness, caller, monkeypatch):
+    monkeypatch.setattr(background_billing.settings, "MODEL_MANAGEMENT_SERVICE_INTERNAL_TOKEN", "")
+    services = {"gemma": _service()}
+    client, _, _ = harness(services, _Model(_queued(), states=[_reply()]))
+    _post(client, background=True)
+    services["gemma"]["is_published"] = False
+    assert client.get("/api/v1/responses/resp_123", headers={background_billing.POLL_HEADER: ""}).status_code == 404
+
+
+def test_a_latin1_tenant_name_is_replayed_as_the_gateway_sent_it(caller, response_store_redis):
+    """auth-service sends a latin-1 name unencoded (Starlette reads it as
+    "Société"); httpx refuses it as a str, so the worker sends the bytes."""
+    record = {"service_id": "gemma", "tenant_id": "1", "application_id": "10", "user_id": "",
+              "headers": {"X-Tenant-Id": "1", "X-Tenant-Name": "Société"}}
+    response_store_redis.data["inference:responses:resp_123"] = json.dumps(record)
+    response_store_redis.zsets[_PENDING] = {"resp_123": 1.0}
+    with pytest.raises(UnicodeEncodeError):
+        httpx.Request("GET", "http://inference/", headers={"X-Tenant-Name": "Société"})
+    built = []
+
+    async def get(path, headers):
+        built.append(httpx.Request("GET", f"http://inference{path}", headers=headers))
+        return httpx.Response(200)
+
+    asyncio.run(background_billing.poll_once(get))
+    assert (b"X-Tenant-Name", "Société".encode("latin-1")) in built[0].headers.raw
 
 
 def test_a_pending_response_without_a_record_leaves_the_set(harness, caller, response_store_redis):
@@ -666,6 +779,14 @@ def test_a_stream_whose_response_a_get_billed_first_is_not_billed_again(harness,
     assert _billed(spans) == []
 
 
+def test_a_stored_stream_is_billed_when_redis_is_down(harness, caller, response_store_redis):
+    client, _, spans = harness({"gemma": _service()}, _stream_handler(_stream_events()))
+    response_store_redis.fail = True
+    with client.stream("POST", "/api/v1/responses", json={"model": "gemma", "input": "hi", "stream": True}) as resp:
+        resp.read()
+    assert len(_billed(spans)) == 1
+
+
 def test_a_store_false_stream_is_billed_without_the_marker(harness, caller, response_store_redis):
     client, _, spans = harness({"gemma": _service()}, _stream_handler(_stream_events()))
     response_store_redis.fail = True
@@ -736,9 +857,9 @@ def test_response_id_of(body, expected):
 
 
 @pytest.mark.asyncio
-async def test_claim_billing_is_false_when_redis_fails(response_store_redis):
+async def test_claim_billing_is_none_when_redis_fails(response_store_redis):
     response_store_redis.fail = True
-    assert await response_store.claim_billing("resp_1") is False
+    assert await response_store.claim_billing("resp_1") is None
 
 
 @pytest.mark.asyncio

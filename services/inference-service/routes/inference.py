@@ -27,7 +27,7 @@ from config import settings
 from models.common import ChatCompletionResponse, GenericInferenceResponse
 from orchestrator import Orchestrator
 from services.llm_service import RESPONSES_PATH, OpenAIProxyService, SpeechAudio, openai_error_body
-from services import response_store
+from services import background_billing, response_store
 from services.service_fallback import fallback_span_attrs
 from trace.request_span import traced_span, get_context_attributes
 from utils.failover import AllServicesUnavailableError
@@ -569,7 +569,7 @@ def _llm_error_description(status_code: int, body: Any) -> str:
 
 async def _run_llm_chat_consolidated(
     request: Request, payload: Optional[Dict[str, Any]], path: str, task_type: str = "LLM",
-    *, method: str = "POST", service_id: Optional[str] = None,
+    *, method: str = "POST", service_id: Optional[str] = None, access_checks: bool = True,
 ) -> Response:
     """``task_type`` classifies the spans and billing (default "LLM",
     unchanged for the chat routes); /audio/speech passes "TTS" and gets the
@@ -579,7 +579,7 @@ async def _run_llm_chat_consolidated(
 
         status_code, body = await OpenAIProxyService().proxy_traced(
             path=path, payload=payload, request=request, task_type=task_type,
-            method=method, service_id=service_id,
+            method=method, service_id=service_id, access_checks=access_checks,
         )
         # A configured fallback may have answered (request.state.service_id
         # is updated by proxy_traced): the request span names the service
@@ -680,6 +680,23 @@ async def _run_llm_chat_stream(
     )
 
 
+def _trace_llm_rejection(request: Request, status_code: int, message: str) -> None:
+    """The request + model spans of an LLM request rejected before it is
+    proxied (never an ai-inference span, so never billed), so the failure
+    shows up in traces and the Usage Dashboard's failure count."""
+    service_id = getattr(request.state, "service_id", "") or ""
+    with traced_span("request", root=True, classify_status=True) as req_attrs:
+        _seed_llm_request_attrs(req_attrs, request)
+        req_attrs["status"] = "failure"
+        req_attrs["status_code"] = status_code
+        req_attrs["_error_description"] = message
+        with traced_span("model") as model_attrs:
+            OpenAIProxyService._seed_model_attrs(
+                model_attrs, service_id, failure_status_code=status_code,
+            )
+    _bridge_llm_usage_to_request(request)
+
+
 async def _run_llm_chat(request: Request, payload: Dict[str, Any], path: str) -> JSONResponse | StreamingResponse:
     """
     Shared handler for LLM chat routes. Owns only the request span — MMS
@@ -709,16 +726,7 @@ async def _run_llm_chat(request: Request, payload: Dict[str, Any], path: str) ->
     tag_error = validate_request_tags(payload)
     if tag_error:
         param, message = tag_error
-        with traced_span("request", root=True, classify_status=True) as req_attrs:
-            _seed_llm_request_attrs(req_attrs, request)
-            req_attrs["status"] = "failure"
-            req_attrs["status_code"] = 400
-            req_attrs["_error_description"] = message
-            with traced_span("model") as model_attrs:
-                OpenAIProxyService._seed_model_attrs(
-                    model_attrs, service_id, failure_status_code=400,
-                )
-        _bridge_llm_usage_to_request(request)
+        _trace_llm_rejection(request, 400, message)
         return _openai_error(400, message=message, param=param)
 
     # Every span of this request picks the tags up via get_context_attributes().
@@ -803,12 +811,17 @@ async def responses(
     # continue it, with the same 404 as GET /responses/{id}.
     previous_id = payload.get("previous_response_id")
     if previous_id:
+        request.state.service_id = payload.get("model", "")
         try:
             stored = await response_store.lookup(str(previous_id))
         except response_store.ResponseStoreError:
-            return JSONResponse(status_code=503, content=openai_error_body(503, {"detail": "Response store unavailable"}))
+            body = openai_error_body(503, {"detail": "Response store unavailable"})
+            _trace_llm_rejection(request, 503, body["error"]["message"])
+            return JSONResponse(status_code=503, content=body)
         if stored is None:
-            return JSONResponse(status_code=404, content=response_store.not_found_body(str(previous_id)))
+            body = response_store.not_found_body(str(previous_id))
+            _trace_llm_rejection(request, 404, body["error"]["message"])
+            return JSONResponse(status_code=404, content=body)
     return await _run_llm_chat(request, payload, path=RESPONSES_PATH)
 
 
@@ -843,9 +856,16 @@ async def _run_stored_response(
         )
     query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "stream"])
     path = f"{RESPONSES_PATH}/{quote(response_id, safe='')}{suffix}" + (f"?{query}" if query else "")
+    # The billing worker's fetch: a response made while its service was
+    # published and in the caller's Tier is billed even if either changed.
+    poll = background_billing.is_poll(request)
     response = await _run_llm_chat_consolidated(
-        request, None, path, method=method, service_id=stored.service_id,
+        request, None, path, method=method, service_id=stored.service_id, access_checks=not poll,
     )
+    if poll:
+        response.headers[background_billing.UPSTREAM_STATUS_HEADER] = str(
+            getattr(request.state, "upstream_status_code", "")
+        )
     if method == "DELETE" and response.status_code < 400:
         await response_store.forget(response_id)
     return response

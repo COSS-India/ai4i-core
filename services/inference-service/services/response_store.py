@@ -37,7 +37,8 @@ logger = logging.getLogger(__name__)
 
 _RECORD_KEY = "inference:responses:{}"
 _BILLED_KEY = "inference:responses:{}:billed"
-# Background responses not yet seen finished: id -> time recorded.
+# Background responses not yet seen finished: id -> when recorded or last
+# polled (the billing worker polls the lowest first).
 _PENDING_KEY = "inference:responses:pending"
 _POLL_LOCK_KEY = "inference:responses:billing-poll-lock"
 
@@ -175,22 +176,23 @@ async def lookup(response_id: str) -> Optional[StoredResponse]:
     return StoredResponse(response_id=response_id, service_id=str(record["service_id"]))
 
 
-async def claim_billing(response_id: str) -> bool:
+async def claim_billing(response_id: str) -> Optional[bool]:
     """True for exactly one caller once a response is finished, the one that
-    bills it. False when it was billed already, and when Redis fails: a
-    response is left unbilled rather than billed twice."""
+    bills it; False when it was billed already. None when Redis fails: the
+    caller decides (a GET leaves the response unbilled rather than billed
+    twice; a stream, which no GET can bill while Redis is down, bills it)."""
     try:
         return bool(await _get_redis().set(
             _BILLED_KEY.format(response_id), "1", nx=True, ex=settings.RESPONSES_STORE_TTL_SECONDS,
         ))
     except Exception as exc:
         logger.warning("Could not claim billing of response %s: %s", response_id, type(exc).__name__)
-        return False
+        return None
 
 
-async def claim_billing_of(body: Any) -> bool:
-    """claim_billing for a retrieved Response: only a finished one with usage.
-    A finished one leaves the pending set either way."""
+async def claim_billing_of(body: Any) -> Optional[bool]:
+    """claim_billing for a retrieved Response: only a finished one with usage
+    (False otherwise). A finished one leaves the pending set either way."""
     response_id = response_id_of(body)
     if not response_id or body.get("status") not in FINAL_STATUSES:
         return False
@@ -225,7 +227,6 @@ async def forget(response_id: str) -> None:
 class PendingResponse:
     response_id: str
     headers: Dict[str, str]
-    recorded_at: float
 
 
 async def drop_pending(response_id: str) -> None:
@@ -234,6 +235,15 @@ async def drop_pending(response_id: str) -> None:
         await _get_redis().zrem(_PENDING_KEY, response_id)
     except Exception as exc:
         logger.warning("Could not drop pending response %s: %s", response_id, type(exc).__name__)
+
+
+async def requeue_pending(response_id: str) -> None:
+    """Move a still pending *response_id* to the back of the set (one no
+    longer in it stays out). Never raises."""
+    try:
+        await _get_redis().zadd(_PENDING_KEY, {response_id: time.time()}, xx=True)
+    except Exception as exc:
+        logger.warning("Could not requeue pending response %s: %s", response_id, type(exc).__name__)
 
 
 async def is_pending(response_id: str) -> bool:
@@ -246,12 +256,12 @@ async def is_pending(response_id: str) -> bool:
 
 
 async def pending_responses(limit: int) -> List[PendingResponse]:
-    """Up to *limit* pending responses, oldest first, with the headers of
-    the caller who made each. One whose record is gone leaves the set."""
+    """Up to *limit* pending responses, least recently polled first, with
+    the headers of the caller who made each. One whose record is gone
+    (expired with RESPONSES_STORE_TTL_SECONDS) leaves the set."""
     redis = _get_redis()
-    entries = await redis.zrange(_PENDING_KEY, 0, limit - 1, withscores=True)
     pending = []
-    for response_id, recorded_at in entries:
+    for response_id in await redis.zrange(_PENDING_KEY, 0, limit - 1):
         raw = await redis.get(_RECORD_KEY.format(response_id))
         try:
             record = json.loads(raw) if raw else None
@@ -261,7 +271,7 @@ async def pending_responses(limit: int) -> List[PendingResponse]:
         if not isinstance(headers, dict):
             await drop_pending(response_id)
             continue
-        pending.append(PendingResponse(response_id, headers, recorded_at))
+        pending.append(PendingResponse(response_id, headers))
     return pending
 
 

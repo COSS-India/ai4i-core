@@ -193,10 +193,15 @@ A `background: true` response comes back `queued`, without usage. The first GET 
 that returns it finished bills its usage once, from an ai-inference span like the POST's
 (`inference:responses:{id}:billed` marks it). Until then its id is in
 `inference:responses:pending`, with the caller's gateway headers in its record. Every
-`RESPONSES_BILLING_POLL_SECONDS`, one worker across every pod (a Redis lock) fetches each
-pending response with a GET to this service with those headers, so a response nobody fetches is
-billed to the caller who made it once it ends. A DELETE of a pending response fetches it first,
-so a finished one is billed before it is gone. The PII
+`RESPONSES_BILLING_POLL_SECONDS`, one worker across every pod (a Redis lock) fetches the pending
+responses, 10 at a time, with a GET to this service with those headers, so a response nobody
+fetches is billed to the caller who made it once it ends. The GET carries the internal service
+token, so it skips the publish and Tier checks: a job is billed even if its service was
+unpublished or the caller's Tier changed meanwhile. A response leaves the set when it is seen
+finished, when the model server itself returns 404, or when its record expires; any other goes
+to the back. A DELETE of a pending response fetches it first, so a finished one is billed before
+it is gone. A stored stream is billed from its terminal event unless a GET billed it first; when
+Redis is down it is billed (no GET can bill it then). The PII
 guardrail masks the output of a retrieved response; input placeholders are not restored,
 as their mapping is never stored. The model server must keep responses (vLLM:
 `VLLM_ENABLE_RESPONSES_API_STORE=1`); otherwise its own 404 / 400 is returned unchanged.
