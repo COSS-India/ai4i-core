@@ -553,9 +553,11 @@ def test_the_worker_keeps_a_response_until_it_is_finished(harness, caller, respo
     client, _, spans = harness({"gemma": _service()}, model)
     _post(client, background=True)
     _poll(client, response_store_redis)
-    assert _billed(spans) == [] and "resp_123" in response_store_redis.zsets[_PENDING]
+    assert _billed(spans) == []
+    assert "resp_123" in response_store_redis.zsets[_PENDING]
     _poll(client, response_store_redis)
-    assert len(_billed(spans)) == 1 and response_store_redis.zsets[_PENDING] == {}
+    assert len(_billed(spans)) == 1
+    assert response_store_redis.zsets[_PENDING] == {}
 
 
 def test_a_response_fetched_finished_by_its_owner_is_not_polled(harness, caller, response_store_redis):
@@ -566,7 +568,8 @@ def test_a_response_fetched_finished_by_its_owner_is_not_polled(harness, caller,
     assert response_store_redis.zsets[_PENDING] == {}
     sent = []
     _poll(client, response_store_redis, sent)
-    assert sent == [] and len(_billed(spans)) == 1
+    assert sent == []
+    assert len(_billed(spans)) == 1
 
 
 def test_one_worker_polls_per_interval(harness, caller, response_store_redis):
@@ -657,7 +660,8 @@ def test_without_the_internal_token_the_checks_apply(harness, caller, sent):
     services["gemma"]["is_published"] = False
     headers = {background_billing.POLL_HEADER: sent} if sent else {}
     resp = client.get("/api/v1/responses/resp_123", headers=headers)
-    assert resp.status_code == 404 and background_billing.UPSTREAM_STATUS_HEADER not in resp.headers
+    assert resp.status_code == 404
+    assert background_billing.UPSTREAM_STATUS_HEADER not in resp.headers
     assert _billed(spans) == []
 
 
@@ -695,7 +699,8 @@ def test_a_pending_response_without_a_record_leaves_the_set(harness, caller, res
     del response_store_redis.data["inference:responses:resp_123"]
     sent = []
     _poll(client, response_store_redis, sent)
-    assert sent == [] and response_store_redis.zsets[_PENDING] == {}
+    assert sent == []
+    assert response_store_redis.zsets[_PENDING] == {}
 
 
 def test_a_synchronous_response_is_never_pending(harness, caller, response_store_redis):

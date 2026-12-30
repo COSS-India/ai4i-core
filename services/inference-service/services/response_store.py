@@ -86,7 +86,7 @@ def _get_redis() -> aioredis.Redis:
 # Application). Kept here, not in ai4i_core's user context: spans report that
 # one as userId, and the key creator must not show up there as the end user.
 _user_id: ContextVar[str] = ContextVar("responses_caller_user_id", default="")
-_headers: ContextVar[Dict[str, str]] = ContextVar("responses_caller_headers", default={})
+_headers: ContextVar[Optional[Dict[str, str]]] = ContextVar("responses_caller_headers", default=None)
 
 
 def set_caller(request: Any) -> None:
@@ -100,7 +100,7 @@ def _caller_headers() -> Dict[str, str]:
     """The caller's billing headers, and its request's correlation id, so
     the billed usage is traced to the POST that made the response."""
     correlation_id = get_trace_id()
-    return {**_headers.get(), **({"X-Correlation-ID": correlation_id} if correlation_id else {})}
+    return {**(_headers.get() or {}), **({"X-Correlation-ID": correlation_id} if correlation_id else {})}
 
 
 def _caller_user_id() -> str:
