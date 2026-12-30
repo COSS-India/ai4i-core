@@ -1794,7 +1794,10 @@ class TenantService:
             )
         applications_recomputed, keys_recomputed, snapshot_writes = (
             await self._allocations.cascade_tenant_budget_revision(
-                tenant_id, new_budget, current_user, platform_core_db, tenant_name=tenant.name
+                tenant_id, new_budget, current_user, platform_core_db, tenant_name=tenant.name,
+                # First assignment: fund Applications created while this
+                # Institution had no budget (AI4IDS-3975).
+                fund_reservations=tenant.allocated_budget is None,
             )
         )
 

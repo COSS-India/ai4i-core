@@ -519,10 +519,27 @@ class TestReviseTenantBudgetCascade:
         await svc.revise_tenant_budget(_admin_user(), 1, "top-up", Decimal("500"), _VALID_EFFECTIVE_FROM, _VALID_EFFECTIVE_TO)
 
         allocation_service.cascade_tenant_budget_revision.assert_awaited_once_with(
-            1, Decimal("1500"), ANY, None, tenant_name="Acme"
+            1, Decimal("1500"), ANY, None, tenant_name="Acme", fund_reservations=False
         )
         svc._tenants.update.assert_awaited_once()
         assert svc._tenants.update.await_args.args[1]["allocated_budget"] == Decimal("1500")
+
+    @pytest.mark.asyncio
+    async def test_first_assignment_asks_the_cascade_to_fund_reservations(self) -> None:
+        """An Institution with no budget yet may already have Applications
+        holding a reserved percentage but no ₹ (created before any budget
+        existed). Its first assignment must ask the cascade to fund them."""
+        allocation_service = AsyncMock()
+        allocation_service.cascade_tenant_budget_revision = AsyncMock(return_value=(1, 0, {}))
+        svc = _svc(allocation_service=allocation_service)
+        svc._tenants.get_by_id_for_update = AsyncMock(return_value=_tenant(allocated_budget=None))
+        svc._tenants.update = AsyncMock()
+
+        await svc.revise_tenant_budget(_admin_user(), 1, "top-up", Decimal("500"), _VALID_EFFECTIVE_FROM, _VALID_EFFECTIVE_TO)
+
+        allocation_service.cascade_tenant_budget_revision.assert_awaited_once_with(
+            1, Decimal("500"), ANY, None, tenant_name="Acme", fund_reservations=True
+        )
 
     @pytest.mark.asyncio
     async def test_increase_cascade_counts_flow_into_the_response(self) -> None:

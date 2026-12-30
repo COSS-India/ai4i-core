@@ -415,6 +415,7 @@ class AllocationService:
         current_user: User,
         platform_core_db: Optional[AsyncSession],
         tenant_name: str = "This Institution",
+        fund_reservations: bool = False,
     ) -> tuple[int, int, dict[int, Decimal]]:
         """A Tenant budget revision (top-up only) never moves an
         Application's own ₹ — Applications are this event's "siblings" in
@@ -464,6 +465,19 @@ class AllocationService:
         revision is rejected, not just the piece that broke" actually
         true, not anything this method does specially.
 
+        ``fund_reservations`` is set by the caller only on an Institution's
+        FIRST budget assignment (its allocated_budget was None until now).
+        An Application created before that has a reserved
+        allocated_percentage but a NULL allocated_budget, since
+        create_application had no total to derive the ₹ from. Without this
+        it would stay unfunded forever, blocking every Key under it
+        (APPLICATION_BUDGET_NOT_SET). With it, each such Application's ₹ is
+        derived from its reserved percentage against the new total — the
+        same derivation create_application does when a budget already
+        exists — through resolve_level, so the reservations still have to
+        fit inside the new total. A later top-up never funds a reservation
+        (see test_never_funded_application_keeps_its_reserved_percentage_on_tenant_revision).
+
         Returns (applications_recomputed, keys_recomputed, snapshot_writes)
         — keys_recomputed and snapshot_writes are always 0/{} now (no Key
         is ever touched by a Tenant budget revision); kept in the return
@@ -497,16 +511,35 @@ class AllocationService:
             for app in applications
         ]
 
-        # Feasibility-only: no explicit rows — every Application is left
-        # exactly as it is and counted at its CURRENT ₹ toward the
+        # Every Application is counted at its CURRENT ₹ toward the
         # sibling-sum gate. Raises BUDGET_OVERCOMMITTED (already-spent >
         # new total) or ALLOCATION_TOTAL_EXCEEDED (already-allocated > new
-        # total) before anything below runs; the return value (always [])
-        # is unused.
-        resolve_level(
-            new_amount, children, explicit=[],
+        # total) before anything below runs. The only explicit rows are the
+        # reservations being funded on a first assignment (see the
+        # docstring); otherwise this is feasibility-only and returns [].
+        reserved = (
+            [
+                app for app in applications
+                if app.allocated_budget is None and app.allocated_percentage is not None
+            ]
+            if fund_reservations
+            else []
+        )
+        funded_reservations = resolve_level(
+            new_amount, children,
+            explicit=[ExplicitInput(id=app.id, percentage=app.allocated_percentage) for app in reserved],
             parent_label=f"{tenant_name}'s Institution Budget",
         )
+        reserved_by_id = {app.id: app for app in reserved}
+        for row in funded_reservations:
+            await self._applications.update(
+                reserved_by_id[row.id],
+                {
+                    "allocated_budget": row.amount,
+                    "allocated_percentage": row.percentage,
+                    "updated_by": current_user.id,
+                },
+            )
 
         # Recomputing each Application's percentage independently with
         # ROUND_HALF_UP (each one rounding to its own nearest cent) can
@@ -518,14 +551,17 @@ class AllocationService:
         # guards against that (ROUND_DOWN-then-residual) — shared with the
         # identical recompute one level down (Application -> its own
         # un-listed Keys, see _cascade_into_keys).
-        original_percentages = {app.id: (app.allocated_percentage or _ZERO) for app in applications}
+        # A just-funded reservation already holds its exact share of the
+        # new total, so it's left out of the recompute.
+        previously_funded = [app for app in applications if app.id not in reserved_by_id]
+        original_percentages = {app.id: (app.allocated_percentage or _ZERO) for app in previously_funded}
         new_percentages = await self._recompute_unlisted_percentages(
             new_amount=new_amount,
-            entities=applications,
+            entities=previously_funded,
             repo=self._applications,
             current_user=current_user,
         )
-        applications_recomputed = sum(
+        applications_recomputed = len(funded_reservations) + sum(
             1 for app_id, pct in new_percentages.items() if pct != original_percentages[app_id]
         )
 
