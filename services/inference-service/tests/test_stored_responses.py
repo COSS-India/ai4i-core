@@ -868,6 +868,21 @@ async def test_claim_billing_is_none_when_redis_fails(response_store_redis):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("claim, stays_pending", [(None, True), (True, False), (False, False)])
+async def test_a_finished_job_stays_pending_until_its_claim_is_settled(response_store_redis, monkeypatch,
+                                                                       claim, stays_pending):
+    response_store_redis.zsets[_PENDING] = {"resp_1": 0.0}
+
+    async def claim_billing(_):
+        return claim
+
+    monkeypatch.setattr(response_store, "claim_billing", claim_billing)
+    body = {"id": "resp_1", "object": "response", "status": "completed", "usage": {"total_tokens": 3}}
+    assert await response_store.claim_billing_of(body) is claim
+    assert ("resp_1" in response_store_redis.zsets[_PENDING]) is stays_pending
+
+
+@pytest.mark.asyncio
 async def test_claim_billing_succeeds_once(response_store_redis):
     assert await response_store.claim_billing("resp_1") is True
     assert await response_store.claim_billing("resp_1") is False

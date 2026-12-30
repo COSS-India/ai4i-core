@@ -192,14 +192,15 @@ async def claim_billing(response_id: str) -> Optional[bool]:
 
 async def claim_billing_of(body: Any) -> Optional[bool]:
     """claim_billing for a retrieved Response: only a finished one with usage
-    (False otherwise). A finished one leaves the pending set either way."""
+    (False otherwise). A finished one leaves the pending set once its claim is
+    settled: on a Redis failure (None) it stays, so the worker retries it."""
     response_id = response_id_of(body)
     if not response_id or body.get("status") not in FINAL_STATUSES:
         return False
-    await drop_pending(response_id)
-    if not isinstance(body.get("usage"), dict):
-        return False
-    return await claim_billing(response_id)
+    claimed = await claim_billing(response_id) if isinstance(body.get("usage"), dict) else False
+    if claimed is not None:
+        await drop_pending(response_id)
+    return claimed
 
 
 def not_found_body(response_id: str) -> Dict[str, Any]:
