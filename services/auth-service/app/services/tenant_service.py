@@ -1721,15 +1721,20 @@ class TenantService:
         ``_load_tenant_for_update_or_404`` below, not before it as a
         request-only check would.
 
-        The revision never moves any Application's own ₹: every Application
-        under the tenant keeps exactly the allocated_budget it already
-        had — only its allocated_percentage is recomputed (the same ₹ is
-        now a different share of a different-sized total), via
+        The revision never moves a funded Application's own ₹: every such
+        Application under the tenant keeps exactly the allocated_budget it
+        already had — only its allocated_percentage is recomputed (the same
+        ₹ is now a different share of a different-sized total), via
         AllocationService.cascade_tenant_budget_revision, not a separate
-        implementation. No Application's own Keys are touched either,
-        since nothing forces them to react when their parent Application's
-        ₹ didn't move. This is genuinely atomic with the Tenant's own row
-        change: the cascade is resolved and staged (not committed) BEFORE
+        implementation. The exception is the tenant's FIRST non-zero budget
+        (its allocated_budget was NULL or ₹0 and the new one is above 0):
+        an Application created before that, holding a reserved
+        allocated_percentage but no ₹, gets its ₹ set from that percentage
+        (``fund_reservations``, AI4IDS-3975). No Application's own Keys are
+        touched either: an Application with Keys is already funded, so its
+        ₹ doesn't move and nothing forces its Keys to react. This is
+        genuinely atomic with the Tenant's own row change: the cascade is
+        resolved and staged (not committed) BEFORE
         ``self._tenants.update`` below, and everything commits together in
         one transaction. Top-down is no longer offered — a revision only
         ever grows the budget, so the new headroom simply becomes
@@ -1795,9 +1800,12 @@ class TenantService:
         applications_recomputed, keys_recomputed, snapshot_writes = (
             await self._allocations.cascade_tenant_budget_revision(
                 tenant_id, new_budget, current_user, platform_core_db, tenant_name=tenant.name,
-                # First assignment: fund Applications created while this
-                # Institution had no budget (AI4IDS-3975).
-                fund_reservations=tenant.allocated_budget is None,
+                # First non-zero budget: fund Applications created while
+                # this Institution had none (AI4IDS-3975). "None" covers a
+                # NULL budget and a ₹0 one (an Institution created with 0,
+                # or a first dates-only call, which stores 0); a call that
+                # leaves the budget at 0 has nothing to fund them from.
+                fund_reservations=current_budget == 0 and new_budget > 0,
             )
         )
 

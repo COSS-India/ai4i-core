@@ -542,6 +542,36 @@ class TestReviseTenantBudgetCascade:
         )
 
     @pytest.mark.asyncio
+    async def test_dates_first_then_top_up_funds_reservations_on_the_top_up(self) -> None:
+        """A first call that only sets the window stores ₹0, so there is
+        nothing to fund Applications from yet. The top-up that follows is
+        the first non-zero budget and must still fund them, even though the
+        Institution's budget is now ₹0 rather than NULL."""
+        allocation_service = AsyncMock()
+        allocation_service.cascade_tenant_budget_revision = AsyncMock(return_value=(0, 0, {}))
+        svc = _svc(allocation_service=allocation_service)
+        svc._tenants.update = AsyncMock()
+
+        # 1. Dates only, on an Institution that has never had a budget.
+        svc._tenants.get_by_id_for_update = AsyncMock(return_value=_tenant(allocated_budget=None))
+        await svc.revise_tenant_budget(
+            _admin_user(), 1, None, None, _VALID_EFFECTIVE_FROM, _VALID_EFFECTIVE_TO
+        )
+        allocation_service.cascade_tenant_budget_revision.assert_awaited_once_with(
+            1, Decimal("0"), ANY, None, tenant_name="Acme", fund_reservations=False
+        )
+
+        # 2. The top-up, now that the Institution holds ₹0 and a live window.
+        allocation_service.cascade_tenant_budget_revision.reset_mock()
+        svc._tenants.get_by_id_for_update = AsyncMock(
+            return_value=_tenant_with_active_window(allocated_budget=Decimal("0"))
+        )
+        await svc.revise_tenant_budget(_admin_user(), 1, "top-up", Decimal("500"))
+        allocation_service.cascade_tenant_budget_revision.assert_awaited_once_with(
+            1, Decimal("500"), ANY, None, tenant_name="Acme", fund_reservations=True
+        )
+
+    @pytest.mark.asyncio
     async def test_increase_cascade_counts_flow_into_the_response(self) -> None:
         """A top-up that proportionally grows N Applications and M of their
         Keys reports those exact counts back, not hardcoded None/0."""

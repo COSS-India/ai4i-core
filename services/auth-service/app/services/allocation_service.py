@@ -22,7 +22,10 @@ every un-listed child keeps its stored ₹ exactly, always, and only its
 allocated_percentage is recomputed against the parent's new total (see
 cascade_tenant_budget_revision's and _cascade_into_keys's own docstrings) —
 a child's own ₹ moves only through an explicit Admin action naming that
-child, never as a side effect of its parent being resized. An explicit edit
+child, never as a side effect of its parent being resized. One exception:
+an Application holding a reserved percentage but no ₹ (created while its
+Institution had no budget) gets its ₹ on the Institution's first non-zero
+budget (cascade_tenant_budget_revision's fund_reservations). An explicit edit
 is checked against whatever's genuinely unallocated (the parent's total
 minus every OTHER child's current ₹, listed or not) and rejected
 (ALLOCATION_TOTAL_EXCEEDED) if it doesn't fit, rather than made to fit by
@@ -417,14 +420,16 @@ class AllocationService:
         tenant_name: str = "This Institution",
         fund_reservations: bool = False,
     ) -> tuple[int, int, dict[int, Decimal]]:
-        """A Tenant budget revision (top-up only) never moves an
-        Application's own ₹ — Applications are this event's "siblings" in
+        """A Tenant budget revision (top-up only) never moves a FUNDED
+        Application's own ₹ (an unfunded reservation is filled in on the
+        Institution's first non-zero budget, see ``fund_reservations``
+        below) — Applications are this event's "siblings" in
         the same sense every other rebalancing edge now follows: the
         Tenant's total is what's changing, but no Application is forced to
         react just because it exists. Instead:
 
-          - Every Application's allocated_budget stays EXACTLY what it
-            was. Only allocated_percentage is recomputed (the same ₹ is
+          - Every funded Application's allocated_budget stays EXACTLY what
+            it was. Only allocated_percentage is recomputed (the same ₹ is
             now a different share of a different-sized total) and
             persisted where it actually changed.
           - A top-up always fits (the growth becomes additional
@@ -465,17 +470,18 @@ class AllocationService:
         revision is rejected, not just the piece that broke" actually
         true, not anything this method does specially.
 
-        ``fund_reservations`` is set by the caller only on an Institution's
-        FIRST budget assignment (its allocated_budget was None until now).
-        An Application created before that has a reserved
-        allocated_percentage but a NULL allocated_budget, since
-        create_application had no total to derive the ₹ from. Without this
-        it would stay unfunded forever, blocking every Key under it
-        (APPLICATION_BUDGET_NOT_SET). With it, each such Application's ₹ is
-        derived from its reserved percentage against the new total — the
-        same derivation create_application does when a budget already
-        exists — through resolve_level, so the reservations still have to
-        fit inside the new total. A later top-up never funds a reservation
+        The one exception to "never moves an Application's own ₹" is
+        ``fund_reservations``, set by the caller only on an Institution's
+        FIRST non-zero budget (its allocated_budget was NULL or ₹0 until
+        now, and the new one is above 0). An Application created before
+        that has a reserved allocated_percentage but a NULL or ₹0
+        allocated_budget, since create_application had no total to derive
+        the ₹ from. Without this it would stay unfunded forever, blocking
+        every Key under it (APPLICATION_BUDGET_NOT_SET). With it, each such
+        Application's ₹ is derived from its reserved percentage against the
+        new total, rounded down to the paisa, through resolve_level, so the
+        reservations still have to fit inside the new total. A later
+        top-up never funds a reservation
         (see test_never_funded_application_keeps_its_reserved_percentage_on_tenant_revision).
 
         Returns (applications_recomputed, keys_recomputed, snapshot_writes)
@@ -517,17 +523,35 @@ class AllocationService:
         # total) before anything below runs. The only explicit rows are the
         # reservations being funded on a first assignment (see the
         # docstring); otherwise this is feasibility-only and returns [].
+        # A ₹0 Application counts as unfunded too: create_application
+        # stores ₹0 for a reservation made while the Institution's budget
+        # was ₹0 rather than NULL.
         reserved = (
             [
                 app for app in applications
-                if app.allocated_budget is None and app.allocated_percentage is not None
+                if not app.allocated_budget
+                and app.allocated_percentage is not None
+                and app.allocated_percentage > 0
             ]
             if fund_reservations
             else []
         )
+        # Each reservation is passed as its ₹ rounded DOWN to the paisa,
+        # not as a percentage: resolve_level rounds a percentage half up
+        # and allows no tolerance on the explicit total, so reservations
+        # adding up to exactly 100% (33.33 + 33.33 + 33.34 of ₹12,550)
+        # would come to a paisa over the budget and be rejected.
         funded_reservations = resolve_level(
             new_amount, children,
-            explicit=[ExplicitInput(id=app.id, percentage=app.allocated_percentage) for app in reserved],
+            explicit=[
+                ExplicitInput(
+                    id=app.id,
+                    amount=(new_amount * app.allocated_percentage / 100).quantize(
+                        Decimal("0.01"), rounding=ROUND_DOWN
+                    ),
+                )
+                for app in reserved
+            ],
             parent_label=f"{tenant_name}'s Institution Budget",
         )
         reserved_by_id = {app.id: app for app in reserved}

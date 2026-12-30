@@ -166,13 +166,16 @@ function budgetRevisionPayload(
   return payload;
 }
 
-// A tenant budget revision never moves any Application's own ₹ (or,
-// therefore, any Key's — keys_recomputed is always literally 0 now and would
-// be misleading to surface). Only each Application's % share of the new total
-// is recalculated; their ₹ allocations are untouched.
+// A later top-up never moves a funded Application's own ₹ (or, therefore,
+// any Key's — keys_recomputed is always literally 0 now and would be
+// misleading to surface): only each Application's % share of the new total
+// is recalculated. The Institution's FIRST budget is different: every
+// Application that reserved a % while there was no budget gets its ₹ worked
+// out from that %, so the message must not say the ₹ was left unchanged.
 function budgetRevisionDescription(
   amount: number | null,
   appsRecomputed: number | undefined,
+  isFirstBudget: boolean,
 ): string {
   const base =
     amount === null
@@ -180,6 +183,9 @@ function budgetRevisionDescription(
       : `Budget increased by ${formatRupees(amount)}.`;
   if (!appsRecomputed) return base;
   const verb = appsRecomputed === 1 ? "was" : "were";
+  if (isFirstBudget) {
+    return `${base} ${appsRecomputed} Application(s)' ₹ Budget ${verb} set from their reserved Budget %.`;
+  }
   return `${base} ${appsRecomputed} Application(s)' Budget % ${verb} recalculated to reflect the new total — their ₹ allocations were not changed.`;
 }
 
@@ -634,6 +640,9 @@ export default function TenantManagementTab({
         description: budgetRevisionDescription(
           topUp,
           res.applications_recomputed,
+          // Same rule as the backend's fund_reservations: the budget
+          // goes from nothing (NULL is shown as 0) to above 0.
+          !(Number(manageTenant.allocated_budget) > 0) && (topUp ?? 0) > 0,
         ),
         status: "success",
         duration: 5000,
