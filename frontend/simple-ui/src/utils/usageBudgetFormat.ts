@@ -1,6 +1,7 @@
 /** Usage Dashboard — Budget tab display formatting. Pure. */
 import { METERING } from "../config/meteringConstants";
 import type { SpendBucket, SpendGranularity } from "../types/usageBudget";
+import { formatPercent } from "./meteringFormatters";
 
 const DASH = "—";
 
@@ -42,10 +43,10 @@ export function formatInrFull(n: number | null | undefined): string {
   return `${sign}₹${Number.isInteger(a) ? grouped(a) : grouped(a, 2)}`;
 }
 
-/** 59.1% · 100% · 0% (one decimal, no trailing .0). */
+/** 59.1% · 100.0% · 0.0% (always one decimal, rounded as on the Model tab). */
 export function formatPct(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return DASH;
-  return `${n.toFixed(1).replace(/\.0$/, "")}%`;
+  return formatPercent(n);
 }
 
 /** Whole counts with Indian grouping. */

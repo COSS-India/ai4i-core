@@ -37,11 +37,17 @@ describe('formatInr', () => {
 });
 
 describe('formatPct', () => {
-  it('drops a trailing .0, as in the design', () => {
+  it('always shows one decimal place', () => {
     expect(formatPct(59.1)).toBe('59.1%');
-    expect(formatPct(100)).toBe('100%');
-    expect(formatPct(0)).toBe('0%');
+    expect(formatPct(100)).toBe('100.0%');
+    expect(formatPct(50)).toBe('50.0%');
+    expect(formatPct(0)).toBe('0.0%');
     expect(formatPct(null)).toBe('—');
+  });
+
+  it('rounds halves up', () => {
+    // 65.35 is stored as 65.3499…, which plain toFixed(1) shows as 65.3%.
+    expect(formatPct((1307 / 2000) * 100)).toBe('65.4%');
   });
 });
 

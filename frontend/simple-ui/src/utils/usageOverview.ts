@@ -10,7 +10,7 @@ import type {
   QuotaTier,
   RequestsServed,
 } from "../types/usageOverview";
-import { parseCompactTotal } from "./meteringFormatters";
+import { formatPercent, parseCompactTotal } from "./meteringFormatters";
 
 const KEYS = METERING.KPI.KEYS;
 const DASH = METERING.GRAPH.EMPTY_VALUE;
@@ -91,6 +91,17 @@ export function outcomeShares(cells: readonly MeteringCell[]): OutcomeShares {
     successful: successTenths == null ? null : successTenths / 10,
     failed: successTenths == null ? null : (1000 - successTenths) / 10,
     fallback: exactShare(findKpi(cells, KEYS.FALLBACK_REQUESTS), totalCount),
+  };
+}
+
+/** Sub-text of the Successful and Failed cards: "95.6% success rate". Undefined when the share isn't known. */
+export function outcomeRateHelpers(cells: readonly MeteringCell[]): Record<string, string | undefined> {
+  const shares = outcomeShares(cells);
+  const helper = (share: number | null, suffix: string) =>
+    share == null ? undefined : `${formatPercent(share)} ${suffix}`;
+  return {
+    [KEYS.SUCCESSFUL]: helper(shares.successful, METERING.KPI.RATE_SUFFIXES.successful),
+    [KEYS.FAILED]: helper(shares.failed, METERING.KPI.RATE_SUFFIXES.failed),
   };
 }
 

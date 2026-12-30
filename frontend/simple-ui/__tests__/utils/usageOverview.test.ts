@@ -8,6 +8,7 @@ import {
   formatQuotaResetDate,
   joinNames,
   kpiCount,
+  outcomeRateHelpers,
   outcomeShares,
   quotaRemaining,
   quotaStatus,
@@ -322,5 +323,37 @@ describe('filterEnabledQuotaItems', () => {
   });
   it('keeps everything while the enabled set is unknown', () => {
     expect(filterEnabledQuotaItems(items, [])).toHaveLength(3);
+  });
+});
+
+describe('outcomeRateHelpers', () => {
+  const kpis = (success: string, failure: string): MeteringCell[] => [
+    cell('total_requests', '2K'),
+    { ...cell('successful', '1.9K'), helper: `${success}% success rate` },
+    { ...cell('failed', '87'), helper: `${failure}% failure rate` },
+  ];
+
+  it("shows the API's two-decimal rates with one decimal", () => {
+    expect(outcomeRateHelpers(kpis('95.62', '4.38'))).toEqual({
+      successful: '95.6% success rate',
+      failed: '4.4% failure rate',
+    });
+    expect(outcomeRateHelpers(kpis('100.00', '0.00'))).toEqual({
+      successful: '100.0% success rate',
+      failed: '0.0% failure rate',
+    });
+  });
+
+  it('keeps the two rates adding up to 100.0%', () => {
+    // Rounded separately, 95.65 and 4.35 would read 95.7% and 4.4%.
+    expect(outcomeRateHelpers(kpis('95.65', '4.35'))).toEqual({
+      successful: '95.7% success rate',
+      failed: '4.3% failure rate',
+    });
+  });
+
+  it('has no rates without traffic', () => {
+    expect(outcomeRateHelpers([cell('total_requests', '0'), cell('successful', '0'), cell('failed', '0')]))
+      .toEqual({ successful: undefined, failed: undefined });
   });
 });
