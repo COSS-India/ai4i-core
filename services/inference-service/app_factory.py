@@ -3,6 +3,7 @@ Main FastAPI application factory for inference service.
 Creates and configures the unified inference service with all components.
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 
@@ -86,12 +87,17 @@ async def _configure_inference_type_catalogue() -> None:
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    """Startup/shutdown lifecycle: warm the inference-type catalogue, then
-    flush tracing spans on graceful shutdown."""
+    """Startup/shutdown lifecycle: warm the inference-type catalogue and
+    start the background-response billing worker, then flush tracing spans
+    on graceful shutdown."""
     _validate_internal_service_token()
     await _configure_inference_type_catalogue()
+    from services import background_billing
+    billing = asyncio.create_task(background_billing.run_forever()) if settings.RESPONSES_BILLING_POLL_SECONDS else None
     logger.info("✓ Inference service started")
     yield
+    if billing is not None:
+        billing.cancel()
     from opentelemetry import trace
     provider = trace.get_tracer_provider()
     if hasattr(provider, "shutdown"):

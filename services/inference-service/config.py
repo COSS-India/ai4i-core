@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     RESPONSES_STORE_TTL_SECONDS: int = Field(
         2592000, gt=0, description="Seconds a /responses response id stays retrievable through this service"
     )
+    # How often the billing worker fetches the background responses nobody
+    # has fetched finished, so each is billed once it ends. 0 turns it off.
+    RESPONSES_BILLING_POLL_SECONDS: int = Field(
+        30, ge=0, description="Seconds between the billing worker's polls of unfinished background responses"
+    )
 
     # Model Management Service
     MODEL_MANAGEMENT_SERVICE_URL: Optional[str] = Field(

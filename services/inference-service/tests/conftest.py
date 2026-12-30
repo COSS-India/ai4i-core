@@ -10,12 +10,13 @@ import pytest
 
 class FakeRedis:
     """In-memory stand-in for the async Redis calls response_store makes
-    (get / set with nx / delete / a pipeline of sets). Expiry is recorded
-    but not enforced."""
+    (get / set with nx / delete / the pending sorted set / a pipeline of
+    those writes). Expiry is recorded but not enforced."""
 
     def __init__(self):
         self.data = {}
         self.ttl = {}
+        self.zsets = {}
         self.fail = False
 
     def _check(self):
@@ -38,6 +39,32 @@ class FakeRedis:
         self._check()
         return sum(1 for k in keys if self.data.pop(k, None) is not None)
 
+    async def zadd(self, key, mapping, nx=False):
+        self._check()
+        zset = self.zsets.setdefault(key, {})
+        added = 0
+        for member, score in mapping.items():
+            if nx and member in zset:
+                continue
+            added += member not in zset
+            zset[member] = score
+        return added
+
+    async def zrem(self, key, *members):
+        self._check()
+        zset = self.zsets.get(key, {})
+        return sum(1 for m in members if zset.pop(m, None) is not None)
+
+    async def zscore(self, key, member):
+        self._check()
+        return self.zsets.get(key, {}).get(member)
+
+    async def zrange(self, key, start, end, withscores=False):
+        self._check()
+        items = sorted(self.zsets.get(key, {}).items(), key=lambda kv: kv[1])
+        items = items[start:None if end == -1 else end + 1]
+        return items if withscores else [m for m, _ in items]
+
     def pipeline(self, transaction=True):
         return _FakePipeline(self)
 
@@ -53,10 +80,16 @@ class _FakePipeline:
         return False
 
     def set(self, *args, **kwargs):
-        self.ops.append((args, kwargs))
+        self.ops.append(("set", args, kwargs))
+
+    def zadd(self, *args, **kwargs):
+        self.ops.append(("zadd", args, kwargs))
+
+    def zrem(self, *args, **kwargs):
+        self.ops.append(("zrem", args, kwargs))
 
     async def execute(self):
-        return [await self.redis.set(*a, **k) for a, k in self.ops]
+        return [await getattr(self.redis, op)(*a, **k) for op, a, k in self.ops]
 
 
 @pytest.fixture(autouse=True)

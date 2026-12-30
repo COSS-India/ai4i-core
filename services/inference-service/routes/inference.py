@@ -834,6 +834,13 @@ async def _run_stored_response(
     if stored is None:
         return JSONResponse(status_code=404, content=response_store.not_found_body(response_id))
     request.state.service_id = stored.service_id
+    if method == "DELETE" and await response_store.is_pending(response_id):
+        # A background response nobody fetched finished: fetched once first,
+        # so it is billed (by claim_billing_of) before it is gone.
+        await OpenAIProxyService().proxy_traced(
+            path=f"{RESPONSES_PATH}/{quote(response_id, safe='')}", payload=None, request=request,
+            method="GET", service_id=stored.service_id,
+        )
     query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "stream"])
     path = f"{RESPONSES_PATH}/{quote(response_id, safe='')}{suffix}" + (f"?{query}" if query else "")
     response = await _run_llm_chat_consolidated(

@@ -8,6 +8,7 @@ stubbed resolver, recorded ai-inference spans) and the in-memory Redis that
 conftest.py gives every test. ``caller`` sets who is calling, as the
 gateway's headers would.
 """
+import asyncio
 import json
 from typing import Any, Dict, List
 from unittest.mock import MagicMock, patch
@@ -15,11 +16,13 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
-from services import guardrail, llm_service, response_store
+from services import background_billing, guardrail, llm_service, response_store
 from services.guardrail import GuardrailContext
 from test_responses import _fake_mask, _reply, _service, _sse, _stream_events, harness  # noqa: F401
 
 _BASE = "http://llm-host:8000/v1/responses"
+# The harness routes every httpx.AsyncClient to the mocked model.
+_RealAsyncClient = httpx.AsyncClient
 
 
 @pytest.fixture
@@ -400,6 +403,186 @@ def test_input_items_are_returned_unchanged_and_not_billed(harness, caller):
     assert (resp.status_code, resp.json()) == (200, items)
     assert dict(model.calls[-1].url.params) == {"limit": "5", "order": "asc"}
     assert _billed(spans) == []
+
+
+# ── Billing worker: background responses nobody fetches ───────────────────────
+
+_PENDING = "inference:responses:pending"
+_LOCK = "inference:responses:billing-poll-lock"
+_GATEWAY = {"X-Tenant-Id": "1", "X-Tenant-Name": "Acme", "X-Application-ID": "10", "X-API-Key-ID": "7",
+            "X-Tier-ID": "gold", "X-Auth-Type": "api_key", "X-Correlation-ID": "corr-1"}
+
+
+def _poll(client, redis, sent=None):
+    """One billing worker turn, its GETs made through *client*."""
+    redis.data.pop(_LOCK, None)                       # a new interval
+
+    async def get(path, headers):
+        if sent is not None:
+            sent.append((path, headers))
+        return client.get(path, headers=headers).status_code
+
+    asyncio.run(background_billing.poll_once(get))
+
+
+def test_a_background_response_nobody_fetches_is_billed_by_the_worker(harness, caller, response_store_redis, monkeypatch):
+    monkeypatch.setattr(response_store, "get_trace_id", lambda: "corr-1")   # RequestMiddleware's
+    model = _Model(_queued(), states=[_reply()])
+    client, _, spans = harness({"gemma": _service()}, model)
+    client.post("/api/v1/responses", json={"model": "gemma", "input": "hi", "background": True}, headers=_GATEWAY)
+    assert "resp_123" in response_store_redis.zsets[_PENDING]
+
+    sent = []
+    _poll(client, response_store_redis, sent)
+    assert len(_billed(spans)) == 1
+    # The caller's gateway headers and correlation id, as the POST had them.
+    assert sent == [("/api/v1/responses/resp_123", _GATEWAY)]
+    assert response_store_redis.zsets[_PENDING] == {}
+
+    _poll(client, response_store_redis)
+    client.get("/api/v1/responses/resp_123")
+    assert len(_billed(spans)) == 1                   # never twice
+
+
+def test_the_running_worker_bills_over_http(harness, caller, response_store_redis, monkeypatch):
+    """run_forever as the app starts it: its own HTTP client, one poll per
+    interval, stopped by cancelling it."""
+    monkeypatch.setattr(background_billing.settings, "RESPONSES_BILLING_POLL_SECONDS", 1)
+    model = _Model(_queued(), states=[_reply()])
+    client, _, spans = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+
+    async def run():
+        http = _RealAsyncClient(transport=httpx.ASGITransport(app=client.app), base_url="http://inference")
+        worker = asyncio.create_task(background_billing.run_forever(http))
+        for _ in range(40):
+            await asyncio.sleep(0.1)
+            if response_store_redis.zsets[_PENDING] == {}:
+                break
+        worker.cancel()
+
+    asyncio.run(run())
+    assert response_store_redis.zsets[_PENDING] == {}
+    assert len(_billed(spans)) == 1
+
+
+def test_the_worker_keeps_a_response_until_it_is_finished(harness, caller, response_store_redis):
+    model = _Model(_queued(), states=[_reply(status="in_progress", output=[], usage=None), _reply()])
+    client, _, spans = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    _poll(client, response_store_redis)
+    assert _billed(spans) == [] and "resp_123" in response_store_redis.zsets[_PENDING]
+    _poll(client, response_store_redis)
+    assert len(_billed(spans)) == 1 and response_store_redis.zsets[_PENDING] == {}
+
+
+def test_a_response_fetched_finished_by_its_owner_is_not_polled(harness, caller, response_store_redis):
+    model = _Model(_queued(), states=[_reply()])
+    client, _, spans = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    client.get("/api/v1/responses/resp_123")
+    assert response_store_redis.zsets[_PENDING] == {}
+    sent = []
+    _poll(client, response_store_redis, sent)
+    assert sent == [] and len(_billed(spans)) == 1
+
+
+def test_one_worker_polls_per_interval(harness, caller, response_store_redis):
+    model = _Model(_queued(), states=[_reply(status="in_progress", output=[], usage=None)])
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    sent = []
+
+    async def get(path, headers):
+        sent.append(path)
+        return client.get(path, headers=headers).status_code
+
+    async def two_workers():
+        await background_billing.poll_once(get)
+        await background_billing.poll_once(get)
+
+    asyncio.run(two_workers())
+    assert len(sent) == 1
+
+
+def test_a_response_the_model_no_longer_has_leaves_the_set(harness, caller, response_store_redis):
+    error = {"error": {"message": "not found", "type": "invalid_request_error"}}
+    model = _Model(_queued(), routes={("GET", "/v1/responses/resp_123"): (404, error)})
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    _poll(client, response_store_redis)
+    assert response_store_redis.zsets[_PENDING] == {}
+
+
+def test_an_unreachable_model_keeps_the_response_pending(harness, caller, response_store_redis):
+    model = _Model(_queued(), routes={("GET", "/v1/responses/resp_123"): (502, {"error": {"message": "down"}})})
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    _poll(client, response_store_redis)
+    assert "resp_123" in response_store_redis.zsets[_PENDING]
+
+
+def test_a_pending_response_past_its_record_ttl_leaves_the_set(harness, caller, response_store_redis):
+    model = _Model(_queued(), states=[_reply(status="in_progress", output=[], usage=None)])
+    client, _, _ = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    response_store_redis.zsets[_PENDING]["resp_123"] -= response_store.settings.RESPONSES_STORE_TTL_SECONDS + 1
+    _poll(client, response_store_redis)
+    assert response_store_redis.zsets[_PENDING] == {}
+
+
+def test_a_pending_response_without_a_record_leaves_the_set(harness, caller, response_store_redis):
+    client, _, _ = harness({"gemma": _service()}, _Model(_queued()))
+    _post(client, background=True)
+    del response_store_redis.data["inference:responses:resp_123"]
+    sent = []
+    _poll(client, response_store_redis, sent)
+    assert sent == [] and response_store_redis.zsets[_PENDING] == {}
+
+
+def test_a_synchronous_response_is_never_pending(harness, caller, response_store_redis):
+    client, _, _ = harness({"gemma": _service()}, _Model(_reply()))
+    _post(client)
+    assert response_store_redis.zsets.get(_PENDING, {}) == {}
+
+
+def test_delete_of_a_finished_unfetched_response_bills_it_first(harness, caller, response_store_redis):
+    model = _Model(_queued(), states=[_reply()], routes={
+        ("DELETE", "/v1/responses/resp_123"): (200, {"id": "resp_123", "object": "response.deleted", "deleted": True}),
+    })
+    client, _, spans = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    assert client.delete("/api/v1/responses/resp_123").status_code == 200
+    assert [c.method for c in model.calls] == ["POST", "GET", "DELETE"]
+    assert len(_billed(spans)) == 1
+    assert response_store_redis.zsets[_PENDING] == {}
+
+
+def test_delete_of_a_response_already_billed_does_not_fetch_it(harness, caller):
+    model = _Model(_reply(), routes={
+        ("DELETE", "/v1/responses/resp_123"): (200, {"id": "resp_123", "object": "response.deleted", "deleted": True}),
+    })
+    client, _, spans = harness({"gemma": _service()}, model)
+    _post(client)
+    client.delete("/api/v1/responses/resp_123")
+    assert [c.method for c in model.calls] == ["POST", "DELETE"]
+    assert len(_billed(spans)) == 1
+
+
+def test_a_background_stream_is_pending_until_its_terminal_event(harness, caller, response_store_redis):
+    events = [{**e, "response": {**e["response"], "background": True}} if "response" in e else e
+              for e in _stream_events()]
+    seen = []
+
+    def handler(request):
+        seen.append(dict(response_store_redis.zsets.get(_PENDING, {})))
+        return httpx.Response(200, content=_sse(events), headers={"content-type": "text/event-stream"})
+
+    client, _, _ = harness({"gemma": _service()}, handler)
+    body = {"model": "gemma", "input": "hi", "stream": True, "background": True}
+    with client.stream("POST", "/api/v1/responses", json=body) as resp:
+        resp.read()
+    assert response_store_redis.zsets[_PENDING] == {}  # finished in the stream
 
 
 # ── Streaming ────────────────────────────────────────────────────────────────

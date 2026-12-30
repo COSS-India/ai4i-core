@@ -191,7 +191,12 @@ spans, guardrail) without a request body or fallbacks.
 
 A `background: true` response comes back `queued`, without usage. The first GET or cancel
 that returns it finished bills its usage once, from an ai-inference span like the POST's
-(`inference:responses:{id}:billed` marks it). A response nobody fetches stays unbilled. The PII
+(`inference:responses:{id}:billed` marks it). Until then its id is in
+`inference:responses:pending`, with the caller's gateway headers in its record. Every
+`RESPONSES_BILLING_POLL_SECONDS`, one worker across every pod (a Redis lock) fetches each
+pending response with a GET to this service with those headers, so a response nobody fetches is
+billed to the caller who made it once it ends. A DELETE of a pending response fetches it first,
+so a finished one is billed before it is gone. The PII
 guardrail masks the output of a retrieved response; input placeholders are not restored,
 as their mapping is never stored. The model server must keep responses (vLLM:
 `VLLM_ENABLE_RESPONSES_API_STORE=1`); otherwise its own 404 / 400 is returned unchanged.
@@ -216,7 +221,7 @@ as their mapping is never stored. The model server must keep responses (vLLM:
 | Timeouts | `DEFAULT_TRITON_TIMEOUT`, `TIMEOUT_LLM_INFERENCE`, `TIMEOUT_CHAT_COMPLETIONS_API`, `TIMEOUT_AUDIO_TRANSCRIPTIONS_API`, `TIMEOUT_AUDIO_TRANSLATIONS_API`, `TIMEOUT_AUDIO_SPEECH_API` |
 | Upload limits | `MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API`, `MAX_UPLOAD_MB_AUDIO_TRANSLATIONS_API` |
 | Cache | `CACHE_TTL_SECONDS`, `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DB`, `REDIS_TIMEOUT` |
-| Responses API | `RESPONSES_STORE_TTL_SECONDS` (how long a response id stays retrievable, default 2592000) |
+| Responses API | `RESPONSES_STORE_TTL_SECONDS` (how long a response id stays retrievable, default 2592000), `RESPONSES_BILLING_POLL_SECONDS` (how often unfinished background responses are fetched for billing, default 30, 0 turns it off) |
 | PII | `PII_SPACY_EN_MODEL`, `PII_SPACY_MULTILINGUAL_MODEL` |
 | URL checks | `ALLOW_PRIVATE_DOWNLOAD_HOSTS` |
 | Telemetry | `KAFKA_ENABLED`, `KAFKA_SERVER`, `KAFKA_TOPIC_OTEL_TRACE`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OBSERVE_UTIL_*` |

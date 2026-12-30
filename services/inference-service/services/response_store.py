@@ -10,6 +10,9 @@ A separate marker records that a response's tokens were billed. The POST
 that returns a finished response bills it; a background response is
 returned queued, without usage, and is billed by the first GET or cancel
 that returns it finished (claim_billing_of makes that happen once).
+Until then its id is in a pending set, with the caller's gateway headers in
+its record: the billing worker (background_billing) fetches it with them, so
+a response nobody fetches finished is billed too.
 
 Kept in Redis for RESPONSES_STORE_TTL_SECONDS. A Redis failure while
 recording never fails the POST (the response is then not retrievable through
@@ -18,24 +21,34 @@ this service); while reading, it is a 503.
 
 import json
 import logging
+import time
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import redis.asyncio as aioredis
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
 
-from ai4i_core.context import get_application_id, get_tenant_id
+from ai4i_core.context import get_application_id, get_tenant_id, get_trace_id
 from config import settings
 
 logger = logging.getLogger(__name__)
 
 _RECORD_KEY = "inference:responses:{}"
 _BILLED_KEY = "inference:responses:{}:billed"
+# Background responses not yet seen finished: id -> time recorded.
+_PENDING_KEY = "inference:responses:pending"
+_POLL_LOCK_KEY = "inference:responses:billing-poll-lock"
 
 # The statuses a response ends in: its usage is final and can be billed.
 FINAL_STATUSES = frozenset({"completed", "incomplete", "failed", "cancelled"})
+# The gateway headers that identify and bill a caller, kept with a pending
+# response for the billing worker's fetch.
+BILLING_HEADERS = (
+    "X-Tenant-Id", "X-Tenant-Name", "X-Application-ID", "X-User-ID",
+    "X-Auth-Type", "X-API-Key-ID", "X-Tier-ID",
+)
 
 _redis: Optional[aioredis.Redis] = None
 
@@ -72,11 +85,21 @@ def _get_redis() -> aioredis.Redis:
 # Application). Kept here, not in ai4i_core's user context: spans report that
 # one as userId, and the key creator must not show up there as the end user.
 _user_id: ContextVar[str] = ContextVar("responses_caller_user_id", default="")
+_headers: ContextVar[Dict[str, str]] = ContextVar("responses_caller_headers", default={})
 
 
 def set_caller(request: Any) -> None:
-    """Note the current request's X-User-ID as the caller's user."""
+    """Note the current request's X-User-ID as the caller's user, and its
+    billing headers."""
     _user_id.set((request.headers.get("X-User-ID") or "").strip())
+    _headers.set({h: v for h in BILLING_HEADERS if (v := (request.headers.get(h) or "").strip())})
+
+
+def _caller_headers() -> Dict[str, str]:
+    """The caller's billing headers, and its request's correlation id, so
+    the billed usage is traced to the POST that made the response."""
+    correlation_id = get_trace_id()
+    return {**_headers.get(), **({"X-Correlation-ID": correlation_id} if correlation_id else {})}
 
 
 def _caller_user_id() -> str:
@@ -121,11 +144,15 @@ async def remember(body: Any, service_id: str) -> None:
     if not response_id or not service_id:
         return
     ttl = settings.RESPONSES_STORE_TTL_SECONDS
+    record = {"service_id": service_id, **_owner(), "headers": _caller_headers()}
     try:
         async with _get_redis().pipeline(transaction=False) as pipe:
-            pipe.set(_RECORD_KEY.format(response_id), json.dumps({"service_id": service_id, **_owner()}), ex=ttl)
+            pipe.set(_RECORD_KEY.format(response_id), json.dumps(record), ex=ttl)
             if body.get("status") in FINAL_STATUSES:
                 pipe.set(_BILLED_KEY.format(response_id), "1", ex=ttl)
+                pipe.zrem(_PENDING_KEY, response_id)
+            elif body.get("background"):
+                pipe.zadd(_PENDING_KEY, {response_id: time.time()}, nx=True)
             await pipe.execute()
     except Exception as exc:
         logger.warning("Could not record response %s: %s", response_id, type(exc).__name__)
@@ -162,9 +189,13 @@ async def claim_billing(response_id: str) -> bool:
 
 
 async def claim_billing_of(body: Any) -> bool:
-    """claim_billing for a retrieved Response: only a finished one with usage."""
+    """claim_billing for a retrieved Response: only a finished one with usage.
+    A finished one leaves the pending set either way."""
     response_id = response_id_of(body)
-    if not response_id or body.get("status") not in FINAL_STATUSES or not isinstance(body.get("usage"), dict):
+    if not response_id or body.get("status") not in FINAL_STATUSES:
+        return False
+    await drop_pending(response_id)
+    if not isinstance(body.get("usage"), dict):
         return False
     return await claim_billing(response_id)
 
@@ -185,3 +216,60 @@ async def forget(response_id: str) -> None:
         await _get_redis().delete(_RECORD_KEY.format(response_id), _BILLED_KEY.format(response_id))
     except Exception as exc:
         logger.warning("Could not forget response %s: %s", response_id, type(exc).__name__)
+    await drop_pending(response_id)
+
+
+# ── Pending background responses (background_billing) ────────────────────────
+
+@dataclass(frozen=True)
+class PendingResponse:
+    response_id: str
+    headers: Dict[str, str]
+    recorded_at: float
+
+
+async def drop_pending(response_id: str) -> None:
+    """Stop the billing worker fetching *response_id*. Never raises."""
+    try:
+        await _get_redis().zrem(_PENDING_KEY, response_id)
+    except Exception as exc:
+        logger.warning("Could not drop pending response %s: %s", response_id, type(exc).__name__)
+
+
+async def is_pending(response_id: str) -> bool:
+    """Whether *response_id* is a background response not yet seen
+    finished. False when Redis fails."""
+    try:
+        return await _get_redis().zscore(_PENDING_KEY, response_id) is not None
+    except Exception:
+        return False
+
+
+async def pending_responses(limit: int) -> List[PendingResponse]:
+    """Up to *limit* pending responses, oldest first, with the headers of
+    the caller who made each. One whose record is gone leaves the set."""
+    redis = _get_redis()
+    entries = await redis.zrange(_PENDING_KEY, 0, limit - 1, withscores=True)
+    pending = []
+    for response_id, recorded_at in entries:
+        raw = await redis.get(_RECORD_KEY.format(response_id))
+        try:
+            record = json.loads(raw) if raw else None
+        except ValueError:
+            record = None
+        headers = record.get("headers") if isinstance(record, dict) else None
+        if not isinstance(headers, dict):
+            await drop_pending(response_id)
+            continue
+        pending.append(PendingResponse(response_id, headers, recorded_at))
+    return pending
+
+
+async def take_poll_turn(seconds: int) -> bool:
+    """True for one caller per *seconds* across every worker and pod: the
+    one that polls the pending responses now."""
+    try:
+        return bool(await _get_redis().set(_POLL_LOCK_KEY, "1", nx=True, ex=seconds))
+    except Exception as exc:
+        logger.warning("Could not take the billing poll turn: %s", type(exc).__name__)
+        return False
