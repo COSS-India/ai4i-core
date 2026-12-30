@@ -348,19 +348,20 @@ def _mask_messages(
 ) -> Tuple[List[Dict], Dict[str, str]]:
     """Mask PII across all message contents using one shared entity_mapping.
 
+    A message's content is a string, or a list of parts whose `input_text`
+    and `output_text` parts are masked (a Responses API input item; chat's
+    multimodal parts are left as they were).
+
     A single entity_mapping dict is passed to every _mask call so the
     InstanceCounterAnonymizer counter is shared: "Alice" in msg1 gets
     <PERSON_1> and "Bob" in msg2 gets <PERSON_2> — never both <PERSON_1>.
     """
     shared_entity_mapping: Dict[str, Dict[str, str]] = {}
-    masked = []
-    for msg in messages:
-        content = msg.get("content")
-        if isinstance(content, str) and content:
-            masked_content, _ = _mask(content, policy_types, shared_entity_mapping)
-            masked.append({**msg, "content": masked_content})
-        else:
-            masked.append(msg)
+
+    def mask(text: str) -> str:
+        return _mask(text, policy_types, shared_entity_mapping)[0]
+
+    masked = [_map_item_content(msg, mask) for msg in messages]
     # Invert {entity_type: {original: token}} → {token: original} once for all messages
     token_to_original = {
         token: original
@@ -370,19 +371,86 @@ def _mask_messages(
     return masked, token_to_original
 
 
+def _mask_payload(
+    payload: Dict[str, Any], policy_types: List[PolicyType]
+) -> Tuple[Dict[str, Any], Dict[str, str]]:
+    """``payload`` with its text masked by _mask_messages: chat's `messages`
+    and the Responses API's `instructions` and `input`, whichever it has,
+    in one pass so they share one entity_mapping. `input` keeps its shape (a
+    string or a list of items); a field the payload lacks is not added."""
+    messages = payload.get("messages") if isinstance(payload.get("messages"), list) else []
+    input_ = payload.get("input")
+    items = input_ if isinstance(input_, list) else [{"content": input_}]
+    masked, token_to_original = _mask_messages(
+        [*messages, {"content": payload.get("instructions")}, *items], policy_types,
+    )
+    out = dict(payload)
+    if "messages" in payload:
+        out["messages"] = masked[:len(messages)]
+    if "instructions" in payload:
+        out["instructions"] = masked[len(messages)]["content"]
+    if "input" in payload:
+        rest = masked[len(messages) + 1:]
+        out["input"] = rest if isinstance(input_, list) else rest[0]["content"]
+    return out, token_to_original
+
+
 def _unmask(text: str, token_to_original: Dict[str, str]) -> str:
     for token, original in token_to_original.items():
         text = text.replace(token, original)
     return text
 
 
+# ── Responses API shapes (POST /v1/responses) ────────────────────────────────
+#
+# A Responses request carries its text in `instructions` and `input` (a
+# string, or a list of items whose `content` is a string or a list of
+# `input_text` parts), not in chat's `messages`. A Response object carries its
+# text in the `output_text` parts of its `message` output items.
+
+_TEXT_PART_TYPES = ("input_text", "output_text")
+
+
+def _map_item_content(item: Any, fn) -> Any:
+    """``item`` with ``fn`` applied to its string content and text parts:
+    `content`, or `output` for a tool result (function_call_output)."""
+    if not isinstance(item, dict):
+        return item
+    key = "output" if item.get("type") == "function_call_output" else "content"
+    content = item.get(key)
+    if isinstance(content, str) and content:
+        return {**item, key: fn(content)}
+    if isinstance(content, list):
+        return {**item, key: [_map_text_part(part, fn) for part in content]}
+    return item
+
+
+def _map_text_part(part: Any, fn) -> Any:
+    if isinstance(part, dict) and part.get("type") in _TEXT_PART_TYPES and isinstance(part.get("text"), str) and part["text"]:
+        return {**part, "text": fn(part["text"])}
+    return part
+
+
+def map_responses_output(body: Any, fn) -> Any:
+    """A Response object with ``fn`` applied to the text of every
+    `output_text` part of its `message` output items."""
+    output = body.get("output") if isinstance(body, dict) else None
+    if not isinstance(output, list):
+        return body
+    return {
+        **body,
+        "output": [
+            _map_item_content(item, fn) if isinstance(item, dict) and item.get("type") == "message" else item
+            for item in output
+        ],
+    }
+
+
 def _mask_for_audit_payload(payload: Dict, policy_types: List[PolicyType]) -> Dict:
     """Mask all message content in payload for audit, regardless of guardrail scope."""
-    messages = payload.get("messages") or []
-    if not messages:
+    if not any(payload.get(field) for field in ("messages", "instructions", "input")):
         return payload
-    masked_messages, _ = _mask_messages(messages, policy_types)
-    return {**payload, "messages": masked_messages}
+    return _mask_payload(payload, policy_types)[0]
 
 
 def _mask_for_audit_response(body: Dict, policy_types: List[PolicyType]) -> Dict:
@@ -393,6 +461,8 @@ def _mask_for_audit_response(body: Dict, policy_types: List[PolicyType]) -> Dict
     """
     if not isinstance(body, dict):
         return body
+    if isinstance(body.get("output"), list):
+        return map_responses_output(body, lambda text: _mask(text, policy_types)[0])
     choices = body.get("choices") or []
     if not choices:
         return body
@@ -474,9 +544,8 @@ def apply_input_guardrail(
 ) -> Dict[str, Any]:
     if not ctx.needs_input_mask or not ctx.policy_types:
         return payload
-    messages = payload.get("messages") or []
-    masked_messages, ctx.token_to_original = _mask_messages(messages, ctx.policy_types)
-    return {**payload, "messages": masked_messages}
+    masked_payload, ctx.token_to_original = _mask_payload(payload, ctx.policy_types)
+    return masked_payload
 
 
 def apply_output_guardrail(response_text: str, ctx: GuardrailContext) -> str:
@@ -499,6 +568,11 @@ def process_response_text(response_text: str, ctx: GuardrailContext) -> str:
     if ctx.needs_output_mask:
         response_text = apply_output_guardrail(response_text, ctx)
     return response_text
+
+
+def process_responses_output(body: Any, ctx: GuardrailContext) -> Any:
+    """process_response_text on every `output_text` of a Response object."""
+    return map_responses_output(body, lambda text: process_response_text(text, ctx))
 
 
 # ── Audit log (fire-and-forget) ───────────────────────────────────────────────

@@ -33,12 +33,14 @@ from services.service_fallback import (
     mark_sent_to_fallback,
     mark_served_by_fallback,
 )
+from services import response_store
 from services.guardrail import (
     GuardrailContext,
     GuardrailError,
     apply_input_guardrail,
     build_guardrail_context,
     process_response_text,
+    process_responses_output,
     schedule_audit_log,
 )
 from trace.request_span import traced_span, traced_inference, get_context_attributes
@@ -247,6 +249,116 @@ def _is_json_content_type(content_type: Optional[str]) -> bool:
 _TASK_TYPE_LLM = "LLM"
 _SSE_DATA_PREFIX = "data:"
 
+
+# OpenAI Responses API (POST /v1/responses), for llm services. It runs the
+# chat flow unchanged: request preparation, Tier gate, fallbacks, PII
+# guardrail, spans and token billing. The request goes to the model as sent
+# (bar `model`, swapped for the upstream model name, and the caller tags) and
+# the model's reply comes back unchanged, errors included.
+RESPONSES_PATH = "/v1/responses"
+# Stream events that carry the final Response object, with its `usage`.
+_RESPONSES_TERMINAL_EVENTS = frozenset({"response.completed", "response.incomplete", "response.failed"})
+# The stream events whose Response is recorded for GET / cancel / DELETE
+# /responses/{id}: the first one, and the terminal ones.
+_RESPONSES_RECORDED_EVENTS = _RESPONSES_TERMINAL_EVENTS | {"response.created"}
+
+
+def _stores(payload: Any) -> bool:
+    """Whether the model is asked to keep the response (OpenAI's `store`,
+    true unless set false), so its id is recorded for later calls."""
+    return isinstance(payload, dict) and payload.get("store") is not False
+
+
+async def _remember_response(path: str, status_code: int, payload: Any, body: Any, service_id: str) -> None:
+    """Record a /v1/responses reply for GET / cancel / DELETE /responses/{id}:
+    *service_id* is the service that answered, a fallback included."""
+    if path == RESPONSES_PATH and status_code < 400 and _stores(payload):
+        await response_store.remember(body, service_id)
+
+
+def _sse_json(line: str) -> Any:
+    """The JSON of one SSE ``data:`` line, or None (other lines, [DONE], bad JSON)."""
+    if not line.startswith(_SSE_DATA_PREFIX):
+        return None
+    data = line[len(_SSE_DATA_PREFIX):].strip()
+    if not data or data == "[DONE]":
+        return None
+    try:
+        return json.loads(data)
+    except Exception:
+        return None
+
+
+def _usage_carrier(chunk: Any) -> Optional[Dict[str, Any]]:
+    """The object holding a stream chunk's ``usage`` block: the chunk itself
+    (chat), or the Response object of a terminal Responses event."""
+    if not isinstance(chunk, dict):
+        return None
+    if isinstance(chunk.get("usage"), dict):
+        return chunk
+    response = chunk.get("response")
+    if isinstance(response, dict) and isinstance(response.get("usage"), dict):
+        return response
+    return None
+
+
+def _sse_event(event: Dict[str, Any]) -> str:
+    """One Responses API stream event, framed as OpenAI sends it."""
+    return f"event: {event.get('type', '')}\ndata: {json.dumps(event)}\n\n"
+
+
+def _replayed_part_events(ids: Dict[str, Any], part: Any) -> List[Dict[str, Any]]:
+    """The events of one content part of a message: added / done, with the
+    whole output_text sent as one delta in between."""
+    if not (isinstance(part, dict) and part.get("type") == "output_text"):
+        return [
+            {"type": "response.content_part.added", **ids, "part": part},
+            {"type": "response.content_part.done", **ids, "part": part},
+        ]
+    text = part.get("text") or ""
+    return [
+        {"type": "response.content_part.added", **ids, "part": {**part, "text": ""}},
+        {"type": "response.output_text.delta", **ids, "delta": text, "logprobs": []},
+        {"type": "response.output_text.done", **ids, "text": text, "logprobs": []},
+        {"type": "response.content_part.done", **ids, "part": part},
+    ]
+
+
+def _replayed_item_events(index: int, item: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The events of one output item: added / done, with a message's content
+    parts in between. Other items (function calls, reasoning) are sent whole."""
+    parts = item.get("content") if item.get("type") == "message" else None
+    if not isinstance(parts, list):
+        return [
+            {"type": "response.output_item.added", "output_index": index, "item": item},
+            {"type": "response.output_item.done", "output_index": index, "item": item},
+        ]
+    events: List[Dict[str, Any]] = [{
+        "type": "response.output_item.added", "output_index": index,
+        "item": {**item, "content": [], "status": "in_progress"},
+    }]
+    for part_index, part in enumerate(parts):
+        ids = {"item_id": item.get("id"), "output_index": index, "content_index": part_index}
+        events.extend(_replayed_part_events(ids, part))
+    events.append({"type": "response.output_item.done", "output_index": index, "item": item})
+    return events
+
+
+def _replayed_response_events(created: Optional[Dict[str, Any]], final: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The events of a Responses stream rebuilt from its final Response
+    object, for a stream buffered by the PII guardrail (masking needs the
+    whole text): response.created as the model sent it, then each output
+    item's events, then the terminal event. Numbered afresh, as only these
+    events are sent."""
+    response = final.get("response") or {}
+    events: List[Dict[str, Any]] = [created] if created is not None else []
+    for index, item in enumerate(response.get("output") or []):
+        if isinstance(item, dict):
+            events.extend(_replayed_item_events(index, item))
+    events.append(final)
+    return [{**event, "sequence_number": number} for number, event in enumerate(events)]
+
+
 # /audio/speech passes task_type TTS through the chat flow (as
 # /audio/transcriptions passes ASR through the multipart one): spans stamped
 # TTS, the audio returned untouched, billed per input character like the
@@ -355,9 +467,13 @@ class OpenAIProxyService:
         seconds = float(getattr(settings, _AUDIO_TIMEOUT_SETTINGS[path]))
         return httpx.Timeout(seconds, connect=self._connect_timeout(seconds))
 
-    async def resolve_upstream_url(self, service_id: str, path: str) -> Tuple[str, Dict[str, Any]]:
+    async def resolve_upstream_url(
+        self, service_id: str, path: str, *, published_only: bool = True,
+    ) -> Tuple[str, Dict[str, Any]]:
         """
         Look up the service in MMS and return (upstream_url, service_info).
+        ``published_only=False`` also resolves an unpublished service (the
+        billing worker's fetch of a response it made while published).
 
         Raises:
             LookupError: service not found in MMS (→ 404)
@@ -366,7 +482,7 @@ class OpenAIProxyService:
         """
         service_info = await _resolver.resolve_service(service_id)
 
-        if not service_info.get("is_published", False):
+        if published_only and not service_info.get("is_published", False):
             raise LookupError(
                 f"Service '{service_id}' is not published and cannot be used for inference"
             )
@@ -401,21 +517,24 @@ class OpenAIProxyService:
         return headers
 
     async def forward(
-        self, upstream_url: str, payload: Any, service_info: Dict[str, Any]
+        self, upstream_url: str, payload: Any, service_info: Dict[str, Any], *, method: str = "POST",
     ) -> Tuple[int, Any]:
         """
         POST ``payload`` to ``upstream_url`` and return (status_code, body).
         Body is parsed as JSON when possible, otherwise returned as
-        ``{"raw": <text>}``.
+        ``{"raw": <text>}``. A ``None`` payload is a call on a stored
+        response: ``method`` without a body.
         """
-        headers = self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE)
         timeout = httpx.Timeout(self.timeout, connect=self._connect_timeout(self.timeout))
         async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(
-                upstream_url,
-                json=payload,
-                headers=headers,
-            )
+            if payload is None:
+                response = await client.request(method, upstream_url, headers=self._build_headers(service_info))
+            else:
+                response = await client.post(
+                    upstream_url,
+                    json=payload,
+                    headers=self._build_headers(service_info, content_type=_JSON_CONTENT_TYPE),
+                )
 
         try:
             body = response.json()
@@ -497,6 +616,8 @@ class OpenAIProxyService:
         request: Optional[Any] = None,
         *,
         task_type: str = _TASK_TYPE_LLM,
+        service_id: Optional[str] = None,
+        access_checks: bool = True,
     ) -> Tuple[str, str, str, Any, Dict[str, Any]]:
         """
         Shared pre-flight for both the buffered and the streaming proxy:
@@ -505,6 +626,9 @@ class OpenAIProxyService:
           2. Resolve endpoint + service_info from MMS (cached)
           3. Tier entitlement check — before any billing span is created
           4. Inject the real upstream model name into payload for vLLM
+
+        ``access_checks=False`` skips the publish and Tier checks: only for
+        the billing worker's fetch of a stored response (background_billing).
 
         Returns ``(url, service_id, model_name, payload, service_info)`` —
         callers pass ``service_info`` into ``forward()``/``open_stream()`` so
@@ -518,14 +642,15 @@ class OpenAIProxyService:
         # `model`, which we treat as the service ID for MMS resolution and PPU
         # billing. The real upstream model is injected from adapter_config in
         # step 4 below, overwriting this before the request reaches vLLM.
-        if isinstance(payload, dict):
-            service_id = payload.get("model", "") or ""
-        else:
-            service_id = ""
+        # A call on a stored response passes the service that made it.
+        if service_id is None:
+            service_id = (payload.get("model", "") or "") if isinstance(payload, dict) else ""
 
         # Resolve service from MMS (result is TTL-cached).
         try:
-            url, service_info = await self.resolve_upstream_url(service_id=service_id, path=path)
+            url, service_info = await self.resolve_upstream_url(
+                service_id=service_id, path=path, published_only=access_checks,
+            )
         except LookupError:
             logger.error("LLM service not found: %s", service_id)
             raise LLMProxyError(404, {"detail": f"Service '{service_id}' not found"}, service_id=service_id)
@@ -538,13 +663,14 @@ class OpenAIProxyService:
         # vLLM actually expects. Resolved here — before the tier gate, which
         # can itself raise — so a 403 rejection still carries the real model
         # name on its LLMProxyError instead of losing it to "unknown".
-        model_name = (service_info.get("adapter_config") or {}).get("model_name", "") if isinstance(payload, dict) else ""
+        model_name = (service_info.get("adapter_config") or {}).get("model_name", "") if payload is None or isinstance(payload, dict) else ""
 
         if task_type == _TASK_TYPE_TTS:
             self._check_speech_service(service_id, service_info, model_name)
 
         # Runs before creating billing spans so a 403 produces no ai-inference span.
-        self._enforce_tier_gate(service_id, service_info, request, model_name=model_name)
+        if access_checks:
+            self._enforce_tier_gate(service_id, service_info, request, model_name=model_name)
 
         if model_name and isinstance(payload, dict):
             payload = {**payload, "model": model_name}
@@ -609,9 +735,17 @@ class OpenAIProxyService:
         request: Optional[Any] = None,
         *,
         task_type: str = _TASK_TYPE_LLM,
+        method: str = "POST",
+        service_id: Optional[str] = None,
+        access_checks: bool = True,
     ) -> Tuple[int, Any]:
         """
         Full LLM proxy with MMS resolution, tier gate, and OTel spans.
+
+        A call on a stored Responses API response (GET / cancel / DELETE
+        /responses/{id}) passes ``payload=None``, its ``method`` and the
+        ``service_id`` that made the response: the same flow, without a body
+        or fallbacks (only that server keeps the response).
 
         ``task_type`` classifies the spans and billing (default "LLM",
         unchanged for the chat routes). /audio/speech passes "TTS": the reply
@@ -624,7 +758,8 @@ class OpenAIProxyService:
         """
         try:
             url, service_id, model_name, payload, service_info = await self._prepare_request(
-                path=path, payload=payload, request=request, task_type=task_type,
+                path=path, payload=payload, request=request, task_type=task_type, service_id=service_id,
+                access_checks=access_checks,
             )
         except LLMProxyError as exc:
             # A rejection here (404/403/503) means resolution never reached
@@ -658,12 +793,19 @@ class OpenAIProxyService:
                 self._seed_model_attrs(model_attrs, service_id, model_name, failure_status_code=err[0])
             return err
 
-        status_code, body = await self._forward_traced(path, url, service_id, model_name, payload, service_info)
-        status_code, body = await self._run_fallback_chain_llm(
-            path, payload, service_id, service_info, request, status_code, body
+        status_code, body = await self._forward_traced(
+            path, url, service_id, model_name, payload, service_info, method=method,
         )
+        if request is not None:
+            # The model server's own status, told apart from our rejections
+            # (the billing worker drops a response only on the model's 404).
+            request.state.upstream_status_code = status_code
+        if payload is not None:
+            status_code, body = await self._run_fallback_chain_llm(
+                path, payload, service_id, service_info, request, status_code, body
+            )
 
-        body, err = await self._apply_guardrail_output(guardrail_ctx, status_code, body, payload, app_id)
+        body, err = await self._apply_guardrail_output(guardrail_ctx, status_code, body, payload or {}, app_id)
         if err is not None:
             return err
 
@@ -682,7 +824,7 @@ class OpenAIProxyService:
             logger.error("PII policy evaluation failed, blocking request: %s", exc)
             schedule_audit_log(ctx=ctx, trace_id=get_trace_id(), model_request=payload, response={}, app_id=app_id, status_code=503)
             return ctx, payload, (503, {"error": {"message": "Request blocked: PII policy could not be evaluated", "type": "guardrail_error"}})
-        if ctx.active:
+        if ctx.active and payload is not None:
             logger.info("══ GUARDRAIL REQUEST (app_id=%s) ══════════════", app_id)
             try:
                 payload = await asyncio.to_thread(apply_input_guardrail, payload, ctx)
@@ -746,7 +888,10 @@ class OpenAIProxyService:
         if status_code == 200 and isinstance(body, dict):
             try:
                 choices = body.get("choices") or []
-                if choices and isinstance((choices[0].get("message") or {}).get("content"), str):
+                if isinstance(body.get("output"), list):
+                    # A Response object (/v1/responses): every output_text.
+                    body = await asyncio.to_thread(process_responses_output, body, guardrail_ctx)
+                elif choices and isinstance((choices[0].get("message") or {}).get("content"), str):
                     content = choices[0]["message"]["content"]
                     content = await asyncio.to_thread(process_response_text, content, guardrail_ctx)
                     body = {
@@ -760,6 +905,10 @@ class OpenAIProxyService:
                 logger.error("Guardrail response processing failed, blocking response", exc_info=True)
                 schedule_audit_log(ctx=guardrail_ctx, trace_id=get_trace_id(), model_request=payload, response={}, app_id=app_id, status_code=500)
                 return body, (500, {"error": {"message": "Response blocked: PII policy enforcement failed", "type": "guardrail_error"}})
+        if not payload and not (isinstance(body, dict) and body.get("output")):
+            # A call on a stored response with nothing to audit (a poll that
+            # returns it queued): no row per poll.
+            return body, None
         schedule_audit_log(
             ctx=guardrail_ctx,
             trace_id=get_trace_id(),
@@ -811,6 +960,7 @@ class OpenAIProxyService:
         *,
         is_fallback: bool = False,
         task_type: str = _TASK_TYPE_LLM,
+        method: str = "POST",
     ) -> Tuple[int, Any]:
         """One upstream call inside its own model + ai-inference spans, so a
         fallback attempt is traced (and billed) exactly like the requested
@@ -842,7 +992,8 @@ class OpenAIProxyService:
                 logger.info("LLM proxy -> %s (service_id=%s)", url, service_id)
                 try:
                     send = self.forward_audio if speech else self.forward
-                    status_code, body = await send(url, payload, service_info)
+                    stored = {"method": method} if payload is None else {}
+                    status_code, body = await send(url, payload, service_info, **stored)
                 except httpx.RequestError as exc:
                     logger.warning(_UPSTREAM_FAILED_LOG, path, exc)
                     # traced_span only marks the span "failure" when an
@@ -862,9 +1013,9 @@ class OpenAIProxyService:
                     # it silently reports success to the metering/logs pipeline.
                     infer_attrs["status"] = "failure"
                     infer_attrs["status_code"] = status_code
-                    # Speech keeps the upstream body; the route returns it
-                    # as an OpenAI error (see openai_error_body).
-                    if isinstance(body, dict) and not speech:
+                    # Speech and /v1/responses keep the upstream body; the
+                    # route returns it as an OpenAI error (see openai_error_body).
+                    if isinstance(body, dict) and not speech and not path.startswith(RESPONSES_PATH):
                         body = {"detail": upstream_error_message(body)}
 
                 if isinstance(body, SpeechAudio):
@@ -876,7 +1027,12 @@ class OpenAIProxyService:
                     infer_attrs["input_tokens"] = characters
                     set_llm_usage_input_tokens(characters)
                     set_llm_usage_model_name(model_attrs["model_name"])
-                elif isinstance(body, dict) and not speech:
+                elif isinstance(body, dict) and not speech and status_code < 400 and (
+                    # Never an error body (a /v1/responses one is kept, usage
+                    # and all). A retrieved response is billed once, when
+                    # first seen finished.
+                    payload is not None or await response_store.claim_billing_of(body)
+                ):
                     input_tokens, output_tokens = get_llm_usage(body)
                     infer_attrs["input_tokens"] = input_tokens
                     infer_attrs["output_tokens"] = output_tokens
@@ -897,6 +1053,7 @@ class OpenAIProxyService:
                     set_llm_usage_cached_input_tokens(infer_attrs["cached_input_tokens"])
                     set_llm_usage_model_name(model_attrs["model_name"])
 
+        await _remember_response(path, status_code, payload, body, service_id)
         return status_code, body
 
     async def _fallbacks_for(
@@ -1098,7 +1255,11 @@ class OpenAIProxyService:
         if guard_error is not None:
             return guard_error
 
-        payload = self._with_include_usage(payload)
+        # Chat streams send usage only when asked; a Responses stream always
+        # carries it in its terminal event, and stream_options.include_usage
+        # is not a Responses API parameter.
+        if path != RESPONSES_PATH:
+            payload = self._with_include_usage(payload)
 
         # The request / model / ai-inference spans open only once the stream
         # has started (inside the generators below), so they measure from
@@ -1126,7 +1287,8 @@ class OpenAIProxyService:
         # 4th element on success: when the stream was requested, for the
         # route's "request" span (opened once the client starts reading).
         return "stream", 200, self._traced_stream_gen(
-            result, service_id, model_name, payload, guardrail_ctx, app_id, started_at, is_fallback
+            result, service_id, model_name, payload, guardrail_ctx, app_id, started_at, is_fallback,
+            responses=path == RESPONSES_PATH,
         ), {"started_at": started_at}
 
     async def _prepare_stream_guardrail(
@@ -1223,8 +1385,12 @@ class OpenAIProxyService:
         app_id: str,
         started_at: float,
         is_fallback: bool = False,
+        *,
+        responses: bool = False,
     ) -> AsyncIterator[str]:
-        """Async generator that wraps the upstream SSE stream in OTel spans."""
+        """Async generator that wraps the upstream SSE stream in OTel spans.
+        ``responses`` marks a /v1/responses stream, whose events the PII
+        guardrail rebuilds in the Responses API's own shape."""
         with traced_span("model", start_time=started_at) as model_attrs:
             self._seed_model_attrs(model_attrs, service_id, model_name, is_fallback=is_fallback)
             set_llm_usage_model_name(model_attrs["model_name"])
@@ -1238,18 +1404,36 @@ class OpenAIProxyService:
                 infer_attrs["is_fallback"] = is_fallback
                 infer_attrs["output_type"] = "text"
 
+                record = responses and _stores(payload)
                 if not guardrail_ctx.active:
                     async for line in result:
-                        self._record_stream_usage(line, infer_attrs)
+                        await self._record_responses_stream_usage(line, infer_attrs, stored=record)
+                        if record:
+                            await self._remember_stream_response(line, service_id)
                         yield line
                 else:
                     # Guardrail active — buffer full content, process, re-emit.
                     # PII masking requires the complete text; streaming is
                     # sacrificed for correctness when a policy is applied.
-                    async for line in self._buffered_guardrail_gen(
-                        result, infer_attrs, guardrail_ctx, payload, app_id
-                    ):
+                    if responses:
+                        buffered = self._buffered_responses_guardrail_gen(
+                            result, infer_attrs, guardrail_ctx, payload, app_id, service_id=service_id,
+                        )
+                    else:
+                        buffered = self._buffered_guardrail_gen(result, infer_attrs, guardrail_ctx, payload, app_id)
+                    async for line in buffered:
                         yield line
+
+    @staticmethod
+    async def _remember_stream_response(line: str, service_id: str) -> None:
+        """Record the Response of a /v1/responses stream event: at
+        response.created, so a background stream the client leaves is still
+        retrievable, and again at the terminal event, marking it billed."""
+        if not any(f'"{kind}"' in line for kind in _RESPONSES_RECORDED_EVENTS):
+            return
+        event = _sse_json(line)
+        if isinstance(event, dict) and event.get("type") in _RESPONSES_RECORDED_EVENTS:
+            await response_store.remember(event.get("response"), service_id)
 
     async def _buffered_guardrail_gen(
         self,
@@ -1301,6 +1485,73 @@ class OpenAIProxyService:
             )
         yield "data: [DONE]\n\n"
 
+    async def _buffered_responses_guardrail_gen(
+        self,
+        result: Any,
+        infer_attrs: Dict[str, Any],
+        guardrail_ctx: "GuardrailContext",
+        payload: Any,
+        app_id: str,
+        *,
+        service_id: str = "",
+    ) -> AsyncIterator[str]:
+        """_buffered_guardrail_gen for a /v1/responses stream: buffer every
+        event, apply PII processing to the final Response object's
+        output_text, then send the stream rebuilt from it. A stream that ends
+        without a terminal event sends only its `error` events, as the text
+        of its deltas has not been through the guardrail."""
+        created: Optional[Dict[str, Any]] = None
+        final: Optional[Dict[str, Any]] = None
+        errors: List[Dict[str, Any]] = []
+        stored = _stores(payload)
+        async for line in result:
+            await self._record_responses_stream_usage(line, infer_attrs, stored=stored)
+            event = _sse_json(line)
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "response.created":
+                created = event
+                # Recorded now, as unbuffered: a background stream the client
+                # leaves is still retrievable (and billed by its GET).
+                await _remember_response(RESPONSES_PATH, 200, payload, event.get("response"), service_id)
+            elif kind in _RESPONSES_TERMINAL_EVENTS and isinstance(event.get("response"), dict):
+                final = event
+            elif kind == "error":
+                errors.append(event)
+
+        await _remember_response(RESPONSES_PATH, 200, payload, (final or created or {}).get("response"), service_id)
+
+        if final is None:
+            for event in errors:
+                yield _sse_event(event)
+            schedule_audit_log(
+                ctx=guardrail_ctx, trace_id=get_trace_id(),
+                model_request=payload, response={}, app_id=app_id, status_code=200,
+            )
+            return
+
+        response = await asyncio.to_thread(process_responses_output, final["response"], guardrail_ctx)
+        for event in _replayed_response_events(created, {**final, "response": response}):
+            yield _sse_event(event)
+        schedule_audit_log(
+            ctx=guardrail_ctx, trace_id=get_trace_id(),
+            model_request=payload, response=response, app_id=app_id, status_code=200,
+        )
+
+    async def _record_responses_stream_usage(self, line: str, infer_attrs: Dict[str, Any], *, stored: bool) -> None:
+        """_record_stream_usage for a /v1/responses stream. A stored response
+        is retrievable from response.created on, so a GET polling it may bill
+        it first: its terminal event is not billed when that one did. When
+        Redis is down it is billed: no GET can bill it then (lookup is a 503)."""
+        if stored and '"usage"' in line:
+            event = _sse_json(line)
+            response = event.get("response") if isinstance(event, dict) else None
+            if isinstance(response, dict) and isinstance(response.get("usage"), dict):
+                if await response_store.claim_billing_of(response) is False:
+                    return
+        self._record_stream_usage(line, infer_attrs)
+
     @staticmethod
     def _record_stream_usage(line: str, infer_attrs: Dict[str, Any]) -> None:
         """
@@ -1313,17 +1564,12 @@ class OpenAIProxyService:
         before producing tokens). Checking the block's presence directly,
         instead of the truthiness of the extracted counts, tells those apart
         so a real zero-token usage chunk still gets recorded.
+
+        On a /v1/responses stream the block is in the Response object of the
+        terminal event (response.completed / incomplete / failed).
         """
-        if not line.startswith(_SSE_DATA_PREFIX):
-            return
-        data = line[len(_SSE_DATA_PREFIX):].strip()
-        if not data or data == "[DONE]":
-            return
-        try:
-            chunk = json.loads(data)
-        except Exception:
-            return
-        if not (isinstance(chunk, dict) and isinstance(chunk.get("usage"), dict)):
+        chunk = _usage_carrier(_sse_json(line))
+        if chunk is None:
             return
 
         input_tokens, output_tokens = get_llm_usage(chunk)

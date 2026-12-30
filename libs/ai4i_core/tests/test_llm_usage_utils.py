@@ -40,3 +40,38 @@ def test_created_cache_tokens_are_not_counted_as_cached():
 ])
 def test_absent_or_unusable_cached_tokens_mean_zero(chunk):
     assert get_llm_cached_tokens(chunk) == 0
+
+
+# OpenAI Responses API usage block (POST /v1/responses).
+_RESPONSES_REPLY = {
+    "object": "response",
+    "model": "google/gemma-4-31B-it",
+    "usage": {
+        "input_tokens": 36,
+        "input_tokens_details": {"cached_tokens": 16},
+        "output_tokens": 87,
+        "output_tokens_details": {"reasoning_tokens": 12},
+        "total_tokens": 123,
+    },
+}
+
+
+def test_responses_usage_counts_read_from_input_and_output_tokens():
+    assert get_llm_usage(_RESPONSES_REPLY) == (36, 87)
+
+
+def test_responses_cached_tokens_read_from_input_tokens_details():
+    assert get_llm_cached_tokens(_RESPONSES_REPLY) == 16
+
+
+@pytest.mark.parametrize("usage", [
+    None,                                                   # background reply still queued
+    {"input_tokens": 3, "input_tokens_details": None},
+    {"input_tokens": 3},
+])
+def test_responses_absent_cached_tokens_mean_zero(usage):
+    assert get_llm_cached_tokens({"object": "response", "usage": usage}) == 0
+
+
+def test_responses_null_usage_is_zero_tokens():
+    assert get_llm_usage({"object": "response", "status": "queued", "usage": None}) == (0, 0)

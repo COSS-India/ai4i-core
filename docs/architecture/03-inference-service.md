@@ -120,6 +120,11 @@ All paths start with `/api/v1`. Source: `services/inference-service/routes/`.
 | POST | `/language-diarization/inference` | Which language was spoken when |
 | POST | `/ocr/inference` | Text from images |
 | POST | `/chat/completions`, `/chat` | Chat, OpenAI format |
+| POST | `/responses` | Chat, OpenAI Responses format (the model's `/v1/responses`, streaming included) |
+| GET | `/responses/{id}` | Retrieve a response (JSON); bills a finished background response once |
+| POST | `/responses/{id}/cancel` | Cancel a background response |
+| DELETE | `/responses/{id}` | Delete a response |
+| GET | `/responses/{id}/input_items` | List a response's input items |
 | POST | `/audio/transcriptions` | Speech to text, OpenAI format |
 | POST | `/audio/translations` | Speech translation, OpenAI format |
 | POST | `/audio/speech` | Text to speech, OpenAI format |
@@ -162,7 +167,7 @@ The response carries the output and the model that produced it:
 }
 ```
 
-The chat and `/audio/*` endpoints use the OpenAI request and response formats, with the service named
+The chat, `/responses` and `/audio/*` endpoints use the OpenAI request and response formats, with the service named
 in `model`.
 
 ## What is billed
@@ -173,6 +178,33 @@ in `model`.
 | Speech to text, audio language detection, diarization | Minutes of audio |
 | Translation, named entities, transliteration, language detection, text to speech | Characters |
 | OCR | Images |
+
+## Stored responses (background mode)
+
+Only the model server that made a response keeps it. `POST /responses` therefore records,
+in Redis (`inference:responses:{id}`, kept `RESPONSES_STORE_TTL_SECONDS`, default 30 days),
+the service that answered (a fallback included) and the caller (tenant, Application, or
+user when there is no Application). The four calls above go to that service, and only for
+that caller: anyone else gets the same 404 as for an unknown id. A request with
+`store: false` is not recorded. Each call runs the chat flow (`proxy_traced`: Tier gate,
+spans, guardrail) without a request body or fallbacks.
+
+A `background: true` response comes back `queued`, without usage. The first GET or cancel
+that returns it finished bills its usage once, from an ai-inference span like the POST's
+(`inference:responses:{id}:billed` marks it). Until then its id is in
+`inference:responses:pending`, with the caller's gateway headers in its record. Every
+`RESPONSES_BILLING_POLL_SECONDS`, one worker across every pod (a Redis lock) fetches the pending
+responses, 10 at a time, with a GET to this service with those headers, so a response nobody
+fetches is billed to the caller who made it once it ends. The GET carries the internal service
+token, so it skips the publish and Tier checks: a job is billed even if its service was
+unpublished or the caller's Tier changed meanwhile. A response leaves the set when it is seen
+finished, when the model server itself returns 404, or when its record expires; any other goes
+to the back. A DELETE of a pending response fetches it first, so a finished one is billed before
+it is gone. A stored stream is billed from its terminal event unless a GET billed it first; when
+Redis is down it is billed (no GET can bill it then). The PII
+guardrail masks the output of a retrieved response; input placeholders are not restored,
+as their mapping is never stored. The model server must keep responses (vLLM:
+`VLLM_ENABLE_RESPONSES_API_STORE=1`); otherwise its own 404 / 400 is returned unchanged.
 
 ## Integration
 
@@ -194,6 +226,7 @@ in `model`.
 | Timeouts | `DEFAULT_TRITON_TIMEOUT`, `TIMEOUT_LLM_INFERENCE`, `TIMEOUT_CHAT_COMPLETIONS_API`, `TIMEOUT_AUDIO_TRANSCRIPTIONS_API`, `TIMEOUT_AUDIO_TRANSLATIONS_API`, `TIMEOUT_AUDIO_SPEECH_API` |
 | Upload limits | `MAX_UPLOAD_MB_AUDIO_TRANSCRIPTIONS_API`, `MAX_UPLOAD_MB_AUDIO_TRANSLATIONS_API` |
 | Cache | `CACHE_TTL_SECONDS`, `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DB`, `REDIS_TIMEOUT` |
+| Responses API | `RESPONSES_STORE_TTL_SECONDS` (how long a response id stays retrievable, default 2592000), `RESPONSES_BILLING_POLL_SECONDS` (how often unfinished background responses are fetched for billing, default 30, 0 turns it off) |
 | PII | `PII_SPACY_EN_MODEL`, `PII_SPACY_MULTILINGUAL_MODEL` |
 | URL checks | `ALLOW_PRIVATE_DOWNLOAD_HOSTS` |
 | Telemetry | `KAFKA_ENABLED`, `KAFKA_SERVER`, `KAFKA_TOPIC_OTEL_TRACE`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OBSERVE_UTIL_*` |
@@ -210,7 +243,7 @@ The inference-service processes three primary content modalities, routed by `tas
 | **Text** | `NMT`, `NER`, `TRANSLITERATION`, `LANGUAGE_DETECTION`, `PII`, `TTS` | `input[].source` | Plain text string; multi-item arrays supported |
 | **Audio** | `ASR`, `AUDIO_LANGUAGE_DETECTION`, `SPEAKER_DIARIZATION`, `LANGUAGE_DIARIZATION` | `audio[].audioContent` | Base64-encoded; `audioFormat` (wav, mp3, …) declared per item |
 | **Image / Document** | `OCR` | `image[].imageContent` | Base64-encoded; `imageFormat` (png, jpg, …) declared per item |
-| **LLM chat** | — | OpenAI-compatible message array | JSON via `/chat/completions` endpoint |
+| **LLM chat** | — | OpenAI-compatible message array, or Responses API `input` | JSON or SSE via the `/chat/completions` or `/responses` endpoint |
 
 Content is not stored, except for chat requests under a PII policy. These are saved in the policy audit log.
 

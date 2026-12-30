@@ -23,10 +23,16 @@ def get_llm_usage(chunk: Any) -> Tuple[int, int]:
     requested ``stream_options.include_usage``. Returns (0, 0) when ``chunk``
     isn't a dict or carries no ``usage``, so callers can apply this
     unconditionally without a type check first.
+
+    Reads both usage shapes: Chat Completions' ``prompt_tokens`` /
+    ``completion_tokens`` and the Responses API's ``input_tokens`` /
+    ``output_tokens``.
     """
     try:
         usage = (chunk.get("usage") if isinstance(chunk, dict) else None) or {}
-        return int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+        input_tokens = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
+        output_tokens = usage.get("completion_tokens") or usage.get("output_tokens") or 0
+        return int(input_tokens), int(output_tokens)
     except Exception as e:
         logger.error(f"Error extracting LLM usage: {e}")
         return 0, 0
@@ -35,7 +41,8 @@ def get_llm_usage(chunk: Any) -> Tuple[int, int]:
 def get_llm_cached_tokens(chunk: Any) -> int:
     """
     Extract the cached part of the prompt from an OpenAI/vLLM-shaped usage
-    object: ``usage.prompt_tokens_details.cached_tokens``.
+    object: ``usage.prompt_tokens_details.cached_tokens``, or
+    ``usage.input_tokens_details.cached_tokens`` in the Responses API.
 
     Cached tokens are a subset of ``prompt_tokens``, not extra to them. vLLM
     only fills ``prompt_tokens_details`` when started with
@@ -47,7 +54,7 @@ def get_llm_cached_tokens(chunk: Any) -> int:
     """
     try:
         usage = (chunk.get("usage") if isinstance(chunk, dict) else None) or {}
-        details = usage.get("prompt_tokens_details")
+        details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details")
         if not isinstance(details, dict):
             return 0
         return max(int(details.get("cached_tokens") or 0), 0)

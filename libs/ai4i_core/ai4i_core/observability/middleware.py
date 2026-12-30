@@ -53,6 +53,29 @@ from .metrics import MetricsCollector
 logger = logging.getLogger(__name__)
 
 
+def _endpoint_labels(request: Request, path: str) -> "tuple[str, str]":
+    """The ``endpoint`` labels of a request: (request count / duration, billed
+    units). Both are the URL path unless the route set ``metrics_endpoint`` /
+    ``billed_endpoint`` on request.state, e.g. a route whose path carries an
+    id (one series per id otherwise) and whose units belong to another
+    endpoint (GET /responses/{id} bills a background POST /responses).
+    Without metrics_endpoint, the path's parameter segments are replaced by
+    their names, so a request rejected before its handler runs (a 4xx on a
+    bad parameter) still never labels by id. The URL path is the base, not
+    the route's pattern, which lacks the include_router prefix."""
+    request_path = getattr(request.state, "metrics_endpoint", "") or _path_pattern(request, path)
+    return request_path, getattr(request.state, "billed_endpoint", "") or request_path
+
+
+def _path_pattern(request: Request, path: str) -> str:
+    """The URL path with each path parameter's segment replaced by
+    ``{name}``: /api/v1/responses/resp_1 -> /api/v1/responses/{response_id}."""
+    names = {str(value): name for name, value in (request.scope.get("path_params") or {}).items()}
+    if not names:
+        return path
+    return "/".join("{%s}" % names[s] if s in names else s for s in unquote(path).split("/"))
+
+
 def _tenant_label(request: Request) -> str:
     """Read the ``tenant`` metric label from the gateway-injected
     X-Tenant-Name header (organisation name, set by auth-service /validate).
@@ -277,10 +300,12 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
         target_lang = getattr(request.state, "target_lang", "") or ""
         model = getattr(request.state, "model", "") or ""
         model_id = getattr(request.state, "model_id", "") or ""
+        metrics_path, billed_path = _endpoint_labels(request, path)
 
         # Fire-and-forget: emit metrics WITHOUT blocking the response.
         self._schedule_metrics(
-            path=path,
+            path=metrics_path,
+            billed_path=billed_path,
             method=method,
             service_type=service_type,
             tenant=tenant_label,
@@ -339,8 +364,10 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
             tenant_id_label = _tenant_id_label(request)
             application_id_label = _application_id_label(request)
             service_id = getattr(request.state, "service_id", "") or ""
+            metrics_path, billed_path = _endpoint_labels(request, path)
             self._schedule_metrics(
-                path=path,
+                path=metrics_path,
+                billed_path=billed_path,
                 method=method,
                 service_type="llm",
                 tenant=tenant_label,
@@ -394,7 +421,8 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
             return "ner"
         if any(p in path_lower for p in ("/speaker", "/speaker-enrollment", "/speaker-verification", "/speak")):
             return "speaker_verification"
-        if any(p in path_lower for p in ("/llm", "/generate", "/chat", "/completion")):
+        # /responses is the OpenAI Responses API, served for llm models only.
+        if any(p in path_lower for p in ("/llm", "/generate", "/chat", "/completion", "/responses")):
             return "llm"
         if any(p in path_lower for p in ("/enterprise", "/health", "/metrics", "/config")):
             return "enterprise"
@@ -415,21 +443,27 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
         service_id: str,
         status_code: int,
         duration: float,
-        application_id: str = "",
-        auth_type: str = "",
-        billed_input: Optional[float] = None,
-        billed_output: Optional[float] = None,
-        billed_cached_input: Optional[float] = 0,
-        source_lang: str = "",
-        target_lang: str = "",
-        model: str = "",
-        model_id: str = "",
+        **optional: Any,
     ) -> None:
         """Emit Prometheus metrics out-of-band, using the already-billed count.
 
         Every value comes from request.state (set once by the route handler /
         orchestrator — see dispatch()); the request body is never read here.
+        *optional* holds the values a request may lack, each defaulted below:
+        application_id, auth_type, billed_input, billed_output,
+        billed_cached_input, source_lang, target_lang, model, model_id,
+        billed_path.
         """
+        application_id: str = optional.get("application_id", "")
+        auth_type: str = optional.get("auth_type", "")
+        billed_input: Optional[float] = optional.get("billed_input")
+        billed_output: Optional[float] = optional.get("billed_output")
+        billed_cached_input: Optional[float] = optional.get("billed_cached_input", 0)
+        source_lang: str = optional.get("source_lang", "")
+        target_lang: str = optional.get("target_lang", "")
+        model: str = optional.get("model", "")
+        model_id: str = optional.get("model_id", "")
+        billed_path: str = optional.get("billed_path", "")
         try:
             # Request count + duration fire for every request, regardless of
             # whether a billed unit was recorded. auth_type ("api_key" for
@@ -467,7 +501,7 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
                         tenant_id=tenant_id,
                         application_id=application_id,
                         service_id=service_id,
-                        endpoint=path,
+                        endpoint=billed_path or path,
                         model_id=model_id,
                         auth_type=auth_type,
                         cached_input_tokens=billed_cached_input or 0,
