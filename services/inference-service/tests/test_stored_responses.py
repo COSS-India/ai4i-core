@@ -466,6 +466,51 @@ def test_the_running_worker_bills_over_http(harness, caller, response_store_redi
     assert len(_billed(spans)) == 1
 
 
+def test_get_and_cancel_after_the_worker_billed_bill_nothing(harness, caller, response_store_redis):
+    finished = _reply()
+    model = _Model(_queued(), states=[finished], routes={
+        ("POST", "/v1/responses/resp_123/cancel"): (200, finished),
+    })
+    client, _, spans = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    _poll(client, response_store_redis)
+    assert len(_billed(spans)) == 1                   # the worker
+    for _ in range(3):
+        assert client.get("/api/v1/responses/resp_123").status_code == 200
+        assert client.post("/api/v1/responses/resp_123/cancel").status_code == 200
+    assert len(_billed(spans)) == 1                   # never again
+
+
+def test_the_worker_bills_nothing_after_the_owner_billed(harness, caller, response_store_redis):
+    model = _Model(_queued(), states=[_reply()])
+    client, _, spans = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    client.get("/api/v1/responses/resp_123")          # the owner bills it
+    response_store_redis.zsets[_PENDING]["resp_123"] = 0.0   # as if still pending
+    _poll(client, response_store_redis)
+    assert len(_billed(spans)) == 1
+
+
+def test_owner_and_worker_at_the_same_time_bill_once(harness, caller, response_store_redis):
+    model = _Model(_queued(), states=[_reply()])
+    client, _, spans = harness({"gemma": _service()}, model)
+    _post(client, background=True)
+    response_store_redis.data.pop(_LOCK, None)
+
+    async def get(path, headers):
+        return client.get(path, headers=headers).status_code
+
+    async def both():
+        await asyncio.gather(
+            background_billing.poll_once(get),
+            asyncio.to_thread(client.get, "/api/v1/responses/resp_123"),
+            asyncio.to_thread(client.post, "/api/v1/responses/resp_123/cancel"),
+        )
+
+    asyncio.run(both())
+    assert len(_billed(spans)) == 1
+
+
 def test_the_worker_keeps_a_response_until_it_is_finished(harness, caller, response_store_redis):
     model = _Model(_queued(), states=[_reply(status="in_progress", output=[], usage=None), _reply()])
     client, _, spans = harness({"gemma": _service()}, model)
