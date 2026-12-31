@@ -58,14 +58,14 @@ export function ToolStatusBadge({ status }: Readonly<{ status: string }>) {
   );
 }
 
-/** A tool's status, plus "Not on server" while its server no longer lists it. */
+/** A tool's status, plus "Unavailable" while its server no longer lists it. */
 export function ToolState({ status, removed = false }: Readonly<{ status: string; removed?: boolean }>) {
   return (
     <HStack spacing={1} flexWrap="wrap">
       <ToolStatusBadge status={status} />
       {removed ? (
         <Badge colorScheme="red" fontSize="xs" px={2} py={0.5} borderRadius="md" title="The server no longer lists this tool; it isn't called until it is listed again.">
-          Not on server
+          Unavailable
         </Badge>
       ) : null}
     </HStack>

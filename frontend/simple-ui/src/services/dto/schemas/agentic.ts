@@ -172,11 +172,22 @@ export const toolTestItemSchema = z.object({
   tested_at: z.string(),
 });
 
+export const stoppedAgentSchema = z.object({
+  agent_id: z.string(),
+  name: z.string(),
+  /** The tools it can't call: changed (until published again) or removed (until listed again). */
+  tools: z.array(z.object({ tool_id: z.string(), name: z.string(), change: z.enum(["changed", "removed"]) })),
+});
+
 export const refreshDataSchema = z.object({
   server: toolServerDetailSchema,
   changes: z.array(
     z.object({ tool_id: z.string(), name: z.string(), change: z.enum(["added", "changed", "removed", "restored"]) }),
   ),
+  /** The caller's own agents the refresh stopped (every agent for the adopter admin). */
+  stopped_agents: z.array(stoppedAgentSchema).default([]),
+  /** Other institutions' agents it stopped: counted, not named. */
+  other_stopped_agents: z.number().int().default(0),
 });
 
 export const toolCapabilityDataSchema = z.object({
@@ -507,6 +518,7 @@ export type TestCallResult = z.infer<typeof testCallResultSchema>;
 export type ToolTestItem = z.infer<typeof toolTestItemSchema>;
 export type AgentVersionTestItem = z.infer<typeof agentVersionTestItemSchema>;
 export type RefreshData = z.infer<typeof refreshDataSchema>;
+export type StoppedAgent = z.infer<typeof stoppedAgentSchema>;
 export type ToolCapabilityData = z.infer<typeof toolCapabilityDataSchema>;
 export type SkillItem = z.infer<typeof skillItemSchema>;
 export type SkillListItem = z.infer<typeof skillListItemSchema>;

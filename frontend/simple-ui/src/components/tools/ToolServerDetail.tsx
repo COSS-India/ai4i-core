@@ -7,6 +7,7 @@ import {
   Button,
   Center,
   HStack,
+  Link,
   ListItem,
   SimpleGrid,
   Text,
@@ -15,6 +16,7 @@ import {
 } from "@chakra-ui/react";
 import { RepeatIcon } from "@chakra-ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import NextLink from "next/link";
 import React, { useState } from "react";
 import ConfirmDialog from "../common/ConfirmDialog";
 import LoadingSpinner from "../common/LoadingSpinner";
@@ -49,10 +51,64 @@ const CHANGE_LABEL: Record<string, string> = {
   restored: "on the server again: it runs again",
 };
 
+/** The agents a refresh stopped, and what makes them run again. */
+function StoppedAgents({ result }: Readonly<{ result: RefreshData }>) {
+  const { stopped_agents: agents, other_stopped_agents: others } = result;
+  if (agents.length === 0 && others === 0) return null;
+  const changes = new Set(agents.flatMap((a) => a.tools.map((t) => t.change)));
+  return (
+    <Box mt={3}>
+      <Text fontSize="sm" fontWeight="semibold">
+        {agents.length > 0
+          ? `${agents.length} agent(s) stopped running. Their runs are refused until these tools can be called again:`
+          : "Agents of other institutions stopped running."}
+      </Text>
+      {agents.length > 0 ? (
+        <UnorderedList mt={1}>
+          {agents.map((a) => (
+            <ListItem key={a.agent_id}>
+              <Link as={NextLink} href={`/agents/${a.agent_id}`} fontWeight="medium" textDecoration="underline">
+                {a.name}
+              </Link>
+              {": "}
+              {a.tools.map((t) => `${t.name} (${t.change})`).join(", ")}
+            </ListItem>
+          ))}
+        </UnorderedList>
+      ) : null}
+      {others > 0 ? (
+        <Text fontSize="sm" mt={1}>
+          {`${others} agent(s) of other ${INSTITUTION.toLowerCase()}s also use these tools and stopped running.`}
+        </Text>
+      ) : null}
+      <Text fontSize="sm" fontWeight="semibold" mt={2}>
+        To make them run again:
+      </Text>
+      <UnorderedList mt={1}>
+        {changes.has("changed") || agents.length === 0 ? (
+          <ListItem>
+            Changed tool: open it, test it, then approve and publish it again. The agents run again on their own; they
+            need no change.
+          </ListItem>
+        ) : null}
+        {changes.has("removed") || agents.length === 0 ? (
+          <ListItem>
+            Removed tool: put it back on the MCP server and refresh, or publish a new version of the agent without it.
+          </ListItem>
+        ) : null}
+      </UnorderedList>
+    </Box>
+  );
+}
+
 function RefreshResult({ result, onDismiss }: Readonly<{ result: RefreshData; onDismiss: () => void }>) {
   const nothing = result.changes.length === 0;
+  const stopped = result.stopped_agents.length > 0 || result.other_stopped_agents > 0;
+  let status: "error" | "info" | "warning" = "warning";
+  if (stopped) status = "error";
+  else if (nothing) status = "info";
   return (
-    <Alert status={nothing ? "info" : "warning"} borderRadius="md" alignItems="flex-start" mb={4}>
+    <Alert status={status} borderRadius="md" alignItems="flex-start" mb={4}>
       <AlertIcon mt={0.5} />
       <Box flex="1">
         <AlertTitle fontSize="sm">
@@ -67,6 +123,7 @@ function RefreshResult({ result, onDismiss }: Readonly<{ result: RefreshData; on
                 </ListItem>
               ))}
             </UnorderedList>
+            <StoppedAgents result={result} />
           </AlertDescription>
         )}
       </Box>
@@ -114,7 +171,7 @@ const TOOL_COLUMNS: DataTableColumn<ToolItem>[] = [
   {
     id: "status",
     header: "Status",
-    // Fits the status badge and "Not on server" without cutting them.
+    // Fits the status badge and "Unavailable" without cutting them.
     width: "180px",
     truncate: false,
     sortable: true,
