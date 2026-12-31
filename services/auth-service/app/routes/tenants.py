@@ -348,13 +348,17 @@ async def revise_tenant_budget(
     remaining 422s (``budget_effective_from_invalid`` /
     ``budget_effective_to_invalid``).
 
-    No Application's own ₹ ever moves as a result of this revision — only
-    its allocated_percentage is recomputed, since the same ₹ is now a
-    different share of a different-sized total (``applications_recomputed``
-    reports how many actually changed; ``keys_recomputed`` is always 0 —
-    no Application's ₹ moving means nothing forces its Keys to react
-    either). Once a revision commits, it best-effort recomputes and syncs
-    the cached budget-exhausted flag on this tenant's API keys too (see
+    A funded Application's own ₹ never moves as a result of this revision —
+    only its allocated_percentage is recomputed, since the same ₹ is now a
+    different share of a different-sized total. The exception is the
+    Tenant's first non-zero budget: an Application that reserved a
+    percentage while the Tenant had no budget (so holds no ₹ yet) gets its
+    ₹ set from that percentage. ``applications_recomputed`` reports how
+    many Applications changed either way; ``keys_recomputed`` is always 0 —
+    an Application that already has Keys is funded, so its ₹ does not move
+    and nothing forces its Keys to react. Once a revision commits, it
+    best-effort recomputes and syncs the cached budget-exhausted flag on
+    this tenant's API keys too (see
     TenantService._sync_ppu_wallet_and_exhaustion).
     """
     tenant, applications_recomputed, keys_recomputed, snapshot_write_failed = (

@@ -513,13 +513,15 @@ class TenantBudgetData(BaseSchema):
     budget_effective_to: Optional[datetime] = None
     applications_recomputed: Optional[int] = Field(
         None,
-        description="Count of Applications under this Tenant whose allocated_percentage "
-        "was recomputed as a result of this revision — allocated_budget itself never "
-        "changes for any Application here, only its share of the new total.",
+        description="Count of Applications under this Tenant changed by this revision. "
+        "On the Tenant's first non-zero budget, an Application holding a reserved "
+        "allocated_percentage but no allocated_budget gets its allocated_budget set from "
+        "that percentage. Otherwise allocated_budget does not change; only the "
+        "Application's allocated_percentage (its share of the new total) is recomputed.",
     )
     keys_recomputed: Optional[int] = Field(
         None,
-        description="Always 0 — a Tenant budget revision never moves any Application's "
+        description="Always 0 — a Tenant budget revision never moves a funded Application's "
         "own ₹, so nothing ever forces an API Key to react. Kept for response-shape "
         "consistency with the Budget Allocation endpoints' own counts.",
     )

@@ -784,6 +784,163 @@ class TestTenantBudgetCascade:
         assert svc._applications.update.await_args_list[0].args[1]["allocated_percentage"] == Decimal("41.67")
 
     @pytest.mark.asyncio
+    async def test_first_assignment_funds_reserved_applications(self) -> None:
+        """AI4IDS-3975: Applications created while the Institution had no
+        budget hold a reserved percentage but a NULL ₹. The Institution's
+        first assignment derives each one's ₹ from its reserved percentage,
+        so Keys can be created under it."""
+        svc = _svc()
+        app1 = _application(1, allocated_budget=None, allocated_percentage=Decimal("50"))
+        app2 = _application(2, allocated_budget=None, allocated_percentage=Decimal("30"))
+        svc._applications.lock_tenant_applications = AsyncMock(return_value=[app1, app2])
+        svc._applications.update = AsyncMock()
+        svc._api_keys.list_by_applications = AsyncMock(return_value=[])
+
+        with patch("app.services.budget_usage.fetch_budget_usage", AsyncMock(return_value={})):
+            applications_recomputed, keys_recomputed, snapshot_writes = (
+                await svc.cascade_tenant_budget_revision(
+                    101, Decimal("100000"), _user(), None, fund_reservations=True
+                )
+            )
+
+        assert applications_recomputed == 2
+        assert (keys_recomputed, snapshot_writes) == (0, {})
+        updates_by_app = {
+            call.args[0].id: call.args[1] for call in svc._applications.update.await_args_list
+        }
+        assert updates_by_app[1]["allocated_budget"] == Decimal("50000.00")
+        assert updates_by_app[1]["allocated_percentage"] == Decimal("50.00")
+        assert updates_by_app[2]["allocated_budget"] == Decimal("30000.00")
+        assert updates_by_app[2]["allocated_percentage"] == Decimal("30.00")
+
+    @pytest.mark.asyncio
+    async def test_first_assignment_skips_inactive_and_unreserved_applications(self) -> None:
+        """Only an ACTIVE Application with a reserved percentage is funded:
+        one with no percentage at all, or one that's INACTIVE, is left
+        unwritten."""
+        svc = _svc()
+        reserved = _application(1, allocated_budget=None, allocated_percentage=Decimal("40"))
+        unreserved = _application(2, allocated_budget=None, allocated_percentage=None)
+        inactive = _application(
+            3, allocated_budget=None, allocated_percentage=Decimal("20"),
+            status=ApplicationStatus.INACTIVE,
+        )
+        svc._applications.lock_tenant_applications = AsyncMock(
+            return_value=[reserved, unreserved, inactive]
+        )
+        svc._applications.update = AsyncMock()
+        svc._api_keys.list_by_applications = AsyncMock(return_value=[])
+
+        with patch("app.services.budget_usage.fetch_budget_usage", AsyncMock(return_value={})):
+            applications_recomputed, _, _ = await svc.cascade_tenant_budget_revision(
+                101, Decimal("1000"), _user(), None, fund_reservations=True
+            )
+
+        assert applications_recomputed == 1
+        svc._applications.update.assert_awaited_once()
+        written_app, data = svc._applications.update.await_args.args
+        assert written_app.id == 1
+        assert data["allocated_budget"] == Decimal("400.00")
+
+    @pytest.mark.asyncio
+    async def test_first_assignment_rejected_when_reservations_exceed_the_new_total(self) -> None:
+        """Reservations are funded through resolve_level, so they still have
+        to fit inside the new total: 70% + 50% can't both be funded."""
+        svc = _svc()
+        app1 = _application(1, allocated_budget=None, allocated_percentage=Decimal("70"))
+        app2 = _application(2, allocated_budget=None, allocated_percentage=Decimal("50"))
+        svc._applications.lock_tenant_applications = AsyncMock(return_value=[app1, app2])
+        svc._applications.update = AsyncMock()
+        svc._api_keys.list_by_applications = AsyncMock(return_value=[])
+
+        new_total, user = Decimal("100000"), _user()
+
+        with patch("app.services.budget_usage.fetch_budget_usage", AsyncMock(return_value={})):
+            with pytest.raises(ValidationError) as exc:
+                await svc.cascade_tenant_budget_revision(
+                    101, new_total, user, None, fund_reservations=True
+                )
+
+        assert exc.value.code == "ALLOCATION_TOTAL_EXCEEDED"
+        svc._applications.update.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_first_assignment_funds_reservations_stored_at_zero_rupees(self) -> None:
+        """An Application reserved while the Institution's budget was ₹0
+        (not NULL) is stored with ₹0. It is just as unfunded as a NULL one,
+        so the first non-zero budget funds it too. A ₹0 Application with a
+        0% reservation has nothing to fund and is left alone."""
+        svc = _svc()
+        at_zero = _application(1, allocated_budget=Decimal("0"), allocated_percentage=Decimal("50"))
+        zero_pct = _application(2, allocated_budget=Decimal("0"), allocated_percentage=Decimal("0"))
+        svc._applications.lock_tenant_applications = AsyncMock(return_value=[at_zero, zero_pct])
+        svc._applications.update = AsyncMock()
+        svc._api_keys.list_by_applications = AsyncMock(return_value=[])
+
+        with patch("app.services.budget_usage.fetch_budget_usage", AsyncMock(return_value={})):
+            await svc.cascade_tenant_budget_revision(
+                101, Decimal("1000"), _user(), None, fund_reservations=True
+            )
+
+        funded = [
+            call.args[1] for call in svc._applications.update.await_args_list
+            if call.args[0].id == 1
+        ]
+        assert funded[0]["allocated_budget"] == Decimal("500.00")
+        assert funded[0]["allocated_percentage"] == Decimal("50.00")
+
+    @pytest.mark.asyncio
+    async def test_first_assignment_keeps_the_reserved_percentage_on_a_small_budget(self) -> None:
+        """12.5% of ₹1 is ₹0.12 once rounded down, which reads back as
+        12.00%. The stored % stays the 12.5% the admin reserved."""
+        svc = _svc()
+        app = _application(1, allocated_budget=None, allocated_percentage=Decimal("12.5"))
+        svc._applications.lock_tenant_applications = AsyncMock(return_value=[app])
+        svc._applications.update = AsyncMock()
+        svc._api_keys.list_by_applications = AsyncMock(return_value=[])
+
+        with patch("app.services.budget_usage.fetch_budget_usage", AsyncMock(return_value={})):
+            await svc.cascade_tenant_budget_revision(
+                101, Decimal("1"), _user(), None, fund_reservations=True
+            )
+
+        funded = svc._applications.update.await_args_list[0].args[1]
+        assert funded["allocated_budget"] == Decimal("0.12")
+        assert funded["allocated_percentage"] == Decimal("12.5")
+
+    @pytest.mark.asyncio
+    async def test_first_assignment_accepts_a_100_percent_split_that_does_not_divide_evenly(self) -> None:
+        """33.33% + 33.33% + 33.34% of ₹12,550 rounded half up is ₹12,550.01,
+        a paisa over the budget. Each share is rounded down instead, so the
+        split fits and the assignment succeeds."""
+        svc = _svc()
+        apps = [
+            _application(1, allocated_budget=None, allocated_percentage=Decimal("33.33")),
+            _application(2, allocated_budget=None, allocated_percentage=Decimal("33.33")),
+            _application(3, allocated_budget=None, allocated_percentage=Decimal("33.34")),
+        ]
+        svc._applications.lock_tenant_applications = AsyncMock(return_value=apps)
+        svc._applications.update = AsyncMock()
+        svc._api_keys.list_by_applications = AsyncMock(return_value=[])
+
+        with patch("app.services.budget_usage.fetch_budget_usage", AsyncMock(return_value={})):
+            applications_recomputed, _, _ = await svc.cascade_tenant_budget_revision(
+                101, Decimal("12550"), _user(), None, fund_reservations=True
+            )
+
+        assert applications_recomputed == 3
+        updates_by_app = {
+            call.args[0].id: call.args[1] for call in svc._applications.update.await_args_list
+        }
+        assert updates_by_app[1]["allocated_budget"] == Decimal("4182.91")
+        assert updates_by_app[2]["allocated_budget"] == Decimal("4182.91")
+        assert updates_by_app[3]["allocated_budget"] == Decimal("4184.17")
+        assert sum(u["allocated_budget"] for u in updates_by_app.values()) <= Decimal("12550")
+        assert [updates_by_app[i]["allocated_percentage"] for i in (1, 2, 3)] == [
+            Decimal("33.33"), Decimal("33.33"), Decimal("33.34"),
+        ]
+
+    @pytest.mark.asyncio
     async def test_no_applications_under_tenant_is_a_no_op(self) -> None:
         svc = _svc()
         svc._applications.lock_tenant_applications = AsyncMock(return_value=[])
