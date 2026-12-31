@@ -890,6 +890,25 @@ class TestTenantBudgetCascade:
         assert funded[0]["allocated_percentage"] == Decimal("50.00")
 
     @pytest.mark.asyncio
+    async def test_first_assignment_keeps_the_reserved_percentage_on_a_small_budget(self) -> None:
+        """12.5% of ₹1 is ₹0.12 once rounded down, which reads back as
+        12.00%. The stored % stays the 12.5% the admin reserved."""
+        svc = _svc()
+        app = _application(1, allocated_budget=None, allocated_percentage=Decimal("12.5"))
+        svc._applications.lock_tenant_applications = AsyncMock(return_value=[app])
+        svc._applications.update = AsyncMock()
+        svc._api_keys.list_by_applications = AsyncMock(return_value=[])
+
+        with patch("app.services.budget_usage.fetch_budget_usage", AsyncMock(return_value={})):
+            await svc.cascade_tenant_budget_revision(
+                101, Decimal("1"), _user(), None, fund_reservations=True
+            )
+
+        funded = svc._applications.update.await_args_list[0].args[1]
+        assert funded["allocated_budget"] == Decimal("0.12")
+        assert funded["allocated_percentage"] == Decimal("12.5")
+
+    @pytest.mark.asyncio
     async def test_first_assignment_accepts_a_100_percent_split_that_does_not_divide_evenly(self) -> None:
         """33.33% + 33.33% + 33.34% of ₹12,550 rounded half up is ₹12,550.01,
         a paisa over the budget. Each share is rounded down instead, so the

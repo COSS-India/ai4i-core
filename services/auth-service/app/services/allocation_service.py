@@ -555,12 +555,15 @@ class AllocationService:
             parent_label=f"{tenant_name}'s Institution Budget",
         )
         reserved_by_id = {app.id: app for app in reserved}
+        # The reserved % is stored as the admin entered it. row.percentage
+        # is worked back from the rounded-down ₹, so on a small budget it
+        # drifts (12.5% of ₹1 is ₹0.12, which reads back as 12.00%).
         for row in funded_reservations:
             await self._applications.update(
                 reserved_by_id[row.id],
                 {
                     "allocated_budget": row.amount,
-                    "allocated_percentage": row.percentage,
+                    "allocated_percentage": reserved_by_id[row.id].allocated_percentage,
                     "updated_by": current_user.id,
                 },
             )

@@ -642,7 +642,7 @@ export default function TenantManagementTab({
           res.applications_recomputed,
           // Same rule as the backend's fund_reservations: the budget
           // goes from nothing (NULL is shown as 0) to above 0.
-          !(Number(manageTenant.allocated_budget) > 0) && (topUp ?? 0) > 0,
+          (Number(manageTenant.allocated_budget) || 0) <= 0 && (topUp ?? 0) > 0,
         ),
         status: "success",
         duration: 5000,
