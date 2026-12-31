@@ -59,6 +59,8 @@ from app.registry.schemas.tool import (
     ChangedTool,
     CredentialState,
     RefreshData,
+    StoppedAgent,
+    StoppedAgentTool,
     ReviewBody,
     TestCallResult,
     ToolCatalogItem,
@@ -651,6 +653,26 @@ def _apply_definition(tool: Tool, d: Discovered, actor: Optional[str]) -> None:
     _back_to_draft(tool)
 
 
+async def _stopped_agents(
+    repo: ToolRepository, scope: CallerScope, changes: List[ChangedTool]
+) -> Tuple[List[StoppedAgent], int]:
+    """The active agents a refresh stopped: their published version binds a
+    tool that changed (back to draft) or was removed, so resolve refuses their
+    runs. The caller's own are named (every one for ADMIN); other
+    institutions' are only counted."""
+    hit = {c.tool_id: c for c in changes if c.change in ("changed", "removed")}
+    named: Dict[UUID, StoppedAgent] = {}
+    others: set = set()
+    for agent_id, name, tenant_id, tool_id in await repo.active_agents_binding(hit):
+        if not (scope.is_admin or tenant_id == scope.tenant_id):
+            others.add(agent_id)
+            continue
+        agent = named.setdefault(agent_id, StoppedAgent(agent_id=agent_id, name=name, tools=[]))
+        c = hit[tool_id]
+        agent.tools.append(StoppedAgentTool(tool_id=c.tool_id, name=c.name, change=c.change))
+    return list(named.values()), len(others)
+
+
 async def refresh_server(
     session: AsyncSession,
     scope: CallerScope,
@@ -724,7 +746,13 @@ async def refresh_server(
         server.version += 1
         server.updated_by = actor
     await session.flush()
-    data = RefreshData(server=await _server_detail(repo, scope, server), changes=changes)
+    stopped, other_stopped = await _stopped_agents(repo, scope, changes)
+    data = RefreshData(
+        server=await _server_detail(repo, scope, server),
+        changes=changes,
+        stopped_agents=stopped,
+        other_stopped_agents=other_stopped,
+    )
     await session.commit()
     return data
 

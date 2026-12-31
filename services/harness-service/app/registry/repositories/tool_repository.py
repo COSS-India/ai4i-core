@@ -8,7 +8,7 @@ from uuid import UUID
 from sqlalchemy import and_, delete, false, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.registry.models.agent import Agent, AgentTool, AgentVersion
+from app.registry.models.agent import Agent, AgentStatus, AgentTool, AgentVersion
 from app.registry.models.tool import (
     TOOL_IN_REVIEW_STATUSES,
     RegistryVersionStatus,
@@ -155,6 +155,27 @@ class ToolRepository:
         )
         versions, tenants = (await self._db.execute(stmt)).one()
         return int(versions), int(tenants)
+
+    async def active_agents_binding(self, tool_ids: Iterable[UUID]) -> List[Tuple[UUID, str, int, UUID]]:
+        """(agent id, name, tenant, tool id) of each active agent whose runnable
+        version binds one of the tools, by agent name."""
+        ids = list(tool_ids)
+        if not ids:
+            return []
+        stmt = (
+            select(Agent.id, Agent.name, Agent.tenant_id, AgentTool.tool_id)
+            .distinct()
+            .select_from(AgentTool)
+            .join(AgentVersion, AgentVersion.id == AgentTool.agent_version_id)
+            .join(Agent, Agent.id == AgentVersion.agent_id)
+            .where(
+                AgentTool.tool_id.in_(ids),
+                AgentVersion.status.in_(RUNNABLE_VERSION_STATUSES),
+                Agent.status == AgentStatus.ACTIVE.value,
+            )
+            .order_by(Agent.name)
+        )
+        return [tuple(r) for r in (await self._db.execute(stmt)).all()]
 
     async def owner_public_agents(self, server_id: UUID, owner_tenant_id: int) -> List[str]:
         """Names of the owner's public agents whose runnable versions bind a

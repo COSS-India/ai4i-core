@@ -325,6 +325,51 @@ class TestResolve:
         agent = await resolve.resolve_agent(session, created.agent.id, TENANT_A, None)
         assert agent.unavailable_tools == []
 
+    async def test_a_refresh_names_the_agents_it_stops_and_why(self, session, gateway):
+        gateway.upstream.tools = [usage_tool(), usage_tool("get_rates")]
+        server = await register(session, gateway)
+        ids = {t.name: t.id for t in server.tools}
+        for tool_id in ids.values():
+            await publish_tool(session, gateway, tool_id)
+        service_id = await model_service(session)
+        both = await agent_service.create_agent(
+            session, A, agent_body(service_id, [(ids["get_usage"], "get_usage"), (ids["get_rates"], "get_rates")], name="both")
+        )
+        await publish_agent(session, gateway, both.agent.id)
+        rates = await agent_service.create_agent(session, A, agent_body(service_id, [(ids["get_rates"], "get_rates")], name="rates"))
+        await publish_agent(session, gateway, rates.agent.id)
+        # Never published: it doesn't run anyway, so the refresh didn't stop it.
+        await agent_service.create_agent(session, A, agent_body(service_id, [(ids["get_usage"], "get_usage")], name="draft-only"))
+
+        gateway.upstream.tools = [usage_tool(description="Usage, in INR")]  # get_usage changed, get_rates gone
+        refreshed = await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
+
+        stopped = {a.name: sorted((t.name, t.change) for t in a.tools) for a in refreshed.stopped_agents}
+        assert stopped == {
+            "both": [("get_rates", "removed"), ("get_usage", "changed")],
+            "rates": [("get_rates", "removed")],
+        }
+        assert refreshed.other_stopped_agents == 0
+        agent = await resolve.resolve_agent(session, both.agent.id, TENANT_A, None)
+        assert len(agent.unavailable_tools) == 2
+
+    async def test_a_refresh_without_changes_stops_no_agent(self, session, gateway):
+        server, tool = await published_server(session, gateway)
+        created = await _agent(session, gateway, tool.id)
+        await publish_agent(session, gateway, created.agent.id)
+        refreshed = await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
+        assert refreshed.stopped_agents == [] and refreshed.other_stopped_agents == 0
+
+    async def test_other_institutions_stopped_agents_are_counted_not_named(self, session, gateway):
+        server, tool = await published_server(session, gateway)
+        created = await _agent(session, gateway, tool.id, scope=B)
+        await tool_service.set_credential(session, B, server.id, ToolCredentialSet(api_key=KEY_B))
+        await publish_agent(session, gateway, created.agent.id, scope=B, arguments={"get_usage": {"month": "2026-12"}})
+        gateway.upstream.tools = [usage_tool(description="Usage, in INR")]
+        refreshed = await tool_service.refresh_server(session, A, server.id, gateway.discoverer)
+        assert refreshed.stopped_agents == []
+        assert refreshed.other_stopped_agents == 1
+
     async def test_an_agent_bound_to_a_removed_tool_is_not_published(self, session, gateway):
         server, tool = await published_server(session, gateway)
         created = await _agent(session, gateway, tool.id)

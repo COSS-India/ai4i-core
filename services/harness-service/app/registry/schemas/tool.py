@@ -480,9 +480,32 @@ class ChangedTool(BaseModel):
     change: Literal["added", "changed", "removed", "restored"]
 
 
+class StoppedAgentTool(BaseModel):
+    """A tool the agent binds that it can't call after the refresh:
+    ``changed`` until the tool is approved and published again, ``removed``
+    until the server lists it again."""
+
+    tool_id: UUID
+    name: str
+    change: Literal["changed", "removed"]
+
+
+class StoppedAgent(BaseModel):
+    """An active agent whose published version binds a changed or removed
+    tool: its runs are refused until each of those tools can be called again."""
+
+    agent_id: UUID
+    name: str
+    tools: List[StoppedAgentTool]
+
+
 class RefreshData(BaseModel):
     server: ToolServerDetail
     changes: List[ChangedTool]
+    # The caller's own agents (every agent for ADMIN) the refresh stopped.
+    stopped_agents: List[StoppedAgent] = []
+    # Other institutions' agents it stopped: counted, not named.
+    other_stopped_agents: int = 0
 
 
 # ── tool-gateway discovery ───────────────────────────────────────────────────
