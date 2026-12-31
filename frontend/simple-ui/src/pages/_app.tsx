@@ -58,6 +58,9 @@ const layoutRoutes = [
   '/notifications-alerts',
   '/tier-management',
   '/policy-management',
+  '/agents',
+  '/tools',
+  '/skills',
 ];
 
 export default function MyApp({

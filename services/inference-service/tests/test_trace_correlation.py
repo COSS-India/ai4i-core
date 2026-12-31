@@ -106,6 +106,29 @@ class TestGetContextAttributes:
 # ── KafkaSpanExporter ─────────────────────────────────────────────────────────
 
 class TestKafkaSpanExporter:
+    def test_failed_producer_init_is_retried_from_export(self):
+        """Kafka not up at startup must not disable span export (and billing) for the process lifetime."""
+        mock_producer = MagicMock()
+        with patch("trace.setup.settings") as s:
+            s.KAFKA_ENABLED = True
+            s.KAFKA_TOPIC_OTEL_TRACE = "kafka-topic-otel-trace"
+            s.KAFKA_SERVER = "localhost:9092"
+            s.SERVICE_NAME = "inference-service"
+            from trace.setup import KafkaSpanExporter
+            with patch("kafka.KafkaProducer", side_effect=Exception("NoBrokersAvailable")):
+                exporter = KafkaSpanExporter()
+            span = _mock_span(attrs={"correlation_id": CORR_ID})
+            with patch("kafka.KafkaProducer", return_value=mock_producer) as factory, \
+                    patch("trace.setup.time.monotonic", return_value=exporter._next_init_at - 1):
+                exporter.export([span])  # still inside the retry interval: no new attempt
+                factory.assert_not_called()
+            mock_producer.send.assert_not_called()
+            with patch("kafka.KafkaProducer", return_value=mock_producer), \
+                    patch("trace.setup.time.monotonic", return_value=exporter._next_init_at):
+                exporter.export([span])
+        mock_producer.send.assert_called_once()
+        assert mock_producer.send.call_args[1]["value"]["context"]["trace_id"] == CORR_ID
+
     def test_sends_correlation_id_as_trace_id_to_kafka(self):
         exporter, mock_producer = _make_exporter()
         span = _mock_span(attrs={"correlation_id": CORR_ID, "status": "success"})

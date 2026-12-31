@@ -3,6 +3,7 @@ in bootstrap/config.py — topics, service URLs and domain constants are
 per-consumer (ARCHITECTURE.md §3.1/§5)."""
 from __future__ import annotations
 
+from decimal import Decimal
 from functools import lru_cache
 
 from pydantic import Field
@@ -55,6 +56,13 @@ class Settings(BaseSettings):
     )
     NOTIFICATION_PRODUCER_ENABLED: bool = Field(
         False, description="Feature flag for the notification-event producer side-channel."
+    )
+    TOOL_CALL_UNIT_RATE: Decimal = Field(
+        Decimal("0"),
+        ge=0,
+        description="₹ per agent tool call (inference type tool_call). tool_call events "
+        "carry no mm_services row to price them from; 0 records and counts them "
+        "without charging the budget.",
     )
     AUTH_SERVICE_DB: str = Field(
         default="ai4iplatform_auth",

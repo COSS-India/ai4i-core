@@ -163,3 +163,39 @@ export function getMeteringRoleViewConfig(roles?: string[]): MeteringRoleViewCon
     defaultView: "adopter",
   };
 }
+
+/**
+ * Agentic framework permissions (auth-service). The UI gates on the user's
+ * permission names from GET /auth/me, never on role names, so a change to
+ * which roles hold them needs no UI change.
+ */
+export const AgenticPermission = {
+  toolsRead: "tools.read",
+  toolsWrite: "tools.write",
+  toolsPublish: "tools.publish",
+  agentsRead: "agents.read",
+  agentsWrite: "agents.write",
+  agentsPublish: "agents.publish",
+  agentsRun: "agents.run",
+} as const;
+
+export type AgenticPermissionName = (typeof AgenticPermission)[keyof typeof AgenticPermission];
+
+export function hasPermission(permissions: readonly string[] | undefined, name: AgenticPermissionName): boolean {
+  return Boolean(permissions?.includes(name));
+}
+
+/** Tools and skills pages (tools.read). */
+export function canReadTools(permissions?: readonly string[]): boolean {
+  return hasPermission(permissions, AgenticPermission.toolsRead);
+}
+
+/** Agents pages (agents.read). */
+export function canReadAgents(permissions?: readonly string[]): boolean {
+  return hasPermission(permissions, AgenticPermission.agentsRead);
+}
+
+/** PATCH /models/{id}/tool-capability: model.update at the edge and ADMIN in platform-core. */
+export function canSetModelToolCapability(roles?: string[]): boolean {
+  return isPlatformAdminUser(roles);
+}

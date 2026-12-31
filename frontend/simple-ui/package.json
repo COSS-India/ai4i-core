@@ -24,7 +24,9 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-icons": "^4.7.1",
+    "react-markdown": "^10.1.0",
     "recharts": "^2.15.4",
+    "remark-gfm": "^4.0.1",
     "socket.io-client": "4.8.4",
     "zod": "4.6.6"
   },

@@ -16,6 +16,8 @@ export interface User {
   avatar_url?: string;
   preferences?: Record<string, any>;
   roles?: string[];
+  /** Permission names from GET /auth/me (e.g. tools.write, agents.run). */
+  permissions?: string[];
   tenant_id?: string | null;
   is_tenant_active?: boolean | null;
   /** auth-service `creation_type` (default | google | tenant). */

@@ -42,7 +42,12 @@ from app.models.model_management.model import Model, VersionStatus
 from app.repositories.model_management.model_repository import ModelListFilters, ModelRepository
 from app.repositories.model_management.service_repository import ServiceRepository
 from app.schemas.enums.model_management import VersionStatusEnum
-from app.schemas.model_management.model import ModelCreateRequest, ModelUpdateRequest
+from app.schemas.model_management.model import (
+    ModelCreateRequest,
+    ModelUpdateRequest,
+    ToolCapabilityData,
+    ToolCapabilityUpdate,
+)
 from app.services.cache_service import CacheService
 from .serializers import model_to_dict
 from app.utils.hashing import generate_model_id
@@ -81,6 +86,21 @@ class ModelService:
         self._models = model_repo
         self._services = service_repo
         self._cache = cache
+
+    async def set_tool_capability(
+        self, model_id: str, body: ToolCapabilityUpdate, actor: Optional[str]
+    ) -> ToolCapabilityData:
+        """Sets the flags on the one mm_models row with this model_id (each model
+        version has its own), then drops the model's cached entries."""
+        updated = await self._models.set_tool_capability(
+            model_id, body.supports_tools, body.supports_parallel_tool_calls, actor
+        )
+        if updated == 0:
+            await self._models.rollback()
+            raise EntityNotFoundError(f"Model '{model_id}'")
+        await self._models.commit()
+        await self._cache.invalidate_all_versions(model_id)
+        return ToolCapabilityData(model_id=model_id, **body.model_dump())
 
     # ── Reads ──
 

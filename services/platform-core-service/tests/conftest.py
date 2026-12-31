@@ -59,7 +59,11 @@ class _AppError(Exception):
 class _EntityNotFoundError(_AppError): pass
 class _DuplicateEntityError(_AppError): pass
 class _EntityInUseError(_AppError): pass
-class _ValidationError(_AppError): pass
+class _ValidationError(_AppError):
+    def __init__(self, message: str = "Validation failed.", code: str = "VALIDATION_ERROR", errors=None, **kw):
+        super().__init__(message, code, **kw)
+        self.errors = errors or []
+
 class _InsufficientPermissionsError(_AppError): pass
 class _ServiceError(_AppError): pass
 class _ModelNotFoundError(_AppError): pass
@@ -212,6 +216,7 @@ _deps_stub.get_model_service = MagicMock()
 _deps_stub.ServiceService = MagicMock
 _deps_stub.get_service_service = MagicMock()
 _deps_stub.get_metering_service = MagicMock()
+_deps_stub.get_cache_service = MagicMock()
 # app/routes/service.py's availability column (GET /services?columns=...,availability)
 # looks this up directly (not via Depends) — tests that exercise it monkeypatch
 # this name on the loaded route module with their own mock PrometheusClient.

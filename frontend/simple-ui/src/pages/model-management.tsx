@@ -26,6 +26,8 @@ import ModelForm from "../components/model-management/ModelForm";
 import ModelListColumnPicker from "../components/model-management/ModelListColumnPicker";
 import ModelStatusConfirmDialog from "../components/model-management/ModelStatusConfirmDialog";
 import ModelViewActions from "../components/model-management/ModelViewActions";
+import ModelViewExtra from "../components/model-management/ModelViewExtra";
+import type { ToolCapabilityData } from "../services/agentRegistryService";
 import { buildModelToolbarFilterDefs } from "../components/model-management/modelToolbarFilters";
 import { validateModelData } from "../components/model-management/modelJsonValidation";
 import {
@@ -57,7 +59,7 @@ import {
   SERVICES_ALL_STALE_MS,
 } from "../services/servicesManagementService";
 import { useAuth } from "../hooks/useAuth";
-import { isRegistryReadOnlyUser, userHasRole } from "../utils/rbac";
+import { canSetModelToolCapability, isRegistryReadOnlyUser, userHasRole } from "../utils/rbac";
 import { useSessionExpiry } from "../hooks/useSessionExpiry";
 import { parseError, showError } from "../utils/errorHandler";
 import { MODEL_SAMPLES, type ModelSampleKind } from "../utils/sampleModelJson";
@@ -103,6 +105,21 @@ type Model = ModelDetails & {
   source: string;
   task: NonNullable<ModelDetails["task"]>;
 };
+
+/** A non-empty `?modelId=` that is not the model already opened from it. */
+function isNewReturnModelId(raw: unknown, loadedId: string | null): raw is string {
+  return typeof raw === "string" && raw !== "" && raw !== loadedId;
+}
+
+type ReturnModelResult = { model: Model } | { error: unknown };
+
+/** Loads a model by id; never rejects, so the caller checks staleness once. */
+function fetchReturnModel(modelId: string): Promise<ReturnModelResult> {
+  return getModelById(modelId).then(
+    (model) => ({ model: model as unknown as Model }),
+    (error: unknown) => ({ error }),
+  );
+}
 
 /** Rows arrive sorted from GET /models/list; the sort hook only tracks the header state. */
 const NO_CLIENT_SORT_ACCESSORS: Record<string, (row: Model) => string | number> = {};
@@ -181,23 +198,25 @@ const ModelManagementPage: React.FC = () => {
   // modelId stays in the URL so refresh reopens this model. Row-open views do not use it.
   useEffect(() => {
     const raw = router.query.modelId;
-    if (typeof raw !== "string" || !raw) return;
-    if (loadedReturnModelIdRef.current === raw) return;
-    if (!checkSessionExpiry()) return;
+    if (!isNewReturnModelId(raw, loadedReturnModelIdRef.current) || !checkSessionExpiry()) return;
 
     const gen = modelReturnGenRef.current;
     const queryAtStart = { ...router.query } as Record<string, string>;
     loadedReturnModelIdRef.current = raw;
     let settled = false;
     let cancelled = false;
-    (async () => {
-      try {
-        const model = await getModelById(raw);
-        if (cancelled || gen !== modelReturnGenRef.current) return;
-        settled = true;
-        setSelectedModel(model as unknown as Model);
-        setIsViewingModel(true);
-        if (queryAtStart.tab === "2") return;
+    void fetchReturnModel(raw).then((result) => {
+      // A newer open or close superseded this request.
+      if (cancelled || gen !== modelReturnGenRef.current) return;
+      settled = true;
+      if ("error" in result) {
+        loadedReturnModelIdRef.current = null;
+        showToast({ type: "error", message: parseError(result.error).message });
+        return;
+      }
+      setSelectedModel(result.model);
+      setIsViewingModel(true);
+      if (queryAtStart.tab !== "2") {
         router.replace(
           {
             pathname: "/model-management",
@@ -206,14 +225,8 @@ const ModelManagementPage: React.FC = () => {
           undefined,
           { shallow: true },
         );
-      } catch (error) {
-        if (cancelled || gen !== modelReturnGenRef.current) return;
-        settled = true;
-        loadedReturnModelIdRef.current = null;
-        const { message } = parseError(error);
-        showToast({ type: "error", message });
       }
-    })();
+    });
     return () => {
       cancelled = true;
       if (!settled && loadedReturnModelIdRef.current === raw) {
@@ -822,6 +835,16 @@ const ModelManagementPage: React.FC = () => {
   // The view drawer wins when both are open.
   const isCreateDrawerOpen =
     isCreateOpen && !isRegistryReadOnly && !(isViewingModel && selectedModel);
+  const handleToolCapabilitySaved = (saved: ToolCapabilityData) =>
+    setSelectedModel((current) =>
+      current && current.modelId === saved.model_id
+        ? {
+            ...current,
+            supportsTools: saved.supports_tools,
+            supportsParallelToolCalls: saved.supports_parallel_tool_calls,
+          }
+        : current,
+    );
   const openCreateServiceForModel = (modelId: string) => {
     const returnTo = `/model-management?modelId=${encodeURIComponent(modelId)}`;
     router.push(
@@ -940,10 +963,10 @@ const ModelManagementPage: React.FC = () => {
               mode="view"
               model={selectedModel}
               extra={
-                <ModelExtraDetails
-                  trainingDataset={selectedModel.trainingDataset}
-                  adapterConfig={selectedModel.adapterConfig}
-                  schema={selectedModel.schema}
+                <ModelViewExtra
+                  model={selectedModel}
+                  canSetToolCapability={canSetModelToolCapability(user?.roles)}
+                  onToolCapabilitySaved={handleToolCapabilitySaved}
                 />
               }
             />

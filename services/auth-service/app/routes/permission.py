@@ -58,12 +58,13 @@ async def list_inference_permissions(
     _admin: User = Depends(require_any_role(RoleName.ADMIN, RoleName.MODERATOR, RoleName.TENANT_ADMIN)),
     svc: RoleService = Depends(get_role_service),
 ):
-    """Return slim inference-permission entries for the API-key create UI.
+    """Return slim permission entries for the API-key create UI: inference
+    permissions plus agents.run (lets a key start agent runs).
 
     Each item is `{name, label}` only — no internal DB fields. Requires
     ADMIN, MODERATOR, or TENANT_ADMIN.
     """
-    permissions = await svc.list_inference_permissions()
+    permissions = await svc.list_api_key_permissions()
     items = [
         InferencePermissionResponse(name=p.name, label=permission_display_label(p.name))
         for p in permissions

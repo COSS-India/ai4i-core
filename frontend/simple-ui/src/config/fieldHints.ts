@@ -490,4 +490,64 @@ export const FIELD_HINTS = {
     evalInterval: { tip: "How often the condition is checked." },
     forDuration: { tip: "How long the condition must stay true." },
   },
+  toolServer: {
+    name: {
+      placeholder: "e.g. in.acme.crm",
+      tip: `Unique name for this server in your ${org}.`,
+      helper: "Reverse-DNS · lowercase letters, digits, hyphens and dots",
+    },
+    sourceType: { tip: "How the platform discovers this server's tools." },
+    endpointUrl: {
+      placeholder: "https://tools.example.com/mcp",
+      tip: "Where tool calls are sent.",
+      helper: "https only · must resolve to a public address",
+    },
+    openapiDoc: {
+      tip: "Each operation with an operationId becomes a tool.",
+      helper: "OpenAPI document as JSON",
+    },
+    pythonCode: {
+      tip: "Each public method of its class Tools becomes a tool. It runs in the platform's sandbox.",
+      helper: "Open WebUI tool format · standard library only · call APIs with http_request",
+    },
+    pythonEndpointUrl: {
+      placeholder: "https://api.example.com",
+      tip: "The API the script calls. The API key is added only to requests to this host.",
+      helper: "Optional · needed for an API key",
+    },
+    credential: {
+      tip: `Your ${org}'s key, sent with each of its calls. Stored encrypted. Every ${org} using the server sets its own.`,
+    },
+    headerName: {
+      placeholder: "e.g. X-Api-Key",
+      tip: "Header that carries the key.",
+      helper: "Usually X-Api-Key, or Authorization for bearer and basic",
+    },
+    authScheme: { tip: "How the key is written in its header." },
+    secret: {
+      tip: "Write-only. It can't be viewed after saving.",
+      helper: "Sent exactly as entered in the header",
+      schemeHelper: "The token, or user:password for Basic; the platform adds the scheme",
+    },
+
+  },
+  agent: {
+    name: {
+      placeholder: "e.g. usage-helper",
+      tip: `Unique name for this agent in your ${org}.`,
+      helper: "Up to 64 characters · letters, digits, - and _ · can't be changed",
+    },
+    model: { tip: "Published LLM service the agent calls. Its model must support tool calling." },
+    instructions: { tip: "System instructions the model follows on every run." },
+    temperature: { tip: "Sampling temperature." },
+    maxTokens: { tip: "Maximum tokens per model response." },
+    parallelToolCalls: { tip: "Let the model request several tool calls in one step. The model must support it." },
+    maxSteps: { tip: "Model calls allowed per run." },
+    maxToolCalls: { tip: "Tool calls allowed per run." },
+    maxInputTokens: { tip: "Input tokens allowed across the run." },
+    maxOutputTokens: { tip: "Output tokens allowed across the run." },
+    maxWallClock: { tip: "Seconds before the run expires." },
+    maxRepeats: { tip: "Identical tool calls allowed before the call is refused." },
+    exposedName: { tip: "Tool name the model sees.", helper: "Letters, digits, - and _ · unique per version" },
+  },
 } as const;

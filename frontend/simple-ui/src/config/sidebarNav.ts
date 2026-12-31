@@ -3,8 +3,11 @@
 import { IconType } from "react-icons";
 import {
   IoAppsOutline,
+  IoBuildOutline,
+  IoChatbubblesOutline,
   IoCompassOutline,
   IoDocumentTextOutline,
+  IoExtensionPuzzleOutline,
   IoKeyOutline,
   IoNotificationsOutline,
   IoPeopleOutline,
@@ -16,6 +19,8 @@ import {
 } from "react-icons/io5";
 import {
   canAccessInstitutionManagement,
+  canReadAgents,
+  canReadTools,
   canAccessServicesManagement,
   canAccessNotificationsAlerts,
   canAccessUsageDashboard,
@@ -117,6 +122,27 @@ const NAV_ITEMS = {
     icon: IoShieldOutline,
     requiresAuth: true,
   },
+  [TABS.agents]: {
+    label: "Agents",
+    shortLabel: "Agents",
+    path: `/${TABS.agents}`,
+    icon: IoChatbubblesOutline,
+    requiresAuth: true,
+  },
+  [TABS.tools]: {
+    label: "Tools",
+    shortLabel: "Tools",
+    path: `/${TABS.tools}`,
+    icon: IoBuildOutline,
+    requiresAuth: true,
+  },
+  [TABS.skills]: {
+    label: "Skills",
+    shortLabel: "Skills",
+    path: `/${TABS.skills}`,
+    icon: IoExtensionPuzzleOutline,
+    requiresAuth: true,
+  },
 } satisfies Record<string, NavItemDef>;
 
 export type NavItemId = keyof typeof NAV_ITEMS;
@@ -149,11 +175,19 @@ export interface NavSection {
   items: NavItem[];
 }
 
+/** The section the sidebar's Harness switch shows or hides. */
+export const HARNESS_SECTION_ID = "harness";
+
 /** Roles without a dedicated layout (User, Guest, Usage Viewer, signed out). */
 const DEFAULT_NAV: NavLayout = {
   useShortLabels: false,
   sections: [
     { id: "try", label: "Try", items: [{ id: TABS.home }] },
+    {
+      id: HARNESS_SECTION_ID,
+      label: "Harness",
+      items: [{ id: TABS.agents }, { id: TABS.tools }, { id: TABS.skills }],
+    },
     {
       id: "monitor",
       label: "Monitor",
@@ -187,6 +221,11 @@ const DEFAULT_NAV: NavLayout = {
 const ADOPTER_ADMIN_NAV: NavLayout = {
   useShortLabels: true,
   sections: [
+    {
+      id: HARNESS_SECTION_ID,
+      label: "Harness",
+      items: [{ id: TABS.agents }, { id: TABS.tools }, { id: TABS.skills }],
+    },
     { id: "monitor", label: "Monitor", items: [{ id: TABS.usageDashboard }, { id: TABS.logs }] },
     {
       id: "govern",
@@ -215,6 +254,11 @@ const ADOPTER_ADMIN_NAV: NavLayout = {
 const INSTITUTION_ADMIN_NAV: NavLayout = {
   useShortLabels: true,
   sections: [
+    {
+      id: HARNESS_SECTION_ID,
+      label: "Harness",
+      items: [{ id: TABS.agents }, { id: TABS.tools }, { id: TABS.skills }],
+    },
     { id: "monitor", label: "Monitor", items: [{ id: TABS.usageDashboard }, { id: TABS.logs }] },
     {
       id: "govern",
@@ -248,6 +292,8 @@ export interface NavVisibilityContext {
   /** Institution id from the access token, if any. */
   tenantId: string | null;
   roles?: string[];
+  /** Permission names from the user's profile; the Harness pages are gated on them. */
+  permissions?: string[];
 }
 
 export function isNavItemVisible(itemId: NavItemId, ctx: NavVisibilityContext): boolean {
@@ -286,6 +332,11 @@ export function isNavItemVisible(itemId: NavItemId, ctx: NavVisibilityContext): 
       return canAccessNotificationsAlerts(roles);
     case TABS.tierManagement:
       return isAdmin;
+    case TABS.agents:
+      return canReadAgents(ctx.permissions);
+    case TABS.tools:
+    case TABS.skills:
+      return canReadTools(ctx.permissions);
     default:
       return true;
   }

@@ -1169,3 +1169,34 @@ class TestInferenceOnlyPermissionRestriction:
 
         assert api_key.permissions == [12]
         repo.create.assert_awaited_once()
+
+
+class TestApiKeyPermissionFilterSql:
+    """The repository filter itself: inference permissions plus agents.run, nothing else."""
+
+    @pytest.mark.asyncio
+    async def test_filter_allows_inference_and_agents_run_only(self) -> None:
+        from sqlalchemy.dialects import postgresql
+
+        from app.repositories.api_key_repository import APIKeyRepository
+
+        captured = {}
+
+        class _Result:
+            def all(self):
+                return []
+
+        async def _execute(stmt):
+            captured["sql"] = str(stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+            return _Result()
+
+        db = AsyncMock()
+        db.execute = _execute
+        repo = APIKeyRepository.__new__(APIKeyRepository)
+        repo._db = db
+        await repo.get_permission_ids_by_names(["agents.run", "service.create"])
+
+        sql = captured["sql"]
+        assert "permissions.action = 'inference'" in sql
+        assert "permissions.name IN ('agents.run')" in sql
+        assert " OR " in sql

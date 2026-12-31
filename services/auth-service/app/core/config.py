@@ -4,6 +4,7 @@ Auth service configuration — self-contained pydantic-settings class.
 Reads its own environment variables; no dependency on a shared env library.
 """
 
+from functools import cached_property
 from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -168,6 +169,27 @@ class AuthSettings(BaseSettings):
     reset_token_expire_minutes: int = 30
     # Per-email rate limit for /auth/forgot-password
     reset_request_limit_per_hour: int = 3
+
+    # ── Agent run tokens ──
+    # X-Internal-Service-Token value for the run-token internal endpoints.
+    # Unset/empty ⇒ those endpoints reject every call.
+    internal_service_shared_secret: Optional[SecretStr] = None
+    # Comma-separated "METHOD /path" routes a run token may call via /auth/validate.
+    run_token_allowed_routes: str = (
+        "POST /api/v1/chat/completions,"
+        "POST /internal/v1/tool-calls"
+    )
+    run_rate_limit: int = 120
+
+    @cached_property
+    def run_token_routes(self) -> frozenset[tuple[str, str]]:
+        """RUN_TOKEN_ALLOWED_ROUTES parsed once: (METHOD, path) pairs."""
+        routes = set()
+        for entry in self.run_token_allowed_routes.split(","):
+            parts = entry.split()
+            if len(parts) == 2:
+                routes.add((parts[0].upper(), parts[1]))
+        return frozenset(routes)
 
     # ── External services ──
     platform_core_url: Optional[str] = None

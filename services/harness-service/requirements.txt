@@ -1,0 +1,58 @@
+# ── Shared platform library (consolidated) ──
+ai4i-core==1.0.58
+
+# ── Core framework ──
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+
+# ── Database ──
+sqlalchemy[asyncio]==2.1.10
+asyncpg==0.32.0
+
+# ── Redis (run queue, heartbeats) ──
+redis==8.2.1
+
+# ── HTTP client (auth-service, LLM, tool upstreams) ──
+httpx==0.29.0
+# Sandbox for custom Python tools (MIT); bundles the `monty` worker binary.
+pydantic-monty==1.6.0
+
+# ── Agent registry: skill file uploads, tool credential encryption ──
+python-multipart==0.0.37
+cryptography==51.0.1
+
+# ── In-process tool gateway (app/gateway/): binding cache ──
+cachetools==8.0.5
+
+# ── Agent graph + Postgres checkpointer ──
+langgraph==1.3.4
+langchain-core==1.9.5
+langgraph-checkpoint-postgres==3.3.0
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
+
+# ── A2A protocol server (agent cards, JSON-RPC 1.0 and 0.3) ──
+a2a-sdk[http-server]==1.4.1
+
+# ── Output schema validation ──
+jsonschema==4.26.0
+referencing==0.37.0
+# Runs a schema's patterns with a time limit (see app/core/json_schema.py)
+regex==2026.12.23
+
+# ── Tracing ──
+opentelemetry-api==1.46.2
+opentelemetry-sdk==1.46.2
+kafka-python==2.3.2
+
+# ── Testing ──
+pytest==9.2.0
+pytest-asyncio==1.5.0
+respx==0.23.1
+alembic==1.20.1
+
+# ── Security: pin transitive dependencies to patched versions ──
+starlette==1.10.0
+idna==3.22

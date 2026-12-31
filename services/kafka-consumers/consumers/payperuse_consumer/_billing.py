@@ -540,6 +540,8 @@ class UsageEvent:
     # fallback service, and its duration in milliseconds.
     sent_to_fallback: bool = False
     response_time_ms: Optional[int] = None
+    # usage_events.metadata: the agent run (and tool) a row belongs to.
+    metadata: Optional[dict] = None
 
 
 # tier_id and service_id are foreign keys, but the span carries them as sent:
@@ -555,7 +557,7 @@ _INSERT_USAGE_EVENT = text(
     "   tier_id, service_id, inference_type_id, task_type, unit_of_measurement, status_code,"
     "   total_units, cached_input_units, output_units,"
     "   input_units_cost, cached_input_units_cost, output_units_cost,"
-    "   sent_to_fallback, response_time_ms)"
+    "   sent_to_fallback, response_time_ms, metadata)"
     " VALUES"
     "  (:correlation_id, :occurred_at, :tenant_id, :application_id, :api_key_id,"
     "   (SELECT id FROM tiers WHERE id = CAST(:tier_id AS uuid)),"
@@ -565,7 +567,7 @@ _INSERT_USAGE_EVENT = text(
     "   :status_code,"
     "   :total_units, :cached_input_units, :output_units,"
     "   :input_units_cost, :cached_input_units_cost, :output_units_cost,"
-    "   :sent_to_fallback, :response_time_ms)"
+    "   :sent_to_fallback, :response_time_ms, CAST(:metadata AS jsonb))"
     " ON CONFLICT (correlation_id, occurred_at) DO NOTHING"
 )
 
@@ -605,6 +607,7 @@ async def record_usage_event(db: AsyncSession, event: UsageEvent) -> bool:
                 "output_units_cost": event.output_units_cost,
                 "sent_to_fallback": event.sent_to_fallback,
                 "response_time_ms": event.response_time_ms,
+                "metadata": json.dumps(event.metadata) if event.metadata else None,
             })
         if result.rowcount == 0:
             logger.warning(
@@ -630,6 +633,9 @@ async def record_usage_event(db: AsyncSession, event: UsageEvent) -> bool:
 
 AI_INFERENCE_SPAN = "ai-inference"
 REQUEST_SPAN = "request"
+# One per billable agent tool call, written by harness-service's tool gateway.
+TOOL_CALL_SPAN = "tool-call"
+TOOL_CALL_TYPE = "tool_call"
 
 
 def _get_billing_data(message: Message) -> Optional[dict]:
@@ -652,10 +658,11 @@ def _get_billing_data(message: Message) -> Optional[dict]:
         logger.error("Failed to parse Kafka message as JSON: %s", exc)
         return None
 
-    # ai-inference spans are billed; request spans give each request its
-    # usage_events row (see handler._record_request). model spans aren't used.
+    # ai-inference spans and tool-call records are billed; request spans give
+    # each request its usage_events row (see handler._record_request). model
+    # spans aren't used.
     span_name = data.get("name", "")
-    if span_name not in (AI_INFERENCE_SPAN, REQUEST_SPAN):
+    if span_name not in (AI_INFERENCE_SPAN, REQUEST_SPAN, TOOL_CALL_SPAN):
         logger.debug("Skipping span | span_name=%r offset=%d", span_name, message.offset())
         return None
 

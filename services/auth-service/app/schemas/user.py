@@ -75,6 +75,7 @@ class UserProfileData(BaseSchema):
     phone_number: Optional[str] = None
     timezone: Optional[str] = None
     roles: list[str] = Field(default_factory=list)
+    permissions: list[str] = Field(default_factory=list)
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

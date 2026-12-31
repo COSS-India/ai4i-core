@@ -36,6 +36,11 @@ class TokenType:
     SETUP = "setup"
     VERIFY = "verify"
     RESET = "reset"
+    RUN = "run"
+
+
+# ── Agent run tokens ─────────────────────────────────────────────────
+RUN_TOKEN_MAX_TTL_SECONDS = 900
 
 
 # ── Password policy ──────────────────────────────────────────────────
@@ -60,3 +65,7 @@ ORGANISATION_MAX_LENGTH = 255
 # non-UUID word so nothing downstream that CASTs X-Tier-ID to uuid can
 # ever see a malformed value.
 UNASSIGNED_TIER_ID = ""
+
+
+# Non-inference permissions offered in the API-key create catalog.
+API_KEY_EXTRA_PERMISSIONS: tuple[str, ...] = ("agents.run",)
