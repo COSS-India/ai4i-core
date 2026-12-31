@@ -152,12 +152,12 @@ The following terms are used throughout this guide.
 
 *The Model Management page.*
 
-- **Step 2** Click **Create Model** to open the form.
+- **Step 2** Click **Register Model** to open the form.
 
 
-![The Create Model button.](images/onboarding-adopter/image_4.jpg)
+![The Register Model button.](images/onboarding-adopter/image_4.jpg)
 
-*The Create Model button.*
+*The Register Model button.*
 
 - **Step 3** Click **Download Sample JSON**. You will use this template to enter the model’s details.
 
@@ -180,14 +180,14 @@ The following terms are used throughout this guide.
 
 *The uploaded JSON file and model details ready for review.*
 
-- **Step 6** The platform checks the uploaded file against the required schema and shows an error if any details need to be corrected. Once validation succeeds, review the model details, then click **Create Model**.
+- **Step 6** The platform checks the uploaded file against the required schema and shows an error if any details need to be corrected. Once validation succeeds, review the model details, then click **Register Model**.
 
 
-![The Create Model button used to submit the validated file.](images/onboarding-adopter/image_8.jpg)
+![The Register Model button used to submit the validated file.](images/onboarding-adopter/image_8.jpg)
 
-*The Create Model button used to submit the validated file.*
+*The Register Model button used to submit the validated file.*
 
-- **Outcome:** After the model is created successfully, it appears in Model Management with its version, task type, and status. To make it available to institutions, create and publish a service for it.
+- **Outcome:** After the model is registered successfully, it appears in Model Management with its version, task type, and status. To make it available to institutions, create and publish a service for it.
 
 - **Next:** Continue to Configure a Tier.
 

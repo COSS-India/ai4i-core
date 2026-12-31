@@ -119,7 +119,7 @@ export const FIELD_HINTS = {
   model: {
     jsonUpload: {
       tip: "Model definition file used to register this model.",
-      helper: "JSON only · validated on create",
+      helper: "JSON only · validated on upload",
       requirements: {
         required:
           "name (5–100 chars, no spaces), version, description (25–1000 chars), task.type, license, domain, trainingDataset.description, submitter.name",
