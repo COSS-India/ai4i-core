@@ -166,7 +166,7 @@ function resolveExternalUrl(raw: string, fallback: string): string {
 }
 
 /**
- * Spec links shown on Create Model (ULCA for NLP models, OpenAI for LLMs).
+ * Spec links shown on Register Model (ULCA for NLP models, OpenAI for LLMs).
  * ULCA_MODEL_SPEC_URL / OPENAI_SPEC_URL override the defaults without a rebuild.
  */
 export function getModelSpecUrls(): { ulca: string; openai: string } {

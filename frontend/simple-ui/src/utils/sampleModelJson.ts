@@ -1,6 +1,6 @@
 /**
  * Sample model registration files offered by the "Download sample" action on the NLP and
- * LLM cards of the Create Model drawer. NLP (ULCA) and LLM (OpenAI) models are defined
+ * LLM cards of the Register Model drawer. NLP (ULCA) and LLM (OpenAI) models are defined
  * with different structures, so each kind gets its own sample.
  *
  * Held as raw text rather than object literals so the explanatory comments survive into

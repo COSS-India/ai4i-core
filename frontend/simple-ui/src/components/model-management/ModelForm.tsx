@@ -296,7 +296,7 @@ export default function ModelForm({
         <Center py={8}>
           <VStack spacing={3}>
             <Spinner size="lg" />
-            <Text color="ink.600" fontSize="sm">Creating model...</Text>
+            <Text color="ink.600" fontSize="sm">Registering model...</Text>
           </VStack>
         </Center>
       ) : null}
@@ -347,7 +347,7 @@ export default function ModelForm({
           <Alert status="success" borderRadius="md" mt={4} mb={2}>
             <AlertIcon />
             <AlertDescription>
-              JSON file validated successfully. Review the data below and choose Create Model.
+              JSON file validated successfully. Review the data below and choose Register Model.
             </AlertDescription>
           </Alert>
           <FormSection title="Review Model">
@@ -373,11 +373,11 @@ export default function ModelForm({
           <Alert status="success" borderRadius="md" mb={4}>
             <AlertIcon />
             <AlertDescription>
-              Model created successfully. Copy the data if you need a record. This page stays open until you go back.
+              Model registered successfully. Copy the data if you need a record. This page stays open until you go back.
             </AlertDescription>
           </Alert>
           <HStack justify="space-between" align="center" mb={3}>
-            <Heading size="sm" color="ink.700">Created Model Data</Heading>
+            <Heading size="sm" color="ink.700">Registered Model Data</Heading>
             <Button size="sm" variant="outline" leftIcon={<CopyIcon />} onClick={onCopyCreated}>
               Copy
             </Button>

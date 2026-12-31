@@ -401,7 +401,7 @@ const ModelManagementPage: React.FC = () => {
 
       showToast({
         type: "success",
-        message: "Model has been created successfully from JSON file",
+        message: "Model has been registered successfully from JSON file",
       });
 
       // Refresh models list
@@ -481,7 +481,7 @@ const ModelManagementPage: React.FC = () => {
 
       showToast({
         type: "success",
-        message: "JSON file has been validated successfully. Review the data below and click 'Create Model' to proceed.",
+        message: "JSON file has been validated successfully. Review the data below and click 'Register Model' to proceed.",
       });
     } catch (error: any) {
       // Use centralized error handler for consistent error messages
@@ -856,7 +856,7 @@ const ModelManagementPage: React.FC = () => {
                     }
                     actions={
                       !isRegistryReadOnly ? (
-                        <CreateButton onClick={openCreateModal}>Create Model</CreateButton>
+                        <CreateButton onClick={openCreateModal}>Register Model</CreateButton>
                       ) : undefined
                     }
                   />
@@ -954,15 +954,15 @@ const ModelManagementPage: React.FC = () => {
           onClose={closeCreateModal}
           lockDismiss={isUploading}
           size="wide"
-          title="Create Model"
+          title="Register Model"
           description="Upload a model definition to add it to the registry."
           footer={
             <FormActions
-              submitLabel="Create Model"
+              submitLabel="Register Model"
               onCancel={closeCreateModal}
               onSubmit={() => void handleCreateModel()}
               isLoading={isUploading}
-              loadingText="Creating..."
+              loadingText="Registering..."
               isDisabled={!parsedModelData}
               justify="space-between"
               pt={0}
