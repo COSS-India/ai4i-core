@@ -1,0 +1,49 @@
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
+erDiagram
+    configs_notification_alert ||--o{ notification_alert_threshold : "has levels"
+    configs_notification_alert ||--o{ tenant_notification_subscription : "subscribed through"
+    configs_notification_alert ||--o{ ledger_notification_alert : "sent once through"
+    configs_notification_alert ||--o{ notification_alert_failure_log : "failures of"
+
+    configs_notification_alert {
+        bigint id PK
+        enum name
+        enum type
+        enum module
+        enum_array channels
+        enum scope
+        jsonb recipient_roles
+    }
+    notification_alert_threshold {
+        bigint id PK
+        bigint notification_id FK
+        numeric band_value
+        enum unit
+        enum severity
+        bool active
+    }
+    tenant_notification_subscription {
+        bigint id PK
+        bigint notification_id FK
+        varchar tenant_id "auth: tenants.id"
+        bool subscribed
+        varchar_array recipients "auth: users.id"
+    }
+    ledger_notification_alert {
+        bigint id PK
+        bigint notification_id FK
+        varchar tenant_id "auth: tenants.id"
+        jsonb subject
+        numeric current_band
+        bool triggered
+        timestamptz triggered_at
+    }
+    notification_alert_failure_log {
+        bigint id PK
+        bigint notification_id FK
+        varchar notification_name
+        varchar tenant_id "auth: tenants.id"
+        varchar producer
+        enum stage
+        varchar error_code
+    }

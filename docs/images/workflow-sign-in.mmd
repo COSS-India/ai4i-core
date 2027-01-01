@@ -1,0 +1,31 @@
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#e0f2fe','primaryBorderColor':'#0284c7','primaryTextColor':'#075985','actorLineColor':'#94a3b8','signalColor':'#94a3b8','signalTextColor':'#333333','noteBkgColor':'#ffedd5','noteBorderColor':'#ea580c','noteTextColor':'#7c2d12','sequenceNumberColor':'#ffffff','labelBoxBkgColor':'#f1f5f9','labelBoxBorderColor':'#475569','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant P as 🖥️ Portal
+    participant GW as 🚪 APISIX gateway
+    participant A as 🔐 auth-service
+    participant R as ⚡ Redis
+    participant S as 🧩 Target service
+
+    note over U,S: Signing in
+    U->>P: Email and password
+    P->>GW: POST /auth/login
+    GW->>A: Forward (no token needed)
+    note right of A: Check the account and institution<br/>status, then the password
+    A-->>P: Access token (60 min), refresh token (7 days)
+
+    note over U,S: Every request after that
+    P->>GW: Request with the access token
+    GW->>A: GET /auth/validate
+    note right of A: Check signature (RS256) and expiry
+    A->>R: Has this user signed out?
+    note right of A: Check that the role holds the permission
+    alt allowed
+        A-->>GW: 200 and identity headers
+        GW->>S: Request with identity headers
+        S-->>P: Response
+    else refused
+        A-->>GW: 401 or 403
+        GW-->>P: Error, the service is not called
+    end

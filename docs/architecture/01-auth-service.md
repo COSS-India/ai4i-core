@@ -1,213 +1,239 @@
 # auth-service
 
-**Port:** `8081` · **Stack:** FastAPI / Python 3.11 / SQLAlchemy (async) · **DB:** PostgreSQL
+**Port:** `8081` · **Stack:** FastAPI, Python 3.11, SQLAlchemy (async) · **Database:** PostgreSQL
 `ai4iplatform_auth` · **Cache:** Redis
 
-The auth-service is the platform's identity authority. It is the **only** service that
-issues and verifies JWTs, and it backs the gateway's per-request authorization via the
-`/auth/validate` endpoint. It is intentionally logging-only — no tracing
-(`services/auth-service/app/main.py`).
+auth-service decides who may use the platform. It signs users in, issues tokens and API keys,
+manages institutions and their Applications, and answers the gateway's question on every request:
+may this caller proceed?
 
 ## Capabilities
 
-- **Registration & email verification** — self-signup issues a verification token (48 h);
-  `/verify-email` activates the account.
-- **Login / logout** — email + password → JWT pair (**RS256**; access ≈ 60 min, refresh
-  ≈ 7 days). `/refresh` mints a new access token; `/logout` revokes the refresh token.
-- **Password lifecycle** — forgot-password (single-use reset token, 30 min,
-  anti-enumeration, rate-limited 3/hour per email), reset-password, authenticated
-  change-password, with email notifications.
-- **API keys** — create (32-char key shown once), list, update (name, permissions,
-  expiry, active flag); revocation tracked in Redis.
-- **Guest login** — a pre-seeded guest account with a configurable inference-service scope.
-- **OAuth2 (Google)** — provider list, authorize redirect, callback → short-lived
-  exchange code → SPA exchanges for a JWT pair. State validation + redirect-URI allowlist
-  guard against CSRF / open-redirect.
-- **RBAC** — 5 roles (`ADMIN`, `USER`, `GUEST`, `MODERATOR`, `TENANT_ADMIN`); permissions
-  are (resource, action) pairs joined to roles many-to-many; a 60-second in-memory
-  role→permissions cache (`services/auth-service/app/services/role_permission_cache.py`)
-  is the lookup source during its refresh window.
-- **Multi-tenancy** — tenant CRUD and lifecycle (`PENDING → ACTIVE → SUSPENDED →
-  DEACTIVATED`), per-tenant plans (JSONB quota / rate-limit / allowed-services config),
-  tenant-user provisioning. `TENANT_ADMIN` is scoped to its own tenant; `ADMIN`/`MODERATOR`
-  are not.
-- **Gateway validation** — `/auth/validate` accepts JWT, API key, or anonymous callers,
-  resolves the required permission from `api_permissions.json`, and returns `X-User-ID` /
-  `X-Tenant-ID` for downstream services.
-- **Security** — Argon2id password hashing with a per-user salt
-  (`app/core/security.py`); RS256 key management with rotation (≥10 keys, active index
-  configurable); JWKS support.
+1. **Registration and sign-in.** Email and password with email verification, and a shared
+   guest account for trials.
+2. **Tokens.** RS256 access tokens (60 minutes) and refresh tokens (7 days). Signing out makes the
+   access token unusable at once.
+3. **Password lifecycle.** Set, change, forgot and reset. Reset links work once, for 30 minutes.
+   The gateway limits how many reset requests one client can send.
+4. **Users and roles.** Six roles: `ADMIN`, `MODERATOR`, `TENANT ADMIN`, `USER`, `USAGE VIEWER` and
+   `GUEST`. See [Roles and permissions](./04-roles-and-permissions.md).
+5. **Institutions.** Create, update, change status, assign a tier and a budget, and manage users.
+   An institution is called a `tenant` in the code and the API.
+6. **Applications.** Each institution has one or more Applications. An Application holds a share of
+   the budget, its PII policies and its fallback services.
+7. **API keys.** A key belongs to an Application. Keys can be limited to certain tasks, given a
+   budget share and an expiry date, rotated with a grace period, and revoked.
+8. **Request validation.** `/auth/validate` checks the caller, the permission, and for API keys the
+   tier, budget and quota. See [access checks](./05-application-workflows.md#access-checks).
+9. **Audit log.** Records institution status changes: who made the change, when, the reason, and the old
+   and new status.
+
+### Institution status
+
+| From | Allowed next status |
+|------|---------------------|
+| `PENDING` | `ACTIVE` (when the contact admin sets a password), `DEACTIVATED` |
+| `ACTIVE` | `SUSPENDED`, `DEACTIVATED` |
+| `SUSPENDED` | `ACTIVE`, `DEACTIVATED` |
+| `DEACTIVATED` | `ACTIVE` |
 
 ## Component layout
 
 ```mermaid
-flowchart TB
-    subgraph routes["routes/ (domain prefixes; /api/v1 added centrally)"]
-        R1[auth] --- R2[oauth] --- R3[user] --- R4[role]
-        R5[permission] --- R6[api_key] --- R7[tenants]
-        R8["validation — /auth/validate"] --- R9["internal — tenant-plan"]
-    end
-    subgraph services["services/ (business logic)"]
-        S1[auth_service] --- S2[token_service] --- S3[user_service]
-        S4[role_service] --- S5[tenant_service] --- S6[api_key_service]
-        S7[oauth_service] --- S8[role_permission_cache]
-    end
-    subgraph repos["repositories/ (data access)"]
-        D1[user] --- D2[credentials] --- D3[role]
-        D4[api_key] --- D5[refresh] --- D6[tenant] --- D7[verification]
-    end
-    subgraph core["core/"]
-        C1["security · RS256 keys + Argon2id"]
-        C2[jwt_verifier]
-        C3[permission_checker]
-        C4[config]
-    end
-    PG[("PostgreSQL<br/>ai4iplatform_auth")]
-    REDIS[("Redis")]
-    EMAIL["ai4i_core.email<br/>(BackgroundTasks)"]
-    PCORE["platform-core-service<br/>(tenant-plan, HTTP)"]
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
+flowchart LR
+    R["routes<br/>API endpoints"] -- "calls" --> D["dependencies<br/>caller, role and<br/>institution checks"]
+    R -- "calls" --> S["services<br/>business rules"]
+    S -- "uses" --> C["core<br/>keys, hashing, config"]
+    S -- "reads, writes" --> P["repositories<br/>data access"]
+    P -- "SQL" --> PG[("🗄️ PostgreSQL")]
+    S -- "keys, flags, cache" --> RD[("⚡ Redis")]
+    S -- "events" --> K("📨 Kafka")
+    S -- "account emails" --> M(["📧 SMTP mail server"])
 
-    routes --> services --> repos --> PG
-    services --> core
-    core --> REDIS
-    services --> EMAIL
-    S5 --> PCORE
+    classDef svc     fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#075985;
+    classDef store   fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
+    classDef backend fill:#f1f5f9,stroke:#475569,stroke-width:1.5px,color:#1e293b;
+    classDef obs     fill:#ffedd5,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12;
+    class R,D,S,C,P svc
+    class PG,RD store
+    class K obs
+    class M backend
 ```
+
+| Layer | Modules |
+|-------|---------|
+| Routes | auth, user, role, permission, tenants, application, api_key, allocations, audit_logs, validation, internal, health |
+| Services | auth, token, user, role, tenant, tenant_lifecycle, application, api_key, allocation, authorization, budget_usage, notification_events, and small caches for roles, tiers and names |
+| Repositories | user, credentials, role, tenant, application, api_key, refresh_token, verification |
 
 ## API endpoints
 
-The `/api/v1` prefix is applied centrally by the shared versioning router; the tables
-below show the domain-level paths. Source: `services/auth-service/app/routes/`.
+All paths start with `/api/v1`. Source: `services/auth-service/app/routes/`.
 
-### Auth — `/auth`
+### Registration, sign-in and passwords
+
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/auth/register` | Self-registration (triggers verification email) |
-| POST | `/auth/verify-email` | Consume verification token |
-| POST | `/auth/resend-verification` | Re-issue verification link |
-| POST | `/auth/login` | Email + password → JWT pair |
-| POST | `/auth/guest/login` | Guest account login |
-| POST | `/auth/refresh` | Refresh token → new access token |
-| POST | `/auth/logout` | Revoke refresh token |
-| POST | `/auth/forgot-password` | Request reset link (rate-limited) |
-| POST | `/auth/reset-password` | Consume reset token, set new password |
-| POST | `/auth/change-password` | Authenticated password change |
+| GET | `/auth/check-email` | Check whether an email is already registered |
+| POST | `/auth/register` | Register and send a verification email |
+| POST | `/auth/verify-email` | Confirm the email address |
+| POST | `/auth/resend-verification` | Send the verification link again |
+| POST | `/auth/login` | Email and password, returns the token pair |
+| POST | `/auth/guest/login` | Sign in with the guest account |
+| POST | `/auth/refresh` | New access token from a refresh token |
+| POST | `/auth/logout` | Sign out |
+| POST | `/auth/forgot-password` | Ask for a reset link |
+| POST | `/auth/reset-password` | Set a new password with the reset link |
+| POST | `/auth/change-password` | Change the password while signed in |
+| GET | `/auth/set-password/status` | Check whether a setup link is still valid |
+| POST | `/auth/set-password` | Set the first password from a setup link |
+| POST | `/auth/resend-setup-link` | Ask for a new setup link |
 
-### Users — `/auth`
+### Users, roles and permissions
+
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET / PUT | `/auth/me` | Get / update own profile |
-| GET | `/auth/users` | List users (ADMIN / MODERATOR / TENANT_ADMIN) |
-| GET | `/auth/users/{user_id}` | User details (tenant-scoped) |
-
-### Roles & permissions — `/auth`
-| Method | Path | Purpose |
-|--------|------|---------|
+| GET, PUT | `/auth/me` | Read or update own profile |
+| GET | `/auth/users` | List users |
+| GET | `/auth/users/{user_id}` | User details |
 | GET | `/auth/roles/list` | List roles |
-| POST | `/auth/roles/assign` · `/auth/roles/remove` | Assign / remove a user's role |
-| GET | `/auth/roles/user/{user_id}` | A user's roles |
-| POST/GET | `/auth/roles/assign/guest/services` · `/auth/roles/list/guest/services` | Manage GUEST inference scope |
-| GET | `/auth/permissions` | List permissions (admin) |
-| GET | `/auth/inference/permissions` | Inference-scoped permissions |
+| POST | `/auth/roles/assign` | Assign a role |
+| POST | `/auth/roles/remove` | Remove a role |
+| GET | `/auth/roles/user/{user_id}` | Roles of one user |
+| POST | `/auth/roles/assign/guest/services` | Set the tasks the guest account may use |
+| GET | `/auth/roles/list/guest/services` | List the tasks the guest account may use |
+| GET | `/auth/permissions/` | List permissions |
+| GET | `/auth/inference/permissions` | List the inference permissions |
 
-### API keys — `/auth/api-keys`
+### Institutions
+
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/auth/api-keys` | Create key (raw key returned once) |
-| GET | `/auth/api-keys` | List own keys |
-| GET | `/auth/api-keys/all` | List all keys (admin) |
-| PATCH | `/auth/api-keys/{api_key}` | Update name / permissions / expiry / active |
-| DELETE | `/auth/api-keys/{api_key}` | Revoke / delete key |
-| POST | `/auth/api-keys/{key_id}/rotate` | Issue a new key value (returned once); the previous value keeps working for the required `grace_days`, which can't run past the key's expiry (422) |
-| PATCH | `/auth/api-keys/{key_id}/rotated-key` | Move the previous value's window end later, while it still works; never past the key's expiry |
-| DELETE | `/auth/api-keys/{key_id}/rotated-key` | Stop the previous value now, before its window ends; the current value keeps working |
+| GET, POST | `/auth/tenants` | List or create institutions |
+| GET | `/auth/tenants/tier/list` | List institutions by tier |
+| GET, PATCH | `/auth/tenants/{tenant_id}` | Read or update an institution |
+| PATCH | `/auth/tenants/{tenant_id}/status` | Change the status |
+| PATCH, DELETE | `/auth/tenants/{tenant_id}/tier` | Assign or remove the tier |
+| PATCH | `/auth/tenants/{tenant_id}/budget` | Set the budget and its dates |
+| GET | `/auth/tenants/{tenant_id}/plan` | Plan details |
+| GET, POST | `/auth/tenants/{tenant_id}/users` | List or add users |
+| PATCH, DELETE | `/auth/tenants/{tenant_id}/users/{user_id}` | Update or delete a user |
+| PATCH | `/auth/tenants/{tenant_id}/users/{user_id}/status` | Suspend or activate a user |
+| POST | `/auth/tenants/{tenant_id}/users/{user_id}/resend-setup-link` | Send the setup link again |
 
-### Tenants — `/auth/tenants`
+### Applications, API keys and budget split
+
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST / GET | `/auth/tenants` | Create / list tenants |
-| GET / PATCH | `/auth/tenants/{tenant_id}` | Get / update tenant |
-| PATCH | `/auth/tenants/{tenant_id}/status` | Lifecycle transition |
-| GET | `/auth/tenants/{tenant_id}/plan` | Tenant plan |
-| GET / POST | `/auth/tenants/{tenant_id}/users` | List / invite tenant users |
-| PATCH | `/auth/tenants/{tenant_id}/users/{user_id}` | Update tenant user |
-| PATCH | `/auth/tenants/{tenant_id}/users/{user_id}/status` | Change tenant-user status |
-| DELETE | `/auth/tenants/{tenant_id}/users/{user_id}` | Remove tenant user |
+| GET, POST | `/auth/tenants/{tenant_id}/applications` | List or create Applications |
+| GET, PATCH | `/auth/tenants/{tenant_id}/applications/{application_id}` | Read or update an Application |
+| GET, POST | `/auth/api-keys` | List or create API keys |
+| GET | `/auth/api-keys/all` | List API keys of all institutions |
+| PATCH, DELETE | `/auth/api-keys/{key_id}` | Update or revoke a key |
+| POST | `/auth/api-keys/{key_id}/rotate` | Issue a new value. The old one keeps working for the grace period |
+| PATCH, DELETE | `/auth/api-keys/{key_id}/rotated-key` | Extend or end the grace period of the old value |
+| PUT | `/auth/tenants/{tenant_id}/budget-allocation` | Split the institution's budget across Applications |
+| PUT | `/auth/applications/{application_id}/budget-allocation` | Split an Application's budget across keys |
+| PUT | `/auth/api-keys/{key_id}/budget-allocation` | Set the budget share of one key |
 
-### OAuth2, validation, internal, health
+### Validation, audit and health
+
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/auth/oauth2/providers` | List configured providers |
-| GET | `/auth/oauth2/{provider}/authorize` · `/callback` | Consent redirect / callback |
-| POST | `/auth/oauth2/exchange` | Exchange code → JWT pair |
-| GET | `/auth/validate` | **Gateway** forward-auth: token/API-key validation → identity headers |
-| GET | `/internal/tenant-plan/tenant-id/{tenant_id}` | Tenant plan lookup (service-to-service) |
-| GET | `/api/v1/auth/health`, `/ready` | Liveness / readiness |
+| GET | `/auth/validate` | Called by the gateway on every request |
+| GET | `/audit-logs` | Read the audit log |
+| GET | `/auth/health`, `/auth/ready` | Health and readiness |
+
+### Internal endpoints
+
+Called by other services on the private network. These paths have no `/api/v1` prefix, and the gateway
+must not route them.
+
+| Method | Path | Caller and purpose |
+|--------|------|--------------------|
+| GET | `/internal/tenant-plan/tenant-id/{tenant_id}` | Plan lookup |
+| POST | `/internal/ppu/api-key/{api_key_id}/budget-exhausted` | payperuse consumer: a key has used its budget |
+| POST | `/internal/ppu/tenant/{tenant_id}/budget-exhausted` | An institution has used its budget |
+| POST | `/internal/ppu/tenant/{tenant_id}/quota-exhausted` | payperuse consumer: a monthly quota is used up |
+| POST | `/internal/ppu/quota-reset` | Monthly rollover: clear the quota flags |
+| POST | `/internal/ppu/tenant/{tenant_id}/quota-reset` | Clear the quota flags of one institution |
+| POST | `/internal/ppu/tier/reactivated` | platform-core-service: a tier is active again |
 
 ## Data model
 
-Source: `services/auth-service/app/models/`.
-
-| Table | Key columns | Purpose |
-|-------|-------------|---------|
-| `users` | id (UUID), email, username, tenant_id (FK), is_active, is_delete, creation_type, last_login | User accounts |
-| `user_credentials` | user_id (FK, unique), password_hash, password_salt | Argon2id credentials (1:1) |
-| `tenants` | id, name, organisation, email, status | Tenant orgs |
-| `tenant_plans` | id (UUID), tenant_id (FK), plan_id, tier, quota_config (JSONB), rate_limit_config (JSONB), allowed_services (JSONB) | Billing/quota config |
-| `refresh` | user_id (FK, unique), refresh_token (unique) | Refresh-token session (1:1) |
-| `api_key` | id, user_id (FK), api_key (unique), key_name, permissions (JSON), expires_at, is_active | API-key auth |
-| `roles` | id, name (enum, unique) | Role definitions |
-| `permissions` | id, name (unique), resource, action | Permission definitions |
-| `user_role` | (user_id, role_id) | User↔role (M:N) |
-| `role_permission` | (role_id, permission_id) | Role↔permission (M:N) |
-| `token_verification` | id, token (unique), is_active, expires_at | Email activation / reset tokens |
+The 12 tables, their columns and links are in
+[Database schema: ai4iplatform_auth](../database-schema/README.md#ai4iplatform_auth).
 
 ## Integration
 
-- **APISIX gateway** calls `/auth/validate` (forward-auth, `GET`) on every
-  request (see [overview sequence](./00-overview.md#request-path-sequence)).
-- **platform-core-service** is called over **direct request/response HTTP** (httpx async
-  client) for tenant-plan assignment (`PLATFORM_CORE_URL`); the tenant service drives this.
-- **Email** is sent via Starlette `BackgroundTasks` + `ai4i_core.email` (SMTP / SES /
-  SendGrid; console fallback in dev). **No Kafka.**
+1. **APISIX gateway** calls `/auth/validate` on every request. See the
+   [request path](./00-overview.md#request-path-sequence).
+2. **Core database.** auth-service reads tiers, policies and services from it, and writes budgets,
+   audit log rows and notification records.
+3. **payperuse consumer** and **platform-core-service** call the internal endpoints when a limit is
+   reached, reset or restored.
+4. **Kafka.** Tier, budget and key rotation changes are published to `notification.events`.
+5. **Email.** Account emails (verification, setup, reset) are sent directly over SMTP.
 
 ## Key environment variables
 
 | Group | Variables |
 |-------|-----------|
-| Database | `AUTH_DB_USER/PASSWORD/HOST/PORT`, `AUTH_SERVICE_DB_NAME` (`ai4iplatform_auth`) or `DATABASE_URL`; `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` |
-| Redis | `REDIS_HOST/PORT/PASSWORD/DB`, `REDIS_TIMEOUT` |
-| JWT / keys | `RS256_KEY_DIRECTORY`, `RS256_MIN_KEY_COUNT`, `RS256_ACTIVE_KEY_INDEX`, `JWT_ISSUER`, `JWT_AUDIENCE` |
-| Token expiry | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS`, `API_KEY_EXPIRE_DAYS`, `SETUP_TOKEN_EXPIRE_HOURS`, `RESET_TOKEN_EXPIRE_MINUTES` |
-| Password (Argon2id) | `ARGON2_TIME_COST`, `ARGON2_MEMORY_COST`, `ARGON2_PARALLELISM`, `PASSWORD_HASH_MAX_WORKERS` |
-| OAuth2 | `GOOGLE_CLIENT_ID/SECRET`, `OAUTH_REDIRECT_BASE_URL`, `OAUTH_ALLOWED_REDIRECT_URIS`, `OAUTH_STATE_TTL_SECONDS`, `OAUTH_EXCHANGE_CODE_TTL_SECONDS` |
-| Email / SMTP | `EMAIL_PROVIDER`, `EMAIL_FROM`, `SMTP_HOST/PORT/USERNAME/PASSWORD`, `SMTP_USE_TLS`, `SETUP_LINK_BASE_URL`, `VERIFY_LINK_BASE_URL`, `RESET_LINK_BASE_URL`, `RESET_REQUEST_LIMIT_PER_HOUR` |
-| Guest / platform | `GUEST_EMAIL`, `GUEST_PASSWORD`, `PLATFORM_CORE_URL` |
+| Auth database | `DATABASE_URL`, or `AUTH_DB_USER`, `AUTH_DB_PASSWORD`, `AUTH_DB_HOST`, `AUTH_DB_PORT` and `AUTH_SERVICE_DB_NAME`; `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` |
+| Core database | `PLATFORM_CORE_DB_NAME`, `PLATFORM_CORE_DB_USER`, `PLATFORM_CORE_DB_PASSWORD`, `PLATFORM_CORE_DB_HOST`, `PLATFORM_CORE_DB_PORT` |
+| Redis | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DB`, `REDIS_TIMEOUT` |
+| Kafka | `KAFKA_ENABLED`, `KAFKA_SERVER`, `TOPIC_NOTIFICATION`, `NOTIFICATION_TIMEZONE` |
+| Signing keys | `RS256_KEY_DIRECTORY`, `RS256_MIN_KEY_COUNT`, `RS256_ACTIVE_KEY_INDEX`, `JWT_ISSUER`, `JWT_AUDIENCE` |
+| Expiry times | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS`, `API_KEY_EXPIRE_DAYS`, `SETUP_TOKEN_EXPIRE_HOURS`, `RESET_TOKEN_EXPIRE_MINUTES` |
+| Encryption and hashing | `PII_ENCRYPTION_KEY`, `ARGON2_TIME_COST`, `ARGON2_MEMORY_COST`, `ARGON2_PARALLELISM`, `PASSWORD_HASH_MAX_WORKERS` |
+| Email | `EMAIL_PROVIDER`, `EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_USE_TLS`, `SETUP_LINK_BASE_URL`, `VERIFY_LINK_BASE_URL`, `RESET_LINK_BASE_URL` |
+| Other | `GUEST_EMAIL`, `GUEST_PASSWORD`, `PLATFORM_CORE_URL`, `PLATFORM_NAME` |
 
-> Config source of truth: `services/auth-service/app/core/config.py`.
+`PII_ENCRYPTION_KEY` must be the same in every service that sends email. If it differs, stored
+addresses cannot be decrypted and the emails are not sent.
+
+> All settings: `services/auth-service/app/core/config.py`.
 
 ## Data Privacy & Security
 
 ### Password security
 
-Passwords are hashed with **Argon2id** and a per-user salt (`app/core/security.py:PasswordManager`). Argon2id is the memory-hard winner of the Password Hashing Competition; the cost parameters (`ARGON2_TIME_COST`, `ARGON2_MEMORY_COST`, `ARGON2_PARALLELISM`) are configurable via environment variables. Raw passwords are never stored or logged.
+Passwords are hashed with **Argon2id** and a salt per user (`app/core/security.py`). The defaults are
+time cost 3, memory 64 MB and parallelism 4, and all three can be changed by environment variable.
+Plain passwords are never stored.
 
-### JWT & key management
+### Tokens and key management
 
-Access tokens are signed with **RS256** (asymmetric). The service manages a pool of ≥ 10 RS256 key pairs (`RS256_MIN_KEY_COUNT`); the active signing key is selected by index (`RS256_ACTIVE_KEY_INDEX`). Retired keys are retained for verification to support rolling rotation without invalidating in-flight tokens. A **JWKS** endpoint exposes the public key set for downstream consumers. In production, the RS256 key directory must be pre-populated; auto-generation is disabled outside development.
+Access tokens are signed with **RS256**. The service holds a pool of at least 10 key pairs, and
+`RS256_ACTIVE_KEY_INDEX` picks the one used for signing. Older keys stay valid for checking, so a key
+change does not sign users out. In production the key directory must be filled before start-up.
 
-### Tenant & data isolation
+### API keys
 
-All user and credential data is stored in the `ai4iplatform_auth` PostgreSQL database, schema-isolated from the platform-core database. Tenant plans carry per-tenant quota, rate-limit, and allowed-service configuration in JSONB columns (`tenant_plans`). The `TENANT_ADMIN` role is scoped strictly to its own tenant. Cross-tenant reads of tenant details and tenant users are available to `ADMIN` only.
+A key is 32 random hexadecimal characters. The full value is shown when the key is created or
+rotated, and lists show it masked. Revoking a key stops it at once. By default a key lasts 365 days.
 
-### PII redaction
+### Personal data at rest
 
-The platform ships a domain-specific PII redaction policy library covering identifiers (Aadhaar UID, PAN, passport, voter ID, IFSC, credit card, phone, email) and geo-location suffixes. Pre-built policies are available for healthcare, financial, logistics, and education domains across multiple languages (English, Hindi, Tamil, Marathi). Redaction actions — `REDACT`, `REDACT_TAG`, `MASK` — are configurable per policy and are inactive by default until explicitly activated.
+Emails and phone numbers in `users` and `tenants` are encrypted with AES-SIV. The key comes from
+`PII_ENCRYPTION_KEY`. Views meant for platform-wide roles mask institution contact details.
+
+### Institution isolation
+
+Institutions share the same tables, and each row carries the institution ID. An Institution Admin
+only reaches data of their own institution. A request for another institution's data is refused.
+
+### Self-registered users
+
+A user who registers without an administrator can only hold the `USER` role.
 
 ### Secrets handling
 
-All credentials (database passwords, SMTP, OAuth client secrets, RS256 key paths) are injected via environment variables and never committed to source.
+Database passwords, SMTP details, encryption keys and the signing key path are
+passed in as environment variables and are not kept in source.
 
 ### Transport security
 
-TLS termination is handled at the **APISIX gateway** layer. Services communicate internally over the `microservices-network` bridge network (`172.30.0.0/16`) without additional TLS between application services and infrastructure.
+TLS ends at the APISIX gateway. Traffic between services, databases and Redis stays on the private
+network.

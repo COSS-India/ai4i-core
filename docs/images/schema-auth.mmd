@@ -1,0 +1,107 @@
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'Inter, Segoe UI, Helvetica, Arial, sans-serif','fontSize':'15px','primaryColor':'#dcfce7','primaryBorderColor':'#16a34a','primaryTextColor':'#14532d','lineColor':'#94a3b8','clusterBkg':'#f8fafc','clusterBorder':'#e2e8f0','edgeLabelBackground':'#ffffff'}}}%%
+erDiagram
+    tenants ||--o{ tenant_plans : "has"
+    tenants ||--o{ applications : "owns"
+    applications ||--o{ api_key : "issues"
+    tenants ||--o{ users : "has"
+    users ||--o| user_credentials : "signs in with"
+    users ||--o| refresh : "holds"
+    users ||--o{ user_role : "is given"
+    roles ||--o{ user_role : "given to"
+    roles ||--o{ role_permission : "grants"
+    permissions ||--o{ role_permission : "granted by"
+
+    tenants {
+        int id PK
+        varchar name
+        varchar organisation
+        text email "encrypted"
+        text phone_number "encrypted"
+        enum status
+        uuid tier_id "core: tiers.id"
+        numeric allocated_budget
+        timestamptz budget_effective_from
+        timestamptz budget_effective_to
+    }
+    tenant_plans {
+        uuid id PK
+        int tenant_id FK
+        uuid plan_id
+        varchar plan_name
+        jsonb quota_config
+        jsonb rate_limit_config
+        jsonb allowed_services
+    }
+    applications {
+        int id PK
+        int tenant_id FK
+        varchar name
+        varchar domain
+        enum status
+        numeric allocated_percentage
+        numeric allocated_budget
+        int_array policy_id "core: policy.id"
+        jsonb service_fallbacks "core: mm_services"
+    }
+    api_key {
+        int id PK
+        int application_id FK
+        varchar key_name
+        varchar api_key
+        json permissions
+        bool is_active
+        timestamptz expires_at
+        numeric allocated_budget
+        varchar rotated_key
+        timestamptz rotated_key_expires_at
+    }
+    users {
+        uuid id PK
+        int tenant_id FK
+        text email "encrypted"
+        varchar username
+        varchar full_name
+        text phone_number "encrypted"
+        bool is_active
+        bool is_delete
+        enum creation_type
+        timestamptz last_login
+    }
+    user_credentials {
+        int id PK
+        uuid user_id FK
+        varchar password_hash
+        varchar password_salt
+    }
+    refresh {
+        int id PK
+        uuid user_id FK
+        varchar refresh_token
+    }
+    user_role {
+        int id PK
+        uuid user_id FK
+        int role_id FK
+    }
+    roles {
+        int id PK
+        varchar name
+        text description
+    }
+    role_permission {
+        int id PK
+        int role_id FK
+        int permission_id FK
+    }
+    permissions {
+        int id PK
+        varchar name
+        varchar resource
+        varchar action
+    }
+    token_verification {
+        int id PK
+        text token
+        bool is_active
+        timestamptz expires_at
+    }
